@@ -92,7 +92,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 - Never auto-delete: soft delete to trash, explicit purge with confirmation and audit entry.
 - Revisions for text posts; immutable versions for HTML posts.
 - Pre-migration backup with `VACUUM INTO`. Off-site backup goes through a storage adapter: any S3-compatible endpoint (Cloudflare R2, Backblaze B2, AWS S3, MinIO...) or local only. Litestream replicates the database; media and pages are synced through the same adapter. The provider recommended in the install guide is not decided yet.
-- Storage monitor every 10 minutes and before every upload: warning at 80 %, critical at 90 %, uploads blocked at 95 % or below 500 MB free (text editing keeps working). Alerts in the admin plus email (SMTP) and Telegram; generic webhooks later.
+- Storage monitor every 10 minutes and before every upload: warning at 80 %, critical at 90 %, uploads blocked at 95 % or below 500 MB free (text editing keeps working). Alerts in the admin plus email and Telegram; generic webhooks later. The SMTP server and the Telegram bot token are set at install time through environment variables; admin Settings only hold the recipients (email addresses, Telegram chat ID and optional thread ID).
 - Cleanup tools (admin-triggered, with a "frees about X MB" preview): largest files, unreferenced media, old revisions, trash, image recompression, `VACUUM`.
 
 ## 9. Out of scope (for now)

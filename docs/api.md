@@ -93,4 +93,4 @@ featherpost --version | --help
 | `LOG_FORMAT` | text (`json` in Docker) | log output format |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter |
 
-Planned: `SESSION_SECRET(_FILE)`, `GOOGLE_CLIENT_ID/SECRET`, SMTP and Telegram settings, backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.
+Planned: `SESSION_SECRET(_FILE)`, `GOOGLE_CLIENT_ID/SECRET`, alert senders (`SMTP_URL`, `SMTP_FROM`, `TELEGRAM_BOT_TOKEN`; recipients are set in admin Settings), backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.
