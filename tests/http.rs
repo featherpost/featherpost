@@ -1,0 +1,151 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use featherpost::app::{self, AppState};
+use featherpost::config::Config;
+use featherpost::db;
+
+struct TestApp {
+    router: Router,
+    _dir: tempfile::TempDir,
+}
+
+async fn app_with(vars: &[(&str, &str)]) -> TestApp {
+    let dir = tempfile::tempdir().unwrap();
+    let mut map: HashMap<String, String> = vars
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    map.insert("DATA_DIR".into(), dir.path().to_string_lossy().into_owned());
+    let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
+    let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
+        .await
+        .unwrap();
+    let router = app::router(AppState {
+        cfg: Arc::new(cfg),
+        db: database,
+    });
+    TestApp { router, _dir: dir }
+}
+
+async fn split_app() -> TestApp {
+    app_with(&[
+        ("DEPLOY_MODE", "split"),
+        ("PUBLIC_HOST", "blog.example.com"),
+        ("ADMIN_HOST", "admin.example.com"),
+        ("PAGES_HOST", "pages.example.com"),
+    ])
+    .await
+}
+
+async fn get(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+) -> (StatusCode, HashMap<String, String>, String) {
+    let req = Request::builder()
+        .uri(path)
+        .header(header::HOST, host)
+        .body(Body::empty())
+        .unwrap();
+    let res = app.router.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                v.to_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (status, headers, String::from_utf8_lossy(&body).into_owned())
+}
+
+#[tokio::test]
+async fn healthz_answers_on_any_host() {
+    let app = split_app().await;
+    for host in [
+        "localhost",
+        "blog.example.com",
+        "admin.example.com",
+        "random.test",
+    ] {
+        let (status, _, body) = get(&app, host, "/healthz").await;
+        assert_eq!(status, StatusCode::OK, "host {host}");
+        assert!(body.contains("\"status\":\"ok\""));
+    }
+}
+
+#[tokio::test]
+async fn split_mode_separates_public_and_admin() {
+    let app = split_app().await;
+
+    let (status, headers, body) = get(&app, "blog.example.com", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Featherpost"));
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+
+    // The public host must never expose admin routes.
+    let (status, _, _) = get(&app, "blog.example.com", "/admin").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, headers, body) = get(&app, "admin.example.com", "/admin").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Featherpost admin"));
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+    assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
+
+    let (status, headers, _) = get(&app, "admin.example.com", "/").await;
+    assert!(status.is_redirection());
+    assert_eq!(headers["location"], "/admin");
+}
+
+#[tokio::test]
+async fn split_mode_rejects_unknown_and_pages_hosts() {
+    let app = split_app().await;
+    for host in ["evil.test", "pages.example.com"] {
+        let (status, _, _) = get(&app, host, "/").await;
+        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "host {host}");
+    }
+}
+
+#[tokio::test]
+async fn local_mode_serves_everything_on_one_host() {
+    let app = app_with(&[]).await;
+    let (status, _, _) = get(&app, "localhost:3000", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = get(&app, "192.168.1.20:3000", "/admin").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Featherpost admin"));
+}
+
+#[tokio::test]
+async fn single_mode_only_serves_its_host() {
+    let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "myblog.test")]).await;
+    let (status, _, _) = get(&app, "myblog.test", "/admin").await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = get(&app, "other.test", "/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+}
+
+#[tokio::test]
+async fn reopening_database_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("featherpost.db");
+    let backups = dir.path().join("backups");
+    let first = db::open(&path, &backups).await.unwrap();
+    first.close().await;
+    let second = db::open(&path, &backups).await.unwrap();
+    second.ping().await.unwrap();
+    // No migration was pending on the second open, so no backup was taken.
+    assert!(!backups.exists());
+}

@@ -1,0 +1,93 @@
+# Featherpost 🪶
+
+**A lightweight, self-hosted blog engine.** One container, SQLite, an admin panel, switchable themes, and first-class static HTML posts.
+
+[Tiếng Việt](README.vi.md)
+
+> ⚠️ **Status: pre-alpha (milestone M0).** The server skeleton, host routing, database and Docker packaging work. Writing posts, themes and the admin UI are under active development. Do not run it in production yet.
+
+## Why Featherpost?
+
+| | WordPress | Ghost | Static site generators | **Featherpost** |
+|---|---|---|---|---|
+| Runtime | PHP + MySQL | Node + MySQL | none (build step) | **one Rust binary + SQLite** |
+| Admin panel | ✅ | ✅ | ❌ | ✅ |
+| Switch theme from admin | ✅ | ✅ | ❌ | ✅ |
+| Standalone HTML posts | workaround | workaround | ✅ | ✅ sandboxed on their own origin |
+| Target hardware | 1 GB+ RAM | 1 GB+ RAM | anything | **small VPS, Raspberry Pi** |
+
+Goals: small memory footprint, no external database, safe defaults, no telemetry, and your data stays portable.
+
+## Quick start (local, for trying it out)
+
+```bash
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:latest
+# open http://localhost:3000 and http://localhost:3000/admin
+```
+
+Or from source (Rust 1.100+):
+
+```bash
+cargo run
+# DATA_DIR defaults to ./data, BIND_ADDR to 0.0.0.0:3000, DEPLOY_MODE to local
+```
+
+## Deploying on a server
+
+Featherpost supports three deployment modes (`DEPLOY_MODE`):
+
+| Mode | Hosts | Isolation | Use when |
+|------|-------|-----------|----------|
+| `split` *(recommended)* | `blog.`, `admin.`, `pages.` | full: three separate origins | you control DNS for a domain |
+| `single` | one host (`/admin`, `/p/`) | HTML posts sandboxed with CSP; theme JavaScript disabled | you only have one hostname |
+| `local` | any (HTTP) | none, for testing only | localhost or LAN |
+
+```bash
+mkdir featherpost && cd featherpost
+# copy deploy/docker-compose.yml, deploy/Caddyfile.split (or .single) and deploy/.env.example here
+cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, ACME_EMAIL, DATA_PATH
+sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
+docker compose up -d
+```
+
+Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`.
+
+## Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DEPLOY_MODE` | `local` | `split`, `single` or `local` |
+| `PUBLIC_HOST` / `ADMIN_HOST` / `PAGES_HOST` | none | Hostnames (required in `split`; `PUBLIC_HOST` required in `single`) |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Database, media, pages, themes, backups |
+| `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
+| `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
+| `WORKER_THREADS` | `2` | Async worker threads |
+| `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
+| `RUST_LOG` | `info` | Log filter |
+
+## CLI
+
+```
+featherpost serve         # run the server (default)
+featherpost migrate       # apply database migrations and exit
+featherpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
+```
+
+Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
+
+## Roadmap
+
+- **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes
+- **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML folder import, theme starter kit
+- **v0.3**: images and fonts, storage alerts, backups (Litestream), export/import
+- **v0.4**: Google sign-in, admin in English and Vietnamese, importers (WordPress, Ghost, Hugo), community theme store
+
+## Contributing
+
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: see [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

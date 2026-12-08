@@ -1,0 +1,29 @@
+# Featherpost only, for servers that already run a reverse proxy
+# (Nginx, Traefik, Nginx Proxy Manager, Cloudflare Tunnel, ...).
+#
+# Your proxy must:
+#   - forward PUBLIC_HOST and ADMIN_HOST to 127.0.0.1:3000 and keep the original Host header;
+#   - serve PAGES_HOST (split) or /p/ (single) as static files from $DATA_PATH/pages,
+#     and /media/ from $DATA_PATH/media.
+
+services:
+  featherpost:
+    image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-latest}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ${DATA_PATH:-/srv/featherpost/data}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,0 +1,100 @@
+# System design
+
+## 1. Product
+
+Featherpost is a lightweight, self-hosted blog engine. Anyone can download it from GitHub and run a personal blog on a small VPS, a Raspberry Pi or a home server.
+
+**Positioning.** Ghost and WordPress need a separate database server and 0.5–1.5 GB of RAM. Static site generators are light but have no admin panel. Featherpost targets the gap: an admin panel, themes switchable from the browser and first-class static HTML posts, in one container with SQLite.
+
+## 2. Requirements
+
+| ID | Requirement |
+|----|-------------|
+| R1 | Public blog: post list, post page, tags, search, RSS, sitemap |
+| R2 | Admin: sign in; create, edit, delete, draft, publish and schedule posts |
+| R3 | Rich-text posts written in the admin editor; import of `.md` files (single file or a folder/zip with images) |
+| R4 | Static HTML posts (`.html` file, or folder/zip with CSS, JS, images), displayed in isolation |
+| R5 | Switch the whole site's theme from the admin, without rebuilding; upload themes as `.zip` |
+| R6 | Room to grow: multiple authors, roles, SEO, importers |
+| R7 | Runs comfortably on **1 vCPU / 4 GB RAM** in Docker; nothing is compiled on the server |
+| R8 | Content is stored permanently (trash, revisions, off-site backup); admins are warned before storage runs out and get cleanup tools |
+
+**Phase 1 scope (until v0.3).** Content comes only from the admin editor, uploaded Markdown and uploaded HTML. Other formats (PDF, DOC/DOCX, spreadsheets, video files) are rejected with a clear message. Video is embed-only (YouTube, Vimeo). Attachments are planned after v1.
+
+**Phase 1 product choices.** One administrator in v0.1 (roles in v0.4). Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Default upload limits: image 20 MB, zip 100 MB, 2,000 files per zip (editable in Settings).
+
+### Non-functional targets
+
+| Area | Target |
+|------|--------|
+| Memory | Idle RSS well under 100 MB for the app; full stack (OS, Docker, Caddy, app, Litestream) under 550 MB |
+| Throughput | Cached public pages: thousands of requests per second on 1 vCPU (to be confirmed in [benchmarks](benchmarks.md)) |
+| Startup | Under 1 second to healthy, excluding migrations |
+| Durability | No automatic deletion of content; continuous off-site DB replication when configured |
+| Privacy | No telemetry; all assets (fonts, editor, viewers) self-hosted |
+| Portability | Full export/import; images for `linux/amd64` and `linux/arm64` |
+
+## 3. Context
+
+```
+ Readers ──HTTPS──► blog.example.com ─┐
+                                      │            ┌──────────────── VPS / Docker ─────────────────┐
+ Admins  ──HTTPS──► admin.example.com ├──► Caddy ──┤ featherpost (Rust, axum/tokio) ── SQLite (WAL) │
+                                      │   (TLS,    │        │                          media/      │
+ Iframes ──HTTPS──► pages.example.com ┘   static)  │        │                          pages/      │
+                                                   │   Litestream ──► S3 / R2 / B2   themes/     │
+                                                   └───────────────────────────────────────────────┘
+                                         Notifications: SMTP · Telegram/Discord/Slack webhooks
+```
+
+- **Caddy** terminates TLS (automatic certificates), compresses responses and serves static files: `/media/*`, theme assets and the whole pages host.
+- **featherpost** is a single binary: public site, admin, rendering, imports, background jobs.
+- **SQLite** in WAL mode is the only database. **Litestream** (optional) replicates it continuously off-site.
+
+## 4. Deployment modes
+
+| Mode | Hosts | Isolation | Restrictions |
+|------|-------|-----------|--------------|
+| `split` (default for servers) | `PUBLIC_HOST`, `ADMIN_HOST`, `PAGES_HOST` | Three origins | none |
+| `single` | `PUBLIC_HOST` only; admin under `/admin`, HTML posts under `/p/` | HTML posts get `Content-Security-Policy: sandbox` (opaque origin) | JavaScript in uploaded themes is disabled |
+| `local` | any host, HTTP | none | for localhost/LAN testing only |
+
+The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
+
+## 5. Security model
+
+The main risk is untrusted code: JavaScript inside static HTML posts and uploaded themes. The design keeps it away from admin sessions.
+
+| Boundary | Mechanism |
+|----------|-----------|
+| HTML posts vs. everything else | Served from `PAGES_HOST` (split) or with CSP `sandbox` (single); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host |
+| Theme JavaScript vs. admin | Admin lives on its own origin; the session cookie (`__Host-session`) is host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
+| Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
+| Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
+| Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names |
+| Accounts | argon2id passwords, optional Google sign-in (OIDC + PKCE) restricted to pre-approved users, login rate limiting, audit log |
+| Container | Distroless image, non-root user, read-only root filesystem, memory limit; only `/data` is writable |
+
+## 6. Content model
+
+- **Rich-text post** (`kind = text`): edited with TipTap; stored as ProseMirror JSON plus rendered HTML and plain text; every save creates a revision.
+- **HTML post** (`kind = html`): an uploaded file or folder stored as an immutable version under `pages/<post_id>/v<n>/`, shown inside the theme's frame through an auto-resizing iframe (`embedded`) or full screen (`fullscreen`).
+- **Import** (`.md`, `.html`, folder or zip): a two-step flow. The upload is analysed into a report (entry file, images found or missing, external links, skipped files), then the admin confirms and a draft is created. Markdown images are imported into the media library at the position they appear; HTML bundles keep their folder structure.
+
+## 7. Themes
+
+- Three levels: theme options (form generated from `theme.toml`), skins (CSS over a parent theme), full themes (minijinja templates, CSS, optional JS, fonts).
+- Upload pipeline: validate the manifest → compile templates → render every page type with fixture data → install inactive → preview → activate. Versions install side by side; rollback re-activates an older version. A page that fails to render falls back to the default theme and notifies admins.
+- **Theme store** (planned, v0.4): a Git registry (`featherpost/themes`) publishes a signed `index.json` to GitHub Pages; each entry pins a release zip by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
+
+## 8. Storage, backup and alerts
+
+- Never auto-delete: soft delete to trash, explicit purge with confirmation and audit entry.
+- Revisions for text posts; immutable versions for HTML posts.
+- Pre-migration backup with `VACUUM INTO`. Off-site backup goes through a storage adapter: any S3-compatible endpoint (Cloudflare R2, Backblaze B2, AWS S3, MinIO...) or local only. Litestream replicates the database; media and pages are synced through the same adapter. The provider recommended in the install guide is not decided yet.
+- Storage monitor every 10 minutes and before every upload: warning at 80 %, critical at 90 %, uploads blocked at 95 % or below 500 MB free (text editing keeps working). Alerts in the admin plus email (SMTP) and Telegram; generic webhooks later.
+- Cleanup tools (admin-triggered, with a "frees about X MB" preview): largest files, unreferenced media, old revisions, trash, image recompression, `VACUUM`.
+
+## 9. Out of scope (for now)
+
+Comments (phase 1), newsletters/memberships, multi-site hosting, horizontal scaling, video hosting, server-side document conversion (LibreOffice is too heavy for the target hardware).

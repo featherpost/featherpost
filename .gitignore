@@ -1,0 +1,13 @@
+/target
+/data
+*.db
+*.db-wal
+*.db-shm
+.env
+deploy/secrets/
+.DS_Store
+
+# Local-only files (never commit)
+CLAUDE.local.md
+*.local.md
+/design/

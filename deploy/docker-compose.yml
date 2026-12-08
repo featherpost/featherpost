@@ -1,0 +1,52 @@
+# Featherpost + Caddy (automatic HTTPS). For an empty VPS.
+#
+#   cp .env.example .env && $EDITOR .env
+#   docker compose up -d
+#
+# For `single` mode, set CADDYFILE=./Caddyfile.single in .env.
+# If you already run a reverse proxy, use docker-compose.no-proxy.yml instead.
+
+services:
+  featherpost:
+    image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-latest}
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ${DATA_PATH:-/srv/featherpost/data}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ${CADDYFILE:-./Caddyfile.split}:/etc/caddy/Caddyfile:ro
+      - ${DATA_PATH:-/srv/featherpost/data}:/srv/featherpost:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - featherpost
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

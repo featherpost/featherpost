@@ -1,0 +1,9 @@
+target/
+data/
+.git/
+.github/
+deploy/
+*.db
+*.db-wal
+*.db-shm
+.env

@@ -1,0 +1,129 @@
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use anyhow::Context;
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+
+use featherpost::app::{self, AppState};
+use featherpost::config::Config;
+use featherpost::{db, healthcheck};
+
+/// Featherpost: a lightweight, self-hosted blog engine.
+#[derive(Parser)]
+#[command(version, about)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the web server (default).
+    Serve,
+    /// Apply pending database migrations and exit.
+    Migrate,
+    /// Exit 0 if the local server answers `GET /healthz` with 200 (for Docker HEALTHCHECK).
+    Healthcheck,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> anyhow::Result<()> {
+    let cfg = Config::from_env()?;
+    let command = cli.command.unwrap_or(Command::Serve);
+
+    if let Command::Healthcheck = command {
+        return healthcheck::run(cfg.bind_addr);
+    }
+
+    init_tracing();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cfg.worker_threads)
+        .enable_all()
+        .build()
+        .context("cannot start async runtime")?;
+
+    runtime.block_on(async move {
+        let backups = cfg.data_dir.join("backups");
+        let database = db::open(&cfg.database_path, &backups).await?;
+        match command {
+            Command::Migrate => {
+                tracing::info!("migrations applied");
+                database.close().await;
+                Ok(())
+            }
+            Command::Serve => serve(cfg, database).await,
+            Command::Healthcheck => unreachable!(),
+        }
+    })
+}
+
+async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
+        .await
+        .with_context(|| format!("cannot listen on {}", cfg.bind_addr))?;
+    tracing::info!(
+        addr = %cfg.bind_addr,
+        mode = ?cfg.mode,
+        version = env!("CARGO_PKG_VERSION"),
+        "featherpost listening"
+    );
+
+    let state = AppState {
+        cfg: Arc::new(cfg),
+        db: database.clone(),
+    };
+    axum::serve(listener, app::router(state))
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .context("server error")?;
+
+    database.close().await;
+    tracing::info!("shut down cleanly");
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut sig) => {
+                sig.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+    tracing::info!("shutdown signal received");
+}
+
+/// `LOG_FORMAT=json` for machine-readable logs (default in Docker), otherwise human-readable.
+fn init_tracing() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,sqlx=warn"));
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    if std::env::var("LOG_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("json")) {
+        builder.json().init();
+    } else {
+        builder.init();
+    }
+}

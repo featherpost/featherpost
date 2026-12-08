@@ -1,0 +1,6 @@
+# Pin the toolchain so local builds, CI and the Docker image use the same compiler.
+# Bump together with `rust-version` in Cargo.toml and the `rust:` tag in the Dockerfile.
+[toolchain]
+channel = "1.100"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

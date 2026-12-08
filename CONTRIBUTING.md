@@ -1,0 +1,42 @@
+# Contributing to Featherpost
+
+Thanks for your interest! Issues and pull requests are welcome, in English or Vietnamese.
+
+## Development setup
+
+Requirements: Rust 1.100 (pinned in `rust-toolchain.toml`; rustup installs it automatically). Docker is optional (only needed to test the image).
+
+```bash
+cargo run                    # starts on http://localhost:3000 (DEPLOY_MODE=local, data in ./data)
+cargo test                   # unit + HTTP integration tests
+cargo fmt --all
+cargo clippy --all-targets -- -D warnings
+docker build -t featherpost:dev .
+```
+
+Database changes go in `migrations/` as new, numbered files (`0002_add_posts.sql`, ...). Never edit a migration that has been released.
+
+## Pull requests
+
+- Keep PRs focused; open an issue first for larger changes.
+- CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and a Docker smoke test.
+- Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, e.g. `feat: add tag pages`, `fix(admin): ...`. Breaking changes use `feat!:`.
+- Add tests for new behaviour.
+- New dependencies must be licensed compatibly with `MIT OR Apache-2.0` (see `deny.toml`).
+
+## Developer Certificate of Origin (DCO)
+
+By contributing you certify the [Developer Certificate of Origin](https://developercertificate.org/): you wrote the change or otherwise have the right to submit it under the project's licenses. Sign off each commit:
+
+```bash
+git commit -s -m "feat: something useful"
+# adds: Signed-off-by: Your Name <you@example.com>
+```
+
+## License
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you, as defined in the Apache-2.0 license, shall be dual licensed under MIT OR Apache-2.0, without any additional terms or conditions.
+
+## Code of conduct
+
+This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
