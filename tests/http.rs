@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -57,11 +57,11 @@ async fn get_with(
     app: &TestApp,
     host: &str,
     path: &str,
-    extra: &[(&str, &str)],
+    extra: &[(&str, &[u8])],
 ) -> (StatusCode, HashMap<String, String>, String) {
     let mut builder = Request::builder().uri(path).header(header::HOST, host);
     for (name, value) in extra {
-        builder = builder.header(*name, *value);
+        builder = builder.header(*name, HeaderValue::from_bytes(value).unwrap());
     }
     let req = builder.body(Body::empty()).unwrap();
     let res = app.router.clone().oneshot(req).await.unwrap();
@@ -189,7 +189,6 @@ async fn admin_assets_are_served_immutable() {
     let (status, headers, _) = get(&app, "localhost", "/admin/assets/admin.css").await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers["content-type"].starts_with("text/css"));
-    assert!(headers["cache-control"].contains("immutable"));
     let (status, headers, _) = get(
         &app,
         "localhost",
@@ -221,7 +220,7 @@ async fn public_host_does_not_serve_admin_assets() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-const VI: (&str, &str) = ("accept-language", "vi-VN,vi;q=0.9");
+const VI: (&str, &[u8]) = ("accept-language", b"vi-VN,vi;q=0.9");
 
 #[tokio::test]
 async fn admin_shell_in_vietnamese() {
@@ -268,11 +267,84 @@ async fn admin_pages_have_no_inline_style_or_script() {
     let app = app_with(&[]).await;
     for path in ["/admin", "/admin/more"] {
         for lang in ["en", "vi"] {
-            let (_, _, body) =
-                get_with(&app, "localhost", path, &[("accept-language", lang)]).await;
+            let (_, _, body) = get_with(
+                &app,
+                "localhost",
+                path,
+                &[("accept-language", lang.as_bytes())],
+            )
+            .await;
             for bad in ["style=", "<style", "<script"] {
                 assert!(!body.contains(bad), "{path} ({lang}) contains {bad}");
             }
         }
     }
+}
+
+#[tokio::test]
+async fn admin_shell_survives_odd_accept_language() {
+    let app = app_with(&[]).await;
+    let cases: [(&[u8], &str); 6] = [
+        (b"*", "en"),
+        (b";;q=abc", "en"),
+        (b"fr", "en"),
+        (b"", "en"),
+        (b"vi-VN;q=0.8, en;q=0.9", "en"),
+        (b"vi\xff", "vi"),
+    ];
+    for (value, lang) in cases {
+        let (status, _, body) =
+            get_with(&app, "localhost", "/admin", &[("accept-language", value)]).await;
+        assert_eq!(status, StatusCode::OK, "header {value:?}");
+        assert!(
+            body.contains(&format!(r#"lang="{lang}""#)),
+            "header {value:?}"
+        );
+    }
+}
+
+fn asset_href(body: &str, prefix: &str) -> String {
+    let start = body.find(prefix).unwrap();
+    let end = start + body[start..].find('"').unwrap();
+    body[start..end].to_string()
+}
+
+#[tokio::test]
+async fn only_versioned_asset_urls_are_immutable() {
+    let app = app_with(&[]).await;
+    let (_, _, page) = get(&app, "localhost", "/admin").await;
+    let css_url = asset_href(&page, "/admin/assets/admin.css?v=");
+
+    let (status, headers, css) = get(&app, "localhost", &css_url).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["cache-control"].contains("immutable"));
+
+    // Font URLs inside the stylesheet carry their own content hash.
+    let font_url = asset_href(&css, "fonts/be-vietnam-pro-latin-400-normal.woff2?v=");
+    let (status, headers, _) = get(&app, "localhost", &format!("/admin/assets/{font_url}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["cache-control"].contains("immutable"));
+
+    // Without the right version the response must be revalidated.
+    for url in [
+        "/admin/assets/admin.css",
+        "/admin/assets/admin.css?v=0000000000000000",
+    ] {
+        let (status, headers, _) = get(&app, "localhost", url).await;
+        assert_eq!(status, StatusCode::OK, "{url}");
+        assert_eq!(headers["cache-control"], "no-cache", "{url}");
+        assert!(headers.contains_key("etag"), "{url}");
+    }
+
+    let (_, headers, _) = get(&app, "localhost", "/admin/assets/admin.css").await;
+    let etag = headers["etag"].clone();
+    let (status, _, body) = get_with(
+        &app,
+        "localhost",
+        "/admin/assets/admin.css",
+        &[("if-none-match", etag.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
 }

@@ -1,8 +1,9 @@
 //! Admin templates (minijinja, embedded in the binary) and static assets.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use minijinja::{Environment, Error, ErrorKind, State, Value};
+use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 
 use crate::render::i18n::{self, Locale};
 
@@ -10,28 +11,39 @@ use crate::render::i18n::{self, Locale};
 pub struct Asset {
     pub name: &'static str,
     pub content_type: &'static str,
-    pub bytes: &'static [u8],
+    pub bytes: Cow<'static, [u8]>,
     /// FNV-1a 64 hash of `bytes`, used to bust browser caches.
     pub version: u64,
+}
+
+impl Asset {
+    fn new(name: &'static str, content_type: &'static str, bytes: Cow<'static, [u8]>) -> Self {
+        let version = fnv1a64(&bytes);
+        Self {
+            name,
+            content_type,
+            bytes,
+            version,
+        }
+    }
+
+    /// The version as it appears in URLs and `ETag`s.
+    pub fn version_hex(&self) -> String {
+        format!("{:016x}", self.version)
+    }
 }
 
 macro_rules! font {
     ($file:literal) => {
         (
             concat!("fonts/", $file),
-            "font/woff2",
             include_bytes!(concat!("../../assets/admin/fonts/", $file)) as &[u8],
         )
     };
 }
 
 static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
-    let files: [(&'static str, &'static str, &'static [u8]); 13] = [
-        (
-            "admin.css",
-            "text/css; charset=utf-8",
-            include_bytes!("../../assets/admin/admin.css"),
-        ),
+    let fonts: [(&'static str, &'static [u8]); 12] = [
         font!("be-vietnam-pro-vietnamese-400-normal.woff2"),
         font!("be-vietnam-pro-vietnamese-500-normal.woff2"),
         font!("be-vietnam-pro-vietnamese-600-normal.woff2"),
@@ -45,15 +57,25 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
         font!("be-vietnam-pro-latin-600-normal.woff2"),
         font!("be-vietnam-pro-latin-700-normal.woff2"),
     ];
-    files
+    let mut assets: Vec<Asset> = fonts
         .into_iter()
-        .map(|(name, content_type, bytes)| Asset {
-            name,
-            content_type,
-            bytes,
-            version: fnv1a64(bytes),
-        })
-        .collect()
+        .map(|(name, bytes)| Asset::new(name, "font/woff2", Cow::Borrowed(bytes)))
+        .collect();
+    // Give every font URL in the stylesheet its content hash, so fonts can be
+    // cached forever like the stylesheet itself.
+    let mut css = include_str!("../../assets/admin/admin.css").to_string();
+    for font in &assets {
+        css = css.replace(
+            &format!("url(\"{}\")", font.name),
+            &format!("url(\"{}?v={}\")", font.name, font.version_hex()),
+        );
+    }
+    assets.push(Asset::new(
+        "admin.css",
+        "text/css; charset=utf-8",
+        Cow::Owned(css.into_bytes()),
+    ));
+    assets
 });
 
 /// Look up an embedded admin asset by its exact name (e.g. `fonts/x.woff2`).
@@ -86,6 +108,8 @@ impl AdminTemplates {
     /// Compile every embedded admin template.
     pub fn new() -> Result<Self, Error> {
         let mut env = Environment::new();
+        // A typo in a template (unknown icon, missing variable) must fail loudly.
+        env.set_undefined_behavior(UndefinedBehavior::Strict);
         for (name, source) in TEMPLATES {
             env.add_template(name, source)?;
         }
@@ -120,7 +144,7 @@ fn t(state: &State, key: &str) -> Result<String, Error> {
 /// Marked safe: built only from registered asset names and a hex hash.
 fn asset_url(name: &str) -> Result<Value, Error> {
     asset(name)
-        .map(|a| Value::from_safe_string(format!("/admin/assets/{}?v={:016x}", a.name, a.version)))
+        .map(|a| Value::from_safe_string(format!("/admin/assets/{}?v={}", a.name, a.version_hex())))
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidOperation,
@@ -153,6 +177,12 @@ mod tests {
     }
 
     #[test]
+    fn unknown_icon_name_errors() {
+        let src = r#"{% from "macros.html" import icon %}{{ icon("nope") }}"#;
+        assert!(render_str(src, context! { locale => "en" }).is_err());
+    }
+
+    #[test]
     fn t_missing_key_errors() {
         assert!(render_str(r#"{{ t("nope.nope") }}"#, context! { locale => "en" }).is_err());
     }
@@ -163,7 +193,11 @@ mod tests {
         let out = templates
             .render(
                 "layout.html",
-                context! { locale => "en\"><script>x</script>" },
+                context! {
+                    locale => "en\"><script>x</script>",
+                    color_mode => "system",
+                    active => "dashboard",
+                },
             )
             .unwrap();
         assert!(!out.contains("<script>"));

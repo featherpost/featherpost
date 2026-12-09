@@ -57,13 +57,24 @@ pub fn negotiate(accept_language: Option<&str>) -> Locale {
     for entry in accept_language.unwrap_or_default().split(',') {
         let mut parts = entry.split(';');
         let tag = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
-        let primary = tag.split('-').next().unwrap_or_default();
-        let Some(locale) = Locale::from_code(primary) else {
+        // Keep only the letters of the primary subtag, so a stray byte
+        // ("vi\u{fffd}") does not hide the language.
+        let primary: String = tag
+            .split('-')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .collect();
+        let Some(locale) = Locale::from_code(&primary) else {
             continue;
         };
         let mut q = Some(1.0_f32);
         for param in parts {
-            if let Some(value) = param.trim().strip_prefix("q=") {
+            let Some((name, value)) = param.split_once('=') else {
+                continue;
+            };
+            if name.trim().eq_ignore_ascii_case("q") {
                 q = value.trim().parse::<f32>().ok().filter(|q| q.is_finite());
             }
         }
@@ -122,5 +133,7 @@ mod tests {
         assert_eq!(negotiate(Some("fr")), Locale::En);
         assert_eq!(negotiate(Some(";;q=abc,vi;q=0")), Locale::En);
         assert_eq!(negotiate(Some("en;q=abc, vi;q=0.3")), Locale::Vi);
+        assert_eq!(negotiate(Some("vi;Q=0.1, en;q=0.5")), Locale::En);
+        assert_eq!(negotiate(Some("vi\u{fffd}")), Locale::Vi);
     }
 }

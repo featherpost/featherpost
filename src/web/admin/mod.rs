@@ -28,10 +28,11 @@ fn render_page(
     template: &str,
     active: &str,
 ) -> Result<Html<String>, AppError> {
+    // Lossy decoding: one stray non-ASCII byte must not discard the whole header.
     let accept = headers
         .get(header::ACCEPT_LANGUAGE)
-        .and_then(|v| v.to_str().ok());
-    let locale = i18n::negotiate(accept);
+        .map(|v| String::from_utf8_lossy(v.as_bytes()));
+    let locale = i18n::negotiate(accept.as_deref());
     let html = state.admin.render(
         template,
         context! {

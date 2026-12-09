@@ -1,4 +1,6 @@
 {% from "macros.html" import logo, icon, bell %}
+{#- Literal paths only: these hrefs are printed with |safe (minijinja escapes "/").
+    Never mark user data safe. -#}
 {%- set sidebar = [
   ["dashboard", "/admin"],
   ["posts", "/admin/posts"],
