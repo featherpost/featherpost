@@ -1203,6 +1203,28 @@ async fn latest_for_feed_carries_tags_and_skips_trashed() {
 }
 
 #[tokio::test]
+async fn feed_tags_are_sorted_by_name_ignoring_ascii_case() {
+    let e = env().await;
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft(
+            "Many tags",
+            &doc_with("x"),
+            &["mango", "Banana", "apple", "Cherry"],
+        ),
+    )
+    .await
+    .unwrap();
+    published_at(&e, id, "2026-01-01T00:00:00.000Z").await;
+    let feed = posts::latest_for_feed(&e.db, 10).await.unwrap();
+    let names: Vec<&str> = feed[0].tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["apple", "Banana", "Cherry", "mango"]);
+}
+
+#[tokio::test]
 async fn corrupt_stored_outline_gives_an_empty_outline() {
     let e = env().await;
     let id = posts::create(&e.db, &e.user).await.unwrap();

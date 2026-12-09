@@ -531,9 +531,50 @@ async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, 
     let revision = repo::revisions::find(&db.read, revision_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
-    let fonts = serde_json::from_str(&revision.fonts_used).unwrap_or_default();
     let tags = repo::tags::for_post(&db.read, post.id).await?;
-    Ok(PublicPost {
+    Ok(build_public_post(
+        PostFields {
+            id: post.id,
+            slug: post.slug,
+            title: post.title,
+            summary: post.summary,
+            published_at: post.published_at,
+        },
+        RevisionFields {
+            id: revision.id,
+            body_html: revision.body_html,
+            body_text: revision.body_text,
+            fonts_used: &revision.fonts_used,
+            outline_json: &revision.outline_json,
+            word_count: revision.word_count,
+        },
+        tags,
+    ))
+}
+
+/// The post columns a [`PublicPost`] is built from.
+struct PostFields {
+    id: i64,
+    slug: Option<String>,
+    title: String,
+    summary: String,
+    published_at: Option<String>,
+}
+
+/// The revision columns a [`PublicPost`] is built from.
+struct RevisionFields<'a> {
+    id: i64,
+    body_html: String,
+    body_text: String,
+    fonts_used: &'a str,
+    outline_json: &'a str,
+    word_count: i64,
+}
+
+/// The one place a [`PublicPost`] is assembled, so a post page and the feed
+/// cannot drift apart.
+fn build_public_post(post: PostFields, revision: RevisionFields<'_>, tags: Vec<Tag>) -> PublicPost {
+    PublicPost {
         id: post.id,
         slug: post.slug.unwrap_or_default(),
         title: post.title,
@@ -541,11 +582,11 @@ async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, 
         published_at: post.published_at.unwrap_or_default(),
         body_html: revision.body_html,
         body_text: revision.body_text,
-        fonts,
+        fonts: serde_json::from_str(revision.fonts_used).unwrap_or_default(),
         tags,
-        outline: parse_outline(&revision.outline_json, revision.id),
+        outline: parse_outline(revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
-    })
+    }
 }
 
 /// Estimated reading time for `word_count` words, at least 1.
@@ -584,18 +625,25 @@ pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, Ser
     let rows = repo::posts::latest_published(&db.read, limit).await?;
     Ok(rows
         .into_iter()
-        .map(|row| PublicPost {
-            id: row.id,
-            slug: row.slug.unwrap_or_default(),
-            title: row.title,
-            summary: row.summary,
-            published_at: row.published_at.unwrap_or_default(),
-            body_html: row.body_html,
-            body_text: row.body_text,
-            fonts: serde_json::from_str(&row.fonts_used).unwrap_or_default(),
-            tags: row.tags,
-            outline: parse_outline(&row.outline_json, row.revision_id),
-            reading_minutes: reading_minutes(row.word_count),
+        .map(|row| {
+            build_public_post(
+                PostFields {
+                    id: row.id,
+                    slug: row.slug,
+                    title: row.title,
+                    summary: row.summary,
+                    published_at: row.published_at,
+                },
+                RevisionFields {
+                    id: row.revision_id,
+                    body_html: row.body_html,
+                    body_text: row.body_text,
+                    fonts_used: &row.fonts_used,
+                    outline_json: &row.outline_json,
+                    word_count: row.word_count,
+                },
+                row.tags,
+            )
         })
         .collect())
 }

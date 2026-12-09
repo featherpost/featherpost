@@ -337,7 +337,12 @@ impl TryFrom<TagsJson> for Vec<Tag> {
     type Error = serde_json::Error;
 
     fn try_from(json: TagsJson) -> Result<Self, Self::Error> {
-        serde_json::from_str(&json.0)
+        let mut tags: Vec<Tag> = serde_json::from_str(&json.0)?;
+        // The statement orders them too, but the order of an aggregate over
+        // a subquery is not guaranteed; this is the order `tags::for_post`
+        // gives (SQLite NOCASE folds ASCII only), ties broken by id.
+        tags.sort_by_cached_key(|tag| (tag.name.to_ascii_lowercase(), tag.id));
+        Ok(tags)
     }
 }
 
