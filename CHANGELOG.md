@@ -48,6 +48,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Preview links now render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.
 - The admin `Content-Security-Policy` and `X-Robots-Tag` headers now apply in `single` and `local` mode too.
+- Heading ids of headings longer than 76 characters may change when the post is saved again.
 
 ### Fixed
 - Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.
