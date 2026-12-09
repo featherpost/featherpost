@@ -1295,7 +1295,7 @@ fieldset.field legend {
 /* Dashboard */
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
 }
 .stat {
@@ -1347,7 +1347,7 @@ fieldset.field legend {
 .recent-empty { margin: 0; padding: 14px 0 4px; border-top: 1px solid var(--border); color: var(--muted); }
 @media (max-width: 640px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .page-head .actions, .page-head .actions .button { width: 100%; }
+  .page-head-dashboard .actions, .page-head-dashboard .actions .button { width: 100%; }
   .recent-row { flex-wrap: wrap; row-gap: 6px; }
   .recent-title { flex-basis: 100%; }
   .recent-row time { margin-left: 0; }

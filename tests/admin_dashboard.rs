@@ -96,6 +96,7 @@ async fn dashboard_empty_state() {
     let app = app_with(&[]).await;
     let (status, _, body) = get_signed_in(&app, HOST, "/admin", &[]).await;
     assert_eq!(status, 200, "{body}");
+    assert!(body.contains("class=\"page-head page-head-dashboard\""));
     assert!(body.contains("No posts yet."));
     assert!(!body.contains("class=\"recent-row\""));
     assert!(body.contains("href=\"/admin/posts/new\""));
