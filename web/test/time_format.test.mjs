@@ -1,0 +1,29 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { formatTime } from "../src/time_format.js";
+
+const AT = "2026-12-09T15:04:00Z";
+const opts = { lang: "en-US", timeZone: "UTC" };
+
+test("date shows the day only", () => {
+  assert.equal(formatTime(AT, "date", opts), "Dec 9, 2026");
+});
+
+test("datetime adds hours and minutes", () => {
+  const text = formatTime(AT, "datetime", opts);
+  assert.match(text, /^Dec 9, 2026.*03:04\sPM$/);
+});
+
+test("in the given time zone", () => {
+  assert.equal(formatTime(AT, "date", { lang: "en-US", timeZone: "Pacific/Kiritimati" }), "Dec 10, 2026");
+});
+
+test("an invalid date or unknown format keeps the server text (null)", () => {
+  assert.equal(formatTime("not a date", "date", opts), null);
+  assert.equal(formatTime(AT, "weekday", opts), null);
+  assert.equal(formatTime(AT, null, opts), null);
+});
+
+test("a bad locale keeps the server text", () => {
+  assert.equal(formatTime(AT, "date", { lang: "!!", timeZone: "UTC" }), null);
+});

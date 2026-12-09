@@ -4,6 +4,7 @@
 
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const FILES: [&str; 3] = ["admin.js", "editor.js", "editor.css"];
@@ -15,16 +16,23 @@ fn main() {
         let source = format!("web/dist/{file}");
         println!("cargo:rerun-if-changed={source}");
         let target = out.join(file);
-        if fs::copy(&source, &target).is_err() {
-            println!(
-                "cargo:warning=web/dist/{file} missing; run npm --prefix web ci && npm --prefix web run build"
-            );
-            let stub = if file.ends_with(".js") {
-                "console.warn(\"Featherpost: editor bundle not built\")"
-            } else {
-                ""
-            };
-            fs::write(&target, stub).expect("write stub");
+        match fs::copy(&source, &target) {
+            Ok(_) => {}
+            // Not built (no Node): embed a stub that says so.
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                println!(
+                    "cargo:warning=web/dist/{file} missing; run npm --prefix web ci && npm --prefix web run build"
+                );
+                let stub = if file.ends_with(".js") {
+                    "console.warn(\"Featherpost: editor bundle not built\")"
+                } else {
+                    ""
+                };
+                fs::write(&target, stub).expect("write stub");
+            }
+            // A bundle that exists but cannot be read must not be replaced
+            // by the stub silently.
+            Err(err) => panic!("cannot copy {source} to {}: {err}", target.display()),
         }
     }
 }

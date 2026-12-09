@@ -11,6 +11,18 @@ test("allows the permitted licences and OR expressions", () => {
   }
 });
 
+test("skips any package npm marks dev (reachable only from devDependencies)", () => {
+  const lock = {
+    packages: {
+      "": { name: "x" },
+      "node_modules/some-build-tool": { license: "GPL-3.0", dev: true },
+      "node_modules/shipped": { license: "GPL-3.0", devOptional: true },
+    },
+  };
+  // `devOptional` is also reachable from an optional runtime dependency: checked.
+  assert.deepEqual(check(lock), ["node_modules/shipped: GPL-3.0"]);
+});
+
 test("skips the root and build-only dev packages", () => {
   const lock = {
     packages: {

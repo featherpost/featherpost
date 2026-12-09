@@ -1,27 +1,13 @@
 // Formats <time datetime data-format="date|datetime"> in the browser's locale
 // and time zone. The server-rendered UTC text stays when JavaScript is off.
+import { formatTime } from "./time_format.js";
+
 (function () {
   var lang = document.documentElement.lang || undefined;
-  var options = {
-    date: { year: "numeric", month: "short", day: "numeric" },
-    datetime: {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    },
-  };
   var nodes = document.querySelectorAll("time[datetime][data-format]");
   Array.prototype.forEach.call(nodes, function (node) {
-    var opts = options[node.getAttribute("data-format")];
-    var date = new Date(node.getAttribute("datetime"));
-    if (!opts || isNaN(date.getTime())) return;
-    try {
-      node.textContent = new Intl.DateTimeFormat(lang, opts).format(date);
-    } catch (e) {
-      // Keep the server-rendered text.
-    }
+    var text = formatTime(node.getAttribute("datetime"), node.getAttribute("data-format"), { lang: lang });
+    if (text !== null) node.textContent = text;
   });
 })();
 

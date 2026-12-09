@@ -3,8 +3,11 @@ import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const ALLOWED = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
-// Build tools that never reach dist/.
-const BUILD_ONLY = /^node_modules\/(@esbuild\/[^/]+|esbuild)$/;
+// Build-only packages are derived from the lockfile: npm marks `dev: true`
+// on a package reachable only from devDependencies (esbuild and its
+// platform binaries). Those never reach dist/: everything bundled is in
+// dependencies, which test/bundle_imports.test.mjs enforces. `devOptional`
+// packages are also reachable from runtime dependencies, so they are checked.
 
 export function isAllowed(license) {
   if (typeof license !== "string") return false;
@@ -18,7 +21,7 @@ export function check(lock) {
   const bad = [];
   for (const [path, info] of Object.entries(lock.packages ?? {})) {
     if (path === "") continue;
-    if (info.dev && BUILD_ONLY.test(path)) continue;
+    if (info.dev === true) continue;
     if (!isAllowed(info.license)) bad.push(`${path}: ${info.license ?? "no license"}`);
   }
   return bad;
