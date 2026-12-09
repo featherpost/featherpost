@@ -5,6 +5,42 @@
 <h1>{{ t("nav.settings") }}</h1>
 <div class="settings">
 {% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+<section class="card section" id="site">
+<div class="section-head"><h2>{{ t("settings.site") }}</h2><span class="muted">{{ t("settings.site_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/site">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if site_error %}<p class="alert" role="alert">{{ t(site_error) }}</p>{% endif %}
+<div class="field">
+<label for="site-title">{{ t("settings.site_title") }}</label>
+<input id="site-title" name="title" type="text" value="{{ site.title }}" required maxlength="120">
+</div>
+<div class="field">
+<label for="site-description">{{ t("settings.site_description") }}</label>
+<textarea id="site-description" name="description" rows="3" maxlength="300" aria-describedby="site-description-hint">{{ site.description }}</textarea>
+<span class="hint" id="site-description-hint">{{ t("settings.site_description_hint") }}</span>
+</div>
+<div class="field-grid">
+<div class="field">
+<label for="site-language">{{ t("settings.site_language") }}</label>
+<select id="site-language" name="language">
+{%- for value, label in [["vi", "Tiếng Việt"], ["en", "English"]] %}
+<option value="{{ value }}"{% if value == site.language %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="field">
+<label for="site-timezone">{{ t("settings.site_timezone") }}</label>
+<input id="site-timezone" name="timezone" type="text" value="{{ site.timezone }}" list="site-timezones" required autocomplete="off" spellcheck="false">
+<datalist id="site-timezones">
+{%- for zone in ["UTC", "Asia/Ho_Chi_Minh", "Asia/Bangkok", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Australia/Sydney"] %}
+<option value="{{ zone }}"></option>
+{%- endfor %}
+</datalist>
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+</section>
 <section class="card section" id="account">
 <div class="section-head"><h2>{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc") }}</span></div>
 <div class="field">

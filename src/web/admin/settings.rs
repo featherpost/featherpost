@@ -18,6 +18,7 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/settings", get(show_settings))
+        .route("/admin/settings/site", post(save_site))
         .route("/admin/settings/password", post(change_password))
         .route("/admin/settings/sessions", post(revoke_sessions))
         .route("/admin/settings/preferences", post(save_preferences))
@@ -36,6 +37,14 @@ struct PasswordForm {
 }
 
 #[derive(Deserialize)]
+struct SiteForm {
+    title: String,
+    description: String,
+    language: String,
+    timezone: String,
+}
+
+#[derive(Deserialize)]
 struct PreferencesForm {
     locale: String,
     color_mode: String,
@@ -51,6 +60,16 @@ struct Messages {
     password_error: Option<&'static str>,
     locked_minutes: Option<u64>,
     preferences_error: Option<&'static str>,
+    site_error: Option<&'static str>,
+    /// The values typed in the Site form; the stored ones when `None`.
+    site_values: Option<SiteValues>,
+}
+
+struct SiteValues {
+    title: String,
+    description: String,
+    language: String,
+    timezone: String,
 }
 
 async fn show_settings(
@@ -61,6 +80,7 @@ async fn show_settings(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let saved = match query.saved.as_deref() {
+        Some("site") => Some("settings.saved_site"),
         Some("password") => Some("settings.saved_password"),
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
@@ -70,7 +90,47 @@ async fn show_settings(
         saved,
         ..Messages::default()
     };
-    render(&state, &headers, &current, &csrf, StatusCode::OK, messages)
+    render(&state, &headers, &current, &csrf, StatusCode::OK, messages).await
+}
+
+async fn save_site(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<SiteForm>,
+) -> Result<Response, AppError> {
+    let input = services::settings::SiteInput {
+        title: &form.title,
+        description: &form.description,
+        language: &form.language,
+        timezone: &form.timezone,
+    };
+    match services::settings::save_site(&state.db, &current.user, &input).await {
+        Ok(()) => Ok(Redirect::to("/admin/settings?saved=site").into_response()),
+        Err(err) => {
+            let key = super::form_error_key(&err).ok_or(err)?;
+            let messages = Messages {
+                site_error: Some(key),
+                site_values: Some(SiteValues {
+                    title: form.title,
+                    description: form.description,
+                    language: form.language,
+                    timezone: form.timezone,
+                }),
+                ..Messages::default()
+            };
+            render(
+                &state,
+                &headers,
+                &current,
+                &csrf,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                messages,
+            )
+            .await
+        }
+    }
 }
 
 async fn change_password(
@@ -95,7 +155,8 @@ async fn change_password(
             &csrf,
             StatusCode::TOO_MANY_REQUESTS,
             messages,
-        );
+        )
+        .await;
     }
     let result = services::users::change_password(
         &state.db,
@@ -126,6 +187,7 @@ async fn change_password(
         StatusCode::UNPROCESSABLE_ENTITY,
         messages,
     )
+    .await
 }
 
 async fn revoke_sessions(
@@ -163,11 +225,12 @@ async fn save_preferences(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 messages,
             )
+            .await
         }
     }
 }
 
-fn render(
+async fn render(
     state: &AppState,
     headers: &HeaderMap,
     current: &CurrentUser,
@@ -175,6 +238,18 @@ fn render(
     status: StatusCode,
     messages: Messages,
 ) -> Result<Response, AppError> {
+    let site_values = match messages.site_values {
+        Some(values) => values,
+        None => {
+            let site = services::settings::site(&state.db).await?;
+            SiteValues {
+                title: site.title,
+                description: site.description,
+                language: site.language.code().to_string(),
+                timezone: site.timezone_name,
+            }
+        }
+    };
     let page = super::Page {
         template: "settings.html",
         active: "settings",
@@ -185,6 +260,13 @@ fn render(
             password_error => messages.password_error,
             locked_minutes => messages.locked_minutes,
             preferences_error => messages.preferences_error,
+            site_error => messages.site_error,
+            site => context! {
+                title => site_values.title,
+                description => site_values.description,
+                language => site_values.language,
+                timezone => site_values.timezone,
+            },
             current_locale => current.user.locale.as_deref().unwrap_or("auto"),
         },
     };
