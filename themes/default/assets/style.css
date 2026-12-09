@@ -1,0 +1,22 @@
+/* Default theme stylesheet (stub; the full theme styles come later). */
+:root {
+  --paper: #fbfaf7;
+  --ink: #15171c;
+  --muted: #4a4f5c;
+  --meta: #5d6270;
+  --line: #e8e4dc;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 1080px;
+  padding: 0 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: system-ui, sans-serif;
+  line-height: 1.6;
+}
+
+.meta {
+  color: var(--meta);
+}

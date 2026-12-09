@@ -1,0 +1,4 @@
+name = "default"
+version = "1.0.0"
+featherpost = "1"        # theme contract version
+license = "MIT OR Apache-2.0"

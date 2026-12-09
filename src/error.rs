@@ -32,6 +32,12 @@ impl From<ServiceError> for AppError {
     }
 }
 
+impl From<crate::render::theme::ThemeError> for AppError {
+    fn from(err: crate::render::theme::ThemeError) -> Self {
+        Self::Internal(err.into())
+    }
+}
+
 impl From<minijinja::Error> for AppError {
     fn from(err: minijinja::Error) -> Self {
         Self::Internal(err.into())

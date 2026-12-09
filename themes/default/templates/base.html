@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="{{ site.language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site.title }}{% endblock %}</title>
+{% if site.description %}<meta name="description" content="{{ site.description }}">
+{% endif %}<link rel="canonical" href="{{ canonical }}">
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ nav.feed }}">
+<link rel="stylesheet" href="{{ asset_url('style.css') }}">
+</head>
+<body>
+<header>
+<a href="{{ nav.home }}">{{ site.title }}</a>
+<nav>
+<a href="{{ nav.home }}">{{ t('nav.posts') }}</a>
+<a href="{{ nav.tags }}">{{ t('nav.tags') }}</a>
+<a href="{{ nav.search }}">{{ t('nav.search') }}</a>
+<a href="{{ nav.feed }}">RSS</a>
+</nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>{{ t('footer.powered') }} Featherpost</footer>
+</body>
+</html>

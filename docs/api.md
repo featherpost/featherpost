@@ -41,7 +41,7 @@ Checks that the database answers.
 | GET | `/tags/{slug}` | Posts by tag |
 | GET | `/search?q=` | Full-text search (not cached) |
 | GET | `/feed.xml`, `/sitemap.xml`, `/robots.txt` | Feeds and crawling |
-| GET | `/assets/{theme}/{path}` | Theme assets, `Cache-Control: immutable` with hashed names |
+| GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or unknown file is a 404 |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
 | GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and a strict CSP (the banner text is English only until the theme engine) |
 | GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |

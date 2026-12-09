@@ -1,0 +1,4 @@
+{% if page.newer_url or page.older_url %}<nav class="paging">
+{% if page.newer_url %}<a href="{{ page.newer_url }}">← {{ t('page.newer') }}</a>{% endif %}
+{% if page.older_url %}<a href="{{ page.older_url }}">{{ t('page.older') }} →</a>{% endif %}
+</nav>{% endif %}

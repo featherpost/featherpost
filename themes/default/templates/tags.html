@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ t('tags.title') }} · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>{{ t('tags.title') }}</h1>
+<ul>
+{% for tag in tags %}<li><a href="{{ tag.url }}">{{ tag.name }}</a> <span class="meta">{{ t('tag.count', n=tag.count) }}</span></li>
+{% endfor %}</ul>
+{% endblock %}

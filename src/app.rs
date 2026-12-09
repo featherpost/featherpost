@@ -15,6 +15,7 @@ use tower_http::trace::TraceLayer;
 use crate::config::{Config, Site};
 use crate::db::Db;
 use crate::render::admin::AdminTemplates;
+use crate::render::theme::Theme;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::web;
@@ -24,6 +25,8 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
     pub admin: Arc<AdminTemplates>,
+    /// The public theme (the built-in default theme in M5).
+    pub theme: Arc<Theme>,
     pub limiter: Arc<RateLimiter>,
     /// One-time first-run setup token, while no account exists.
     pub setup_token: Arc<Mutex<Option<String>>>,
@@ -36,6 +39,7 @@ impl AppState {
     /// Build the shared state, compiling the embedded admin templates.
     pub fn new(cfg: Config, db: Db) -> anyhow::Result<Self> {
         let admin = AdminTemplates::new().context("cannot compile admin templates")?;
+        let theme = Theme::load_builtin().context("cannot load the built-in theme")?;
         let preview_key = match &cfg.session_secret {
             Some(secret) => preview::derive_key(secret.expose()),
             None => preview::random_key(),
@@ -44,6 +48,7 @@ impl AppState {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
+            theme: Arc::new(theme),
             limiter: Arc::new(RateLimiter::default()),
             setup_token: Arc::new(Mutex::new(None)),
             preview_key: Arc::new(preview_key),

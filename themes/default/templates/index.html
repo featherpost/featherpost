@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ site.title }}</h1>
+{% if lead %}{% with item = lead %}<p class="meta">{{ t('home.lead') }}</p>
+{% include "_post_item.html" %}{% endwith %}{% endif %}
+<h2>{{ t('home.latest') }}</h2>
+{% for item in posts %}{% include "_post_item.html" %}{% else %}{% if not lead %}<p>{{ t('home.empty') }}</p>{% endif %}{% endfor %}
+{% include "_paging.html" %}
+{% for tag in tags %}<a href="{{ tag.url }}">{{ tag.name }}</a> {% endfor %}
+{% endblock %}

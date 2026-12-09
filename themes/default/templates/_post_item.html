@@ -1,0 +1,6 @@
+<article>
+<h2><a href="{{ item.url }}">{{ item.title }}</a></h2>
+<p class="meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time> · {{ t('post.minutes', n=item.reading_minutes) }}</p>
+{% if item.summary %}<p>{{ item.summary }}</p>{% endif %}
+{% for tag in item.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a> {% endfor %}
+</article>

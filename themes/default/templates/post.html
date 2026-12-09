@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ post.title }} · {{ site.title }}{% endblock %}
+{% block content %}
+{% if preview %}<p class="preview">{{ t('preview.banner') }}</p>{% endif %}
+<article>
+<p>{% for tag in post.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a> {% endfor %}</p>
+<h1>{{ post.title }}</h1>
+<p class="meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time> · {{ t('post.minutes', n=post.reading_minutes) }}</p>
+{# body_html is sanitised by render::doc and ammonia: the only |safe in the theme. #}
+{{ post.body_html|safe }}
+</article>
+{% if post.outline|length >= 2 %}<nav class="toc"><p>{{ t('post.toc') }}</p>
+{% for heading in post.outline %}<a href="#{{ heading.id }}">{{ heading.text }}</a>
+{% endfor %}</nav>{% endif %}
+<nav class="neighbours">
+{% if older %}<a href="{{ older.url }}">← {{ t('post.previous') }}: {{ older.title }}</a>{% endif %}
+{% if newer %}<a href="{{ newer.url }}">{{ t('post.next') }} →: {{ newer.title }}</a>{% endif %}
+</nav>
+{% endblock %}

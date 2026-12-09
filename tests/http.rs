@@ -95,7 +95,8 @@ async fn public_index_shows_site_title_escaped() {
         .unwrap();
     let (status, _, body) = get(&app, "localhost", "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("&lt;b&gt;Blog&lt;/b&gt;"));
+    // minijinja also escapes `/` (as `&#x2f;`).
+    assert!(body.contains("&lt;b&gt;Blog&lt;"));
     assert!(!body.contains("<b>Blog</b>"));
 }
 
