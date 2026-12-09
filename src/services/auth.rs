@@ -82,7 +82,8 @@ pub async fn sign_in(
     if let Some(old) = old_token {
         repo::sessions::delete(&mut *tx, &tokens::sha256_hex(old)).await?;
     }
-    repo::sessions::delete_expired(&mut *tx).await?;
+    let now = crate::db::timestamp(jiff::Timestamp::now());
+    repo::sessions::delete_expired(&mut *tx, &now).await?;
     repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
     repo::audit::insert(
         &mut *tx,
@@ -95,6 +96,11 @@ pub async fn sign_in(
     tx.commit().await.map_err(anyhow::Error::from)?;
     let session = NewSession { token, user_id };
     Ok(session)
+}
+
+/// Delete the sessions that are expired or idle at `now`; returns how many.
+pub async fn purge_expired_sessions(db: &Db, now: jiff::Timestamp) -> Result<u64, ServiceError> {
+    Ok(repo::sessions::delete_expired(&db.write, &crate::db::timestamp(now)).await?)
 }
 
 /// The signed-in user of a session cookie value, if the session is valid.

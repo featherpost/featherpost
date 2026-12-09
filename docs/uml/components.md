@@ -18,7 +18,7 @@ flowchart TB
         web["web/<br/>public, admin, health"]
         api["web/api/v1/ (planned)"]
     end
-    jobs["jobs/<br/>scheduler (impl.); storage monitor, maintenance (planned)"]
+    jobs["jobs/<br/>scheduler, maintenance (impl.); storage monitor (planned)"]
     subgraph domain["Domain layer"]
         services["services/"]
         import["import/ (planned)"]

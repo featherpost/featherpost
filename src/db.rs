@@ -109,6 +109,28 @@ impl Db {
         Ok(())
     }
 
+    /// Flush the WAL into the main file and truncate it.
+    pub async fn checkpoint(&self) -> anyhow::Result<()> {
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(&self.write)
+            .await?;
+        Ok(())
+    }
+
+    /// Let SQLite refresh query-planner statistics (`PRAGMA optimize`).
+    pub async fn optimize(&self) -> anyhow::Result<()> {
+        sqlx::query("PRAGMA optimize").execute(&self.write).await?;
+        Ok(())
+    }
+
+    /// Run `PRAGMA integrity_check`; true when it reports a single "ok".
+    pub async fn integrity_check(&self) -> anyhow::Result<bool> {
+        let rows: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&self.read)
+            .await?;
+        Ok(rows == ["ok"])
+    }
+
     /// Flush the WAL and close all connections.
     pub async fn close(&self) {
         let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")

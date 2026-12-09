@@ -266,6 +266,28 @@ sequenceDiagram
     end
 ```
 
+## 9a. Maintenance run (impl.)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as jobs::maintenance
+    participant S as services::auth
+    participant D as db (write and read pools)
+    loop every hour (first run 60 s after start)
+        J->>S: purge_expired_sessions(now)
+        S->>D: delete expired and idle sessions
+        J->>D: wal_checkpoint(TRUNCATE)
+        opt last run of this step 24 h ago or more
+            J->>D: PRAGMA optimize
+        end
+        opt last run of this step 7 days ago or more
+            J->>D: PRAGMA integrity_check (read pool)
+        end
+        Note over J,D: A failing step is logged and counted; the others still run.
+    end
+```
+
 ## 10. Reader views a page (impl.)
 
 ```mermaid
