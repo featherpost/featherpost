@@ -63,6 +63,30 @@ pub async fn find_by_slug(db: impl SqliteExecutor<'_>, slug: &str) -> anyhow::Re
     )
 }
 
+/// A tag with the number of published posts that use it.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct TagCountRow {
+    pub name: String,
+    pub slug: String,
+    pub count: i64,
+}
+
+/// Tags used by at least one published, live post: most used first, then
+/// by name.
+pub async fn published_with_counts(
+    db: impl SqliteExecutor<'_>,
+) -> anyhow::Result<Vec<TagCountRow>> {
+    Ok(sqlx::query_as(
+        "SELECT tags.name, tags.slug, count(*) AS count FROM tags \
+         JOIN post_tags ON post_tags.tag_id = tags.id \
+         JOIN posts ON posts.id = post_tags.post_id \
+         WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
+         GROUP BY tags.id ORDER BY count DESC, tags.name COLLATE NOCASE, tags.id",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

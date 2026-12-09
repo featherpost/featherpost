@@ -85,7 +85,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
         slug => item.slug,
         status => item.status,
         status_key => status_key,
-        tags => item.tags,
+        tags => item.tags.iter().map(|t| context! { name => &t.name, slug => &t.slug }).collect::<Vec<_>>(),
         updated_at => item.updated_at,
         updated_date => updated_date,
         view_url => view_url,

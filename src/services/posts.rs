@@ -14,6 +14,7 @@ use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
 
 pub use crate::repo::posts::PostRow as Post;
+pub use crate::repo::posts::TagRef;
 pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
 pub use crate::repo::tags::Tag;
 
@@ -504,6 +505,11 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
     if post.status != "published" || post.deleted_at.is_some() {
         return Ok(None);
     }
+    Ok(Some(public_post(db, post).await?))
+}
+
+/// The theme's view of a published post.
+async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, ServiceError> {
     let revision_id = post
         .current_revision_id
         .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
@@ -512,7 +518,7 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
         .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
     let fonts = serde_json::from_str(&revision.fonts_used).unwrap_or_default();
     let tags = repo::tags::for_post(&db.read, post.id).await?;
-    Ok(Some(PublicPost {
+    Ok(PublicPost {
         id: post.id,
         slug: post.slug.unwrap_or_default(),
         title: post.title,
@@ -526,7 +532,64 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
             .unwrap_or(0)
             .div_ceil(WORDS_PER_MINUTE)
             .max(1),
-    }))
+    })
+}
+
+/// A link to another post.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PostLink {
+    pub slug: String,
+    pub title: String,
+}
+
+/// The published posts just before and after this one, by
+/// `(published_at, id)`: `(older, newer)`. Drafts, scheduled and trashed
+/// posts are skipped; a post that is not public has no neighbours.
+pub async fn neighbours(
+    db: &Db,
+    id: i64,
+) -> Result<(Option<PostLink>, Option<PostLink>), ServiceError> {
+    let link =
+        |found: Option<(String, String)>| found.map(|(slug, title)| PostLink { slug, title });
+    let older = repo::posts::neighbour(&db.read, id, true).await?;
+    let newer = repo::posts::neighbour(&db.read, id, false).await?;
+    Ok((link(older), link(newer)))
+}
+
+/// The newest published posts for the feed, newest first; `limit` is
+/// clamped to 1..=50.
+pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, ServiceError> {
+    let limit = i64::from(limit.clamp(1, MAX_PER_PAGE));
+    let ids = repo::posts::latest_published_ids(&db.read, limit).await?;
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(post) = repo::posts::find(&db.read, id).await? {
+            out.push(public_post(db, post).await?);
+        }
+    }
+    Ok(out)
+}
+
+/// One URL of the sitemap.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SitemapEntry {
+    pub slug: String,
+    pub updated_at: String,
+}
+
+/// Every published post, newest first.
+pub async fn sitemap_entries(db: &Db) -> Result<Vec<SitemapEntry>, ServiceError> {
+    Ok(repo::posts::sitemap(&db.read)
+        .await?
+        .into_iter()
+        .map(|(slug, updated_at)| SitemapEntry { slug, updated_at })
+        .collect())
+}
+
+/// The newest `updated_at` among published posts, for the feed's
+/// `lastBuildDate`.
+pub async fn last_change(db: &Db) -> Result<Option<String>, ServiceError> {
+    Ok(repo::posts::last_change(&db.read).await?)
 }
 
 /// Published posts, newest first.
