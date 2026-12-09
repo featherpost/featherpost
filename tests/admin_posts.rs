@@ -304,7 +304,8 @@ async fn purge_needs_confirmation_page_then_post() {
     assert_eq!(en.0, 200, "{}", en.2);
     assert!(en.2.contains("Delete forever?"));
     assert!(
-        en.2.contains("&lt;b&gt;xóa&lt;&#x2f;b&gt;") || en.2.contains("&lt;b&gt;xóa&lt;/b&gt;")
+        en.2.replace("&#x2f;", "/")
+            .contains("&lt;b&gt;xóa&lt;/b&gt;")
     );
     assert!(!en.2.contains("<b>xóa</b>"));
     assert!(en.2.contains("This cannot be undone."));

@@ -1,5 +1,7 @@
 //! Site settings.
 
+use std::collections::HashMap;
+
 use jiff::tz::TimeZone;
 use serde_json::json;
 
@@ -37,10 +39,22 @@ pub async fn site_title(db: &Db) -> Result<String, ServiceError> {
 
 /// The site settings, with defaults for anything missing or unusable.
 pub async fn site(db: &Db) -> Result<Site, ServiceError> {
-    let title = site_title(db).await?;
-    let description: Option<String> = repo::settings::get(&db.read, "site_description").await?;
-    let language: Option<String> = repo::settings::get(&db.read, "site_language").await?;
-    let zone: Option<String> = repo::settings::get(&db.read, "site_timezone").await?;
+    let mut found: HashMap<String, String> = repo::settings::get_many(
+        &db.read,
+        &[
+            "site_title",
+            "site_description",
+            "site_language",
+            "site_timezone",
+        ],
+    )
+    .await?;
+    let title = found
+        .remove("site_title")
+        .unwrap_or_else(|| DEFAULT_SITE_TITLE.to_string());
+    let description = found.remove("site_description");
+    let language = found.remove("site_language");
+    let zone = found.remove("site_timezone");
     let language = language
         .as_deref()
         .and_then(SiteLanguage::from_code)
@@ -65,7 +79,10 @@ pub async fn site(db: &Db) -> Result<Site, ServiceError> {
 /// Validate and store the site settings; recorded in the audit log.
 pub async fn save_site(db: &Db, actor: &User, input: &SiteInput<'_>) -> Result<(), ServiceError> {
     let title = input.title.trim();
-    let description = input.description.trim();
+    // Browsers submit a newline as CRLF, which counts 2 against `maxlength`;
+    // store and count it as one character.
+    let description = input.description.replace("\r\n", "\n");
+    let description = description.trim();
     let zone = input.timezone.trim();
     if title.is_empty() || title.chars().count() > 120 {
         return Err(ServiceError::InvalidInput("error.site_title"));
@@ -162,6 +179,26 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(site(&db).await.unwrap().timezone_name, "UTC");
+    }
+
+    #[tokio::test]
+    async fn description_crlf_counts_and_is_stored_as_one_newline() {
+        let (_dir, db) = db::test_db().await;
+        let actor = admin(&db).await;
+        // 300 characters as the browser counts them: 299 letters + 1 newline.
+        let at_limit = format!("{}\r\n{}", "a".repeat(149), "b".repeat(150));
+        assert_eq!(at_limit.chars().count(), 301);
+        save_site(&db, &actor, &input("T", &at_limit, "en", "UTC"))
+            .await
+            .unwrap();
+        let stored = site(&db).await.unwrap().description;
+        assert_eq!(stored.chars().count(), 300);
+        assert!(!stored.contains('\r'), "{stored:?}");
+        let over = format!("{}\r\n{}", "a".repeat(150), "b".repeat(150));
+        assert_eq!(
+            code(&db, &input("T", &over, "en", "UTC"), &actor).await,
+            "error.site_description"
+        );
     }
 
     #[tokio::test]

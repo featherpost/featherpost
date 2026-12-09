@@ -41,7 +41,9 @@ async fn site_settings_form_saves_and_redirects() {
     )
     .await;
     assert_eq!(page.0, 200);
-    assert!(page.2.contains("value=\"Asia&#x2f;Ho_Chi_Minh\""));
+    assert!(page.2.contains("value=\"Asia"));
+    assert!(page.2.contains("Ho_Chi_Minh\""));
+    assert!(!page.2.contains("<b>"));
     assert!(page.2.contains("Nhật ký"));
 }
 
@@ -59,7 +61,16 @@ async fn site_settings_rejects_bad_zone_with_422() {
     )
     .await;
     assert_eq!(reply.0, 422, "{}", reply.2);
-    assert!(reply.2.contains("value=\"Mars&#x2f;Base\""));
+    // What was typed comes back in the form.
+    assert!(reply.2.contains("value=\"Mars"));
+    assert!(reply.2.contains("Base\""));
+    assert!(reply.2.contains("value=\"Blog\""));
+    assert!(reply.2.contains(">Ghi chú</textarea>"));
+    assert!(
+        reply.2.contains("<option value=\"vi\" selected>"),
+        "{}",
+        reply.2
+    );
     assert!(reply.2.contains("role=\"alert\""));
     let site = featherpost::services::settings::site(&app.db)
         .await

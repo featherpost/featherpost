@@ -330,15 +330,16 @@ async fn post_page_escapes_title_and_tags() {
     assert_eq!(status, StatusCode::OK);
     assert!(!body.contains("<b>"), "{body}");
     assert!(!body.contains("a<b"));
-    // minijinja escapes `/` too.
-    let title = "&lt;b&gt;&amp;&quot;x&quot;&lt;&#x2f;b&gt;";
+    // Whether `/` is escaped is the template engine's business.
+    let body = body.replace("&#x2f;", "/");
+    let title = "&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;";
     assert!(body.contains(&format!("<title>{title} · Featherpost</title>")));
     assert!(body.contains(&format!(r#"<meta property="og:title" content="{title}">"#)));
     assert!(body.contains(&format!("{title}</h1>")));
     assert!(body.contains("#a&lt;b</a>"));
     let (_, _, home) = get(&app, "localhost", "/").await;
     assert!(!home.contains("<b>&"));
-    assert!(home.contains(title));
+    assert!(home.replace("&#x2f;", "/").contains(title));
 }
 
 #[tokio::test]
