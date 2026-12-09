@@ -115,26 +115,71 @@ function stamp(s) {
 
 const usable = (copy) => !!copy && typeof copy === "object" && !!copy.content;
 
+/** `?saved=` values the editor form's actions redirect to. `restored`
+ * (a revision restore) is not one: it says nothing about submitted text. */
+const FORM_SAVED = new Set(["draft", "published", "scheduled", "unscheduled", "unpublished"]);
+/** `?notice=` values after a form save whose status change did not apply
+ * (the text was saved first). */
+const FORM_NOTICES = new Set(["already_published", "not_scheduled", "not_published"]);
+
+/** Whether this page is where a successful editor form submit lands. */
+export function confirmsSubmit({ saved, notice }) {
+  return FORM_SAVED.has(saved) || FORM_NOTICES.has(notice);
+}
+
 /**
- * The copy to offer for restore, or null: the newest of
- * - `pending`: a copy offered before and neither restored nor discarded
- *   (typing while the banner was shown may have replaced its source);
- * - `local`: this device's copy, if newer than everything on the server;
- * - `autosave`: the server's unsaved work.
- * A copy equal to what the page shows is never offered.
+ * Whether this device's copy is worth offering on a page showing revision
+ * `revisionId`. The copy records the revision it was made from
+ * (`base_revision`, set by the server): a later manual save makes a newer
+ * revision, so an older base means the copy was saved or overtaken. No
+ * clock comparison, so a browser clock behind the server does not hide it.
+ * Copies from before `base_revision` existed keep the time check.
+ */
+function localWorthOffering(local, { revisionId, revisionAt, autosave }) {
+  if (!usable(local)) return false;
+  if ("base_revision" in local) {
+    const base = typeof local.base_revision === "number" ? local.base_revision : 0;
+    const page = typeof revisionId === "number" ? revisionId : 0;
+    return base >= page;
+  }
+  return stamp(local.saved_at) > Math.max(stamp(autosave?.saved_at), stamp(revisionAt));
+}
+
+/**
+ * The copy to offer for restore, or null. A copy equal to what the page
+ * shows is never offered.
+ * 1. `pending`: a copy offered before and neither restored nor discarded.
+ *    It is offered again, before anything newer, until answered: typing
+ *    while the banner showed replaced its source, and the newer text is
+ *    safe in the server autosave meanwhile. Returned with `pending: true`
+ *    (its key must not be overwritten).
+ * 2. `local`: this device's copy, if made from the page's revision or later.
+ * 3. `autosave`: the server's unsaved work.
  * Returns `{ copy, source }`, source "local" or "server".
  */
-export function pickOffer({ pending, local, autosave, revisionAt, shown }) {
-  const candidates = [];
-  if (usable(pending)) candidates.push({ copy: pending, source: pending.source === "server" ? "server" : "local" });
-  if (usable(local) && stamp(local.saved_at) > Math.max(stamp(autosave?.saved_at), stamp(revisionAt))) {
-    candidates.push({ copy: local, source: "local" });
+export function pickOffer({ pending, local, autosave, revisionId, revisionAt, shown }) {
+  if (usable(pending) && !sameText(pending, shown)) {
+    return { copy: pending, source: pending.source === "server" ? "server" : "local", pending: true };
   }
-  if (usable(autosave)) candidates.push({ copy: autosave, source: "server" });
-  let best = null;
-  for (const c of candidates) {
-    if (sameText(c.copy, shown)) continue;
-    if (!best || stamp(c.copy.saved_at) > stamp(best.copy.saved_at)) best = c;
+  if (localWorthOffering(local, { revisionId, revisionAt, autosave }) && !sameText(local, shown)) {
+    return { copy: local, source: "local" };
   }
-  return best;
+  if (usable(autosave) && !sameText(autosave, shown)) return { copy: autosave, source: "server" };
+  return null;
+}
+
+/** Once a new post has an id, move its copies from the `new` keys to the
+ * id's, so an unanswered offer comes back on this post, not on the next
+ * new one. Storage errors are ignored. */
+export function moveCopies(storage, id) {
+  try {
+    for (const prefix of [OFFER_PREFIX, LOCAL_PREFIX]) {
+      const value = storage.getItem(`${prefix}new`);
+      if (value === null) continue;
+      storage.setItem(`${prefix}${id}`, value);
+      storage.removeItem(`${prefix}new`);
+    }
+  } catch {
+    // Ignore.
+  }
 }

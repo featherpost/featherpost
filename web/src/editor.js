@@ -18,6 +18,8 @@ import {
   submitStep,
   sameText,
   pickOffer,
+  confirmsSubmit,
+  moveCopies,
 } from "./editor_logic.js";
 
 /** The document, or null for one with no blocks (ProseMirror needs at
@@ -72,13 +74,22 @@ function main() {
   // Local copies: kept when the session ends while writing, offered on the
   // next open, removed once the server has the text.
   const localKey = () => `${LOCAL_PREFIX}${data.id ?? "new"}`;
+  /** The copy offered for restore and not yet answered. */
+  const offerKey = () => `${OFFER_PREFIX}${data.id ?? "new"}`;
   const snapshot = () => ({ title: title?.value ?? "", content: editor.getJSON() });
   /** Write the local copy; false if storage is full or blocked. */
   function keepLocal(snap) {
     try {
       localStorage.setItem(
         localKey(),
-        JSON.stringify({ title: snap.title, content: snap.content, saved_at: new Date().toISOString() }),
+        JSON.stringify({
+          title: snap.title,
+          content: snap.content,
+          saved_at: new Date().toISOString(),
+          // The revision this text was made from (server-assigned): offered
+          // again only while no newer revision exists. No clock involved.
+          base_revision: data.revision_id ?? null,
+        }),
       );
       return true;
     } catch {
@@ -115,7 +126,9 @@ function main() {
     const keys = keysToClear(sessionStorage.getItem(CLEAR_KEY), {
       postId: data.id ?? null,
       revisionId: data.revision_id ?? null,
-      confirmed: params.saved !== null || params.notice !== null,
+      // Only the page a form save lands on; not e.g. a revision restore
+      // reached after a failed submit in the same tab.
+      confirmed: confirmsSubmit(params),
     });
     for (const key of keys) localStorage.removeItem(key);
     sessionStorage.removeItem(CLEAR_KEY);
@@ -155,6 +168,8 @@ function main() {
       .then(({ id, edit_url, revision_id }) => {
         data.id = id;
         data.revision_id = revision_id ?? null;
+        // Copies kept under "new" belong to this post now.
+        moveCopies(localStorage, id);
         history.replaceState(null, "", edit_url);
         form.action = `/admin/posts/${id}`;
         form.dataset.postId = String(id);
@@ -305,26 +320,32 @@ function main() {
     if (event.persisted && submitting) location.reload();
   });
 
-  // Offer unsaved work: a copy on this device newer than everything on the
-  // server, else the server's autosave. The offered copy is kept under its
-  // own key until Restore or Discard, so typing while the banner shows
-  // (which autosaves over the server copy and clears the local one) does
-  // not lose it; an unanswered offer comes back on the next open.
+  // Offer unsaved work: this device's copy of the current revision, else the
+  // server's autosave. The offered copy is kept under its own key until
+  // Restore or Discard, so typing while the banner shows (which autosaves
+  // over the server copy and clears the local one) does not lose it. An
+  // unanswered offer is offered again before anything newer and its key is
+  // never overwritten; newer text waits in the server autosave or this
+  // device's copy until the offer is answered.
   if (!readOnly) {
-    const offerKey = `${OFFER_PREFIX}${data.id ?? "new"}`;
-    const pending = readLocal(offerKey);
+    const pending = readLocal(offerKey());
     const shown = snapshot();
+    if (pending && sameText(pending, shown)) {
+      // The page already shows it: nothing left to offer.
+      forget(offerKey());
+    }
     const choice = pickOffer({
       pending,
       local: readLocal(localKey()),
       autosave: data.autosave,
+      revisionId: data.revision_id ?? null,
       revisionAt: data.revision_at,
       shown,
     });
-    if (choice) {
+    if (choice && !choice.pending) {
       try {
         localStorage.setItem(
-          offerKey,
+          offerKey(),
           JSON.stringify({
             title: choice.copy.title ?? "",
             content: choice.copy.content,
@@ -335,11 +356,8 @@ function main() {
       } catch {
         // Storage full or blocked: offered for this visit only.
       }
-      offer(choice.copy, choice.source === "local", offerKey);
-    } else if (pending && sameText(pending, shown)) {
-      // The page already shows it: nothing left to offer.
-      forget(offerKey);
     }
+    if (choice) offer(choice.copy, choice.source === "local");
   }
 
   function forget(key) {
@@ -350,7 +368,7 @@ function main() {
     }
   }
 
-  function offer(copy, isLocal, offerKey) {
+  function offer(copy, isLocal) {
     const when = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(copy.saved_at));
     const banner = el(
       "div",
@@ -368,7 +386,7 @@ function main() {
               if (title) title.value = copy.title ?? "";
               editor.commands.setContent(usable(copy.content) ?? "");
               banner.remove();
-              forget(offerKey);
+              forget(offerKey());
               changed();
               editor.commands.focus();
             },
@@ -382,7 +400,7 @@ function main() {
             class: "button",
             onclick: () => {
               banner.remove();
-              forget(offerKey);
+              forget(offerKey());
               // Remove this device's copy only if it is still the one
               // offered, not newer text kept since.
               if (isLocal && readLocal(localKey())?.saved_at === copy.saved_at) forget(localKey());
