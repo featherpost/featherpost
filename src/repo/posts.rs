@@ -631,9 +631,9 @@ pub(crate) mod tests {
     }
 
     async fn author_once(db: &crate::db::Db) -> i64 {
-        match crate::repo::users::first_email(&db.read).await.unwrap() {
-            Some(email) => {
-                crate::repo::users::find_by_email(&db.read, &email)
+        match crate::repo::users::first_username(&db.read).await.unwrap() {
+            Some(name) => {
+                crate::repo::users::find_by_username(&db.read, &name)
                     .await
                     .unwrap()
                     .unwrap()

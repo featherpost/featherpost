@@ -10,8 +10,9 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="token" value="{{ token }}">
 <div class="field">
-<label for="email">{{ t("form.email") }}</label>
-<input id="email" name="email" type="email" autocomplete="username" required value="{{ email or '' }}">
+<label for="username">{{ t("form.username") }}</label>
+<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._@\-]+" value="{{ username or '' }}" aria-describedby="username-hint">
+<span class="hint" id="username-hint">{{ t("form.username_hint") }}</span>
 </div>
 <div class="field">
 <label for="display_name">{{ t("form.display_name") }}</label>

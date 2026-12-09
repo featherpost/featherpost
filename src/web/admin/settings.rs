@@ -1,4 +1,5 @@
-//! Account settings: password, other sessions, admin language and colour mode.
+//! Account settings: account name, password, other sessions, admin language
+//! and colour mode.
 
 use std::time::Instant;
 
@@ -19,6 +20,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/settings", get(show_settings))
         .route("/admin/settings/site", post(save_site))
+        .route("/admin/settings/username", post(change_username))
         .route("/admin/settings/password", post(change_password))
         .route("/admin/settings/sessions", post(revoke_sessions))
         .route("/admin/settings/preferences", post(save_preferences))
@@ -34,6 +36,12 @@ struct PasswordForm {
     current_password: String,
     new_password: String,
     password_confirm: String,
+}
+
+#[derive(Deserialize)]
+struct UsernameForm {
+    username: String,
+    current_password: String,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +66,9 @@ struct Empty {}
 struct Messages {
     saved: Option<&'static str>,
     password_error: Option<&'static str>,
+    username_error: Option<&'static str>,
+    /// The account name typed in the rename form, shown again on error.
+    username_value: Option<String>,
     locked_minutes: Option<u64>,
     preferences_error: Option<&'static str>,
     site_error: Option<&'static str>,
@@ -81,6 +92,7 @@ async fn show_settings(
 ) -> Result<Response, AppError> {
     let saved = match query.saved.as_deref() {
         Some("site") => Some("settings.saved_site"),
+        Some("username") => Some("settings.saved_username"),
         Some("password") => Some("settings.saved_password"),
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
@@ -131,6 +143,63 @@ async fn save_site(
             .await
         }
     }
+}
+
+async fn change_username(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<UsernameForm>,
+) -> Result<Response, AppError> {
+    // Same limit as the password form: both check the current password.
+    let keys = [format!("user:{}", current.user.id)];
+    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
+        let messages = Messages {
+            username_error: Some("login.locked"),
+            username_value: Some(form.username),
+            locked_minutes: Some(remaining.as_secs().div_ceil(60).max(1)),
+            ..Messages::default()
+        };
+        return render(
+            &state,
+            &headers,
+            &current,
+            &csrf,
+            StatusCode::TOO_MANY_REQUESTS,
+            messages,
+        )
+        .await;
+    }
+    let result = services::users::change_username(
+        &state.db,
+        current.user.id,
+        &form.current_password,
+        &form.username,
+    )
+    .await;
+    if !matches!(result, Err(ServiceError::InvalidCredentials)) {
+        state.limiter.succeed(&keys);
+    }
+    let key = match result {
+        Ok(()) => return Ok(Redirect::to("/admin/settings?saved=username#account").into_response()),
+        Err(ServiceError::InvalidCredentials) => "error.current_password",
+        Err(err) => super::form_error_key(&err).ok_or(err)?,
+    };
+    let messages = Messages {
+        username_error: Some(key),
+        username_value: Some(form.username),
+        ..Messages::default()
+    };
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        messages,
+    )
+    .await
 }
 
 async fn change_password(
@@ -258,6 +327,9 @@ async fn render(
         extra: context! {
             saved => messages.saved,
             password_error => messages.password_error,
+            username_error => messages.username_error,
+            username_value => messages.username_value.as_deref().unwrap_or(&current.user.username),
+            account_username => &current.user.username,
             locked_minutes => messages.locked_minutes,
             preferences_error => messages.preferences_error,
             site_error => messages.site_error,

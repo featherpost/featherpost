@@ -1,4 +1,6 @@
-//! `GET /` and `GET /page/{n}`: published posts, newest first.
+//! `GET /`, `GET /posts` and `GET /page/{n}`: published posts, newest
+//! first. The front page opens with the newest post; `/posts` is the plain
+//! list, and `/page/{n}` continues it.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -20,12 +22,18 @@ const SIDEBAR_TAGS: usize = 20;
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(home))
+        .route("/posts", get(posts))
         .route("/page/{n}", get(numbered))
 }
 
 async fn home(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
-    let result = page(&state, &req_headers, 1).await;
+    let result = list(&state, &req_headers, 1, true).await;
     finish(&state, &req_headers, "/", result).await
+}
+
+async fn posts(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    let result = list(&state, &req_headers, 1, false).await;
+    finish(&state, &req_headers, "/posts", result).await
 }
 
 async fn numbered(
@@ -34,9 +42,13 @@ async fn numbered(
     req_headers: HeaderMap,
 ) -> Response {
     let result = match parse_page(&n) {
-        // Page 1 lives at `/` only.
-        Some(1) => Ok((StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/")]).into_response()),
-        Some(number) => page(&state, &req_headers, number).await,
+        // Page 1 of the list lives at `/posts`.
+        Some(1) => Ok((
+            StatusCode::MOVED_PERMANENTLY,
+            [(header::LOCATION, "/posts")],
+        )
+            .into_response()),
+        Some(number) => list(&state, &req_headers, number, false).await,
         None => Err(AppError::NotFound),
     };
     finish(&state, &req_headers, &format!("/page/{n}"), result).await
@@ -52,16 +64,19 @@ pub(super) fn parse_page(text: &str) -> Option<u32> {
 
 fn page_path(number: u32) -> String {
     if number == 1 {
-        "/".to_string()
+        "/posts".to_string()
     } else {
         format!("/page/{number}")
     }
 }
 
-async fn page(
+/// One page of posts. `front` is the front page: it opens with the newest
+/// post, shown once, and lives at `/`.
+async fn list(
     state: &AppState,
     req_headers: &HeaderMap,
     number: u32,
+    front: bool,
 ) -> Result<Response, AppError> {
     let listed = services::posts::list_published(&state.db, number, PER_PAGE).await?;
     let total_pages = listed.pages();
@@ -69,8 +84,7 @@ async fn page(
         return Err(AppError::NotFound);
     }
     let mut items: Vec<Value> = listed.items.iter().map(post_item).collect();
-    // Page 1 opens with the newest post, shown once.
-    let lead = if number == 1 && !items.is_empty() {
+    let lead = if front && !items.is_empty() {
         Some(items.remove(0))
     } else {
         None
@@ -84,13 +98,18 @@ async fn page(
     let newer_url = (number > 1).then(|| url(page_path(number - 1)));
     let older_url = (number < total_pages).then(|| url(page_path(number + 1)));
 
+    let path = if front {
+        "/".to_string()
+    } else {
+        page_path(number)
+    };
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         posts => items,
         lead => lead,
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         tags => tags,
-        ..req.ctx(state, &page_path(number))
+        ..req.ctx(state, &path)
     };
     let html = state.theme.render("index.html", ctx)?;
     Ok(headers::page(req_headers, html))

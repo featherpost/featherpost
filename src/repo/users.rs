@@ -6,7 +6,7 @@ use sqlx::SqliteExecutor;
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct User {
     pub id: i64,
-    pub email: String,
+    pub username: String,
     pub display_name: String,
     pub password_hash: Option<String>,
     pub role: String,
@@ -16,7 +16,7 @@ pub struct User {
 }
 
 const COLUMNS: &str =
-    "id, email, display_name, password_hash, role, locale, color_mode, disabled_at";
+    "id, username, display_name, password_hash, role, locale, color_mode, disabled_at";
 
 /// Number of user accounts.
 pub async fn count(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
@@ -25,22 +25,22 @@ pub async fn count(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
         .await?)
 }
 
-/// Email of the oldest account, if any.
-pub async fn first_email(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
-    let email = sqlx::query_scalar("SELECT email FROM users ORDER BY id LIMIT 1")
+/// Account name of the oldest account, if any.
+pub async fn first_username(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
+    let name = sqlx::query_scalar("SELECT username FROM users ORDER BY id LIMIT 1")
         .fetch_optional(db)
         .await?;
-    Ok(email)
+    Ok(name)
 }
 
-/// Find a user by email, ignoring case.
-pub async fn find_by_email(
+/// Find a user by account name, ignoring case.
+pub async fn find_by_username(
     db: impl SqliteExecutor<'_>,
-    email: &str,
+    username: &str,
 ) -> anyhow::Result<Option<User>> {
-    let sql = format!("SELECT {COLUMNS} FROM users WHERE email = ?");
+    let sql = format!("SELECT {COLUMNS} FROM users WHERE username = ?");
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(email)
+        .bind(username)
         .fetch_optional(db)
         .await?)
 }
@@ -57,18 +57,35 @@ pub async fn find_by_id(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<
 /// Create a user; returns the new ID.
 pub async fn insert(
     db: impl SqliteExecutor<'_>,
-    email: &str,
+    username: &str,
     display_name: &str,
     password_hash: Option<&str>,
 ) -> anyhow::Result<i64> {
     let done =
-        sqlx::query("INSERT INTO users (email, display_name, password_hash) VALUES (?, ?, ?)")
-            .bind(email)
+        sqlx::query("INSERT INTO users (username, display_name, password_hash) VALUES (?, ?, ?)")
+            .bind(username)
             .bind(display_name)
             .bind(password_hash)
             .execute(db)
             .await?;
     Ok(done.last_insert_rowid())
+}
+
+/// Rename the account.
+pub async fn set_username(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    username: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE users SET username = ?, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(username)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 /// Replace the password hash.
@@ -115,7 +132,7 @@ mod tests {
         let id = insert(&db.write, "Admin@Example.com", "Admin", Some("h"))
             .await
             .unwrap();
-        let user = find_by_email(&db.read, "admin@example.com")
+        let user = find_by_username(&db.read, "admin@example.com")
             .await
             .unwrap()
             .unwrap();
@@ -124,17 +141,32 @@ mod tests {
         assert_eq!(user.color_mode, "system");
         assert!(user.locale.is_none());
         assert_eq!(
-            find_by_id(&db.read, id).await.unwrap().unwrap().email,
+            find_by_id(&db.read, id).await.unwrap().unwrap().username,
             "Admin@Example.com"
         );
         assert_eq!(count(&db.read).await.unwrap(), 1);
     }
 
     #[tokio::test]
-    async fn duplicate_email_fails() {
+    async fn duplicate_username_fails() {
         let (_dir, db) = test_db().await;
         insert(&db.write, "a@b.test", "A", None).await.unwrap();
         assert!(insert(&db.write, "A@B.TEST", "A", None).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rename_keeps_names_unique_ignoring_case() {
+        let (_dir, db) = test_db().await;
+        let id = insert(&db.write, "kei", "K", None).await.unwrap();
+        insert(&db.write, "other", "O", None).await.unwrap();
+        set_username(&db.write, id, "kei.bui").await.unwrap();
+        let user = find_by_username(&db.read, "KEI.BUI")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((user.id, user.username.as_str()), (id, "kei.bui"));
+        assert!(find_by_username(&db.read, "kei").await.unwrap().is_none());
+        assert!(set_username(&db.write, id, "Other").await.is_err());
     }
 
     #[tokio::test]

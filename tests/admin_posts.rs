@@ -9,7 +9,7 @@ use featherpost::services::users::User;
 const HOST: &str = "localhost";
 
 async fn author(app: &TestApp) -> User {
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()
@@ -513,4 +513,21 @@ async fn search_label_says_it_searches_posts() {
         .await
         .2;
     assert!(vi.contains(r#"placeholder="Tìm bài viết""#), "{vi}");
+}
+
+#[tokio::test]
+async fn row_actions_are_icons_with_labels() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài có nút").await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let body = list(&app, &cookie, "", &[]).await.2;
+    for label in ["View", "Edit", "Move to trash"] {
+        assert!(
+            body.contains(&format!(r#"<span class="action-label">{label}</span>"#)),
+            "{label}: {body}"
+        );
+    }
+    assert!(body.matches(r#"class="icon-action"#).count() >= 3);
 }

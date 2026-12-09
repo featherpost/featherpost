@@ -47,10 +47,10 @@ The central rule: **untrusted code never runs on the admin origin**.
 
 ### 4.1 Authentication
 
-- Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser (impl.). An unknown email is checked against a dummy hash so both cases take the same time (impl.).
+- Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser (impl.). An unknown username is checked against a dummy hash so both cases take the same time (impl.).
 - Minimum password length 12 characters, maximum 1024 bytes; no composition rules; reject the 10,000 most common passwords (impl.).
-- Login is **rate limited** per client IP and per email (impl.): failures 1–4 are free, then each failure locks for 1, 2, 4, 8 and at most 15 minutes (`429`). The limiter is in memory, so a restart clears it. Behind the proxy the client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is a loopback or private address. The shipped Caddy configuration overwrites that header; a self-managed proxy must too (see `deploy/docker-compose.no-proxy.yml`), and in `local` mode every LAN peer is trusted. IPv6 clients are counted per /64; emails are keyed by their SHA-256; the limiter keeps at most 10,000 keys. At most two argon2 computations run at once, and each attempt is counted before the password is checked, so parallel requests cannot exceed the limit. The error message is the same for an unknown email and a wrong password (impl.).
-- **First-run setup** uses a one-time token printed in the logs at start while no account exists; `/admin/setup` returns `404` without the right token and once an admin exists (impl.). `featherpost create-admin` creates the account or resets its password from the command line, reading the password from stdin without echo on a terminal (impl.); while v0.1 has one administrator it refuses to create a second account and names the existing email.
+- Login is **rate limited** per client IP and per username (impl.): failures 1–4 are free, then each failure locks for 1, 2, 4, 8 and at most 15 minutes (`429`). The limiter is in memory, so a restart clears it. Behind the proxy the client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is a loopback or private address. The shipped Caddy configuration overwrites that header; a self-managed proxy must too (see `deploy/docker-compose.no-proxy.yml`), and in `local` mode every LAN peer is trusted. IPv6 clients are counted per /64; usernames are keyed by their SHA-256; the limiter keeps at most 10,000 keys. At most two argon2 computations run at once, and each attempt is counted before the password is checked, so parallel requests cannot exceed the limit. The error message is the same for an unknown username and a wrong password (impl.).
+- **First-run setup** uses a one-time token printed in the logs at start while no account exists; `/admin/setup` returns `404` without the right token and once an admin exists (impl.). `featherpost create-admin` creates the account or resets its password from the command line, reading the password from stdin without echo on a terminal (impl.); while v0.1 has one administrator it refuses to create a second account and names the existing username.
 - **Google sign-in** (OIDC + PKCE, `state` and `nonce` checked) only links to users that already exist; it never creates accounts ([decision 10](decisions.md)). The ID token's `email_verified` must be true.
 - Disabled users (`users.disabled_at`) cannot sign in and their sessions stop working (impl.); deleting the rows comes with user management (v0.4).
 
@@ -144,7 +144,7 @@ The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backup
 
 ### 4.11 Logging and audit
 
-- `tracing` logs never contain passwords, tokens, cookies, session IDs, `Authorization` headers or full request bodies. Log the user ID, not the email.
+- `tracing` logs never contain passwords, tokens, cookies, session IDs, `Authorization` headers or full request bodies. Log the user ID, not the username.
 - Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change (impl. for setup, sign-in, sign-out and account changes).
 - Sign-in successes and failures, password changes, theme installs and permanent deletes are always audited.
 

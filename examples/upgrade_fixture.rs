@@ -11,7 +11,7 @@ use featherpost::services::settings::{self, SiteInput};
 use featherpost::services::users;
 
 /// Test-only credentials; the fixture never holds anything real.
-const EMAIL: &str = "admin@example.com";
+const USERNAME: &str = "admin@example.com";
 const PASSWORD: &str = "correct horse battery staple";
 
 fn doc(heading: &str, text: &str) -> String {
@@ -38,8 +38,8 @@ async fn main() -> Result<()> {
     )
     .await?;
 
-    users::create_or_reset_admin(&db, EMAIL, "Admin", PASSWORD).await?;
-    let admin = repo::users::find_by_email(&db.read, EMAIL)
+    users::create_or_reset_admin(&db, USERNAME, "Admin", PASSWORD).await?;
+    let admin = repo::users::find_by_username(&db.read, USERNAME)
         .await?
         .context("admin not found")?;
 

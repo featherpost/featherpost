@@ -19,10 +19,10 @@ fn minutes(n: i64) -> jiff::Timestamp {
 }
 
 async fn admin(app: &TestApp) -> User {
-    featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+    featherpost::services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
         .await
         .unwrap();
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()

@@ -58,17 +58,17 @@
 {%- if status == "trash" %}
 <form method="post" action="/admin/posts/{{ post.id }}/restore">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="link-button" type="submit">{{ t("posts.restore") }}</button>
+<button class="icon-action" type="submit">{{ icon("restore", 17) }}<span class="action-label">{{ t("posts.restore") }}</span></button>
 </form>
-<a class="action-danger" href="/admin/posts/{{ post.id }}/purge">{{ t("posts.purge") }}</a>
+<a class="icon-action action-danger" href="/admin/posts/{{ post.id }}/purge">{{ icon("trash", 17) }}<span class="action-label">{{ t("posts.purge") }}</span></a>
 {%- else %}
-<a href="/admin/posts/{{ post.id }}/edit">{{ t("posts.edit") }}</a>
 {%- if post.view_url %}
-<a href="{{ post.view_url }}" target="_blank" rel="noopener">{{ t("posts.view") }}</a>
+<a class="icon-action" href="{{ post.view_url }}" target="_blank" rel="noopener">{{ icon("eye", 17) }}<span class="action-label">{{ t("posts.view") }}</span></a>
 {%- endif %}
+<a class="icon-action" href="/admin/posts/{{ post.id }}/edit">{{ icon("write", 17) }}<span class="action-label">{{ t("posts.edit") }}</span></a>
 <form method="post" action="/admin/posts/{{ post.id }}/trash">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="link-button action-danger" type="submit">{{ t("posts.trash") }}</button>
+<button class="icon-action action-danger" type="submit">{{ icon("trash", 17) }}<span class="action-label">{{ t("posts.trash") }}</span></button>
 </form>
 {%- endif %}
 </td>

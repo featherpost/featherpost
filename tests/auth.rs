@@ -169,7 +169,7 @@ const VI: (&str, &[u8]) = ("accept-language", b"vi");
 
 fn setup_body(token: &str, password: &str) -> String {
     format!(
-        "_csrf={CSRF}&token={token}&email=owner%40example.com&display_name=Owner\
+        "_csrf={CSRF}&token={token}&username=owner.example&display_name=Owner\
          &password={p}&password_confirm={p}&site_title=Nh%E1%BA%ADt+k%C3%BD",
         p = password.replace(' ', "+")
     )
@@ -296,15 +296,15 @@ async fn setup_errors_keep_fields() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains("owner@example.com"));
+    assert!(body.contains("owner.example"));
     assert!(body.contains("Mật khẩu cần ít nhất 12 ký tự."));
     assert!(!body.contains("shortpw"));
 }
 
-fn login_body(email: &str, password: &str, next: &str) -> String {
+fn login_body(username: &str, password: &str, next: &str) -> String {
     format!(
-        "_csrf={CSRF}&email={}&password={}&next={}",
-        email.replace('@', "%40"),
+        "_csrf={CSRF}&username={}&password={}&next={}",
+        username.replace('@', "%40"),
         password.replace(' ', "+"),
         featherpost_encode(next)
     )
@@ -323,18 +323,18 @@ fn featherpost_encode(text: &str) -> String {
 }
 
 async fn with_admin(app: &TestApp) {
-    featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+    featherpost::services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
         .await
         .unwrap();
 }
 
-async fn login(app: &TestApp, email: &str, password: &str, next: &str) -> Reply {
+async fn login(app: &TestApp, username: &str, password: &str, next: &str) -> Reply {
     post_form_from(
         app,
         "localhost",
         "/admin/login",
         &csrf_cookie(app),
-        &login_body(email, password, next),
+        &login_body(username, password, next),
         &[],
         None,
     )
@@ -345,7 +345,7 @@ async fn login(app: &TestApp, email: &str, password: &str, next: &str) -> Reply 
 async fn login_success_redirects_to_next() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
-    let (status, headers, _) = login(&app, EMAIL, PASSWORD, "/admin/more").await;
+    let (status, headers, _) = login(&app, USERNAME, PASSWORD, "/admin/more").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers["location"], "/admin/more");
     let session = set_cookie(&headers, "fp_session")
@@ -374,23 +374,23 @@ async fn login_rejects_unsafe_next() {
         "/admin\\@evil",
         "/admin\r\nx: y",
     ] {
-        let (status, headers, _) = login(&app, EMAIL, PASSWORD, next).await;
+        let (status, headers, _) = login(&app, USERNAME, PASSWORD, next).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{next:?}");
         assert_eq!(headers["location"], "/admin", "{next:?}");
     }
 }
 
 #[tokio::test]
-async fn login_wrong_password_same_message_as_unknown_email() {
+async fn login_wrong_password_same_message_as_unknown_username() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
-    let (s1, _, wrong) = login(&app, EMAIL, "wrong password here", "").await;
+    let (s1, _, wrong) = login(&app, USERNAME, "wrong password here", "").await;
     let (s2, _, unknown) = login(&app, "nobody@example.com", "wrong password here", "").await;
     assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK));
-    assert!(wrong.contains("Wrong email or password."));
-    assert!(unknown.contains("Wrong email or password."));
+    assert!(wrong.contains("Wrong username or password."));
+    assert!(unknown.contains("Wrong username or password."));
     assert_eq!(
-        wrong.replace(EMAIL, "X"),
+        wrong.replace(USERNAME, "X"),
         unknown.replace("nobody@example.com", "X")
     );
 }
@@ -400,22 +400,22 @@ async fn login_locks_after_five_failures() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
     for _ in 0..5 {
-        let (status, _, _) = login(&app, EMAIL, "wrong password here", "").await;
+        let (status, _, _) = login(&app, USERNAME, "wrong password here", "").await;
         assert_eq!(status, StatusCode::OK);
     }
-    let (status, _, body) = login(&app, EMAIL, "wrong password here", "").await;
+    let (status, _, body) = login(&app, USERNAME, "wrong password here", "").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(body.contains("Too many attempts. Try again in 1 min."));
-    let (status, _, _) = login(&app, EMAIL, PASSWORD, "").await;
+    let (status, _, _) = login(&app, USERNAME, PASSWORD, "").await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]
-async fn login_ip_lock_across_emails() {
+async fn login_ip_lock_across_usernames() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
     let proxy: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
-    let attempt = |email: String, xff: &'static [u8]| {
+    let attempt = |username: String, xff: &'static [u8]| {
         let app = &app;
         async move {
             post_form_from(
@@ -423,7 +423,7 @@ async fn login_ip_lock_across_emails() {
                 "localhost",
                 "/admin/login",
                 &csrf_cookie(app),
-                &login_body(&email, "wrong password here", ""),
+                &login_body(&username, "wrong password here", ""),
                 &[("x-forwarded-for", xff)],
                 Some(proxy),
             )
@@ -515,7 +515,7 @@ async fn split_cookies_are_host_prefixed() {
         "admin.example.com",
         "/admin/login",
         &format!("__Host-csrf={CSRF}"),
-        &login_body(EMAIL, PASSWORD, ""),
+        &login_body(USERNAME, PASSWORD, ""),
         &[],
         None,
     )
@@ -532,7 +532,7 @@ async fn split_cookies_are_host_prefixed() {
 async fn local_cookies_are_not_secure() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
-    let (_, headers, _) = login(&app, EMAIL, PASSWORD, "").await;
+    let (_, headers, _) = login(&app, USERNAME, PASSWORD, "").await;
     let cookie = set_cookie(&headers, "fp_session").unwrap();
     assert!(cookie.contains("HttpOnly") && !cookie.contains("Secure"));
 }
@@ -598,7 +598,7 @@ async fn settings_page_shows_saved_notice() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(r#"role="status""#) && body.contains("Đã lưu."));
-    assert!(body.contains(EMAIL));
+    assert!(body.contains(USERNAME));
     assert!(body.contains(r#"id="account""#) && body.contains(r#"id="appearance""#));
 }
 
@@ -632,7 +632,7 @@ async fn password_change_signs_out_other_device() {
         StatusCode::SEE_OTHER
     );
     assert!(
-        featherpost::services::auth::sign_in(&app.db, EMAIL, new, None)
+        featherpost::services::auth::sign_in(&app.db, USERNAME, new, None)
             .await
             .is_ok()
     );
@@ -693,7 +693,7 @@ async fn invalid_preferences_is_422() {
 async fn sidebar_shows_account() {
     let app = app_with(&[]).await;
     let (_, _, body) = get_signed_in(&app, "localhost", "/admin", &[]).await;
-    assert!(body.contains("Admin") && body.contains(EMAIL));
+    assert!(body.contains("Admin") && body.contains(USERNAME));
     assert!(body.contains(r#"href="/admin/settings#account""#));
 }
 
@@ -710,7 +710,7 @@ async fn more_page_has_logout_form() {
 async fn parallel_wrong_passwords_get_at_most_five_tries() {
     let app = app_with(&[]).await;
     with_admin(&app).await;
-    let attempts = (0..10).map(|_| login(&app, EMAIL, "wrong password here", ""));
+    let attempts = (0..10).map(|_| login(&app, USERNAME, "wrong password here", ""));
     let replies = futures_util_join_all(attempts).await;
     let locked = replies
         .iter()
@@ -831,4 +831,108 @@ async fn split_admin_root_redirect_has_admin_headers() {
     assert!(status.is_redirection());
     assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
     assert_eq!(headers["cache-control"], "no-store");
+}
+
+#[tokio::test]
+async fn password_form_is_folded_until_needed() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    assert!(body.contains(r#"<details class="disclosure">"#), "{body}");
+    assert!(body.contains(r#"name="current_password""#));
+
+    // A failed change opens it again, so the error is seen.
+    let fields = "current_password=not+the+password&new_password=a+brand+new+passphrase&password_confirm=a+brand+new+passphrase";
+    let (_, _, body) = post_settings(&app, &a, "/admin/settings/password", fields).await;
+    assert!(
+        body.contains(r#"<details class="disclosure" open>"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn color_mode_labels_fit_one_line() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    assert!(body.contains(r#"role="radiogroup" aria-labelledby="color-mode-label""#));
+    assert!(body.contains(">System</span>"), "{body}");
+    assert!(!body.contains("Follow the system"));
+}
+
+#[tokio::test]
+async fn login_and_setup_ask_for_a_username() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/admin/login").await;
+    assert!(
+        body.contains(r#"name="username" type="text" autocomplete="username""#),
+        "{body}"
+    );
+    assert!(body.contains("Username"));
+    assert!(!body.contains(r#"type="email""#));
+}
+
+#[tokio::test]
+async fn account_shows_the_username_not_an_email_field() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    assert!(body.contains(&format!("Username: {USERNAME}")), "{body}");
+    assert!(body.contains(&format!("@{USERNAME}</span>")));
+    assert!(!body.contains(r#"type="email""#));
+}
+
+#[tokio::test]
+async fn username_change_needs_password_and_a_free_name() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    featherpost::repo::users::insert(&app.db.write, "taken", "T", None)
+        .await
+        .unwrap();
+    let path = "/admin/settings/username";
+
+    let (status, _, body) =
+        post_settings(&app, &a, path, "username=kei.bui&current_password=not+it").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("The current password is wrong."));
+    assert!(body.contains(r#"value="kei.bui""#));
+
+    let pw = PASSWORD.replace(' ', "+");
+    let (status, _, body) = post_settings(
+        &app,
+        &a,
+        path,
+        &format!("username=TAKEN&current_password={pw}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("Another account already uses this username."));
+
+    let (status, _, body) = post_settings(
+        &app,
+        &a,
+        path,
+        &format!("username=kei+bui&current_password={pw}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("Use 3 to 64 letters"));
+
+    let (status, headers, _) = post_settings(
+        &app,
+        &a,
+        path,
+        &format!("username=kei.bui&current_password={pw}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "/admin/settings?saved=username#account"
+    );
+    let (status, _, _) = login(&app, "Kei.Bui", PASSWORD, "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (status, _, body) = login(&app, USERNAME, PASSWORD, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Wrong username or password."));
 }

@@ -102,7 +102,7 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,                 // read pool (4, read-only) + write pool (1)
     pub admin: Arc<AdminTemplates>,            // embedded admin templates
-    pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per email, in memory
+    pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per username, in memory
     pub setup_token: Arc<Mutex<Option<String>>>, // one-time first-run token
     pub preview_key: Arc<[u8; 32]>,            // signs preview links
     pub theme: Arc<Theme>,                     // the built-in default theme (render::theme)

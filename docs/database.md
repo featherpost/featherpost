@@ -50,7 +50,7 @@ CREATE TABLE settings (
 -- 0002_auth.sql
 CREATE TABLE users (
     id            INTEGER PRIMARY KEY,
-    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    username      TEXT NOT NULL UNIQUE COLLATE NOCASE,  -- 0005: renamed from email
     display_name  TEXT NOT NULL,
     password_hash TEXT,
     role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'editor', 'author')),

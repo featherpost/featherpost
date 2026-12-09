@@ -17,7 +17,7 @@ fn later(hours: i64) -> jiff::Timestamp {
 
 /// Insert a session for a fresh admin, with the given expiry and last use.
 async fn session(app: &TestApp, id: &str, expires: jiff::Timestamp, seen: jiff::Timestamp) {
-    featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+    featherpost::services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
         .await
         .unwrap();
     sqlx::query(

@@ -43,7 +43,7 @@ While no account exists, Featherpost prints a one-time link in its log:
 first-run setup: open /admin/setup?token=… on the admin host
 ```
 
-Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `featherpost create-admin --email you@example.com` and type the password (see [CLI](#cli)).
+Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `featherpost create-admin --username you` and type the password (see [CLI](#cli)).
 
 ## Deploying on a server
 
@@ -86,12 +86,12 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 featherpost serve         # run the server (default)
 featherpost migrate       # apply database migrations and exit
 featherpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
-featherpost create-admin --email you@example.com [--name "Your name"]
+featherpost create-admin --username you [--name "Your name"]
                           # create the administrator, or reset its password and sign out
                           # its sessions; reads the password from stdin
 ```
 
-In Docker: `docker compose exec featherpost featherpost create-admin --email you@example.com`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost featherpost create-admin --email you@example.com`.
+In Docker: `docker compose exec featherpost featherpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost featherpost create-admin --username you`.
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 

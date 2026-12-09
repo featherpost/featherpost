@@ -11,7 +11,7 @@ const HOST: &str = "localhost";
 const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 async fn author(app: &TestApp) -> User {
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()

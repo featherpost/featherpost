@@ -566,7 +566,8 @@ mod tests {
     fn base(language: &str) -> Value {
         context! {
             site => site(language),
-            nav => context! { home => "/", tags => "/tags", search => "/search", feed => "/feed.xml" },
+            nav => context! { home => "/", posts => "/posts", tags => "/tags", search => "/search", feed => "/feed.xml" },
+            section => "home",
             canonical => "https://blog.example.com/",
             theme_name => "default",
             year => 2026,

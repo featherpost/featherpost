@@ -17,7 +17,7 @@ use featherpost::db;
 use featherpost::services;
 
 pub const PASSWORD: &str = "correct horse battery staple";
-pub const EMAIL: &str = "admin@example.com";
+pub const USERNAME: &str = "admin@example.com";
 /// A 64-hex `SESSION_SECRET` for split and single mode.
 pub const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 /// CSRF value used by the helpers (cookie and form field).
@@ -87,10 +87,10 @@ pub fn csrf_name(app: &TestApp) -> &'static str {
 /// Create the administrator (if needed) and return a `Cookie` header value
 /// with a fresh session and the helper CSRF cookie.
 pub async fn signed_in(app: &TestApp) -> String {
-    services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+    services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
         .await
         .unwrap();
-    let session = services::auth::sign_in(&app.db, EMAIL, PASSWORD, None)
+    let session = services::auth::sign_in(&app.db, USERNAME, PASSWORD, None)
         .await
         .unwrap();
     format!(
@@ -207,7 +207,7 @@ pub fn set_cookie<'a>(headers: &'a HashMap<String, String>, name: &str) -> Optio
 
 /// A second device: a new session for the existing administrator.
 pub async fn another_session(app: &TestApp) -> String {
-    let session = services::auth::sign_in(&app.db, EMAIL, PASSWORD, None)
+    let session = services::auth::sign_in(&app.db, USERNAME, PASSWORD, None)
         .await
         .unwrap();
     format!(

@@ -109,7 +109,7 @@ const PUBLIC_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self
 
 async fn author(app: &TestApp) -> User {
     services_admin(app).await;
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()
@@ -117,7 +117,7 @@ async fn author(app: &TestApp) -> User {
 
 async fn services_admin(app: &TestApp) {
     if repo::users::count(&app.db.read).await.unwrap() == 0 {
-        featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+        featherpost::services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
             .await
             .unwrap();
     }
@@ -244,7 +244,7 @@ async fn paging_edges() {
     }
     let (status, headers, _) = get(&app, "localhost", "/page/1").await;
     assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
-    assert_eq!(headers["location"], "/");
+    assert_eq!(headers["location"], "/posts");
     for path in [
         "/page/0",
         "/page/abc",
@@ -1112,7 +1112,7 @@ async fn cache_cleared_after_setup() {
     let body = serde_urlencoded::to_string([
         ("_csrf", CSRF),
         ("token", token.as_str()),
-        ("email", EMAIL),
+        ("username", USERNAME),
         ("display_name", "Admin"),
         ("password", PASSWORD),
         ("password_confirm", PASSWORD),
@@ -1362,5 +1362,35 @@ async fn local_mode_does_not_cache_unknown_hosts() {
         app.state.pages.clear();
         get(&app, &host, "/").await;
         assert!(app.state.pages.bytes() > 0, "{host}");
+    }
+}
+
+#[tokio::test]
+async fn menu_marks_the_current_section_only() {
+    let app = app_with(&[]).await;
+    published(&app, "Hello menu", 0, &["rust"]).await;
+    let current = |body: &str| body.match_indices("aria-current=\"page\"").count();
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert_eq!(current(&home), 0, "front page marks no menu item");
+
+    let (status, _, posts) = get(&app, "localhost", "/posts").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        posts.contains(r#"<a href="/posts" aria-current="page">"#),
+        "{posts}"
+    );
+    assert_eq!(current(&posts), 1);
+    assert!(posts.contains("Hello menu"));
+
+    let (_, _, post) = get(&app, "localhost", "/posts/hello-menu").await;
+    assert!(post.contains(r#"<a href="/posts" aria-current="page">"#));
+
+    for path in ["/tags", "/tags/rust"] {
+        let (_, _, body) = get(&app, "localhost", path).await;
+        assert!(
+            body.contains(r#"<a href="/tags" aria-current="page">"#),
+            "{path}"
+        );
+        assert_eq!(current(&body), 1, "{path}");
     }
 }

@@ -29,10 +29,10 @@ enum Command {
     /// Create the administrator, or reset its password. Reads the password
     /// from the first line of stdin.
     CreateAdmin {
-        /// Sign-in email of the account.
+        /// Account name used to sign in: 3 to 64 letters, digits and `. _ - @`.
         #[arg(long)]
-        email: String,
-        /// Display name; defaults to the part of the email before `@`.
+        username: String,
+        /// Display name; defaults to the account name (before any `@`).
         #[arg(long)]
         name: Option<String>,
     },
@@ -74,8 +74,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 Ok(())
             }
             Command::Serve => serve(cfg, database).await,
-            Command::CreateAdmin { email, name } => {
-                let result = create_admin(&database, &email, name.as_deref()).await;
+            Command::CreateAdmin { username, name } => {
+                let result = create_admin(&database, &username, name.as_deref()).await;
                 database.close().await;
                 result
             }
@@ -84,7 +84,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     })
 }
 
-async fn create_admin(database: &db::Db, email: &str, name: Option<&str>) -> anyhow::Result<()> {
+async fn create_admin(database: &db::Db, username: &str, name: Option<&str>) -> anyhow::Result<()> {
     // Typed at a terminal: do not echo. Piped (scripts, `docker exec -T`): first line.
     let password = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
         rpassword::prompt_password("Password: ").context("cannot read the password")?
@@ -96,14 +96,14 @@ async fn create_admin(database: &db::Db, email: &str, name: Option<&str>) -> any
         line
     };
     let password = password.trim_end_matches(['\r', '\n']);
-    let name = name.unwrap_or_else(|| email.trim().split('@').next().unwrap_or_default());
-    match services::users::create_or_reset_admin(database, email, name, password).await {
+    let name = name.unwrap_or_else(|| username.trim().split('@').next().unwrap_or_default());
+    match services::users::create_or_reset_admin(database, username, name, password).await {
         Ok(true) => println!("Administrator created."),
         Ok(false) => println!("Password reset; all sessions of this account were signed out."),
         Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
         Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
         Err(ServiceError::OtherAdminExists(existing)) => bail!(
-            "an administrator already exists ({existing}); run create-admin with that email to reset its password"
+            "an administrator already exists ({existing}); run create-admin with that username to reset its password"
         ),
         Err(err) => return Err(err.into()),
     }
@@ -120,7 +120,7 @@ fn password_message(problem: PasswordProblem) -> &'static str {
 
 fn input_message(key: &str) -> &'static str {
     match key {
-        "error.email" => "enter a valid email address",
+        "error.username" => "use 3 to 64 letters, digits and . _ - @ for the username",
         "error.display_name" => "enter a name of up to 80 characters",
         _ => "invalid input",
     }

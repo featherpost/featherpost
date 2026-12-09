@@ -34,7 +34,7 @@
 <a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="nav-item">{{ icon(key) }}<span>{{ t("nav." ~ key) }}</span></a>
 {%- endfor %}
 {%- if user is defined and user %}
-<a class="account" href="{{ '/admin/settings#account'|safe }}"><span class="avatar">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span class="account-email" title="{{ user.email }}">{{ user.email }}</span></span></a>
+<a class="account" href="{{ '/admin/settings#account'|safe }}"><span class="avatar">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span class="account-handle" title="@{{ user.username }}">@{{ user.username }}</span></span></a>
 {%- endif %}
 </nav>
 <header class="topbar">{{ logo(24) }}<strong>Featherpost</strong>{{ bell() }}</header>

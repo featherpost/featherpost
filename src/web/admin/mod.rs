@@ -119,7 +119,7 @@ pub(crate) fn render_page(
             .collect();
         context! {
             display_name => &u.user.display_name,
-            email => &u.user.email,
+            username => &u.user.username,
             initial => initial,
         }
     });

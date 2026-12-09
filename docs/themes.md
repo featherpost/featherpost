@@ -75,7 +75,8 @@ Every template receives:
 | Variable | Content |
 |----------|---------|
 | `site` | `{ title, description, language, timezone_name, base_url }`. `language` is `en` or `vi` (use it for `<html lang>`); `base_url` is absolute, without a trailing slash. `description` may be empty. |
-| `nav` | `{ home, tags, search, feed }`: the paths `/`, `/tags`, `/search`, `/feed.xml`. |
+| `nav` | `{ home, posts, tags, search, feed }`: the paths `/`, `/posts`, `/tags`, `/search`, `/feed.xml`. |
+| `section` | The menu section of the current page, for marking the current menu item: `home` (the front page), `posts` (`/posts`, `/page/{n}` and single posts), `tags` (`/tags` and tag pages) or `search`; any other page is `home`. The built-in theme sets `aria-current="page"` on the matching link. |
 | `canonical` | Absolute URL of the current page. The built-in theme leaves out `<link rel="canonical">` and `og:url` on the 404 page and on previews (`preview` is true); other themes should do the same. |
 | `theme_name` | The theme's `name`. |
 | `year` | The current year in the site time zone (for the footer). |
