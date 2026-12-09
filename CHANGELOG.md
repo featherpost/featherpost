@@ -23,6 +23,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Settings: change password (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
 - `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
+- Post core (no editor yet): posts, revisions, tags and an FTS5 search index.
+- Rich text rendered on the server from TipTap JSON through an allow-list of nodes, marks and attributes, then sanitised again with ammonia; YouTube and Vimeo embeds from a video ID only.
+- Drafts with autosave (one autosave per post that never changes published content), a revision history and restoring an older revision.
+- Publishing, scheduling, unpublishing, trash, restore and purge; every change is audited, and nothing is deleted automatically.
+- Slugs from titles with Vietnamese accents removed (`Đường về nhà` → `duong-ve-nha`), unique with `-2`, `-3` suffixes.
+- Accent-insensitive search that ignores query syntax typed by readers.
 
 ### Changed
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.

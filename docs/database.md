@@ -106,17 +106,17 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `users` (impl. in 0002) | see §4 | `password_hash` NULL = Google sign-in only |
 | `user_identities` | `user_id`, `provider`, `subject`, `email`, `last_login_at`; UNIQUE(`provider`,`subject`) | `subject` is the stable OIDC `sub` |
 | `sessions` (impl. in 0002) | see §4 | host-only cookie on the admin host |
-| `posts` | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL` |
-| `post_revisions` | `post_id`, `title`, `content_json`, `body_html`, `body_text`, `fonts_used` (JSON), `is_autosave`, `import_source`, `author_id` | `content_json` is the source of truth |
+| `posts` (impl. in 0003) | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL`. `slug` is NULL while a draft has no title. `cover_media_id` (v0.3), `display_mode` and `current_html_version_id` (HTML posts) are added by their milestones. `current_revision_id` has no foreign key (circular); services keep it. `published_at`: now on publish, the chosen time on schedule, NULL on unpublish/unschedule, unchanged by edits |
+| `post_revisions` (impl. in 0003) | `post_id`, `title`, `content_json`, `body_html`, `body_text`, `fonts_used` (JSON), `is_autosave`, `import_source`, `author_id` | `content_json` is the source of truth; `body_html`/`body_text` are derived on save. `fonts_used` is a JSON array of font names. At most one `is_autosave = 1` row per post (unique partial index), overwritten in place and deleted by the next manual save |
 | `html_page_versions` | `post_id`, `version`, `dir_path`, `entry_file`, `file_count`, `size_bytes`, `sha256`, `deleted_at`; UNIQUE(`post_id`,`version`) | files under `pages/<post_id>/v<version>/` |
 | `media` | `path` UNIQUE, `kind`, `original_name`, `mime`, `size_bytes`, `sha256` UNIQUE, `width`, `height`, `alt`, `variants` (JSON), `uploaded_by`, `deleted_at` | `sha256` deduplicates uploads |
-| `tags`, `post_tags` | `slug` UNIQUE, `name` | |
+| `tags`, `post_tags` (impl. in 0003) | `slug` UNIQUE, `name` | an existing tag keeps the spelling it was created with; unused tags are kept |
 | `post_media` | (`post_id`, `media_id`) | maintained on save; drives "unused media" cleanup |
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
 | `settings` | key/value JSON | `active_theme`, `theme_options.<name>`, `storage.*`, `notify.*`, `auth.google.*` |
 | `notifications` | `level`, `kind`, `message`, `read_at`, `sent_to` (JSON) | |
 | `audit_log` | `user_id`, `action`, `target`, `detail` (JSON) | every state-changing admin action |
-| `posts_fts` | FTS5 over title, summary, body; `tokenize='unicode61 remove_diacritics 2'` | accent-insensitive search (Vietnamese included) |
+| `posts_fts` (impl. in 0003) | FTS5 over title, summary, body; `tokenize='unicode61 remove_diacritics 2'` | accent-insensitive search (Vietnamese included); `rowid` = `posts.id`; indexes every post, public search joins `posts` to filter. `đ`/`Đ` are folded to `d` before indexing and matching, because `remove_diacritics` does not fold them |
 
 ## 6. Backups and restore
 

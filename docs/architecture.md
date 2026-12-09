@@ -17,15 +17,18 @@ src/
 ├── main.rs            CLI (serve | migrate | healthcheck | create-admin), tokio runtime, graceful shutdown, logging
 ├── lib.rs             module exports (integration tests use the library)
 ├── config.rs          Config from environment; DeployMode; host classification (Site); redacted Secret
-├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup
+├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup, timestamp format
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
-├── repo/              SQL per aggregate: settings, users, sessions, audit
-├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes)
+├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags
+├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
+│                      posts (drafts, revisions, life cycle, queries), slugs, search (FTS5 query building)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
+│   ├── doc.rs         TipTap JSON → HTML from an allow-list
+│   ├── sanitize.rs    second pass with ammonia
 │   └── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 └── web/
     ├── mod.rs         HTML helpers (temporary until the theme engine)
@@ -37,8 +40,8 @@ src/
     ├── middleware.rs  same-origin check, session requirement, no-store
     └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs
 (planned)
-├── repo/, services/   posts, revisions, html_pages, media, tags, notifications
-├── render/            doc.rs (TipTap JSON → HTML), markdown.rs, sanitize.rs, theme.rs, fonts.rs
+├── repo/, services/   html_pages, media, notifications
+├── render/            markdown.rs, theme.rs, fonts.rs
 ├── web/api/v1/        versioned JSON API used by the admin JavaScript (see api.md §6)
 ├── storage/           atomic file writes, safe zip extraction, disk usage
 ├── security/          OIDC, preview tokens
@@ -46,7 +49,7 @@ src/
 ├── jobs/              storage monitor, scheduler, maintenance
 └── import/            bundle analysis and confirmation (Markdown and HTML)
 migrations/            numbered SQL migrations, embedded at compile time
-tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router)
+tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 themes/                built-in themes (planned)
