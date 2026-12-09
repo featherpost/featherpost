@@ -109,7 +109,7 @@ async fn preview(
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
     // Unknown and trashed posts get no link.
-    posts::preview(&state.db, id).await?;
+    posts::check_previewable(&state.db, id).await?;
     let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
     let token = preview::sign(&state.preview_key, id, expires_at);
     Ok(Redirect::to(&format!(

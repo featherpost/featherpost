@@ -1,6 +1,13 @@
 {% extends "layout.html" %}
 {% block title %}{{ t("revisions.title") }}{% endblock %}
 {% block content %}
+{%- if trashed %}
+<form class="notice trash-notice" method="post" action="/admin/posts/{{ id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<span>{{ t("editor.in_trash") }}</span>
+<button class="button" type="submit">{{ t("posts.restore") }}</button>
+</form>
+{%- endif %}
 <div class="page-head">
 <h1>{{ t("revisions.title") }}</h1>
 <div class="actions">
@@ -13,7 +20,7 @@
 <label class="visually-hidden" for="revision-select">{{ t("revisions.list") }}</label>
 <select id="revision-select" name="rev" data-auto-submit>
 {%- for r in revisions %}
-<option value="{{ r.id }}"{% if r.selected %} selected{% endif %}>{{ r.fallback }} · {{ t("revisions.autosave") if r.is_autosave else t("revisions.manual") }} · {{ r.title or t("posts.untitled") }}</option>
+<option value="{{ r.id }}"{% if r.selected %} selected{% endif %} data-datetime="{{ r.created_at }}" data-rest="{{ r.option_rest }}">{{ r.fallback }} UTC{{ r.option_rest }}</option>
 {%- endfor %}
 </select>
 <button class="button" type="submit">{{ t("revisions.show") }}</button>
@@ -36,7 +43,8 @@
 <h2 id="revision-heading">{{ selected.title or t("posts.untitled") }}</h2>
 <p class="muted">{{ t("revisions.autosave") if selected.is_autosave else t("revisions.manual") }} · <time datetime="{{ selected.created_at }}" data-format="datetime">{{ selected.fallback }}</time></p>
 </div>
-{%- if not selected.current %}
+{%- if trashed %}
+{%- elif not selected.current %}
 <form method="post" action="/admin/posts/{{ id }}/revisions/{{ selected.id }}/restore">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button button-primary" type="submit">{{ t("revisions.restore") }}</button>
@@ -46,8 +54,12 @@
 {%- endif %}
 </div>
 <article class="revision-preview">
+{%- if selected.body_html is none %}
+<p class="notice">{{ t("revisions.unreadable") }}</p>
+{%- else %}
 {# body_html comes from render::doc (allow-listed and sanitised) #}
 {{ selected.body_html|safe }}
+{%- endif %}
 </article>
 </section>
 </div>

@@ -939,3 +939,19 @@ async fn republishing_keeps_the_original_date() {
     posts::publish(&e.db, &e.user, fresh).await.unwrap();
     assert!(post(&e, fresh).await.published_at >= first);
 }
+
+#[tokio::test]
+async fn preview_check_needs_a_live_post() {
+    let e = env().await;
+    let id = saved(&e, "T", "x").await;
+    posts::check_previewable(&e.db, id).await.unwrap();
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    assert!(matches!(
+        posts::check_previewable(&e.db, id).await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        posts::check_previewable(&e.db, 999_999).await,
+        Err(ServiceError::NotFound)
+    ));
+}

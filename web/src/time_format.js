@@ -22,3 +22,14 @@ export function formatTime(datetime, format, { lang, timeZone } = {}) {
     return null;
   }
 }
+
+/**
+ * The text of a revision `<option data-datetime data-rest>`: the local date
+ * and time, then `rest` (kind, title, current marker). Null keeps the
+ * server text (UTC).
+ */
+export function optionText(datetime, rest, opts = {}) {
+  if (typeof rest !== "string") return null;
+  const when = formatTime(datetime, "datetime", opts);
+  return when === null ? null : when + rest;
+}

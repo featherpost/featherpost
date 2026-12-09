@@ -11,13 +11,14 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::doc;
-use crate::services::posts;
-use crate::web::admin::{Page, render_page};
+use crate::render::i18n;
+use crate::services::{ServiceError, posts};
+use crate::web::admin::{Page, locale_for, render_page};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 
 #[derive(Deserialize)]
 pub(crate) struct RevisionQuery {
-    /// Parsed by hand: a stray `rev=abc` shows the newest revision.
+    /// Parsed by hand: a stray `rev=abc` shows the current revision.
     rev: Option<String>,
 }
 
@@ -36,22 +37,53 @@ pub(crate) async fn show(
     let editable = posts::get_for_edit(&state.db, id).await?;
     let summaries = posts::revisions(&state.db, id).await?;
     let current_id = editable.revision.id;
+    // Without a (numeric) `rev`: the current revision, not a newer autosave.
     let selected_id = match query.rev.as_deref().map(str::parse::<i64>) {
         Some(Ok(rev)) => rev,
-        _ => summaries.first().map_or(current_id, |r| r.id),
+        _ => current_id,
     };
     let selected = posts::revision(&state.db, id, selected_id).await?;
     // Re-rendered from the stored document, not from the stored HTML.
-    let body_html = doc::render(&selected.content_json)
-        .map(|rendered| rendered.html)
-        .unwrap_or_default();
+    let body_html = match doc::render(&selected.content_json) {
+        Ok(rendered) => Some(rendered.html),
+        Err(err) => {
+            tracing::warn!(post_id = id, revision_id = selected.id, error = ?err, "revision could not be rendered");
+            None
+        }
+    };
+    let locale = locale_for(&headers, Some(&current));
+    let kind_label = |is_autosave: bool| {
+        i18n::translate(
+            locale,
+            if is_autosave {
+                "revisions.autosave"
+            } else {
+                "revisions.manual"
+            },
+        )
+        .unwrap_or_default()
+    };
+    let current_marker = i18n::translate(locale, "revisions.current_marker").unwrap_or_default();
+    let untitled = i18n::translate(locale, "posts.untitled").unwrap_or_default();
 
     let items: Vec<Value> = summaries
         .iter()
         .map(|r| {
             let fallback: String = r.created_at.chars().take(16).collect();
+            // The phone <select>: an <option> holds text only, so admin.js
+            // puts the local time in front of `rest`.
+            let title = if r.title.is_empty() {
+                untitled
+            } else {
+                r.title.as_str()
+            };
+            let mut rest = format!(" · {} · {title}", kind_label(r.is_autosave));
+            if r.id == current_id {
+                rest.push_str(&format!(" {current_marker}"));
+            }
             context! {
                 id => r.id,
+                option_rest => rest,
                 title => &r.title,
                 is_autosave => r.is_autosave,
                 created_at => &r.created_at,
@@ -71,6 +103,7 @@ pub(crate) async fn show(
         extra: context! {
             id => id,
             post_title => &editable.revision.title,
+            trashed => editable.post.deleted_at.is_some(),
             revisions => items,
             selected => context! {
                 id => selected.id,
@@ -99,8 +132,14 @@ pub(crate) async fn restore(
     Path((id, revision_id)): Path<(i64, i64)>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
-    posts::restore_revision(&state.db, &current.user, id, revision_id).await?;
-    Ok(Redirect::to(&format!(
-        "/admin/posts/{id}/edit?saved=restored"
-    )))
+    match posts::restore_revision(&state.db, &current.user, id, revision_id).await {
+        Ok(()) => Ok(Redirect::to(&format!(
+            "/admin/posts/{id}/edit?saved=restored"
+        ))),
+        // Nothing to do; say so instead of adding a copy.
+        Err(ServiceError::Conflict("already_current")) => Ok(Redirect::to(&format!(
+            "/admin/posts/{id}/edit?notice=already_current"
+        ))),
+        Err(err) => Err(err.into()),
+    }
 }

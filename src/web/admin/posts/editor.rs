@@ -416,6 +416,7 @@ fn notice_key(value: &str) -> Option<&'static str> {
         "already_published" => "editor.notice_already_published",
         "not_scheduled" => "editor.notice_not_scheduled",
         "not_published" => "editor.notice_not_published",
+        "already_current" => "editor.notice_already_current",
         _ => return None,
     })
 }

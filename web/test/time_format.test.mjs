@@ -27,3 +27,10 @@ test("an invalid date or unknown format keeps the server text (null)", () => {
 test("a bad locale keeps the server text", () => {
   assert.equal(formatTime(AT, "date", { lang: "!!", timeZone: "UTC" }), null);
 });
+
+test("a select option gets the local time in front of the rest of its text", async () => {
+  const { optionText } = await import("../src/time_format.js");
+  assert.match(optionText(AT, " · Saved · Một (current)", opts), /^Dec 9, 2026.*03:04\sPM · Saved · Một \(current\)$/);
+  assert.equal(optionText("bad", " · x", opts), null);
+  assert.equal(optionText(AT, null, opts), null);
+});

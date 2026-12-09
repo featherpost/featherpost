@@ -163,6 +163,16 @@ pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
     })
 }
 
+/// `Ok` when a preview link may be made for the post: it exists and is
+/// not in the trash. Reads only the post row, not its text.
+pub async fn check_previewable(db: &Db, id: i64) -> Result<(), ServiceError> {
+    repo::posts::find(&db.read, id)
+        .await?
+        .filter(|post| post.deleted_at.is_none())
+        .map(|_| ())
+        .ok_or(ServiceError::NotFound)
+}
+
 /// The post's revisions, newest first.
 pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, ServiceError> {
     repo::posts::find(&db.read, id)
@@ -180,7 +190,8 @@ pub async fn revision(db: &Db, id: i64, revision_id: i64) -> Result<Revision, Se
 }
 
 /// Make an old revision current again, as a new revision. Summary, slug and
-/// tags stay as they are.
+/// tags stay as they are. The current revision itself is
+/// `Conflict("already_current")`: restoring it would only add a copy.
 pub async fn restore_revision(
     db: &Db,
     actor: &User,
@@ -193,6 +204,9 @@ pub async fn restore_revision(
         .await?
         .filter(|rev| rev.post_id == id)
         .ok_or(ServiceError::NotFound)?;
+    if post.current_revision_id == Some(revision_id) {
+        return Err(ServiceError::Conflict("already_current"));
+    }
     let draft = Draft {
         title: &old.title,
         summary: &post.summary,

@@ -569,7 +569,7 @@ async fn revisions_page_lists_and_previews() {
         .2;
     assert!(body.contains("Tiêu đề một") && body.contains("Tiêu đề hai"));
     assert!(body.contains("class=\"revision-preview\""));
-    // Default: the newest, which is the current one, so no restore button.
+    // Default: the current revision, so no restore button.
     assert!(body.contains("nội dung sau") && !body.contains("nội dung đầu"));
     assert!(!body.contains("/restore\""));
     assert!(body.contains("data-format=\"datetime\""));
@@ -851,4 +851,168 @@ async fn settings_are_an_aside_and_a_new_post_has_its_action_forms() {
     assert!(body.contains(r#"<form id="trash-form" method="post" hidden>"#));
     assert!(body.contains(r#"form="preview-form" aria-label="Preview" disabled>"#));
     assert!(body.contains(r#"form="trash-form" hidden>"#));
+}
+
+#[tokio::test]
+async fn revisions_default_to_the_current_revision_not_the_autosave() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Đã lưu", "bản đã lưu").await;
+    posts::autosave(
+        &app.db,
+        &user,
+        id,
+        "Chưa lưu",
+        &doc("bản tự lưu").to_string(),
+    )
+    .await
+    .unwrap();
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions"))
+        .await
+        .2;
+    // The autosave is listed, but the preview shows the current revision.
+    assert!(body.contains("Chưa lưu"));
+    assert!(
+        body.contains("bản đã lưu") && !body.contains("bản tự lưu"),
+        "{body}"
+    );
+    assert!(!body.contains("/restore\""));
+}
+
+#[tokio::test]
+async fn revisions_of_a_trashed_post_cannot_be_restored() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Cũ", "bản cũ").await;
+    resave(&app, &user, id, "Mới", "bản mới").await;
+    let old = manual_revisions(&app, id).await[1].id;
+    posts::trash(&app.db, &user, id).await.unwrap();
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions?rev={old}"),
+    )
+    .await
+    .2;
+    assert!(body.contains("This post is in the Trash."), "{body}");
+    assert!(
+        !body.contains(&format!("revisions/{old}/restore")),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn revisions_rev_parameter() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Một", "bản một").await;
+    resave(&app, &user, id, "Hai", "bản hai").await;
+    // Not a number: the default (the current revision).
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions?rev=abc"),
+    )
+    .await
+    .2;
+    assert!(body.contains("bản hai") && !body.contains("bản một"));
+    // A number no revision of this post has: 404.
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{id}/revisions?rev=999999"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+}
+
+#[tokio::test]
+async fn restoring_the_current_revision_changes_nothing() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Một", "bản một").await;
+    let before = manual_revisions(&app, id).await;
+    let current = before[0].id;
+    let reply = submit(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions/{current}/restore"),
+        &form(&[]),
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts/{id}/edit?notice=already_current")
+    );
+    assert_eq!(manual_revisions(&app, id).await.len(), before.len());
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/edit?notice=already_current"),
+    )
+    .await
+    .2;
+    assert!(
+        body.contains("This version is already the current one."),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn an_unreadable_revision_says_so() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Một", "bản một").await;
+    let broken = repo::revisions::insert(
+        &app.db.write,
+        &repo::revisions::NewRevision {
+            post_id: id,
+            title: "Broken",
+            content_json: "not a document",
+            body_html: "",
+            body_text: "",
+            fonts_used: "[]",
+            author_id: user.id,
+        },
+    )
+    .await
+    .unwrap();
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions?rev={broken}"),
+    )
+    .await
+    .2;
+    assert!(
+        body.contains("This version could not be displayed."),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn revision_select_options_show_utc_and_the_current_marker() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Một", "bản một").await;
+    let rev = &manual_revisions(&app, id).await[0];
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions"))
+        .await
+        .2;
+    let minute = rev.created_at[..16].replace('T', " ");
+    assert!(
+        body.contains(&format!(
+            r#"data-datetime="{}" data-rest=" · Saved · Một (current)">{minute} UTC · Saved · Một (current)</option>"#,
+            rev.created_at
+        )),
+        "{body}"
+    );
 }
