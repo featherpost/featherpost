@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
@@ -28,10 +27,7 @@ async fn app_with(vars: &[(&str, &str)]) -> TestApp {
     let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
         .await
         .unwrap();
-    let router = app::router(AppState {
-        cfg: Arc::new(cfg),
-        db: database.clone(),
-    });
+    let router = app::router(AppState::new(cfg, database.clone()).unwrap());
     TestApp {
         router,
         db: database,
@@ -176,4 +172,42 @@ async fn database_failure_gives_generic_500() {
     let (status, _, body) = get(&app, "localhost", "/").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body, "Something went wrong. Please try again.");
+}
+
+#[tokio::test]
+async fn admin_assets_are_served_immutable() {
+    let app = app_with(&[]).await;
+    let (status, headers, _) = get(&app, "localhost", "/admin/assets/admin.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers["content-type"].starts_with("text/css"));
+    assert!(headers["cache-control"].contains("immutable"));
+    let (status, headers, _) = get(
+        &app,
+        "localhost",
+        "/admin/assets/fonts/be-vietnam-pro-vietnamese-400-normal.woff2",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "font/woff2");
+}
+
+#[tokio::test]
+async fn admin_assets_reject_unknown_and_traversal() {
+    let app = app_with(&[]).await;
+    for path in [
+        "/admin/assets/nope.css",
+        "/admin/assets/../Cargo.toml",
+        "/admin/assets/%2e%2e/Cargo.toml",
+        "/admin/assets/admin.css%00",
+    ] {
+        let (status, _, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "path {path}");
+    }
+}
+
+#[tokio::test]
+async fn public_host_does_not_serve_admin_assets() {
+    let app = split_app().await;
+    let (status, _, _) = get(&app, "blog.example.com", "/admin/assets/admin.css").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

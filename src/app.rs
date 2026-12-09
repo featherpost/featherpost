@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -13,12 +14,26 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::{Config, Site};
 use crate::db::Db;
+use crate::render::admin::AdminTemplates;
 use crate::web;
 
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
+    pub admin: Arc<AdminTemplates>,
+}
+
+impl AppState {
+    /// Build the shared state, compiling the embedded admin templates.
+    pub fn new(cfg: Config, db: Db) -> anyhow::Result<Self> {
+        let admin = AdminTemplates::new().context("cannot compile admin templates")?;
+        Ok(Self {
+            cfg: Arc::new(cfg),
+            db,
+            admin: Arc::new(admin),
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -39,7 +54,7 @@ struct Sites {
 pub fn router(state: AppState) -> Router {
     let public = web::public::routes().with_state(state.clone());
     let admin = web::admin::routes()
-        .route("/", get(web::admin::redirect_to_admin))
+        .route("/", get(web::admin::dashboard::redirect_to_admin))
         .with_state(state.clone())
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),

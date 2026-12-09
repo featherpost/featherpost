@@ -21,6 +21,12 @@ impl From<ServiceError> for AppError {
     }
 }
 
+impl From<minijinja::Error> for AppError {
+    fn from(err: minijinja::Error) -> Self {
+        Self::Internal(err.into())
+    }
+}
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, text) = match self {

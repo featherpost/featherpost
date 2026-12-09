@@ -1,5 +1,4 @@
 use std::process::ExitCode;
-use std::sync::Arc;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -79,10 +78,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         "featherpost listening"
     );
 
-    let state = AppState {
-        cfg: Arc::new(cfg),
-        db: database.clone(),
-    };
+    let state = AppState::new(cfg, database.clone())?;
     axum::serve(listener, app::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await
