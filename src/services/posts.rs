@@ -175,7 +175,7 @@ pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
             .unwrap_or_else(|| jiff::Timestamp::now().to_string()),
         body_html: revision.body_html,
         tags,
-        outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),
+        outline: parse_outline(&revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
     })
 }
@@ -545,7 +545,7 @@ async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, 
         body_text: revision.body_text,
         fonts,
         tags,
-        outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),
+        outline: parse_outline(&revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
     })
 }
@@ -583,14 +583,32 @@ pub async fn neighbours(
 /// clamped to 1..=50.
 pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, ServiceError> {
     let limit = i64::from(limit.clamp(1, MAX_PER_PAGE));
-    let ids = repo::posts::latest_published_ids(&db.read, limit).await?;
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        if let Some(post) = repo::posts::find(&db.read, id).await? {
-            out.push(public_post(db, post).await?);
-        }
-    }
-    Ok(out)
+    let rows = repo::posts::latest_published(&db.read, limit).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| PublicPost {
+            id: row.id,
+            slug: row.slug.unwrap_or_default(),
+            title: row.title,
+            summary: row.summary,
+            published_at: row.published_at.unwrap_or_default(),
+            body_html: row.body_html,
+            body_text: row.body_text,
+            fonts: serde_json::from_str(&row.fonts_used).unwrap_or_default(),
+            tags: row.tags,
+            outline: parse_outline(&row.outline_json, row.revision_id),
+            reading_minutes: reading_minutes(row.word_count),
+        })
+        .collect())
+}
+
+/// The outline stored with a revision. Corrupt JSON gives an empty outline
+/// (the page still renders) and a warning naming the revision.
+fn parse_outline(json: &str, revision_id: i64) -> Vec<Heading> {
+    serde_json::from_str(json).unwrap_or_else(|error| {
+        tracing::warn!(revision_id, %error, "stored outline is not valid JSON");
+        Vec::new()
+    })
 }
 
 /// One URL of the sitemap.

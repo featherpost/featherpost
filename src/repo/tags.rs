@@ -2,7 +2,7 @@
 
 use sqlx::SqliteExecutor;
 
-#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow, serde::Serialize, serde::Deserialize)]
 pub struct Tag {
     pub id: i64,
     pub slug: String,

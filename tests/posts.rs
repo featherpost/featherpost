@@ -1118,3 +1118,122 @@ async fn latest_for_feed_is_newest_first_and_clamped() {
     assert_eq!(posts::latest_for_feed(&e.db, 0).await.unwrap().len(), 1);
     assert_eq!(posts::latest_for_feed(&e.db, 999).await.unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn trashed_post_has_no_neighbours_and_is_nobodys_neighbour() {
+    let e = env().await;
+    let a = saved(&e, "A", "a").await;
+    let b = saved(&e, "B", "b").await;
+    let c = saved(&e, "C", "c").await;
+    published_at(&e, a, "2026-01-01T00:00:00.000Z").await;
+    published_at(&e, b, "2026-01-02T00:00:00.000Z").await;
+    published_at(&e, c, "2026-01-03T00:00:00.000Z").await;
+    posts::trash(&e.db, &e.user, b).await.unwrap();
+
+    assert_eq!(
+        slugs(posts::neighbours(&e.db, b).await.unwrap()),
+        (None, None)
+    );
+    assert_eq!(
+        slugs(posts::neighbours(&e.db, a).await.unwrap()),
+        (None, Some("c".into()))
+    );
+    assert_eq!(
+        slugs(posts::neighbours(&e.db, c).await.unwrap()),
+        (Some("a".into()), None)
+    );
+}
+
+#[tokio::test]
+async fn last_change_ignores_posts_without_a_slug() {
+    let e = env().await;
+    let shown = saved(&e, "Shown", "x").await;
+    let odd = saved(&e, "Odd", "x").await;
+    published_at(&e, shown, "2026-01-01T00:00:00.000Z").await;
+    published_at(&e, odd, "2026-01-02T00:00:00.000Z").await;
+    sqlx::query(
+        "UPDATE posts SET slug = NULL, updated_at = '2030-01-01T00:00:00.000Z' WHERE id = ?",
+    )
+    .bind(odd)
+    .execute(&e.db.write)
+    .await
+    .unwrap();
+    let shown_updated = post(&e, shown).await.updated_at;
+    assert_eq!(
+        posts::last_change(&e.db).await.unwrap(),
+        Some(shown_updated)
+    );
+}
+
+#[tokio::test]
+async fn latest_for_feed_carries_tags_and_skips_trashed() {
+    let e = env().await;
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft("Tagged", &doc_with("body text"), &["Zeta", "alpha"]),
+    )
+    .await
+    .unwrap();
+    published_at(&e, id, "2026-01-01T00:00:00.000Z").await;
+    let gone = saved(&e, "Gone", "x").await;
+    published_at(&e, gone, "2026-01-02T00:00:00.000Z").await;
+    posts::trash(&e.db, &e.user, gone).await.unwrap();
+
+    let feed = posts::latest_for_feed(&e.db, 10).await.unwrap();
+    assert_eq!(feed.len(), 1);
+    assert_eq!(feed[0].slug, "tagged");
+    assert!(feed[0].body_html.contains("body text"));
+    assert_eq!(feed[0].body_text.trim(), "body text");
+    assert_eq!(
+        feed[0]
+            .tags
+            .iter()
+            .map(|t| t.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "zeta"]
+    );
+}
+
+#[tokio::test]
+async fn corrupt_stored_outline_gives_an_empty_outline() {
+    let e = env().await;
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    let content = serde_json::json!({"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 2},
+         "content": [{"type": "text", "text": "Heading"}]}
+    ]})
+    .to_string();
+    posts::save(&e.db, &e.user, id, &draft("Corrupt", &content, &[]))
+        .await
+        .unwrap();
+    published_at(&e, id, "2026-01-01T00:00:00.000Z").await;
+    assert_eq!(
+        posts::published_by_slug(&e.db, "corrupt")
+            .await
+            .unwrap()
+            .unwrap()
+            .outline
+            .len(),
+        1
+    );
+
+    sqlx::query("UPDATE post_revisions SET outline_json = '{not json' WHERE post_id = ?")
+        .bind(id)
+        .execute(&e.db.write)
+        .await
+        .unwrap();
+    let shown = posts::published_by_slug(&e.db, "corrupt")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(shown.outline.is_empty());
+    assert!(shown.body_html.contains("Heading"));
+    assert!(
+        posts::latest_for_feed(&e.db, 5).await.unwrap()[0]
+            .outline
+            .is_empty()
+    );
+}
