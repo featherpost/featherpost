@@ -60,34 +60,6 @@ fn description(summary: &str, body_text: &str) -> String {
     cut.trim_end().to_string()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn description_prefers_the_summary() {
-        assert_eq!(description("  Mine ", "body"), "  Mine ");
-    }
-
-    #[test]
-    fn description_fallback_collapses_whitespace_and_trims() {
-        assert_eq!(
-            description("", "\n First line\n\n  second\t\tline \n"),
-            "First line second line"
-        );
-        assert_eq!(description("  ", ""), "");
-    }
-
-    #[test]
-    fn description_fallback_is_cut_at_the_limit() {
-        let text = "word ".repeat(200);
-        let out = description("", &text);
-        assert!(out.chars().count() <= DESCRIPTION_CHARS);
-        assert!(!out.ends_with(' '));
-        assert!(out.starts_with("word word"));
-    }
-}
-
 /// `html` with `href`/`src` values that start with `/` or `#` made absolute
 /// (feed readers have no base URL): `/x` becomes `{base}/x`, `#x` becomes
 /// `{post_url}#x`. `render::doc` emits these attributes double-quoted only.
@@ -244,5 +216,33 @@ async fn robots(State(state): State<AppState>, req_headers: HeaderMap) -> Respon
             ),
         ),
         Err(err) => err.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn description_prefers_the_summary() {
+        assert_eq!(description("  Mine ", "body"), "  Mine ");
+    }
+
+    #[test]
+    fn description_fallback_collapses_whitespace_and_trims() {
+        assert_eq!(
+            description("", "\n First line\n\n  second\t\tline \n"),
+            "First line second line"
+        );
+        assert_eq!(description("  ", ""), "");
+    }
+
+    #[test]
+    fn description_fallback_is_cut_at_the_limit() {
+        let text = "word ".repeat(200);
+        let out = description("", &text);
+        assert!(out.chars().count() <= DESCRIPTION_CHARS);
+        assert!(!out.ends_with(' '));
+        assert!(out.starts_with("word word"));
     }
 }

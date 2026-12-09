@@ -601,6 +601,24 @@ mod tests {
     }
 
     #[test]
+    fn editor_font_list_matches_the_renderer() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/toolbar.js");
+        let js = std::fs::read_to_string(path).unwrap();
+        let list = js
+            .lines()
+            .find_map(|line| line.strip_prefix("export const FONTS = ["))
+            .and_then(|rest| rest.split_once("];"))
+            .map(|(items, _)| items)
+            .expect("toolbar.js exports FONTS on one line");
+        let editor: Vec<&str> = list
+            .split(',')
+            .map(|item| item.trim().trim_matches('"'))
+            .collect();
+        let renderer: Vec<&str> = FONTS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(editor, renderer);
+    }
+
+    #[test]
     fn nested_heading_ids_match_the_outline() {
         let nested = format!(
             r#"{{"type":"heading","attrs":{{"level":2}},"content":[{},{}]}}"#,
