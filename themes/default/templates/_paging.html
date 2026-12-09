@@ -1,4 +1,5 @@
 {% if page.newer_url or page.older_url %}<nav class="paging">
-{% if page.newer_url %}<a href="{{ page.newer_url }}">← {{ t('page.newer') }}</a>{% endif %}
-{% if page.older_url %}<a href="{{ page.older_url }}">{{ t('page.older') }} →</a>{% endif %}
+{% if page.newer_url %}<a class="paging-newer" href="{{ page.newer_url }}">← {{ t('page.newer') }}</a>{% endif %}
+{% if page.older_url %}<a class="paging-older" href="{{ page.older_url }}">{{ t('page.older') }} →</a>
+<a class="paging-older-mobile" href="{{ page.older_url }}">{{ t('page.older_mobile') }}</a>{% endif %}
 </nav>{% endif %}

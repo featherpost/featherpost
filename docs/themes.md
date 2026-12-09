@@ -60,7 +60,7 @@ no per-reader negotiation: a blog has one language.
 
 | Helper | Result |
 |--------|--------|
-| `t(key, name=value, ...)` | The string for `key` in the site language, with every `{name}` replaced by the value. A missing key renders the key itself and is logged once. The result is escaped like any other text. |
+| `t(key, name=value, ...)` | The string for `key` in the site language, with every `{name}` replaced by the value in one pass (a value is never searched for placeholders). A placeholder without a value, or a value no placeholder uses, is a render error. A missing key renders the key itself and is logged once. The result is escaped like any other text. |
 | `asset_url(path)` | `/assets/{theme}/{hash8}/{path}` for a file under `assets/`; an unknown path is a render error. |
 | `ts\|date` | A stored UTC timestamp as a date in the site time zone and language: `December 2, 2026`, `2 tháng 12, 2026`. |
 | `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. |
@@ -78,6 +78,7 @@ Every template receives:
 | `nav` | `{ home, tags, search, feed }`: the paths `/`, `/tags`, `/search`, `/feed.xml`. |
 | `canonical` | Absolute URL of the current page. |
 | `theme_name` | The theme's `name`. |
+| `year` | The current year in the site time zone (for the footer). |
 
 Optional values (marked `?`) are always present and are `none` when absent,
 so test them with `{% if x %}`.

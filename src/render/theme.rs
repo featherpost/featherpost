@@ -6,11 +6,11 @@
 //! template environment: every render gets a `site` value, and `t()`,
 //! `date` and `iso` read the language and time zone from it.
 
-use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, bail};
+use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use minijinja::value::Kwargs;
@@ -65,6 +65,17 @@ const BUILTIN: &[ThemeFile] = &[
     theme_file!("templates/search.html"),
     theme_file!("templates/404.html"),
     theme_file!("assets/style.css"),
+    theme_file!("assets/logo.svg"),
+    theme_file!("assets/fonts/OFL.txt"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-400-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-400-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-400-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-500-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-500-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-500-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-600-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-600-normal.woff2"),
+    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-600-normal.woff2"),
 ];
 
 /// `theme.toml`.
@@ -81,7 +92,8 @@ pub struct ThemeAsset {
     /// Path below `assets/`, e.g. `style.css` or `fonts/x.woff2`.
     pub path: String,
     pub content_type: &'static str,
-    pub bytes: Cow<'static, [u8]>,
+    /// Cheap to clone: embedded files are borrowed, stylesheets shared.
+    pub bytes: Bytes,
     /// First 8 hex characters of the SHA-256 of `bytes`.
     pub hash8: String,
 }
@@ -243,7 +255,7 @@ fn load_assets(theme: &str, files: &[ThemeFile]) -> anyhow::Result<Vec<ThemeAsse
             assets.push(ThemeAsset::new(
                 path.to_string(),
                 content_type,
-                Cow::Borrowed(bytes),
+                Bytes::from_static(bytes),
             ));
         }
     }
@@ -260,14 +272,14 @@ fn load_assets(theme: &str, files: &[ThemeFile]) -> anyhow::Result<Vec<ThemeAsse
         assets.push(ThemeAsset::new(
             path.to_string(),
             content_type,
-            Cow::Owned(css.into_bytes()),
+            Bytes::from(css.into_bytes()),
         ));
     }
     Ok(assets)
 }
 
 impl ThemeAsset {
-    fn new(path: String, content_type: &'static str, bytes: Cow<'static, [u8]>) -> Self {
+    fn new(path: String, content_type: &'static str, bytes: Bytes) -> Self {
         let digest = Sha256::digest(&bytes);
         let hash8 = digest[..4].iter().map(|b| format!("{b:02x}")).collect();
         Self {
@@ -336,13 +348,71 @@ impl Catalogs {
             }
             return Ok(key.to_string());
         };
-        let mut text = text.clone();
-        for name in args.args() {
-            let value: Value = args.get(name)?;
-            text = text.replace(&format!("{{{name}}}"), &value.to_string());
-        }
+        let text = fill(text, |name| {
+            if args.has(name) {
+                Ok(Some(args.get::<Value>(name)?.to_string()))
+            } else {
+                Ok(None)
+            }
+        })
+        .map_err(|err| err.with_source(KeyContext(key.to_string())))?;
+        // A value no placeholder asked for is a typo in the template.
+        args.assert_all_used()
+            .map_err(|err| err.with_source(KeyContext(key.to_string())))?;
         Ok(text)
     }
+}
+
+/// Names the catalog key in a `t()` error.
+#[derive(Debug)]
+struct KeyContext(String);
+
+impl std::fmt::Display for KeyContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "in theme string {:?}", self.0)
+    }
+}
+
+impl std::error::Error for KeyContext {}
+
+/// Replace every `{name}` (lowercase letters, digits, `_`) in `text` with
+/// `value(name)`, in one pass: a value is never searched for placeholders
+/// itself. A placeholder without a value is an error. Braces around
+/// anything else are kept as written.
+fn fill(
+    text: &str,
+    value: impl Fn(&str) -> Result<Option<String>, Error>,
+) -> Result<String, Error> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let name = after.find('}').map(|close| &after[..close]).filter(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        });
+        match name {
+            Some(name) => {
+                let filled = value(name)?.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::MissingArgument,
+                        format!("no value for placeholder {{{name}}}"),
+                    )
+                })?;
+                out.push_str(&filled);
+                rest = &after[name.len() + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// `site.<field>` of the render context as a string.
@@ -419,6 +489,7 @@ mod tests {
             nav => context! { home => "/", tags => "/tags", search => "/search", feed => "/feed.xml" },
             canonical => "https://blog.example.com/",
             theme_name => "default",
+            year => 2026,
         }
     }
 
@@ -553,6 +624,30 @@ mod tests {
         assert_eq!(out, "4 phút đọc");
         let out = render_str(r#"{{ t("search.results", n=2, q="<x>") }}"#, "en").unwrap();
         assert_eq!(out, "2 results for “&lt;x&gt;”");
+    }
+
+    #[test]
+    fn t_fills_placeholders_in_one_pass() {
+        // A value that looks like a placeholder is printed as is.
+        let out = render_str(r#"{{ t("search.results", n=2, q="{n}") }}"#, "en").unwrap();
+        assert_eq!(out, "2 results for “{n}”");
+        let out = render_str(r#"{{ t("search.results", q="{n}", n="{q}") }}"#, "en").unwrap();
+        assert_eq!(out, "{q} results for “{n}”");
+    }
+
+    #[test]
+    fn t_rejects_unused_values_and_unfilled_placeholders() {
+        let err = render_str(r#"{{ t("post.minutes", n=1, m=2) }}"#, "en").unwrap_err();
+        assert!(format!("{err:#}").contains('m'), "{err:#}");
+        let err = render_str(r#"{{ t("post.minutes") }}"#, "en").unwrap_err();
+        assert!(format!("{err:#}").contains("{n}"), "{err:#}");
+        assert!(render_str(r#"{{ t("nav.posts", n=1) }}"#, "en").is_err());
+    }
+
+    #[test]
+    fn fill_keeps_braces_that_are_not_placeholders() {
+        let lookup = |_: &str| -> Result<Option<String>, Error> { Ok(None) };
+        assert_eq!(fill("a { b } {} {", lookup).unwrap(), "a { b } {} {");
     }
 
     #[test]

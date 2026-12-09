@@ -484,6 +484,7 @@ dependencies = [
  "argon2",
  "axum",
  "base64",
+ "bytes",
  "clap",
  "getrandom",
  "hmac",

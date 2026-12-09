@@ -1,43 +1,67 @@
 //! Public blog routes, rendered through the theme (docs/themes.md).
 
 mod assets;
+pub(crate) mod headers;
+mod home;
+mod posts;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderMap, header};
-use axum::response::Html;
-use axum::routing::get;
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::response::{IntoResponse, Response};
 use minijinja::{Value, context};
 
 use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::services;
+use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
 
+/// Every public route. Unknown paths get the theme's 404 page.
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/", get(index)).merge(assets::routes())
+    Router::new()
+        .merge(home::routes())
+        .merge(posts::routes())
+        .merge(assets::routes())
+        .fallback(fallback)
 }
 
 /// The context every theme template receives (`site`, `nav`, `canonical`,
-/// `theme_name`); page handlers add their own variables to it.
+/// `theme_name`, `year`); page handlers add their own variables to it.
 pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Value {
+    let year = site.timezone.to_datetime(jiff::Timestamp::now()).year();
     context! {
         site => context! {
             title => site.title.as_str(),
             description => site.description.as_str(),
             language => site.language.code(),
             timezone_name => site.timezone_name.as_str(),
-            base_url => base_url,
+            base_url => url(base_url.to_string()),
         },
         nav => context! {
-            home => "/",
-            tags => "/tags",
-            search => "/search",
-            feed => "/feed.xml",
+            home => url("/".to_string()),
+            tags => url("/tags".to_string()),
+            search => url("/search".to_string()),
+            feed => url("/feed.xml".to_string()),
         },
-        canonical => format!("{base_url}{path}"),
+        canonical => url(format!("{base_url}{path}")),
         theme_name => state.theme.name(),
+        year => year,
+    }
+}
+
+/// A URL for an `href`. Escaping would turn every `/` into `&#x2f;`, so a
+/// URL with no character that is special in HTML (`& < > " '`, whitespace)
+/// is passed as is; anything else is escaped like other text.
+fn url(text: String) -> Value {
+    if text
+        .chars()
+        .any(|c| matches!(c, '&' | '<' | '>' | '"' | '\'') || c.is_whitespace() || c.is_control())
+    {
+        Value::from(text)
+    } else {
+        Value::from_safe_string(text)
     }
 }
 
@@ -50,20 +74,103 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
     }
 }
 
-/// Home page (a stub until the post list lands).
-async fn index(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Html<String>, AppError> {
-    let site = services::settings::site(&state.db).await?;
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    let base = base_url(&state.cfg, host);
-    let ctx = context! {
-        posts => Vec::<Value>::new(),
-        lead => (),
-        page => context! { number => 1, total_pages => 1, newer_url => (), older_url => () },
-        tags => Vec::<Value>::new(),
-        ..base_ctx(&state, &site, &base, "/")
+/// The site settings and base URL of one request.
+struct Request {
+    site: Site,
+    base: String,
+}
+
+impl Request {
+    async fn load(state: &AppState, headers: &HeaderMap) -> Result<Self, AppError> {
+        let site = services::settings::site(&state.db).await?;
+        let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+        let base = base_url(&state.cfg, host);
+        Ok(Self { site, base })
+    }
+
+    /// [`base_ctx`] for the page at `path`.
+    fn ctx(&self, state: &AppState, path: &str) -> Value {
+        base_ctx(state, &self.site, &self.base, path)
+    }
+}
+
+/// A post in a list (`PostItem` of the contract).
+fn post_item(item: &PostListItem) -> Value {
+    let slug = item.slug.as_deref().unwrap_or_default();
+    context! {
+        title => item.title.as_str(),
+        summary => item.summary.as_str(),
+        url => url(format!("/posts/{slug}")),
+        published_at => item.published_at.as_deref().unwrap_or_default(),
+        reading_minutes => item.reading_minutes,
+        tags => item.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
+    }
+}
+
+/// `TagRef` of the contract.
+fn tag_ref(name: &str, slug: &str) -> Value {
+    context! { name => name, slug => slug, url => tag_url(slug) }
+}
+
+fn tag_url(slug: &str) -> Value {
+    url(format!("/tags/{slug}"))
+}
+
+/// Turn a handler result into the response: a missing page renders the
+/// theme's 404, other errors the plain error page.
+async fn finish(
+    state: &AppState,
+    headers: &HeaderMap,
+    path: &str,
+    result: Result<Response, AppError>,
+) -> Response {
+    match result {
+        Ok(res) => res,
+        Err(AppError::NotFound) => not_found(state, headers, path).await,
+        Err(err) => err.into_response(),
+    }
+}
+
+/// The theme's 404 page (`no-store`, never cached).
+async fn not_found(state: &AppState, headers: &HeaderMap, path: &str) -> Response {
+    let render = async {
+        let req = Request::load(state, headers).await?;
+        Ok::<_, AppError>(state.theme.render("404.html", req.ctx(state, path))?)
     };
-    Ok(Html(state.theme.render("index.html", ctx)?))
+    match render.await {
+        Ok(html) => headers::uncached(StatusCode::NOT_FOUND, html),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Unknown paths. In single and local mode this router also sees unknown
+/// admin, API and preview paths: they get a plain 404, not a themed page
+/// with the public headers.
+async fn fallback(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -> Response {
+    let path = uri.path();
+    let private = ["/admin", "/api", "/preview"]
+        .iter()
+        .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")));
+    if private {
+        let mut res = AppError::NotFound.into_response();
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        return res;
+    }
+    not_found(&state, &headers, path).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_urls_are_not_escaped() {
+        assert!(url("/posts/a-b".into()).is_safe());
+        assert!(url("http://localhost:8080/".into()).is_safe());
+        assert!(!url("/x\"><b>".into()).is_safe());
+        assert!(!url("/a b".into()).is_safe());
+    }
 }

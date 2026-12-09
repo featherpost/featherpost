@@ -9,9 +9,13 @@ use common::*;
 async fn stylesheet_url(app: &TestApp) -> String {
     let (status, _, body) = get(app, "localhost", "/").await;
     assert_eq!(status, StatusCode::OK);
-    let start = body
-        .find("/assets/default/")
-        .expect("home links a theme asset");
+    let link = body
+        .find(r#"<link rel="stylesheet" href=""#)
+        .expect("home links the stylesheet");
+    let start = link
+        + body[link..]
+            .find("/assets/default/")
+            .expect("hashed stylesheet URL");
     let end = start + body[start..].find('"').unwrap();
     let url = body[start..end].to_string();
     assert!(url.ends_with("/style.css"), "{url}");
@@ -27,6 +31,20 @@ async fn theme_asset_is_immutable() {
     assert!(headers["cache-control"].contains("immutable"));
     assert_eq!(headers["content-type"], "text/css; charset=utf-8");
     assert!(!body.is_empty());
+    // Fonts are linked through hashed URLs too, and served.
+    let start = body
+        .find(r#"url("/assets/default/"#)
+        .expect("hashed font URL")
+        + r#"url(""#.len();
+    let font = &body[start..start + body[start..].find('"').unwrap()];
+    assert!(font.ends_with(".woff2"), "{font}");
+    let (status, headers, _) = get(&app, "localhost", font).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "font/woff2");
+    assert!(
+        !body.contains(r#"url("fonts/"#),
+        "every font URL is rewritten"
+    );
 }
 
 #[tokio::test]
@@ -78,4 +96,402 @@ async fn home_uses_site_language() {
     let (_, _, body) = get(&app, "localhost", "/").await;
     assert!(body.contains(r#"<html lang="vi">"#));
     assert!(body.contains("Bài viết"));
+}
+
+// ---- Home, paging and post pages ----
+
+use featherpost::repo;
+use featherpost::services::posts::{self, Draft};
+use featherpost::services::users::User;
+
+const PUBLIC_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+
+async fn author(app: &TestApp) -> User {
+    services_admin(app).await;
+    repo::users::find_by_email(&app.db.read, EMAIL)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn services_admin(app: &TestApp) {
+    if repo::users::count(&app.db.read).await.unwrap() == 0 {
+        featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+            .await
+            .unwrap();
+    }
+}
+
+fn doc(blocks: serde_json::Value) -> String {
+    serde_json::json!({"type": "doc", "content": blocks}).to_string()
+}
+
+fn paragraph(text: &str) -> serde_json::Value {
+    serde_json::json!({"type": "paragraph", "content": [{"type": "text", "text": text}]})
+}
+
+fn heading(text: &str) -> serde_json::Value {
+    serde_json::json!({"type": "heading", "attrs": {"level": 2},
+        "content": [{"type": "text", "text": text}]})
+}
+
+/// Save a draft with `title`, a paragraph `text` and `tags`.
+async fn draft(app: &TestApp, title: &str, content: &str, tags: &[&str]) -> i64 {
+    let user = author(app).await;
+    posts::create_with(
+        &app.db,
+        &user,
+        &Draft {
+            title,
+            summary: "",
+            slug: None,
+            content_json: content,
+            tags,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+/// Publish a post dated `minute` minutes after a fixed time (newer = larger).
+async fn published(app: &TestApp, title: &str, minute: i64, tags: &[&str]) -> i64 {
+    let id = draft(
+        app,
+        title,
+        &doc(serde_json::json!([paragraph("Body text")])),
+        tags,
+    )
+    .await;
+    let user = author(app).await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    set_date(app, id, minute).await;
+    id
+}
+
+async fn set_date(app: &TestApp, id: i64, minute: i64) {
+    let stamp = jiff::Timestamp::from_second(1_796_000_000 + minute * 60).unwrap();
+    sqlx::query("UPDATE posts SET published_at = ? WHERE id = ?")
+        .bind(featherpost::db::timestamp(stamp))
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+}
+
+async fn set_setting(app: &TestApp, key: &str, value: &str) {
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
+        .bind(key)
+        .bind(serde_json::to_string(value).unwrap())
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn home_lists_published_newest_first() {
+    let app = app_with(&[]).await;
+    published(&app, "Oldest post", 1, &[]).await;
+    published(&app, "Newest post", 3, &["rust"]).await;
+    published(&app, "Middle post", 2, &[]).await;
+    draft(
+        &app,
+        "Draft post",
+        &doc(serde_json::json!([paragraph("x")])),
+        &[],
+    )
+    .await;
+    let trashed = published(&app, "Trashed post", 4, &[]).await;
+    posts::trash(&app.db, &author(&app).await, trashed)
+        .await
+        .unwrap();
+
+    let (status, _, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("Draft post"));
+    assert!(!body.contains("Trashed post"));
+    let newest = body.find("Newest post").unwrap();
+    let middle = body.find("Middle post").unwrap();
+    let oldest = body.find("Oldest post").unwrap();
+    assert!(newest < middle && middle < oldest);
+    let lead = body.find(r#"class="lead""#).unwrap();
+    let latest = body.find("Latest posts").unwrap();
+    assert!(lead < newest && newest < latest && latest < middle);
+    assert_eq!(body.matches("Newest post").count(), 1, "lead not repeated");
+    // Sidebar tag chip.
+    assert!(body.contains(r#"href="/tags/rust""#));
+}
+
+#[tokio::test]
+async fn empty_blog_home() {
+    let app = app_with(&[]).await;
+    let (status, _, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("No posts yet."));
+    set_setting(&app, "site_language", "vi").await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(body.contains("Chưa có bài viết nào."));
+}
+
+#[tokio::test]
+async fn paging_edges() {
+    let app = app_with(&[]).await;
+    for i in 0..11 {
+        published(&app, &format!("Post number {i:02}"), i, &[]).await;
+    }
+    let (status, headers, _) = get(&app, "localhost", "/page/1").await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers["location"], "/");
+    for path in [
+        "/page/0",
+        "/page/abc",
+        "/page/99999999999999999999",
+        "/page/3",
+        "/page/02",
+        "/page/-1",
+    ] {
+        let (status, headers, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(headers["cache-control"], "no-store", "{path}");
+        assert!(body.contains("Page not found"), "{path}");
+    }
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert_eq!(home.matches("Post number").count(), 10);
+    assert!(home.contains(r#"href="/page/2""#));
+    let (status, _, body) = get(&app, "localhost", "/page/2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.matches("Post number").count(), 1);
+    assert!(body.contains("Post number 00"));
+    assert!(body.contains(r#"href="/""#));
+    assert!(!body.contains(r#"class="lead""#));
+}
+
+#[tokio::test]
+async fn post_page_renders_body_toc_and_neighbours() {
+    let app = app_with(&[]).await;
+    let user = author(&app).await;
+    published(&app, "Before", 1, &[]).await;
+    let content = doc(serde_json::json!([
+        heading("First part"),
+        paragraph("Hello readers"),
+        heading("Second part"),
+        paragraph("More"),
+    ]));
+    let id = draft(&app, "Middle", &content, &["Hà Nội"]).await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    set_date(&app, id, 2).await;
+    published(&app, "After", 3, &[]).await;
+
+    let (status, _, body) = get(&app, "localhost", "/posts/middle").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("<title>Middle · Featherpost</title>"),
+        "{body}"
+    );
+    assert!(body.contains("Hello readers"));
+    assert!(body.contains(r#"href="/tags/ha-noi""#));
+    assert!(body.contains("#Hà Nội"));
+    assert!(body.contains("1 min read"));
+    assert!(body.contains("Contents"));
+    assert!(body.contains(r##"href="#h-first-part""##));
+    assert!(body.contains(r##"href="#h-second-part""##));
+    assert!(body.contains(r#"href="/posts/before""#));
+    assert!(body.contains(r#"href="/posts/after""#));
+    assert!(body.contains(r#"<meta property="og:type" content="article">"#));
+    assert!(body.contains(r#"<link rel="canonical" href="http://localhost/posts/middle">"#));
+
+    // One heading only: no table of contents.
+    let (_, _, before) = get(&app, "localhost", "/posts/before").await;
+    assert!(!before.contains("Contents"));
+}
+
+#[tokio::test]
+async fn post_page_escapes_title_and_tags() {
+    let app = app_with(&[]).await;
+    let user = author(&app).await;
+    let id = posts::create_with(
+        &app.db,
+        &user,
+        &Draft {
+            title: r#"<b>&"x"</b>"#,
+            summary: "",
+            slug: Some("escaped"),
+            content_json: &doc(serde_json::json!([paragraph("x")])),
+            tags: &["a<b"],
+        },
+    )
+    .await
+    .unwrap();
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let (status, _, body) = get(&app, "localhost", "/posts/escaped").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("<b>"), "{body}");
+    assert!(!body.contains("a<b"));
+    // minijinja escapes `/` too.
+    let title = "&lt;b&gt;&amp;&quot;x&quot;&lt;&#x2f;b&gt;";
+    assert!(body.contains(&format!("<title>{title} · Featherpost</title>")));
+    assert!(body.contains(&format!(r#"<meta property="og:title" content="{title}">"#)));
+    assert!(body.contains(&format!("{title}</h1>")));
+    assert!(body.contains("#a&lt;b</a>"));
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert!(!home.contains("<b>&"));
+    assert!(home.contains(title));
+}
+
+#[tokio::test]
+async fn draft_scheduled_trashed_posts_are_404() {
+    let app = app_with(&[]).await;
+    let user = author(&app).await;
+    let body = doc(serde_json::json!([paragraph("x")]));
+    draft(&app, "Just a draft", &body, &[]).await;
+    let scheduled = draft(&app, "Later", &body, &[]).await;
+    let now = jiff::Timestamp::now();
+    posts::schedule(
+        &app.db,
+        &user,
+        scheduled,
+        now + jiff::SignedDuration::from_hours(1),
+        now,
+    )
+    .await
+    .unwrap();
+    let trashed = published(&app, "Gone", 1, &[]).await;
+    posts::trash(&app.db, &user, trashed).await.unwrap();
+    for path in [
+        "/posts/just-a-draft",
+        "/posts/later",
+        "/posts/gone",
+        "/posts/nope",
+    ] {
+        let (status, headers, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(headers["cache-control"], "no-store", "{path}");
+        assert!(body.contains("Page not found"), "{path}");
+        assert!(!body.contains("Just a draft") && !body.contains("Gone"));
+    }
+}
+
+#[tokio::test]
+async fn slug_edges() {
+    let app = app_with(&[]).await;
+    published(&app, "Upper Case", 1, &[]).await;
+    let (status, _, _) = get(&app, "localhost", "/posts/upper-case").await;
+    assert_eq!(status, StatusCode::OK);
+    for path in [
+        "/posts/UPPER-CASE",
+        "/posts/upper-case/",
+        "/posts/x/",
+        "/posts/",
+    ] {
+        let (status, _, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn public_headers_present() {
+    let app = app_with(&[]).await;
+    published(&app, "Hello", 1, &[]).await;
+    for path in ["/", "/posts/hello"] {
+        let (status, headers, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["content-security-policy"], PUBLIC_CSP, "{path}");
+        assert_eq!(headers["cache-control"], "no-cache", "{path}");
+        let etag = headers["etag"].clone();
+        assert!(
+            etag.starts_with('"') && etag.ends_with('"') && etag.len() == 18,
+            "{etag}"
+        );
+        let (status, headers, again) = get_with(
+            &app,
+            "localhost",
+            path,
+            &[("if-none-match", etag.as_bytes())],
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
+        assert!(again.is_empty());
+        assert_eq!(headers["etag"], etag);
+        // A different tag gets the full page.
+        let (status, _, full) = get_with(
+            &app,
+            "localhost",
+            path,
+            &[("if-none-match", b"\"0000000000000000\"")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(full, body);
+    }
+    let (_, headers, _) = get(&app, "localhost", "/nope").await;
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!headers.contains_key("etag"));
+    let (status, headers, _) = get(&app, "localhost", "/assets/default/00000000/style.css").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["cache-control"], "no-store");
+}
+
+#[tokio::test]
+async fn public_pages_have_no_script() {
+    let app = app_with(&[]).await;
+    published(&app, "Hello", 1, &["tag"]).await;
+    for path in ["/", "/posts/hello", "/nope"] {
+        let (_, _, body) = get(&app, "localhost", path).await;
+        assert!(!body.contains("<script"), "{path}");
+        assert!(!has_on_attribute(&body), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn site_language_switches_copy() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(body.contains(r#"<html lang="en">"#));
+    assert!(body.contains("Latest posts"));
+    set_setting(&app, "site_language", "vi").await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(body.contains(r#"<html lang="vi">"#));
+    assert!(body.contains("Bài mới"));
+}
+
+#[tokio::test]
+async fn admin_routes_keep_admin_csp() {
+    let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "myblog.test")]).await;
+    let (_, headers, _) = get(&app, "myblog.test", "/").await;
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
+    for path in [
+        "/admin/login",
+        "/admin/no-such-page",
+        "/api/v1/nope",
+        "/healthz",
+    ] {
+        let (_, headers, _) = get(&app, "myblog.test", path).await;
+        assert_ne!(
+            headers.get("content-security-policy").map(String::as_str),
+            Some(PUBLIC_CSP),
+            "{path}"
+        );
+    }
+    let (_, headers, _) = get(&app, "myblog.test", "/admin/login").await;
+    assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
+}
+
+/// True when `html` matches `\son[a-z]+=` (an event handler attribute).
+fn has_on_attribute(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    (0..bytes.len()).any(|i| {
+        if !bytes[i].is_ascii_whitespace() || !html[i + 1..].starts_with("on") {
+            return false;
+        }
+        let rest = &bytes[i + 3..];
+        let letters = rest.iter().take_while(|b| b.is_ascii_lowercase()).count();
+        letters > 0 && rest.get(letters) == Some(&b'=')
+    })
+}
+
+#[test]
+fn on_attribute_check_works() {
+    assert!(has_on_attribute(r#"<img src=x onerror=y>"#));
+    assert!(has_on_attribute("<a\nonclick=\"x\">"));
+    assert!(!has_on_attribute("<p>read on: online</p>"));
 }

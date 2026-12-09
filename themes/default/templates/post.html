@@ -1,19 +1,37 @@
 {% extends "base.html" %}
 {% block title %}{{ post.title }} · {{ site.title }}{% endblock %}
+{% block meta -%}
+{% if post.summary %}<meta name="description" content="{{ post.summary }}">
+<meta property="og:description" content="{{ post.summary }}">
+{% elif site.description %}<meta name="description" content="{{ site.description }}">
+<meta property="og:description" content="{{ site.description }}">
+{% endif %}<meta property="og:title" content="{{ post.title }}">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="{{ post.published_at|iso }}">
+{%- endblock %}
 {% block content %}
-{% if preview %}<p class="preview">{{ t('preview.banner') }}</p>{% endif %}
-<article>
-<p>{% for tag in post.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a> {% endfor %}</p>
-<h1>{{ post.title }}</h1>
+{% if preview %}<p class="preview-banner" role="note">{{ t('preview.banner') }}</p>
+{% endif %}<div class="layout">
+<article class="post main-column">
+<header class="post-header">
+{% if post.tags %}<p class="tags">{% for tag in post.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>
+{% endif %}<h1 class="post-title">{{ post.title }}</h1>
 <p class="meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time> · {{ t('post.minutes', n=post.reading_minutes) }}</p>
+</header>
+<div class="prose">
 {# body_html is sanitised by render::doc and ammonia: the only |safe in the theme. #}
 {{ post.body_html|safe }}
-</article>
-{% if post.outline|length >= 2 %}<nav class="toc"><p>{{ t('post.toc') }}</p>
-{% for heading in post.outline %}<a href="#{{ heading.id }}">{{ heading.text }}</a>
-{% endfor %}</nav>{% endif %}
-<nav class="neighbours">
-{% if older %}<a href="{{ older.url }}">← {{ t('post.previous') }}: {{ older.title }}</a>{% endif %}
-{% if newer %}<a href="{{ newer.url }}">{{ t('post.next') }} →: {{ newer.title }}</a>{% endif %}
-</nav>
+</div>
+{% if older or newer %}<nav class="neighbours">
+{% if older %}<a class="neighbour neighbour-older" href="{{ older.url }}"><span class="neighbour-label">← {{ t('post.previous') }}</span><span class="neighbour-title">{{ older.title }}</span></a>
+{% endif %}{% if newer %}<a class="neighbour neighbour-newer" href="{{ newer.url }}"><span class="neighbour-label">{{ t('post.next') }} →</span><span class="neighbour-title">{{ newer.title }}</span></a>
+{% endif %}</nav>
+{% endif %}</article>
+{% if post.outline|length >= 2 %}<aside class="sidebar toc">
+<h2 class="sidebar-title">{{ t('post.toc') }}</h2>
+<ol>
+{% for heading in post.outline %}<li class="toc-level-{{ heading.level }}"><a href="#{{ heading.id }}">{{ heading.text }}</a></li>
+{% endfor %}</ol>
+</aside>
+{% endif %}</div>
 {% endblock %}
