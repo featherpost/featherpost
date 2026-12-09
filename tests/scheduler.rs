@@ -104,3 +104,27 @@ async fn tick_without_due_posts_keeps_cache() {
     assert_eq!(count, 0);
     assert_eq!(app.state.pages.bytes(), cached);
 }
+
+async fn finishes(handle: tokio::task::JoinHandle<()>) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+        .await
+        .is_ok()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawn_stops_on_signal() {
+    let app = app_with(&[]).await;
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let handle = featherpost::jobs::scheduler::spawn(app.db.clone(), app.state.pages.clone(), rx);
+    tx.send(true).unwrap();
+    assert!(finishes(handle).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spawn_stops_when_sender_dropped() {
+    let app = app_with(&[]).await;
+    let (tx, rx) = tokio::sync::watch::channel(false);
+    let handle = featherpost::jobs::scheduler::spawn(app.db.clone(), app.state.pages.clone(), rx);
+    drop(tx);
+    assert!(finishes(handle).await);
+}

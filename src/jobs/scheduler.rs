@@ -40,8 +40,8 @@ pub fn spawn(
                         tracing::error!(%err, "scheduler tick failed");
                     }
                 }
-                _ = shutdown.changed() => {
-                    if *shutdown.borrow() { break; }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { break; }
                 }
             }
         }
