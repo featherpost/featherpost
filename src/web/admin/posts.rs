@@ -1,10 +1,10 @@
-//! The `/admin/posts` area: the post list (the editor and the post actions
-//! are added by later routes).
+//! The `/admin/posts` area: the post list, and the editor with its form
+//! actions (in `posts/editor.rs`).
 
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::Html;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
@@ -15,10 +15,16 @@ use crate::error::AppError;
 use crate::services::posts::{self, AdminFilter, PostListItem};
 use crate::web::extract::{CsrfToken, CurrentUser};
 
+mod editor;
+
 const PER_PAGE: u32 = 20;
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/admin/posts", get(list))
+    Router::new()
+        .route("/admin/posts", get(list).post(editor::create))
+        .route("/admin/posts/new", get(editor::new_post))
+        .route("/admin/posts/{id}", post(editor::update))
+        .route("/admin/posts/{id}/edit", get(editor::edit))
 }
 
 #[derive(Deserialize)]

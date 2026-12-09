@@ -1,6 +1,6 @@
 //! Admin UI translations (English and Vietnamese) and language negotiation.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
 /// A supported admin language.
@@ -49,6 +49,21 @@ static CATALOGS: LazyLock<HashMap<Locale, HashMap<String, String>>> = LazyLock::
 /// The translation of `key`, or `None` if the catalog lacks it.
 pub fn translate(locale: Locale, key: &str) -> Option<&'static str> {
     CATALOGS.get(&locale)?.get(key).map(String::as_str)
+}
+
+/// Every entry whose key starts with `prefix` (e.g. `editor.`), sorted by key,
+/// for strings handed to the admin JavaScript.
+pub fn with_prefix(locale: Locale, prefix: &str) -> BTreeMap<&'static str, &'static str> {
+    CATALOGS
+        .get(&locale)
+        .map(|catalog| {
+            catalog
+                .iter()
+                .filter(|(key, _)| key.starts_with(prefix))
+                .map(|(key, text)| (key.as_str(), text.as_str()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Pick the admin language from an `Accept-Language` header; English by default.
@@ -110,6 +125,14 @@ mod tests {
         assert_eq!(translate(Locale::Vi, "nav.dashboard"), Some("Tổng quan"));
         assert_eq!(translate(Locale::En, "nav.dashboard"), Some("Overview"));
         assert_eq!(translate(Locale::En, "missing.key"), None);
+    }
+
+    #[test]
+    fn with_prefix_filters_keys() {
+        let nav = with_prefix(Locale::En, "nav.");
+        assert_eq!(nav.get("nav.dashboard"), Some(&"Overview"));
+        assert!(nav.keys().all(|k| k.starts_with("nav.")));
+        assert!(with_prefix(Locale::Vi, "no-such-prefix.").is_empty());
     }
 
     #[test]

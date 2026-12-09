@@ -24,8 +24,9 @@
 <title>{% block title %}{% endblock %} · Featherpost</title>
 <link rel="stylesheet" href="{{ asset_url('admin.css') }}">
 <script src="{{ asset_url('admin.js') }}" defer></script>
+{%- block head %}{% endblock %}
 </head>
-<body>
+<body{% block body_class %}{% endblock %}>
 <div class="shell">
 <nav class="sidebar" aria-label="{{ t('admin.label') }}">
 <div class="brand">{{ logo(26) }}<strong>Featherpost</strong>{{ bell() }}</div>

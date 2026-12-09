@@ -1,0 +1,134 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{% if id %}{{ t("editor.title") }}{% else %}{{ t("editor.new_title") }}{% endif %}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ asset_url('editor.css') }}">
+<script src="{{ asset_url('editor.js') }}" defer></script>
+{%- endblock %}
+{% block body_class %} class="page-editor"{% endblock %}
+{% block content %}
+{%- if trashed %}
+<form class="notice trash-notice" method="post" action="/admin/posts/{{ id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<span>{{ t("editor.in_trash") }}</span>
+<button class="button" type="submit">{{ t("posts.restore") }}</button>
+</form>
+{%- endif %}
+<form id="post-form" class="editor-page" method="post" action="{% if id %}/admin/posts/{{ id }}{% else %}/admin/posts{% endif %}" data-post-id="{% if id %}{{ id }}{% endif %}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<fieldset class="editor-fields"{% if trashed %} disabled{% endif %}>
+<header class="editor-head">
+<a class="back-link" href="/admin/posts" aria-label="{{ t('nav.posts') }}">{{ icon("back") }}<span class="button-label">{{ t("nav.posts") }}</span></a>
+<p id="save-status" class="save-status{% if saved %} is-saved{% endif %}" role="status">{% if saved %}{{ t(saved) }}{% else %}{{ t(status_key) }}{% endif %}</p>
+<div class="editor-actions">
+{%- if id %}
+<button class="button preview-button" type="submit" form="preview-form">{{ t("editor.preview") }}</button>
+{%- else %}
+<button class="button preview-button" type="button" disabled>{{ t("editor.preview") }}</button>
+{%- endif %}
+{%- if status != "published" %}
+<button class="button save-button" type="submit" name="action" value="save">{{ t("editor.save_draft") }}</button>
+{%- endif %}
+<button class="button icon-button settings-button" type="button" aria-label="{{ t('editor.settings') }}" aria-controls="post-settings" aria-haspopup="dialog">{{ icon("settings", 20) }}</button>
+<button id="primary-action" class="button button-primary primary-button" type="submit" name="action" value="{{ primary_action }}" aria-label="{{ t(primary_label) }}">{{ icon("send", 20) }}<span class="button-label">{{ t(primary_label) }}</span></button>
+</div>
+</header>
+<div class="editor-main">
+{%- if notice %}
+<p class="notice">{{ t(notice) }}</p>
+{%- endif %}
+{%- if errors.form %}
+<p class="alert" role="alert">{{ t(errors.form) }}</p>
+{%- endif %}
+<label class="visually-hidden" for="post-title">{{ t("editor.title_label") }}</label>
+<input id="post-title" class="title-input" name="title" value="{{ title }}" maxlength="200" autocomplete="off" placeholder="{{ t('editor.title_placeholder') }}"{% if errors.title %} aria-invalid="true" aria-describedby="title-error"{% endif %}>
+{%- if errors.title %}
+<p class="field-error" id="title-error">{{ t(errors.title) }}</p>
+{%- endif %}
+<div id="toolbar" class="editor-toolbar" role="toolbar" aria-label="{{ t('editor.toolbar') }}"></div>
+{%- if errors.content %}
+<p class="field-error" id="content-error">{{ t(errors.content) }}</p>
+{%- endif %}
+<div id="editor" class="editor-body" aria-label="{{ t('editor.content_label') }}"></div>
+<noscript><p class="notice noscript-notice">{{ t("editor.needs_js") }}</p></noscript>
+<input type="hidden" name="content_json" value="{{ content_json }}">
+<input type="hidden" name="publish_at" value="{{ publish_at }}">
+</div>
+<dialog id="post-settings" class="post-settings" open aria-labelledby="settings-heading">
+<div class="settings-head">
+<h2 id="settings-heading">{{ t("editor.settings") }}</h2>
+<button class="icon-button dialog-close" type="button" data-close aria-label="{{ t('editor.close') }}">{{ icon("close", 20) }}</button>
+</div>
+<div class="field">
+<label for="post-status">{{ t("editor.status") }}</label>
+<select id="post-status" aria-controls="primary-action">
+{%- for c in choices %}
+<option value="{{ c.action }}" data-label="{{ t(c.button) }}"{% if c.selected %} selected{% endif %}>{{ t(c.label) }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="field" id="publish-time-field"{% if primary_action != "schedule" %} hidden{% endif %}>
+<label for="publish-time">{{ t("editor.publish_time") }}</label>
+<input id="publish-time" type="datetime-local" data-utc="{{ publish_at }}" aria-describedby="tz-hint{% if errors.publish_at %} publish-at-error{% endif %}"{% if errors.publish_at %} aria-invalid="true"{% endif %}>
+<span class="hint" id="tz-hint">{{ t("editor.tz_hint") }} <span id="tz-name">UTC</span></span>
+{%- if errors.publish_at %}
+<p class="field-error" id="publish-at-error">{{ t(errors.publish_at) }}</p>
+{%- endif %}
+</div>
+<div class="field">
+<label for="post-slug">{{ t("editor.slug") }}</label>
+<input id="post-slug" name="slug" value="{{ slug }}" maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="slug-hint{% if errors.slug %} slug-error{% endif %}"{% if errors.slug %} aria-invalid="true"{% endif %}>
+<span class="hint" id="slug-hint">/posts/{% if slug %}{{ slug }}{% else %}… ({{ t("editor.slug_empty") }}){% endif %}</span>
+{%- if errors.slug %}
+<p class="field-error" id="slug-error">{{ t(errors.slug) }}</p>
+{%- endif %}
+</div>
+<div class="field">
+<label for="post-tags">{{ t("editor.tags") }}</label>
+<input id="post-tags" name="tags" value="{{ tags }}" autocomplete="off" aria-describedby="tags-hint{% if errors.tags %} tags-error{% endif %}"{% if errors.tags %} aria-invalid="true"{% endif %}>
+<span class="hint" id="tags-hint">{{ t("editor.tags_hint") }}</span>
+{%- if errors.tags %}
+<p class="field-error" id="tags-error">{{ t(errors.tags) }}</p>
+{%- endif %}
+</div>
+<div class="field">
+<label for="post-summary">{{ t("editor.summary") }}</label>
+<textarea id="post-summary" name="summary" maxlength="300" rows="4" aria-describedby="summary-hint{% if errors.summary %} summary-error{% endif %}"{% if errors.summary %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
+<span class="hint" id="summary-hint">{{ t("editor.summary_hint") }}</span>
+{%- if errors.summary %}
+<p class="field-error" id="summary-error">{{ t(errors.summary) }}</p>
+{%- endif %}
+</div>
+{%- if id %}
+<section class="versions" aria-labelledby="versions-heading">
+<h3 id="versions-heading">{{ t("editor.versions") }}</h3>
+{%- if revisions %}
+<ul class="version-list">
+{%- for r in revisions %}
+<li><time datetime="{{ r.created_at }}" data-format="datetime">{{ r.fallback }}</time>{% if loop.first %} <span class="muted">· {{ t("editor.current_version") }}</span>{% endif %}</li>
+{%- endfor %}
+</ul>
+{%- else %}
+<p class="muted">{{ t("editor.no_versions") }}</p>
+{%- endif %}
+<a href="/admin/posts/{{ id }}/revisions">{{ t("editor.view_versions") }}</a>
+</section>
+{%- if not trashed %}
+<button class="link-button action-danger trash-button" type="submit" form="trash-form">{{ t("editor.trash") }}</button>
+{%- endif %}
+{%- endif %}
+</dialog>
+</fieldset>
+</form>
+{%- if id %}
+<form id="preview-form" method="post" action="/admin/posts/{{ id }}/preview" target="_blank" hidden>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+</form>
+{%- if not trashed %}
+<form id="trash-form" method="post" action="/admin/posts/{{ id }}/trash" hidden>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+</form>
+{%- endif %}
+{%- endif %}
+<script type="application/json" id="post-data">{{ data|tojson }}</script>
+{% endblock %}

@@ -67,10 +67,12 @@ impl FromRequestParts<AppState> for CsrfToken {
     }
 }
 
-const MAX_FORM_BYTES: usize = 64 * 1024;
+/// The body limit of admin forms.
+pub(crate) const MAX_FORM_BYTES: usize = 64 * 1024;
 
-/// A urlencoded form whose `_csrf` field matches the CSRF cookie.
-pub(crate) struct CsrfForm<T>(pub T);
+/// A urlencoded form whose `_csrf` field matches the CSRF cookie, of at most
+/// `LIMIT` bytes.
+pub(crate) struct CsrfForm<T, const LIMIT: usize = MAX_FORM_BYTES>(pub T);
 
 #[derive(Deserialize)]
 struct CsrfField {
@@ -82,12 +84,12 @@ fn forbidden() -> Response {
     (StatusCode::FORBIDDEN, "Forbidden").into_response()
 }
 
-impl<T: DeserializeOwned> FromRequest<AppState> for CsrfForm<T> {
+impl<T: DeserializeOwned, const LIMIT: usize> FromRequest<AppState> for CsrfForm<T, LIMIT> {
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
         let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
-        let bytes = to_bytes(req.into_body(), MAX_FORM_BYTES)
+        let bytes = to_bytes(req.into_body(), LIMIT)
             .await
             .map_err(|_| (StatusCode::PAYLOAD_TOO_LARGE, "Form too large").into_response())?;
         let field: CsrfField = serde_urlencoded::from_bytes(&bytes).map_err(|_| forbidden())?;

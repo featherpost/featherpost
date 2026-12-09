@@ -24,7 +24,8 @@ mod settings;
 mod setup;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
-/// The whole admin answers with the admin CSP and `X-Robots-Tag`, in every mode.
+/// The whole admin answers with `X-Robots-Tag` and the admin CSP (unless a
+/// handler set its own), in every mode.
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
 pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let protected = Router::new()
@@ -51,7 +52,9 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
             header::HeaderName::from_static("x-robots-tag"),
             HeaderValue::from_static("noindex, nofollow"),
         ))
-        .layer(SetResponseHeaderLayer::overriding(
+        // A handler may set its own policy (the editor does); every other
+        // admin response gets this strict one.
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::CONTENT_SECURITY_POLICY,
             HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
         ))
