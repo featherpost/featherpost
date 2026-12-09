@@ -102,6 +102,14 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/dashboard.html"),
     ),
     ("more.html", include_str!("../../templates/admin/more.html")),
+    (
+        "auth_layout.html",
+        include_str!("../../templates/admin/auth_layout.html"),
+    ),
+    (
+        "setup.html",
+        include_str!("../../templates/admin/setup.html"),
+    ),
 ];
 
 impl AdminTemplates {

@@ -12,10 +12,6 @@ pub(crate) struct CookieNames {
     pub csrf: &'static str,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the setup and sign-in pages, added next")
-)]
 const SESSION_MAX_AGE: u32 = 30 * 24 * 60 * 60;
 
 pub(crate) fn names(mode: DeployMode) -> CookieNames {
@@ -43,10 +39,6 @@ pub(crate) fn read(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the setup and sign-in pages, added next")
-)]
 pub(crate) fn session_cookie(mode: DeployMode, value: &str) -> HeaderValue {
     build(
         mode,
@@ -60,7 +52,6 @@ pub(crate) fn clear_session_cookie(mode: DeployMode) -> HeaderValue {
     build(mode, names(mode).session, "", "SameSite=Lax; Max-Age=0")
 }
 
-#[expect(dead_code, reason = "used by the setup and sign-in pages, added next")]
 pub(crate) fn csrf_cookie(mode: DeployMode, value: &str) -> HeaderValue {
     build(mode, names(mode).csrf, value, "SameSite=Strict")
 }

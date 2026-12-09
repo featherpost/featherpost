@@ -3,7 +3,7 @@
 use axum::body::to_bytes;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -23,23 +23,22 @@ pub(crate) struct CurrentUser {
 
 /// The CSRF token for forms on this page. When the visitor has none yet a
 /// new one is made; the handler must then send [`CsrfToken::set_cookie`].
-#[expect(dead_code, reason = "used by the setup and sign-in pages, added next")]
 pub(crate) struct CsrfToken {
     pub value: String,
     pub is_new: bool,
     mode: crate::config::DeployMode,
 }
 
-#[expect(dead_code, reason = "used by the setup and sign-in pages, added next")]
 impl CsrfToken {
-    /// The `Set-Cookie` header to send when the token is new.
-    pub fn set_cookie(&self) -> Option<(HeaderName, HeaderValue)> {
-        self.is_new.then(|| {
-            (
+    /// Add the `Set-Cookie` header to `res` when the token is new.
+    pub fn attach(&self, mut res: Response) -> Response {
+        if self.is_new {
+            res.headers_mut().append(
                 header::SET_COOKIE,
                 cookies::csrf_cookie(self.mode, &self.value),
-            )
-        })
+            );
+        }
+        res
     }
 }
 

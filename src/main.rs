@@ -79,6 +79,10 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     );
 
     let state = AppState::new(cfg, database.clone())?;
+    if featherpost::services::auth::needs_setup(&database).await? {
+        let token = state.issue_setup_token();
+        tracing::warn!("first-run setup: open /admin/setup?token={token} on the admin host");
+    }
     axum::serve(listener, app::router(state))
         .with_graceful_shutdown(shutdown_signal())
         .await

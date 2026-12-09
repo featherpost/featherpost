@@ -165,3 +165,139 @@ async fn post_without_session_is_unauthorized() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+const VI: (&str, &[u8]) = ("accept-language", b"vi");
+
+fn setup_body(token: &str, password: &str) -> String {
+    format!(
+        "_csrf={CSRF}&token={token}&email=owner%40example.com&display_name=Owner\
+         &password={p}&password_confirm={p}&site_title=Nh%E1%BA%ADt+k%C3%BD",
+        p = password.replace(' ', "+")
+    )
+}
+
+fn csrf_cookie(app: &TestApp) -> String {
+    format!("{}={CSRF}", csrf_name(app))
+}
+
+#[tokio::test]
+async fn setup_with_right_token_creates_admin() {
+    let app = app_with(&[]).await;
+    let token = app.state.issue_setup_token();
+    let (status, headers, body) = get_with(
+        &app,
+        "localhost",
+        &format!("/admin/setup?token={token}"),
+        &[VI],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Cài đặt Featherpost"));
+    assert!(headers["set-cookie"].contains("fp_csrf="));
+
+    let origin = Some("http://localhost");
+    let (status, headers, _) = post_form(
+        &app,
+        "localhost",
+        "/admin/setup",
+        &csrf_cookie(&app),
+        &setup_body(&token, PASSWORD),
+        origin,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin");
+    let session = headers["set-cookie"].split(';').next().unwrap().to_string();
+    assert!(session.starts_with("fp_session="));
+    let (status, _, _) = get_with(
+        &app,
+        "localhost",
+        "/admin",
+        &[("cookie", session.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let title = featherpost::services::settings::site_title(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(title, "Nhật ký");
+}
+
+#[tokio::test]
+async fn setup_wrong_or_missing_token_is_404() {
+    let app = app_with(&[]).await;
+    let _token = app.state.issue_setup_token();
+    for path in ["/admin/setup", "/admin/setup?token=wrong"] {
+        let (status, _, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    let (status, _, _) = post_form(
+        &app,
+        "localhost",
+        "/admin/setup",
+        &csrf_cookie(&app),
+        &setup_body("wrong", PASSWORD),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn setup_is_gone_after_admin_exists() {
+    let app = app_with(&[]).await;
+    let token = app.state.issue_setup_token();
+    let body = setup_body(&token, PASSWORD);
+    let origin = Some("http://localhost");
+    let first = post_form(
+        &app,
+        "localhost",
+        "/admin/setup",
+        &csrf_cookie(&app),
+        &body,
+        origin,
+    )
+    .await;
+    assert_eq!(first.0, StatusCode::SEE_OTHER);
+    let replay = post_form(
+        &app,
+        "localhost",
+        "/admin/setup",
+        &csrf_cookie(&app),
+        &body,
+        origin,
+    )
+    .await;
+    assert_eq!(replay.0, StatusCode::NOT_FOUND);
+    let (status, _, _) = get(&app, "localhost", &format!("/admin/setup?token={token}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        featherpost::repo::users::count(&app.db.read).await.unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn setup_errors_keep_fields() {
+    let app = app_with(&[]).await;
+    let token = app.state.issue_setup_token();
+    let (status, _, body) = send(
+        &app,
+        axum::http::Method::POST,
+        "localhost",
+        "/admin/setup",
+        &[
+            ("content-type", b"application/x-www-form-urlencoded"),
+            ("cookie", csrf_cookie(&app).as_bytes()),
+            ("origin", b"http://localhost"),
+            VI,
+        ],
+        &setup_body(&token, "shortpw"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("owner@example.com"));
+    assert!(body.contains("Mật khẩu cần ít nhất 12 ký tự."));
+    assert!(!body.contains("shortpw"));
+}

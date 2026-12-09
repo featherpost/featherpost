@@ -42,6 +42,32 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Make a new one-time setup token and remember it (first run only).
+    pub fn issue_setup_token(&self) -> String {
+        let token = crate::security::tokens::random_hex();
+        *self.setup_token_slot() = Some(token.clone());
+        token
+    }
+
+    /// True when `token` is the current setup token.
+    pub fn setup_token_matches(&self, token: &str) -> bool {
+        self.setup_token_slot()
+            .as_deref()
+            .is_some_and(|t| crate::security::tokens::constant_time_eq(t, token))
+    }
+
+    /// Forget the setup token once setup is done.
+    pub fn clear_setup_token(&self) {
+        *self.setup_token_slot() = None;
+    }
+
+    fn setup_token_slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        // The slot holds a plain string; a poisoned lock still holds a usable value.
+        self.setup_token.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
 #[derive(Clone)]
 struct Sites {
     cfg: Arc<Config>,

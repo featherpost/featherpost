@@ -10,6 +10,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
+use crate::security::passwords::PasswordProblem;
+use crate::services::ServiceError;
 use crate::web::extract::CurrentUser;
 use crate::web::middleware::{no_store, require_same_origin, require_session};
 
@@ -17,6 +19,7 @@ mod assets;
 mod auth;
 pub(crate) mod dashboard;
 mod more;
+mod setup;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
 /// The whole admin answers with the admin CSP and `X-Robots-Tag`, in every mode.
@@ -26,7 +29,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(more::routes())
         .merge(auth::protected_routes())
         .route_layer(from_fn_with_state(state.clone(), require_session));
-    let public = Router::new().merge(assets::routes());
+    let public = Router::new().merge(assets::routes()).merge(setup::routes());
 
     Router::new()
         .merge(public)
@@ -104,4 +107,17 @@ pub(crate) fn render_page(
         },
     )?;
     Ok(Html(html))
+}
+
+/// The catalog key of the message to show on a form for a service error,
+/// or `None` when the error is not about the form's input.
+pub(crate) fn form_error_key(err: &ServiceError) -> Option<&'static str> {
+    Some(match err {
+        ServiceError::Password(PasswordProblem::TooShort) => "error.password_short",
+        ServiceError::Password(PasswordProblem::TooLong) => "error.password_long",
+        ServiceError::Password(PasswordProblem::TooCommon) => "error.password_common",
+        ServiceError::PasswordMismatch => "error.password_mismatch",
+        ServiceError::InvalidInput(key) => key,
+        _ => return None,
+    })
 }
