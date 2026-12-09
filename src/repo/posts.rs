@@ -158,6 +158,70 @@ pub async fn due_scheduled(db: impl SqliteExecutor<'_>, now: &str) -> anyhow::Re
     .await?)
 }
 
+/// Put a post into the search index, replacing its previous entry. Callers
+/// pass text already folded with `services::search::fold_d`.
+pub async fn index(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    title: &str,
+    summary: &str,
+    body: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO posts_fts (rowid, title, summary, body) VALUES (?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(summary)
+    .bind(body)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+pub async fn unindex(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM posts_fts WHERE rowid = ?")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Post IDs matching an FTS5 query (built by `services::search::fts_query`),
+/// best match first, and the total number of matches.
+pub async fn search<'c, E>(
+    db: E,
+    fts_query: &str,
+    published_only: bool,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<i64>, i64)>
+where
+    E: SqliteExecutor<'c> + Copy,
+{
+    let filter = if published_only {
+        " AND posts.status = 'published' AND posts.deleted_at IS NULL"
+    } else {
+        ""
+    };
+    let from = format!(
+        "FROM posts_fts JOIN posts ON posts.id = posts_fts.rowid WHERE posts_fts MATCH ?{filter}"
+    );
+    let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT posts.id {from} ORDER BY bm25(posts_fts), posts.id DESC LIMIT ? OFFSET ?"
+    )))
+    .bind(fts_query)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(db)
+    .await?;
+    let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {from}")))
+        .bind(fts_query)
+        .fetch_one(db)
+        .await?;
+    Ok((ids, total))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -273,5 +337,89 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
+    }
+
+    async fn published(db: &crate::db::Db, title: &str, body: &str) -> i64 {
+        let id = insert(&db.write, author_once(db).await).await.unwrap();
+        index(&db.write, id, title, "", body).await.unwrap();
+        id
+    }
+
+    async fn author_once(db: &crate::db::Db) -> i64 {
+        match crate::repo::users::first_email(&db.read).await.unwrap() {
+            Some(email) => {
+                crate::repo::users::find_by_email(&db.read, &email)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .id
+            }
+            None => author(db).await,
+        }
+    }
+
+    #[tokio::test]
+    async fn search_matches_without_accents() {
+        let (_dir, db) = test_db().await;
+        let id = published(&db, "Sao lưu dữ liệu", "").await;
+        let (ids, total) = search(&db.read, r#""sao" "luu"*"#, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!((ids, total), (vec![id], 1));
+        let (ids, _) = search(&db.read, r#""khac"*"#, false, 10, 0).await.unwrap();
+        assert!(ids.is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_published_only_and_paging() {
+        let (_dir, db) = test_db().await;
+        let draft = published(&db, "rust", "").await;
+        let a = published(&db, "rust rust rust", "").await;
+        let b = published(&db, "rust", "rust").await;
+        for id in [a, b] {
+            set_status(&db.write, id, "published", Some("2026-01-01T00:00:00.000Z"))
+                .await
+                .unwrap();
+        }
+        let (ids, total) = search(&db.read, r#""rust"*"#, false, 10, 0).await.unwrap();
+        assert_eq!((ids.len(), total), (3, 3));
+        let (ids, total) = search(&db.read, r#""rust"*"#, true, 10, 0).await.unwrap();
+        assert_eq!(total, 2);
+        assert!(!ids.contains(&draft));
+        let (page2, total) = search(&db.read, r#""rust"*"#, true, 1, 1).await.unwrap();
+        assert_eq!((page2.len(), total), (1, 2));
+        set_deleted(&db.write, a, Some("2026-01-02T00:00:00.000Z"))
+            .await
+            .unwrap();
+        assert_eq!(
+            search(&db.read, r#""rust"*"#, true, 10, 0).await.unwrap().1,
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn index_replaces_and_unindex_removes() {
+        let (_dir, db) = test_db().await;
+        let id = published(&db, "old", "").await;
+        index(&db.write, id, "new", "", "").await.unwrap();
+        assert!(
+            search(&db.read, r#""old"*"#, false, 10, 0)
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        assert_eq!(
+            search(&db.read, r#""new"*"#, false, 10, 0).await.unwrap().0,
+            [id]
+        );
+        unindex(&db.write, id).await.unwrap();
+        assert!(
+            search(&db.read, r#""new"*"#, false, 10, 0)
+                .await
+                .unwrap()
+                .0
+                .is_empty()
+        );
     }
 }
