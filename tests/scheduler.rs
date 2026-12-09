@@ -65,7 +65,9 @@ async fn tick_publishes_due_posts() {
     let due = scheduled(&app, &user, "Due", minutes(1)).await;
     let later = scheduled(&app, &user, "Later", minutes(3)).await;
 
-    let count = tick(&app.db, &app.state.pages, minutes(2)).await.unwrap();
+    let count = tick(&app.db, &app.state.pages, minutes(2), &mut None)
+        .await
+        .unwrap();
 
     assert_eq!(count, 1);
     assert_eq!(status(&app, due).await, "published");
@@ -83,7 +85,9 @@ async fn scheduler_publish_clears_cache() {
     assert!(!body.contains("Scheduled Title"));
     assert!(app.state.pages.bytes() > 0, "home page is cached");
 
-    tick(&app.db, &app.state.pages, minutes(2)).await.unwrap();
+    tick(&app.db, &app.state.pages, minutes(2), &mut None)
+        .await
+        .unwrap();
 
     assert_eq!(app.state.pages.bytes(), 0);
     let (_, _, body) = get(&app, "localhost", "/").await;
@@ -99,10 +103,75 @@ async fn tick_without_due_posts_keeps_cache() {
     let cached = app.state.pages.bytes();
     assert!(cached > 0);
 
-    let count = tick(&app.db, &app.state.pages, minutes(2)).await.unwrap();
+    let count = tick(&app.db, &app.state.pages, minutes(2), &mut None)
+        .await
+        .unwrap();
 
     assert_eq!(count, 0);
     assert_eq!(app.state.pages.bytes(), cached);
+}
+
+fn at(rfc3339: &str) -> jiff::Timestamp {
+    rfc3339.parse().unwrap()
+}
+
+#[tokio::test]
+async fn new_year_in_the_site_zone_clears_the_cache() {
+    let app = app_with(&[]).await;
+    let mut year = None;
+    let pages = &app.state.pages;
+
+    tick(&app.db, pages, at("2026-12-31T23:58:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(year, Some(2026));
+    get(&app, "localhost", "/").await;
+    let cached = pages.bytes();
+    assert!(cached > 0);
+
+    tick(&app.db, pages, at("2026-12-31T23:59:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(pages.bytes(), cached, "same year keeps the cache");
+
+    tick(&app.db, pages, at("2027-01-01T00:00:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(pages.bytes(), 0);
+    assert_eq!(year, Some(2027));
+
+    // Cached again, a later tick in 2027 leaves it alone.
+    get(&app, "localhost", "/").await;
+    let cached = pages.bytes();
+    tick(&app.db, pages, at("2027-01-01T00:01:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(pages.bytes(), cached);
+}
+
+#[tokio::test]
+async fn the_year_follows_the_site_time_zone() {
+    let app = app_with(&[]).await;
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_timezone', ?)")
+        .bind(r#""Asia/Ho_Chi_Minh""#)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let mut year = None;
+    let pages = &app.state.pages;
+    // 16:59 UTC is 23:59 on New Year's Eve in Ho Chi Minh City (UTC+7).
+    tick(&app.db, pages, at("2026-12-31T16:59:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(year, Some(2026));
+    get(&app, "localhost", "/").await;
+    assert!(pages.bytes() > 0);
+
+    tick(&app.db, pages, at("2026-12-31T17:00:00Z"), &mut year)
+        .await
+        .unwrap();
+    assert_eq!(year, Some(2027));
+    assert_eq!(pages.bytes(), 0);
 }
 
 async fn finishes(handle: tokio::task::JoinHandle<()>) -> bool {

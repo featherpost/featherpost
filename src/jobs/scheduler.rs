@@ -13,13 +13,28 @@ use crate::services::{self, ServiceError};
 const PERIOD: Duration = Duration::from_secs(60);
 
 /// Publish every scheduled post due at `now`; drop the page cache when at
-/// least one was published. Returns how many.
-pub async fn tick(db: &Db, pages: &PageCache, now: jiff::Timestamp) -> Result<usize, ServiceError> {
+/// least one was published, or when the year in the site time zone differs
+/// from `last_year` (cached footers carry the year). `last_year` is the
+/// year seen by the previous tick, `None` before the first. Returns how
+/// many posts were published.
+pub async fn tick(
+    db: &Db,
+    pages: &PageCache,
+    now: jiff::Timestamp,
+    last_year: &mut Option<i16>,
+) -> Result<usize, ServiceError> {
     let ids = services::posts::publish_due(db, now).await?;
     if !ids.is_empty() {
         pages.clear();
         tracing::info!(?ids, "scheduled posts published");
     }
+    let site = services::settings::site(db).await?;
+    let year = site.timezone.to_datetime(now).year();
+    if last_year.is_some_and(|seen| seen != year) {
+        pages.clear();
+        tracing::info!(year, "new year in the site time zone, page cache cleared");
+    }
+    *last_year = Some(year);
     Ok(ids.len())
 }
 
@@ -31,12 +46,13 @@ pub fn spawn(
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
+        let mut last_year = None;
         let mut timer = interval(PERIOD);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    if let Err(err) = tick(&db, &pages, jiff::Timestamp::now()).await {
+                    if let Err(err) = tick(&db, &pages, jiff::Timestamp::now(), &mut last_year).await {
                         tracing::error!(%err, "scheduler tick failed");
                     }
                 }
