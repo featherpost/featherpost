@@ -88,7 +88,7 @@ featherpost create-admin --email you@example.com [--name "Your name"]
                           # its sessions; reads the password from stdin
 ```
 
-In Docker: `docker compose exec -T featherpost featherpost create-admin --email you@example.com`, then type the password and press Enter.
+In Docker: `docker compose exec featherpost featherpost create-admin --email you@example.com`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost featherpost create-admin --email you@example.com`.
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 

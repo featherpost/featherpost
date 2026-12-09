@@ -85,10 +85,16 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 async fn create_admin(database: &db::Db, email: &str, name: Option<&str>) -> anyhow::Result<()> {
-    let mut password = String::new();
-    std::io::stdin()
-        .read_line(&mut password)
-        .context("cannot read the password from stdin")?;
+    // Typed at a terminal: do not echo. Piped (scripts, `docker exec -T`): first line.
+    let password = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        rpassword::prompt_password("Password: ").context("cannot read the password")?
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .context("cannot read the password from stdin")?;
+        line
+    };
     let password = password.trim_end_matches(['\r', '\n']);
     let name = name.unwrap_or_else(|| email.trim().split('@').next().unwrap_or_default());
     match services::users::create_or_reset_admin(database, email, name, password).await {

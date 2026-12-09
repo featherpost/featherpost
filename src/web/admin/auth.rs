@@ -97,7 +97,8 @@ async fn sign_in(
     let next = safe_next(Some(&form.next));
     let keys = login_keys(client_ip(peer, &headers), &form.email);
 
-    if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
+    // Counted as a failure up front: parallel requests cannot all get through.
+    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
         let view = LoginView {
             next,
             email: Some(&form.email),
@@ -122,7 +123,6 @@ async fn sign_in(
                 .into_response())
         }
         Err(ServiceError::InvalidCredentials) => {
-            state.limiter.fail(&keys, Instant::now());
             let view = LoginView {
                 next,
                 email: Some(&form.email),

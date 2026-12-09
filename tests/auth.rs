@@ -705,3 +705,64 @@ async fn more_page_has_logout_form() {
     assert!(body.contains(&format!(r#"name="_csrf" value="{CSRF}""#)));
     assert!(body.contains(r#"href="/admin/settings""#));
 }
+
+#[tokio::test]
+async fn parallel_wrong_passwords_get_at_most_five_tries() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let attempts = (0..10).map(|_| login(&app, EMAIL, "wrong password here", ""));
+    let replies = futures_util_join_all(attempts).await;
+    let locked = replies
+        .iter()
+        .filter(|r| r.0 == StatusCode::TOO_MANY_REQUESTS)
+        .count();
+    assert!(
+        locked >= 5,
+        "only {locked} of 10 parallel attempts were refused"
+    );
+    let tried: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action = 'auth.login_failed'")
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    assert!(tried <= 5, "{tried} passwords were checked");
+}
+
+async fn futures_util_join_all<F: std::future::Future>(
+    futures: impl Iterator<Item = F>,
+) -> Vec<F::Output> {
+    let handles: Vec<_> = futures.map(Box::pin).collect();
+    let mut out = Vec::new();
+    // Poll all futures together so they overlap at the await points.
+    let mut pending: Vec<_> = handles.into_iter().map(Some).collect();
+    let mut results: Vec<Option<F::Output>> = (0..pending.len()).map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut done = true;
+        for (i, slot) in pending.iter_mut().enumerate() {
+            if let Some(fut) = slot {
+                match fut.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => {
+                        results[i] = Some(v);
+                        *slot = None;
+                    }
+                    std::task::Poll::Pending => done = false,
+                }
+            }
+        }
+        if done {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    out.extend(results.into_iter().map(Option::unwrap));
+    out
+}
+
+#[tokio::test]
+async fn settings_has_sign_out_for_desktop() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin/settings", &[]).await;
+    assert!(body.contains(r#"action="/admin/logout""#));
+}

@@ -47,16 +47,51 @@ pub fn check_policy(password: &str) -> Result<(), PasswordProblem> {
 }
 
 /// Hash a password with argon2id (crate defaults), off the async threads.
-pub async fn hash(password: String) -> anyhow::Result<String> {
-    tokio::task::spawn_blocking(move || hash_blocking(&password))
+/// Most argon2 computations at once. Each uses ~19 MiB, so this bounds the
+/// memory a burst of sign-in requests can take.
+const MAX_HASHING: usize = 2;
+
+#[cfg(test)]
+static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+static HASHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_HASHING);
+
+/// Run one argon2 computation on the blocking pool, at most
+/// [`MAX_HASHING`] at a time; other callers wait their turn.
+async fn run_argon2<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> anyhow::Result<T> {
+    let permit = HASHING
+        .acquire()
         .await
-        .context("password hashing task failed")?
+        .context("password hashing is shut down")?;
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        #[cfg(test)]
+        {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = ACTIVE.fetch_add(1, SeqCst) + 1;
+            PEAK.fetch_max(now, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let out = work();
+        #[cfg(test)]
+        ACTIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        out
+    });
+    task.await.context("password hashing task failed")
+}
+
+pub async fn hash(password: String) -> anyhow::Result<String> {
+    run_argon2(move || hash_blocking(&password)).await?
 }
 
 /// Check a password against a stored hash. With no hash, a dummy hash is
 /// verified anyway and the result is `false`.
 pub async fn verify(password: String, hash: Option<String>) -> anyhow::Result<bool> {
-    tokio::task::spawn_blocking(move || {
+    run_argon2(move || {
         let (stored, real) = match &hash {
             Some(h) => (h.as_str(), true),
             None => (DUMMY_HASH.as_str(), false),
@@ -67,7 +102,6 @@ pub async fn verify(password: String, hash: Option<String>) -> anyhow::Result<bo
         ok && real
     })
     .await
-    .context("password verification task failed")
 }
 
 fn hash_blocking(password: &str) -> anyhow::Result<String> {
@@ -80,6 +114,18 @@ fn hash_blocking(password: &str) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn argon2_runs_at_most_two_at_a_time() {
+        let tasks: Vec<_> = (0..8)
+            .map(|_| tokio::spawn(verify("guess guess guess".into(), None)))
+            .collect();
+        for task in tasks {
+            task.await.unwrap().unwrap();
+        }
+        let peak = PEAK.load(std::sync::atomic::Ordering::SeqCst);
+        assert!((1..=MAX_HASHING).contains(&peak), "peak {peak}");
+    }
 
     #[test]
     fn policy() {

@@ -31,10 +31,16 @@
 </div>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_password") }}</button></div>
 </form>
-<form class="section-form section-split" method="post" action="/admin/settings/sessions">
+<div class="section-split section-buttons">
+<form method="post" action="/admin/settings/sessions">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button" type="submit">{{ icon("logout") }}{{ t("settings.revoke_sessions") }}</button>
 </form>
+<form method="post" action="/admin/logout">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-danger" type="submit">{{ icon("logout") }}{{ t("nav.logout") }}</button>
+</form>
+</div>
 </section>
 <section class="card section" id="appearance">
 <div class="section-head"><h2>{{ t("settings.appearance") }}</h2><span class="muted">{{ t("settings.appearance_desc") }}</span></div>

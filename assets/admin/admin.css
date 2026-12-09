@@ -692,3 +692,11 @@ fieldset.field legend {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+.section-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.button-danger { color: var(--danger); }
