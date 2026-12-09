@@ -161,12 +161,23 @@ async fn list(
         .unwrap_or(1)
         .max(1);
 
-    let result = if q.is_empty() {
-        posts::list_admin(&state.db, filter, page_no, PER_PAGE).await?
-    } else {
-        posts::search_admin(&state.db, &q, page_no, PER_PAGE).await?
+    let fetch = |page_no| {
+        let (db, q) = (&state.db, &q);
+        async move {
+            if q.is_empty() {
+                posts::list_admin(db, filter, page_no, PER_PAGE).await
+            } else {
+                posts::search_admin(db, q, page_no, PER_PAGE).await
+            }
+        }
     };
+    let mut result = fetch(page_no).await?;
     let pages = result.pages();
+    // A page past the end (e.g. after trashing the only post on the last
+    // page) shows the last page instead of an empty list.
+    if result.page > pages {
+        result = fetch(pages).await?;
+    }
     let first = if result.total == 0 {
         0
     } else {

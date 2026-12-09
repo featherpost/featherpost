@@ -65,6 +65,7 @@
 "error.post_slug" = "Đường dẫn chỉ dùng chữ thường không dấu, chữ số và một dấu gạch nối giữa các từ (tối đa 80 ký tự)."
 "error.post_tags" = "Tối đa 20 tag, mỗi tag tối đa 50 ký tự."
 "error.post_content" = "Không đọc được nội dung. Hãy chép lại phần chữ, tải lại trình soạn thảo rồi thử lại."
+"error.post_content_too_large" = "Bài quá lớn để lưu. Hãy rút ngắn hoặc tách thành nhiều bài."
 "error.post_title_required" = "Hãy thêm tiêu đề trước khi đăng."
 "error.post_schedule_past" = "Hãy chọn một thời điểm trong tương lai."
 "more.account" = "Tài khoản"

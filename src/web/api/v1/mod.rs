@@ -94,17 +94,21 @@ impl From<ServiceError> for ApiError {
                 "conflict",
                 "This changed in the meantime. Reload and try again.",
             ),
-            ServiceError::InvalidInput(key) => Self {
-                status: StatusCode::UNPROCESSABLE_ENTITY,
-                code: if key == "error.post_content" {
-                    "invalid_content"
-                } else {
-                    "invalid_input"
-                },
-                message: Cow::Borrowed(
-                    i18n::translate(Locale::En, key).unwrap_or("The input is not valid."),
-                ),
-            },
+            ServiceError::InvalidInput(key) => {
+                let (status, code) = match key {
+                    // A document over `render::doc::MAX_JSON_BYTES`.
+                    "error.post_content_too_large" => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+                    "error.post_content" => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_content"),
+                    _ => (StatusCode::UNPROCESSABLE_ENTITY, "invalid_input"),
+                };
+                Self {
+                    status,
+                    code,
+                    message: Cow::Borrowed(
+                        i18n::translate(Locale::En, key).unwrap_or("The input is not valid."),
+                    ),
+                }
+            }
             ServiceError::Internal(err) => {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()

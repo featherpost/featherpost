@@ -708,8 +708,15 @@ fn valid_tags(names: &[&str]) -> Result<Vec<(String, String)>, ServiceError> {
     Ok(tags)
 }
 
+/// Render a document. One over the size limit gets its own message: the
+/// writer has to shorten it, not fix it.
 fn render(content_json: &str) -> Result<Rendered, ServiceError> {
-    doc::render(content_json).map_err(|_| ServiceError::InvalidInput("error.post_content"))
+    doc::render(content_json).map_err(|err| match err {
+        doc::DocError::TooLarge => ServiceError::InvalidInput("error.post_content_too_large"),
+        doc::DocError::TooDeep | doc::DocError::Invalid => {
+            ServiceError::InvalidInput("error.post_content")
+        }
+    })
 }
 
 fn new_revision<'a>(

@@ -62,10 +62,12 @@ pub(crate) async fn require_session(
     }
     // GET: come back to this page after signing in. Other methods (a form
     // posted after the session expired): come back to the page the form was on.
+    // The form was not handled, so a `saved` or `notice` message left in
+    // that page's address from an earlier action would be wrong.
     let target = if matches!(*req.method(), Method::GET | Method::HEAD) {
         req.uri().path_and_query().map(|p| p.as_str().to_string())
     } else {
-        referer_path(req.headers())
+        referer_path(req.headers()).map(|path| without_params(&path, &["saved", "notice"]))
     };
     let target = target.unwrap_or_else(|| "/admin".to_string());
     Redirect::to(&format!("/admin/login?next={}", percent_encode(&target))).into_response()
@@ -82,6 +84,23 @@ pub(crate) fn referer_path(headers: &HeaderMap) -> Option<String> {
     let rest = referer.split_once(authority)?.1;
     let path = rest.split('#').next().unwrap_or_default();
     (!path.is_empty()).then(|| path.to_string())
+}
+
+/// `path` (with its query) minus the query parameters named in `drop`.
+fn without_params(path: &str, drop: &[&str]) -> String {
+    let Some((route, query)) = path.split_once('?') else {
+        return path.to_string();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| !drop.contains(&pair.split('=').next().unwrap_or_default()))
+        .collect();
+    if kept.is_empty() {
+        route.to_string()
+    } else {
+        format!("{route}?{}", kept.join("&"))
+    }
 }
 
 /// Admin pages must not be stored by browsers or proxies.

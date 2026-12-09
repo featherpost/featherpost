@@ -41,6 +41,8 @@ async fn create_returns_id_and_edit_url() {
     assert_eq!(v["edit_url"], format!("/admin/posts/{id}/edit"));
     let ed = posts::get_for_edit(&app.db, id).await.unwrap();
     assert_eq!(ed.post.status, "draft");
+    // The editor compares it with the page's after a form save.
+    assert_eq!(v["revision_id"], json!(ed.post.current_revision_id));
 }
 
 #[tokio::test]
@@ -276,4 +278,25 @@ async fn body_limit_is_three_mib() {
     text.push_str(&" ".repeat(2 * 1024 * 1024 + 512 * 1024));
     let reply = api_post(&app, HOST, &path, &cookie, &text).await;
     assert_eq!(reply.0, 200, "{}", &reply.2[..reply.2.len().min(200)]);
+}
+
+#[tokio::test]
+async fn autosave_oversized_document_is_too_large() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = json_of(&api_post(&app, HOST, "/api/v1/posts", &cookie, "").await)["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/v1/posts/{id}/autosave");
+    // A document over 2 MiB in a body under 3 MiB.
+    let big = doc(&"a".repeat(2 * 1024 * 1024 + 256 * 1024));
+    let reply = api_post(&app, HOST, &path, &cookie, &body("T", &big)).await;
+    assert_eq!(reply.0, 413, "{}", &reply.2[..reply.2.len().min(200)]);
+    assert_eq!(code(&reply), "too_large");
+    assert!(
+        json_of(&reply)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("too large")
+    );
 }

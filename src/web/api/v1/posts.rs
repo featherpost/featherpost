@@ -28,9 +28,15 @@ async fn create(
     user: axum::Extension<CurrentUser>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let id = posts::create(&state.db, &user.user).await?;
+    // The editor compares it with the page's after a form save.
+    let revision_id = posts::get_for_edit(&state.db, id).await?.revision.id;
     Ok((
         StatusCode::CREATED,
-        Json(json!({"id": id, "edit_url": format!("/admin/posts/{id}/edit")})),
+        Json(json!({
+            "id": id,
+            "edit_url": format!("/admin/posts/{id}/edit"),
+            "revision_id": revision_id,
+        })),
     ))
 }
 

@@ -110,6 +110,14 @@ async fn edit_page_embeds_post_data() {
     assert_eq!(data["api_base"], "/api/v1");
     assert_eq!(data["csrf"], CSRF);
     assert!(data["autosave"].is_null());
+    // The current revision: the editor clears its local copy only once a
+    // newer one exists.
+    let current = posts::get_for_edit(&app.db, id)
+        .await
+        .unwrap()
+        .post
+        .current_revision_id;
+    assert_eq!(data["revision_id"], json!(current));
     // RFC 3339, compared with the copy the browser may keep.
     assert!(
         data["revision_at"]
@@ -156,6 +164,8 @@ async fn editor_csp_allows_inline_styles_only_here() {
     for path in [
         "/admin/posts/new".to_string(),
         format!("/admin/posts/{id}/edit"),
+        // The revision preview shows the same content as the editor.
+        format!("/admin/posts/{id}/revisions"),
     ] {
         let csp = page(&app, &cookie, &path).await.1["content-security-policy"].clone();
         assert_eq!(csp, EDITOR_CSP, "{path}");
@@ -663,4 +673,70 @@ async fn restore_foreign_revision_404() {
     )
     .await;
     assert_eq!(reply.0, 404);
+}
+
+#[tokio::test]
+async fn oversized_content_says_too_large() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Big", "x").await;
+    // Over the 2 MiB document limit, under the form limit.
+    let content = doc(&"a".repeat(2 * 1024 * 1024 + 256 * 1024)).to_string();
+    let body = form(&[
+        ("title", "Big"),
+        ("content_json", &content),
+        ("action", "save"),
+    ]);
+    let reply = submit(&app, &cookie, &format!("/admin/posts/{id}"), &body).await;
+    assert_eq!(reply.0, 422);
+    let at = reply.2.find("id=\"content-error\"").expect("content error");
+    let message = &reply.2[at..at + 200];
+    assert!(
+        message.contains("too large") || message.contains("quá lớn"),
+        "{message}"
+    );
+    assert!(!message.contains("could not be read") && !message.contains("Không đọc được"));
+}
+
+#[tokio::test]
+async fn expired_session_submit_drops_stale_saved_notice() {
+    let app = app_with(&[]).await;
+    // A form posted after the session ended, from a page whose address
+    // still says an earlier save worked.
+    let reply = post_form_from(
+        &app,
+        HOST,
+        "/admin/posts/5",
+        "",
+        &form(&[("title", "T"), ("action", "save")]),
+        &[(
+            "referer",
+            b"http://localhost/admin/posts/5/edit?saved=draft&x=1&notice=already_published",
+        )],
+        None,
+    )
+    .await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/login?next=%2Fadmin%2Fposts%2F5%2Fedit%3Fx%3D1"
+    );
+    let reply = post_form_from(
+        &app,
+        HOST,
+        "/admin/posts/5",
+        "",
+        &form(&[("title", "T"), ("action", "save")]),
+        &[(
+            "referer",
+            b"http://localhost/admin/posts/5/edit?saved=draft",
+        )],
+        None,
+    )
+    .await;
+    assert_eq!(
+        reply.1["location"],
+        "/admin/login?next=%2Fadmin%2Fposts%2F5%2Fedit"
+    );
 }

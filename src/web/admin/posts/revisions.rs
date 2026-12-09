@@ -3,8 +3,8 @@
 
 use axum::Extension;
 use axum::extract::{Path, Query, State};
-use axum::http::HeaderMap;
-use axum::response::{Html, Redirect};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Redirect, Response};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
@@ -32,7 +32,7 @@ pub(crate) async fn show(
     Query(query): Query<RevisionQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
-) -> Result<Html<String>, AppError> {
+) -> Result<Response, AppError> {
     let editable = posts::get_for_edit(&state.db, id).await?;
     let summaries = posts::revisions(&state.db, id).await?;
     let current_id = editable.revision.id;
@@ -83,7 +83,13 @@ pub(crate) async fn show(
             },
         },
     };
-    render_page(&state, &headers, page)
+    // The preview shows images, embeds and inline styles like the editor.
+    let mut res = render_page(&state, &headers, page)?.into_response();
+    res.headers_mut().insert(
+        header::CONTENT_SECURITY_POLICY,
+        super::editor::editor_csp(&state),
+    );
+    Ok(res)
 }
 
 /// `POST /admin/posts/{id}/revisions/{revision_id}/restore`.

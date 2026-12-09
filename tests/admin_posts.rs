@@ -433,3 +433,43 @@ async fn trash_from_editor_returns_to_list_with_undo() {
     assert!(body.contains("class=\"notice"));
     assert!(body.contains(&format!("action=\"/admin/posts/{id}/restore\"")));
 }
+
+#[tokio::test]
+async fn list_clamps_page_past_the_end() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let mut ids = Vec::new();
+    for i in 0..21 {
+        ids.push(draft(&app, &user, &format!("Bài số {i:02}")).await);
+    }
+    // A page past the end shows the last page, not an empty list.
+    let body = list(&app, &cookie, "?page=99", &[]).await.2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 1);
+    assert!(body.contains("21–21 / 21"), "range");
+    assert!(body.contains("rel=\"prev\""));
+    assert!(!body.contains("rel=\"next\""));
+
+    // Trashing the only post on page 2 returns to page 2, which is now
+    // past the end: page 1 with its 20 posts and the Undo notice.
+    let on_last = ids[0];
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{on_last}/trash"),
+        &[("referer", b"http://localhost/admin/posts?page=2")],
+    )
+    .await;
+    let location = reply.1["location"].clone();
+    assert_eq!(
+        location,
+        format!("/admin/posts?page=2&notice=trashed&post={on_last}")
+    );
+    let body = list(&app, &cookie, &location["/admin/posts".len()..], &[])
+        .await
+        .2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 20);
+    assert!(body.contains("1–20 / 20"), "range");
+    assert!(!body.contains("rel=\"next\""));
+    assert!(body.contains(&format!("action=\"/admin/posts/{on_last}/restore\"")));
+}

@@ -23,9 +23,10 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 /// `form-action` comes last: `editor_csp` appends the public host to it.
 const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
-/// The editor policy. In split mode the preview form's redirect lands on
-/// the public host, which `form-action` must allow.
-fn editor_csp(state: &AppState) -> HeaderValue {
+/// The editor policy, also used by the revision preview, which shows the
+/// same content. In split mode the preview form's redirect lands on the
+/// public host, which `form-action` must allow.
+pub(super) fn editor_csp(state: &AppState) -> HeaderValue {
     let base = super::public_base(state);
     if base.is_empty() {
         return HeaderValue::from_static(EDITOR_CSP);
@@ -144,7 +145,7 @@ impl FieldErrors {
             "error.post_summary" => &mut errors.summary,
             "error.post_slug" | "error.post_slug_taken" => &mut errors.slug,
             "error.post_tags" => &mut errors.tags,
-            "error.post_content" => &mut errors.content,
+            "error.post_content" | "error.post_content_too_large" => &mut errors.content,
             "error.post_schedule_past" | "error.post_schedule_time" => &mut errors.publish_at,
             _ => &mut errors.form,
         };
@@ -386,6 +387,9 @@ struct View {
     /// When the current revision was saved: the editor offers a copy kept
     /// in the browser only if it is newer.
     revision_at: Option<String>,
+    /// The current revision. Every manual save makes a newer one, so the
+    /// editor clears its local copy only once this has grown.
+    revision_id: Option<i64>,
     trashed: bool,
     /// (saved_at, title, content_json) of unsaved work.
     autosave: Option<(String, String, String)>,
@@ -413,6 +417,7 @@ impl View {
             status: post.status.clone(),
             published_at: post.published_at.clone(),
             revision_at: Some(editable.revision.created_at.clone()),
+            revision_id: Some(editable.revision.id),
             trashed: post.deleted_at.is_some(),
             autosave: editable.autosave.as_ref().map(|a| {
                 (
@@ -579,6 +584,7 @@ fn render(
         status => view.status(),
         published_at => &view.published_at,
         revision_at => &view.revision_at,
+        revision_id => view.revision_id,
         read_only => view.trashed,
         csrf => &csrf.value,
         api_base => "/api/v1",

@@ -182,6 +182,9 @@ async fn invalid_inputs() {
         "]".repeat(500) + "]}"
     );
     check(draft("t", &deep, &[]), "error.post_content").await;
+    // Over the document size limit: its own message.
+    let big = doc_with(&"a".repeat(2 * 1024 * 1024 + 1024));
+    check(draft("t", &big, &[]), "error.post_content_too_large").await;
     // Nothing above was stored.
     assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 1);
 }
