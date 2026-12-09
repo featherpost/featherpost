@@ -93,6 +93,7 @@ async fn home_uses_site_language() {
         .execute(&app.db.write)
         .await
         .unwrap();
+    app.state.pages.clear();
     let (_, _, body) = get(&app, "localhost", "/").await;
     assert!(body.contains(r#"<html lang="vi">"#));
     assert!(body.contains("Bài viết"));
@@ -178,6 +179,8 @@ async fn set_date(app: &TestApp, id: i64, minute: i64) {
         .unwrap();
 }
 
+/// Change a setting directly, then drop the page cache as a write through
+/// the admin would.
 async fn set_setting(app: &TestApp, key: &str, value: &str) {
     sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)")
         .bind(key)
@@ -185,6 +188,7 @@ async fn set_setting(app: &TestApp, key: &str, value: &str) {
         .execute(&app.db.write)
         .await
         .unwrap();
+    app.state.pages.clear();
 }
 
 #[tokio::test]
@@ -849,4 +853,199 @@ async fn robots_points_to_sitemap() {
         body,
         "User-agent: *\nAllow: /\nDisallow: /search\nDisallow: /preview/\nSitemap: https://blog.example.com/sitemap.xml\n"
     );
+}
+
+// ---- Page cache ----
+
+/// The home page body.
+async fn home(app: &TestApp) -> String {
+    get(app, "localhost", "/").await.2
+}
+
+/// Submit the editor form of post `id` with `action` (publish, unpublish, …).
+async fn editor_action(app: &TestApp, cookie: &str, id: i64, title: &str, action: &str) -> Reply {
+    let content = doc(serde_json::json!([paragraph("Body text")]));
+    let body = serde_urlencoded::to_string([
+        ("_csrf", CSRF),
+        ("title", title),
+        ("content_json", content.as_str()),
+        ("action", action),
+    ])
+    .unwrap();
+    post_form_from(
+        app,
+        "localhost",
+        &format!("/admin/posts/{id}"),
+        cookie,
+        &body,
+        &[],
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn second_request_served_from_cache() {
+    let app = app_with(&[]).await;
+    let id = published(&app, "Original title", 1, &[]).await;
+    let (status, first, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Original title"));
+    assert!(app.state.pages.bytes() > 0);
+
+    // Changed behind the services' back: the cache does not know.
+    sqlx::query("UPDATE posts SET title = 'Changed title' WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let (status, second, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Original title"));
+    assert!(!body.contains("Changed title"));
+    // A hit sends the same headers as the miss.
+    for name in [
+        "etag",
+        "cache-control",
+        "content-type",
+        "content-security-policy",
+    ] {
+        assert_eq!(first.get(name), second.get(name), "{name}");
+    }
+
+    // A hit still answers 304 to a matching If-None-Match.
+    let tag = first["etag"].clone();
+    let (status, headers, body) =
+        get_with(&app, "localhost", "/", &[("if-none-match", tag.as_bytes())]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+    assert_eq!(headers["etag"], tag);
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
+
+    app.state.pages.clear();
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(body.contains("Changed title"));
+}
+
+#[tokio::test]
+async fn cache_is_per_host() {
+    let app = app_with(&[]).await;
+    published(&app, "Hosted", 1, &[]).await;
+    let (_, _, a) = get(&app, "127.0.0.1:8080", "/feed.xml").await;
+    let (_, _, b) = get(&app, "localhost", "/feed.xml").await;
+    assert!(a.contains("<link>http://127.0.0.1:8080/</link>"));
+    assert!(b.contains("<link>http://localhost/</link>"));
+}
+
+#[tokio::test]
+async fn cache_cleared_after_admin_write() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = draft(
+        &app,
+        "Cached post",
+        &doc(serde_json::json!([paragraph("x")])),
+        &[],
+    )
+    .await;
+    assert!(!home(&app).await.contains("Cached post"));
+
+    let reply = editor_action(&app, &cookie, id, "Cached post", "publish").await;
+    assert!(
+        reply.1["location"].ends_with("saved=published"),
+        "{reply:?}"
+    );
+    assert!(home(&app).await.contains("Cached post"));
+
+    let reply = editor_action(&app, &cookie, id, "Cached post", "unpublish").await;
+    assert!(
+        reply.1["location"].ends_with("saved=unpublished"),
+        "{reply:?}"
+    );
+    assert!(!home(&app).await.contains("Cached post"));
+
+    editor_action(&app, &cookie, id, "Cached post", "publish").await;
+    assert!(home(&app).await.contains("Cached post"));
+    let trash = format!("_csrf={CSRF}");
+    let reply = post_form_from(
+        &app,
+        "localhost",
+        &format!("/admin/posts/{id}/trash"),
+        &cookie,
+        &trash,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER);
+    assert!(!home(&app).await.contains("Cached post"));
+
+    let site = format!("_csrf={CSRF}&title=Renamed+blog&description=&language=en&timezone=UTC");
+    let reply = post_form_from(
+        &app,
+        "localhost",
+        "/admin/settings/site",
+        &cookie,
+        &site,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert!(home(&app).await.contains("Renamed blog"));
+}
+
+#[tokio::test]
+async fn autosave_keeps_cache() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = published(&app, "Published title", 1, &[]).await;
+    get(&app, "localhost", "/").await;
+    let bytes = app.state.pages.bytes();
+    assert!(bytes > 0);
+
+    let reply = api_post(&app, "localhost", "/api/v1/posts", &cookie, "").await;
+    assert_eq!(reply.0, StatusCode::CREATED, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes);
+
+    let body = serde_json::json!({
+        "title": "Autosaved title",
+        "content_json": {"type": "doc", "content": [paragraph("y")]},
+    })
+    .to_string();
+    let path = format!("/api/v1/posts/{id}/autosave");
+    let reply = api_post(&app, "localhost", &path, &cookie, &body).await;
+    assert_eq!(reply.0, StatusCode::OK, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes);
+}
+
+#[tokio::test]
+async fn cache_key_ignores_unknown_query() {
+    let app = app_with(&[]).await;
+    published(&app, "Query post", 1, &[]).await;
+    get(&app, "localhost", "/?a=1").await;
+    let bytes = app.state.pages.bytes();
+    assert!(bytes > 0);
+    let (status, _, body) = get(&app, "localhost", "/?a=2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Query post"));
+    assert_eq!(app.state.pages.bytes(), bytes);
+}
+
+#[tokio::test]
+async fn not_found_is_not_cached() {
+    let app = app_with(&[]).await;
+    published(&app, "Some post", 1, &["rust"]).await;
+    for (path, status) in [
+        ("/posts/missing", StatusCode::NOT_FOUND),
+        ("/tags/missing", StatusCode::NOT_FOUND),
+        ("/page/9", StatusCode::NOT_FOUND),
+        ("/nowhere", StatusCode::NOT_FOUND),
+        ("/page/1", StatusCode::MOVED_PERMANENTLY),
+        ("/tags/rust/page/1", StatusCode::MOVED_PERMANENTLY),
+        ("/search?q=some", StatusCode::OK),
+    ] {
+        assert_eq!(get(&app, "localhost", path).await.0, status, "{path}");
+        assert_eq!(app.state.pages.bytes(), 0, "{path}");
+    }
 }

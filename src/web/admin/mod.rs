@@ -13,7 +13,7 @@ use crate::render::i18n::{self, Locale};
 use crate::security::passwords::PasswordProblem;
 use crate::services::ServiceError;
 use crate::web::extract::CurrentUser;
-use crate::web::middleware::{no_store, require_same_origin, require_session};
+use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, require_session};
 
 mod assets;
 mod auth;
@@ -24,6 +24,7 @@ mod settings;
 mod setup;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
+/// A signed-in write clears the public page cache.
 /// The whole admin answers with `X-Robots-Tag` and the admin CSP (unless a
 /// handler set its own), in every mode.
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
@@ -34,6 +35,8 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(posts::routes())
         .merge(settings::routes())
         .merge(auth::protected_routes())
+        // Inside the session check: only signed-in writes clear the cache.
+        .route_layer(from_fn_with_state(state.clone(), clear_page_cache))
         .route_layer(from_fn_with_state(state.clone(), require_session));
     let mut public = Router::new()
         .merge(assets::routes())

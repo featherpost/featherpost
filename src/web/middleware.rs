@@ -1,6 +1,7 @@
-//! Tower middleware for the admin: same-origin check, sessions, no-store.
+//! Tower middleware for the admin: same-origin check, sessions, no-store,
+//! page cache clearing.
 
-use axum::extract::{Request, State};
+use axum::extract::{OriginalUri, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -134,6 +135,44 @@ pub(crate) async fn no_store(req: Request, next: Next) -> Response {
     res
 }
 
+/// Drop the public page cache after a write: any non-GET request answered
+/// with a 2xx or 3xx. Creating an empty draft and autosaving change no
+/// public page, so they keep it.
+pub(crate) async fn clear_page_cache(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method().clone();
+    // Nested routers see a shortened path; the original one is the full path.
+    let path = req
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or_else(|| req.uri().path().to_string(), |o| o.path().to_string());
+    let res = next.run(req).await;
+    let status = res.status();
+    if !matches!(method, Method::GET | Method::HEAD)
+        && (status.is_success() || status.is_redirection())
+        && !keeps_page_cache(&method, &path)
+    {
+        state.pages.clear();
+    }
+    res
+}
+
+/// `POST /api/v1/posts` and `POST /api/v1/posts/{id}/autosave`.
+fn keeps_page_cache(method: &Method, path: &str) -> bool {
+    if *method != Method::POST {
+        return false;
+    }
+    if path == "/api/v1/posts" {
+        return true;
+    }
+    path.strip_prefix("/api/v1/posts/")
+        .and_then(|rest| rest.strip_suffix("/autosave"))
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+}
+
 /// Percent-encode everything except RFC 3986 unreserved characters.
 pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -158,6 +197,20 @@ mod tests {
         assert_eq!(authority("null"), None);
         assert_eq!(authority("https://user@evil.test"), None);
         assert_eq!(authority("ftp://a.test"), None);
+    }
+
+    #[test]
+    fn draft_creation_and_autosave_keep_the_cache() {
+        assert!(keeps_page_cache(&Method::POST, "/api/v1/posts"));
+        assert!(keeps_page_cache(&Method::POST, "/api/v1/posts/7/autosave"));
+        assert!(!keeps_page_cache(&Method::PUT, "/api/v1/posts/7/autosave"));
+        assert!(!keeps_page_cache(&Method::POST, "/api/v1/posts/7"));
+        assert!(!keeps_page_cache(&Method::POST, "/api/v1/posts//autosave"));
+        assert!(!keeps_page_cache(
+            &Method::POST,
+            "/api/v1/posts/1/2/autosave"
+        ));
+        assert!(!keeps_page_cache(&Method::POST, "/admin/posts"));
     }
 
     #[test]

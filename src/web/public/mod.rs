@@ -9,28 +9,88 @@ mod search;
 mod tags;
 
 use axum::Router;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::extract::{Request as HttpRequest, State};
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use minijinja::{Value, context};
 
 use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::error::AppError;
+use crate::page_cache::CachedPage;
 use crate::services;
 use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
 
 /// Every public route. Unknown paths get the theme's 404 page.
-pub fn routes() -> Router<AppState> {
-    Router::new()
+/// Pages, tags and feeds go through the page cache; search (it depends on
+/// the query), assets (already in memory) and 404s do not.
+pub fn routes(state: &AppState) -> Router<AppState> {
+    let cached = Router::new()
         .merge(home::routes())
         .merge(posts::routes())
         .merge(tags::routes())
+        .merge(feeds::routes())
+        .route_layer(from_fn_with_state(state.clone(), page_cache));
+    Router::new()
+        .merge(cached)
         .merge(search::routes())
         .merge(assets::routes())
-        .merge(feeds::routes())
         .fallback(fallback)
+}
+
+/// Serve a GET from the page cache, or render it and keep the result when
+/// it is a `200` built by [`headers::document`]. None of these routes reads
+/// the query string, so the key leaves it out. Percent-encoded paths are
+/// passed through uncached: every slug is plain ASCII, so they would only
+/// add other keys for the same page.
+async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next) -> Response {
+    let path = req.uri().path();
+    if req.method() != Method::GET || path.contains('%') {
+        return next.run(req).await;
+    }
+    let host = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok());
+    let key = cache_key(&state.cfg, host, path);
+    if let Some(page) = state.pages.get(&key) {
+        return headers::cached(req.headers(), &page);
+    }
+
+    let generation = state.pages.generation();
+    let (mut parts, body) = req.into_parts();
+    let request_headers = parts.headers.clone();
+    // The handler must return the full body, even to a revalidation.
+    parts.headers.remove(header::IF_NONE_MATCH);
+    let res = next.run(HttpRequest::from_parts(parts, body)).await;
+    let Some(document) = res.extensions().get::<headers::Document>().cloned() else {
+        return res;
+    };
+    if res.status() != StatusCode::OK {
+        return res;
+    }
+    let Ok(body) = axum::body::to_bytes(res.into_body(), usize::MAX).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let page = CachedPage {
+        status: StatusCode::OK.as_u16(),
+        content_type: document.content_type,
+        body,
+        etag: document.etag,
+    };
+    let res = headers::cached(&request_headers, &page);
+    state.pages.insert_since(generation, key, page);
+    res
+}
+
+/// `"{host}:{path}"`, with the host as [`base_url`] uses it: a Host header
+/// it rejects maps to the same key as its fallback.
+fn cache_key(cfg: &Config, host: Option<&str>, path: &str) -> String {
+    let base = base_url(cfg, host);
+    let host = base.split_once("://").map_or(base.as_str(), |(_, h)| h);
+    format!("{host}:{path}")
 }
 
 /// The context every theme template receives (`site`, `nav`, `canonical`,
@@ -227,6 +287,26 @@ mod tests {
         for bad in ["a/b", "a b", "x\"><script>", "", "a@b", "é.test"] {
             assert_eq!(base_url(&local, Some(bad)), "http://localhost", "{bad}");
         }
+    }
+
+    #[test]
+    fn cache_key_uses_the_base_url_host() {
+        let local = config(&[]);
+        assert_eq!(
+            cache_key(&local, Some("Blog.Local:8080"), "/"),
+            "blog.local:8080:/"
+        );
+        assert_eq!(cache_key(&local, Some("a b"), "/tags"), "localhost:/tags");
+        assert_eq!(cache_key(&local, None, "/tags"), "localhost:/tags");
+        let single = config(&[
+            ("DEPLOY_MODE", "single"),
+            ("PUBLIC_HOST", "blog.example.com"),
+            ("SESSION_SECRET", &"ab".repeat(32)),
+        ]);
+        assert_eq!(
+            cache_key(&single, Some("other.test"), "/feed.xml"),
+            "blog.example.com:/feed.xml"
+        );
     }
 
     #[test]

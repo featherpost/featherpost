@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::app::AppState;
 use crate::render::i18n::{self, Locale};
 use crate::services::ServiceError;
-use crate::web::middleware::session_user;
+use crate::web::middleware::{clear_page_cache, session_user};
 
 mod posts;
 
@@ -22,6 +22,8 @@ pub(crate) const MAX_BODY_BYTES: usize = 3 * 1024 * 1024;
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(posts::routes())
+        // Inside the session check: only signed-in writes clear the cache.
+        .route_layer(from_fn_with_state(state.clone(), clear_page_cache))
         .route_layer(from_fn_with_state(state.clone(), require_api_session))
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
