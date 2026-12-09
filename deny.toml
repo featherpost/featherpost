@@ -24,6 +24,12 @@ allow = [
     "Unicode-3.0",
     "Unlicense",
 ]
+# MPL-2.0 (file-level copyleft) only for these unmodified crates, which
+# ammonia requires; see decision 32 in docs/decisions.md.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+]
 
 [bans]
 multiple-versions = "allow"
