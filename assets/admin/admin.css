@@ -165,7 +165,7 @@
     --chip-published-text: #7fd1ac;
     --chip-scheduled-bg: #1c2a4d;
     --chip-scheduled-text: #9db6f2;
-}
+  }
 }
 
 *, *::before, *::after { box-sizing: border-box; }
