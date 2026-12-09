@@ -299,3 +299,328 @@ async fn restore_foreign_revision_is_not_found() {
         Err(ServiceError::NotFound)
     ));
 }
+
+// ---- Life cycle (docs/uml/states.md §1) ----
+
+use jiff::{SignedDuration, Timestamp};
+
+fn at(base: Timestamp, secs: i64) -> Timestamp {
+    base.checked_add(SignedDuration::from_secs(secs)).unwrap()
+}
+
+async fn audit_count(e: &Env, action: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = ?")
+        .bind(action)
+        .fetch_one(&e.db.read)
+        .await
+        .unwrap()
+}
+
+fn conflict(r: Result<(), ServiceError>) -> &'static str {
+    match r {
+        Err(ServiceError::Conflict(code)) => code,
+        other => panic!("expected a conflict, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn timestamps_match_sqlite_format() {
+    let t: Timestamp = "2026-01-02T03:04:05.678912Z".parse().unwrap();
+    assert_eq!(db::timestamp(t), "2026-01-02T03:04:05.678Z");
+}
+
+#[tokio::test]
+async fn publish_sets_status_and_audits() {
+    let e = env().await;
+    let id = saved(&e, "Hello", "x").await;
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!(p.status, "published");
+    assert!(p.published_at.is_some());
+    assert_eq!(audit_count(&e, "post.published").await, 1);
+    let target: String =
+        sqlx::query_scalar("SELECT target FROM audit_log WHERE action = 'post.published'")
+            .fetch_one(&e.db.read)
+            .await
+            .unwrap();
+    assert_eq!(target, format!("post:{id}"));
+}
+
+#[tokio::test]
+async fn publish_requires_title_and_gives_a_slug() {
+    let e = env().await;
+    let untitled = saved(&e, "", "x").await;
+    match posts::publish(&e.db, &e.user, untitled).await {
+        Err(ServiceError::InvalidInput(k)) => assert_eq!(k, "error.post_title_required"),
+        other => panic!("{other:?}"),
+    }
+    let symbols = saved(&e, "!!!", "x").await;
+    posts::publish(&e.db, &e.user, symbols).await.unwrap();
+    assert_eq!(
+        post(&e, symbols).await.slug,
+        Some(format!("post-{symbols}"))
+    );
+}
+
+#[tokio::test]
+async fn transitions_follow_state_diagram() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let id = saved(&e, "T", "x").await;
+    assert_eq!(
+        conflict(posts::unpublish(&e.db, &e.user, id).await),
+        "wrong_status"
+    );
+    assert_eq!(
+        conflict(posts::unschedule(&e.db, &e.user, id).await),
+        "wrong_status"
+    );
+    posts::schedule(&e.db, &e.user, id, at(now, 3600), now)
+        .await
+        .unwrap();
+    posts::schedule(&e.db, &e.user, id, at(now, 7200), now)
+        .await
+        .unwrap();
+    assert_eq!(audit_count(&e, "post.scheduled").await, 2);
+    posts::unschedule(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!((p.status.as_str(), p.published_at), ("draft", None));
+    posts::schedule(&e.db, &e.user, id, at(now, 3600), now)
+        .await
+        .unwrap();
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    assert_eq!(
+        conflict(posts::publish(&e.db, &e.user, id).await),
+        "wrong_status"
+    );
+    assert_eq!(
+        conflict(posts::unschedule(&e.db, &e.user, id).await),
+        "wrong_status"
+    );
+    assert_eq!(
+        conflict(posts::schedule(&e.db, &e.user, id, at(now, 60), now).await),
+        "wrong_status"
+    );
+    posts::unpublish(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!((p.status.as_str(), p.published_at), ("draft", None));
+    for action in ["post.unscheduled", "post.unpublished"] {
+        assert_eq!(audit_count(&e, action).await, 1, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn schedule_rejects_past() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let id = saved(&e, "T", "x").await;
+    for when in [now, at(now, -60)] {
+        match posts::schedule(&e.db, &e.user, id, when, now).await {
+            Err(ServiceError::InvalidInput(k)) => assert_eq!(k, "error.post_schedule_past"),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(post(&e, id).await.status, "draft");
+}
+
+#[tokio::test]
+async fn publish_due_publishes_only_due() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let soon = saved(&e, "Soon", "x").await;
+    let later = saved(&e, "Later", "x").await;
+    posts::schedule(&e.db, &e.user, soon, at(now, 1), now)
+        .await
+        .unwrap();
+    posts::schedule(&e.db, &e.user, later, at(now, 3600), now)
+        .await
+        .unwrap();
+    assert_eq!(posts::publish_due(&e.db, at(now, 2)).await.unwrap(), [soon]);
+    let p = post(&e, soon).await;
+    assert_eq!(p.status, "published");
+    assert_eq!(p.published_at, Some(db::timestamp(at(now, 1))));
+    assert_eq!(post(&e, later).await.status, "scheduled");
+    assert!(
+        posts::publish_due(&e.db, at(now, 2))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let by_scheduler: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_log WHERE action = 'post.published' AND user_id IS NULL \
+         AND json_extract(detail, '$.by') = 'scheduler'",
+    )
+    .fetch_one(&e.db.read)
+    .await
+    .unwrap();
+    assert_eq!(by_scheduler, 1);
+}
+
+#[tokio::test]
+async fn publish_due_skips_trashed() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let id = saved(&e, "T", "x").await;
+    posts::schedule(&e.db, &e.user, id, at(now, 1), now)
+        .await
+        .unwrap();
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    assert!(
+        posts::publish_due(&e.db, at(now, 86_400))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(post(&e, id).await.status, "scheduled");
+}
+
+#[tokio::test]
+async fn restore_scheduled_becomes_draft() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let id = saved(&e, "T", "x").await;
+    posts::schedule(&e.db, &e.user, id, at(now, 60), now)
+        .await
+        .unwrap();
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    posts::restore(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!(
+        (p.status.as_str(), p.published_at, p.deleted_at),
+        ("draft", None, None)
+    );
+}
+
+#[tokio::test]
+async fn restore_published_stays_published() {
+    let e = env().await;
+    let id = saved(&e, "T", "x").await;
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    let published_at = post(&e, id).await.published_at;
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    posts::restore(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!(
+        (p.status.as_str(), p.published_at),
+        ("published", published_at)
+    );
+    for action in ["post.trashed", "post.restored"] {
+        assert_eq!(audit_count(&e, action).await, 1, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn trashed_post_cannot_change() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let id = saved(&e, "T", "x").await;
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    let content = doc_with("y");
+    assert_eq!(
+        conflict(posts::publish(&e.db, &e.user, id).await),
+        "in_trash"
+    );
+    assert_eq!(
+        conflict(posts::save(&e.db, &e.user, id, &draft("T", &content, &[])).await),
+        "in_trash"
+    );
+    assert_eq!(
+        conflict(posts::autosave(&e.db, &e.user, id, "T", &content).await),
+        "in_trash"
+    );
+    assert_eq!(conflict(posts::trash(&e.db, &e.user, id).await), "in_trash");
+    assert_eq!(
+        conflict(posts::schedule(&e.db, &e.user, id, at(now, 60), now).await),
+        "in_trash"
+    );
+    assert_eq!(
+        conflict(posts::unpublish(&e.db, &e.user, id).await),
+        "in_trash"
+    );
+    assert_eq!(
+        conflict(posts::restore(&e.db, &e.user, saved(&e, "U", "x").await).await),
+        "not_in_trash"
+    );
+}
+
+#[tokio::test]
+async fn purge_requires_trash_and_removes_everything() {
+    let e = env().await;
+    let content = doc_with("purge me");
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(&e.db, &e.user, id, &draft("Gone", &content, &["t"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        conflict(posts::purge(&e.db, &e.user, id).await),
+        "not_in_trash"
+    );
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    posts::purge(&e.db, &e.user, id).await.unwrap();
+    assert!(repo::posts::find(&e.db.read, id).await.unwrap().is_none());
+    let revisions: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM post_revisions WHERE post_id = ?")
+            .bind(id)
+            .fetch_one(&e.db.read)
+            .await
+            .unwrap();
+    assert_eq!(revisions, 0);
+    assert!(
+        repo::posts::search(&e.db.read, r#""purge"*"#, false, 10, 0)
+            .await
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    let detail: String =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'post.purged'")
+            .fetch_one(&e.db.read)
+            .await
+            .unwrap();
+    assert!(
+        detail.contains("Gone") && detail.contains("gone"),
+        "{detail}"
+    );
+    assert!(matches!(
+        posts::purge(&e.db, &e.user, id).await,
+        Err(ServiceError::NotFound)
+    ));
+}
+
+#[tokio::test]
+async fn autosave_does_not_change_published_content() {
+    let e = env().await;
+    let id = saved(&e, "T", "published text").await;
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    let before = post(&e, id).await;
+    posts::autosave(&e.db, &e.user, id, "T", &doc_with("work in progress"))
+        .await
+        .unwrap();
+    let after = post(&e, id).await;
+    assert_eq!(after.current_revision_id, before.current_revision_id);
+    let current = repo::revisions::find(&e.db.read, after.current_revision_id.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.body_text, "published text");
+    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, 10, 0)
+        .await
+        .unwrap();
+    assert!(ids.is_empty());
+}
+
+#[tokio::test]
+async fn editing_published_post_keeps_published_at() {
+    let e = env().await;
+    let id = saved(&e, "T", "a").await;
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    let published_at = post(&e, id).await.published_at;
+    posts::save(&e.db, &e.user, id, &draft("T2", &doc_with("b"), &[]))
+        .await
+        .unwrap();
+    let p = post(&e, id).await;
+    assert_eq!(
+        (p.status.as_str(), p.published_at),
+        ("published", published_at)
+    );
+}

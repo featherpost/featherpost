@@ -17,6 +17,7 @@ argon2 = "0.6.0"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 getrandom = "0.4.4"
+jiff = "1.1.1"
 minijinja = "3.1.0"
 rpassword = "7.5.5"
 serde = { version = "1.0.229", features = ["derive"] }

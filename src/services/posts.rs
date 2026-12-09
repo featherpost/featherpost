@@ -4,7 +4,7 @@
 use serde_json::json;
 use sqlx::SqliteConnection;
 
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::render::doc::{self, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
@@ -152,6 +152,174 @@ pub async fn restore_revision(
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
+}
+
+/// Publish now. Needs a title; derives a slug if there is none.
+pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if !matches!(post.status.as_str(), "draft" | "scheduled") {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    ensure_slug(&mut tx, &post).await?;
+    let now = db::timestamp(jiff::Timestamp::now());
+    repo::posts::set_status(&mut *tx, id, "published", Some(&now)).await?;
+    audit(&mut tx, Some(actor.id), "post.published", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Publish at `at`, which must be after `now`. Also moves a scheduled post.
+pub async fn schedule(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    at: jiff::Timestamp,
+    now: jiff::Timestamp,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if !matches!(post.status.as_str(), "draft" | "scheduled") {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    if at <= now {
+        return Err(ServiceError::InvalidInput("error.post_schedule_past"));
+    }
+    ensure_slug(&mut tx, &post).await?;
+    let at = db::timestamp(at);
+    repo::posts::set_status(&mut *tx, id, "scheduled", Some(&at)).await?;
+    audit(
+        &mut tx,
+        Some(actor.id),
+        "post.scheduled",
+        id,
+        json!({ "at": at }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Scheduled → draft.
+pub async fn unschedule(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    back_to_draft(db, actor, id, "scheduled", "post.unscheduled").await
+}
+
+/// Published → draft.
+pub async fn unpublish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    back_to_draft(db, actor, id, "published", "post.unpublished").await
+}
+
+async fn back_to_draft(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    from: &str,
+    action: &str,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if post.status != from {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    repo::posts::set_status(&mut *tx, id, "draft", None).await?;
+    audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Move to the trash. The post keeps its status.
+pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    editable_post(&mut tx, id).await?;
+    let now = db::timestamp(jiff::Timestamp::now());
+    repo::posts::set_deleted(&mut *tx, id, Some(&now)).await?;
+    audit(&mut tx, Some(actor.id), "post.trashed", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Take out of the trash. A scheduled post comes back as a draft, so it is
+/// never published by surprise.
+pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = trashed_post(&mut tx, id).await?;
+    if post.status == "scheduled" {
+        repo::posts::set_status(&mut *tx, id, "draft", None).await?;
+    }
+    repo::posts::set_deleted(&mut *tx, id, None).await?;
+    audit(&mut tx, Some(actor.id), "post.restored", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Delete a trashed post for good, with its revisions and tag links.
+pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = trashed_post(&mut tx, id).await?;
+    repo::posts::unindex(&mut *tx, id).await?;
+    repo::posts::delete(&mut *tx, id).await?;
+    audit(
+        &mut tx,
+        Some(actor.id),
+        "post.purged",
+        id,
+        json!({ "title": post.title, "slug": post.slug }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Publish every scheduled post whose time has come (called by the
+/// scheduler). Returns the IDs published.
+pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let due = repo::posts::due_scheduled(&mut *tx, &db::timestamp(now)).await?;
+    for &id in &due {
+        let post = repo::posts::find(&mut *tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+        repo::posts::set_status(&mut *tx, id, "published", post.published_at.as_deref()).await?;
+        audit(
+            &mut tx,
+            None,
+            "post.published",
+            id,
+            json!({ "by": "scheduler" }),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(due)
+}
+
+/// Before publishing or scheduling: a title is required, and a post without
+/// a slug gets one from its title (or `post-{id}`).
+async fn ensure_slug(tx: &mut SqliteConnection, post: &Post) -> Result<(), ServiceError> {
+    if post.title.trim().is_empty() {
+        return Err(ServiceError::InvalidInput("error.post_title_required"));
+    }
+    if post.slug.is_some() {
+        return Ok(());
+    }
+    let slug = match derive_slug(tx, &post.title, post.id).await? {
+        Some(slug) => slug,
+        None => format!("post-{}", post.id),
+    };
+    repo::posts::set_meta(&mut *tx, post.id, &post.title, &post.summary, Some(&slug)).await?;
+    Ok(())
+}
+
+/// The post, if it exists and is in the trash.
+async fn trashed_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if post.deleted_at.is_none() {
+        return Err(ServiceError::Conflict("not_in_trash"));
+    }
+    Ok(post)
 }
 
 /// The shared body of `save` and `restore_revision`; `tags: None` keeps the
