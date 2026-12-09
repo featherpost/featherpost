@@ -292,3 +292,16 @@ async fn non_numeric_post_ids_are_a_404_page() {
         assert!(body.contains("Page not found"), "{path}");
     }
 }
+
+#[tokio::test]
+async fn trailing_slash_redirect_is_admin_host_only_in_split_mode() {
+    let app = split_app().await;
+    let (status, headers, _) = get(&app, "admin.example.com", "/admin/").await;
+    assert_eq!(status, 308);
+    assert_eq!(headers["location"], "/admin");
+    assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
+
+    let (status, headers, _) = get(&app, "blog.example.com", "/admin/").await;
+    assert_eq!(status, 404);
+    assert!(!headers.contains_key("location"));
+}

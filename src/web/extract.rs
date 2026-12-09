@@ -36,7 +36,24 @@ where
         axum::extract::Path::<T>::from_request_parts(parts, state)
             .await
             .map(|axum::extract::Path(value)| Self(value))
-            .map_err(|_| crate::error::AppError::NotFound)
+            .map_err(|rejection| {
+                use axum::extract::path::ErrorKind;
+                use axum::extract::rejection::PathRejection;
+                // The route does not have the parameters the handler wants:
+                // a wiring bug, not a missing page.
+                let wiring = match &rejection {
+                    PathRejection::MissingPathParams(_) => true,
+                    PathRejection::FailedToDeserializePathParams(err) => {
+                        matches!(err.kind(), ErrorKind::WrongNumberOfParameters { .. })
+                    }
+                    _ => false,
+                };
+                if wiring {
+                    crate::error::AppError::Internal(anyhow::anyhow!(rejection.body_text()))
+                } else {
+                    crate::error::AppError::NotFound
+                }
+            })
     }
 }
 
@@ -159,5 +176,33 @@ impl<S: Send + Sync> FromRequestParts<S> for PeerAddr {
             .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
             .map(|info| info.0);
         Ok(Self(peer))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Router;
+    use axum::body::Body;
+    use axum::routing::get;
+    use tower::ServiceExt;
+
+    async fn status(app: Router, uri: &str) -> StatusCode {
+        let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        app.oneshot(req).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn unparseable_value_is_not_found() {
+        let app = Router::new().route("/p/{id}", get(|PathParams(_): PathParams<i64>| async {}));
+        assert_eq!(status(app, "/p/abc").await, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn route_without_the_parameter_is_a_server_error() {
+        // A handler wired to a route that has no such parameter is a bug in
+        // the router, not a missing page.
+        let app = Router::new().route("/p", get(|PathParams(_): PathParams<i64>| async {}));
+        assert_eq!(status(app, "/p").await, StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
