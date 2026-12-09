@@ -238,6 +238,52 @@ where
     Ok((rows, total))
 }
 
+/// Post totals for the dashboard; trashed posts count only in `trash`.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct StatusCounts {
+    pub published: i64,
+    pub published_this_month: i64,
+    pub drafts: i64,
+    pub scheduled: i64,
+    /// Earliest `published_at` among live scheduled posts.
+    pub next_scheduled_at: Option<String>,
+    pub trash: i64,
+}
+
+/// Count posts by status in one pass. `month_start_utc` is the start of the
+/// current month in the stored timestamp format.
+pub async fn status_counts(
+    db: impl SqliteExecutor<'_>,
+    month_start_utc: &str,
+) -> anyhow::Result<StatusCounts> {
+    Ok(sqlx::query_as(
+        "SELECT \
+         COALESCE(SUM(deleted_at IS NULL AND status = 'published'), 0) AS published, \
+         COALESCE(SUM(deleted_at IS NULL AND status = 'published' AND published_at >= ?1), 0) \
+             AS published_this_month, \
+         COALESCE(SUM(deleted_at IS NULL AND status = 'draft'), 0) AS drafts, \
+         COALESCE(SUM(deleted_at IS NULL AND status = 'scheduled'), 0) AS scheduled, \
+         MIN(CASE WHEN deleted_at IS NULL AND status = 'scheduled' THEN published_at END) \
+             AS next_scheduled_at, \
+         COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash \
+         FROM posts",
+    )
+    .bind(month_start_utc)
+    .fetch_one(db)
+    .await?)
+}
+
+/// The most recently updated live posts, newest first.
+pub async fn recent(db: impl SqliteExecutor<'_>, limit: i64) -> anyhow::Result<Vec<PostListRow>> {
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM posts WHERE deleted_at IS NULL \
+         ORDER BY updated_at DESC, id DESC LIMIT ?1"
+    )))
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
 /// One page of published posts, newest first, optionally with one tag.
 pub async fn list_published<'c, E>(
     db: E,
