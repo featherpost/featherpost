@@ -841,6 +841,10 @@ mod tests {
             r#"class="align-center""#,
             "<hr>",
             "<br>",
+            "<li>",
+            "<tr>",
+            "<th",
+            "<td",
         ] {
             assert!(html.contains(needle), "missing {needle} in {html}");
         }
