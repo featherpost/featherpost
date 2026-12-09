@@ -1,0 +1,167 @@
+//! The `/admin/posts` area: the post list (the editor and the post actions
+//! are added by later routes).
+
+use axum::extract::{Query, State};
+use axum::http::HeaderMap;
+use axum::response::Html;
+use axum::routing::get;
+use axum::{Extension, Router};
+use minijinja::{Value, context};
+use serde::Deserialize;
+
+use crate::app::AppState;
+use crate::config::DeployMode;
+use crate::error::AppError;
+use crate::services::posts::{self, AdminFilter, PostListItem};
+use crate::web::extract::{CsrfToken, CurrentUser};
+
+const PER_PAGE: u32 = 20;
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new().route("/admin/posts", get(list))
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    status: Option<String>,
+    q: Option<String>,
+    /// Parsed by hand: a stray `page=abc` shows page 1 instead of an error.
+    page: Option<String>,
+}
+
+/// The tabs, in display order: query value, catalog key, filter.
+const TABS: [(&str, &str, AdminFilter); 5] = [
+    ("all", "posts.tab_all", AdminFilter::All),
+    ("published", "posts.tab_published", AdminFilter::Published),
+    ("draft", "posts.tab_draft", AdminFilter::Drafts),
+    ("scheduled", "posts.tab_scheduled", AdminFilter::Scheduled),
+    ("trash", "posts.tab_trash", AdminFilter::Trash),
+];
+
+/// One table row for the template.
+fn row(item: PostListItem, public_base: &str) -> Value {
+    let status_key = match item.status.as_str() {
+        "published" => "posts.status_published",
+        "scheduled" => "posts.status_scheduled",
+        _ => "posts.status_draft",
+    };
+    let view_url = match (&item.slug, item.status.as_str()) {
+        (Some(slug), "published") if item.deleted_at.is_none() => {
+            Some(format!("{public_base}/posts/{slug}"))
+        }
+        _ => None,
+    };
+    // `updated_at` is RFC 3339 UTC; its first ten characters are the date,
+    // shown until the browser formats the `<time>` element.
+    let updated_date: String = item.updated_at.chars().take(10).collect();
+    context! {
+        id => item.id,
+        title => item.title,
+        slug => item.slug,
+        status => item.status,
+        status_key => status_key,
+        tags => item.tags,
+        updated_at => item.updated_at,
+        updated_date => updated_date,
+        view_url => view_url,
+    }
+}
+
+/// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
+/// links stay relative.
+fn public_base(state: &AppState) -> String {
+    match (state.cfg.mode, state.cfg.public_host.as_deref()) {
+        (DeployMode::Split, Some(host)) => format!("https://{host}"),
+        _ => String::new(),
+    }
+}
+
+/// A list URL for a tab, search text and page.
+fn list_url(status: &str, q: &str, page: u32) -> String {
+    let mut pairs: Vec<(&str, String)> = Vec::new();
+    if status != "all" {
+        pairs.push(("status", status.to_string()));
+    }
+    if !q.is_empty() {
+        pairs.push(("q", q.to_string()));
+    }
+    if page > 1 {
+        pairs.push(("page", page.to_string()));
+    }
+    let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
+    if query.is_empty() {
+        "/admin/posts".to_string()
+    } else {
+        format!("/admin/posts?{query}")
+    }
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<ListQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Html<String>, AppError> {
+    let (status, filter) = TABS
+        .iter()
+        .find(|(name, _, _)| Some(*name) == query.status.as_deref())
+        .map_or(("all", AdminFilter::All), |(name, _, f)| (*name, *f));
+    // Search only applies to the "All" tab.
+    let q = match (status, query.q.as_deref().map(str::trim)) {
+        ("all", Some(q)) => q.to_string(),
+        _ => String::new(),
+    };
+    let page_no = query
+        .page
+        .as_deref()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+
+    let result = if q.is_empty() {
+        posts::list_admin(&state.db, filter, page_no, PER_PAGE).await?
+    } else {
+        posts::search_admin(&state.db, &q, page_no, PER_PAGE).await?
+    };
+    let pages = result.pages();
+    let first = if result.total == 0 {
+        0
+    } else {
+        i64::from(result.page - 1) * i64::from(PER_PAGE) + 1
+    };
+    let last = first + i64::try_from(result.items.len()).unwrap_or(0) - 1;
+    let base = public_base(&state);
+    let total = result.total;
+    let current_page = result.page;
+    let rows: Vec<Value> = result.items.into_iter().map(|i| row(i, &base)).collect();
+    let tabs: Vec<Value> = TABS
+        .iter()
+        .map(|(name, key, _)| {
+            context! {
+                key => *key,
+                href => list_url(name, "", 1),
+                current => *name == status,
+            }
+        })
+        .collect();
+
+    let page = super::Page {
+        template: "posts.html",
+        active: "posts",
+        user: Some(&current),
+        csrf: Some(csrf.value.as_str()),
+        extra: context! {
+            rows => rows,
+            status_tabs => tabs,
+            status => status,
+            q => &q,
+            first => first,
+            last => last,
+            total => total,
+            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1)),
+            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1)),
+        },
+    };
+    super::render_page(&state, &headers, page)
+}

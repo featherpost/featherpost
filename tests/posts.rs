@@ -211,11 +211,11 @@ async fn tags_are_deduplicated_by_slug() {
 async fn save_indexes_for_search() {
     let e = env().await;
     let id = saved(&e, "Đường về nhà", "Sao lưu dữ liệu").await;
-    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, false, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
-    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, false, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
@@ -569,7 +569,7 @@ async fn purge_requires_trash_and_removes_everything() {
             .unwrap();
     assert_eq!(revisions, 0);
     assert!(
-        repo::posts::search(&e.db.read, r#""purge"*"#, false, 10, 0)
+        repo::posts::search(&e.db.read, r#""purge"*"#, false, false, 10, 0)
             .await
             .unwrap()
             .0
@@ -606,7 +606,7 @@ async fn autosave_does_not_change_published_content() {
         .unwrap()
         .unwrap();
     assert_eq!(current.body_text, "published text");
-    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, false, 10, 0)
         .await
         .unwrap();
     assert!(ids.is_empty());

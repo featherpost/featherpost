@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 pub(crate) mod dashboard;
 mod more;
+mod posts;
 mod settings;
 mod setup;
 
@@ -29,6 +30,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
+        .merge(posts::routes())
         .merge(settings::routes())
         .merge(auth::protected_routes())
         .route_layer(from_fn_with_state(state.clone(), require_session));

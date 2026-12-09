@@ -503,7 +503,34 @@ pub async fn search_published(
             per_page,
         });
     };
-    let (ids, total) = repo::posts::search(&db.read, &fts, true, limit, offset).await?;
+    let (ids, total) = repo::posts::search(&db.read, &fts, true, true, limit, offset).await?;
+    let items = repo::posts::list_by_ids(&db.read, &ids).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// Search the admin's posts by title, summary and text, ignoring accents.
+/// Drafts and scheduled posts are included, the trash is not.
+pub async fn search_admin(
+    db: &Db,
+    query: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let Some(fts) = fts_query(query) else {
+        return Ok(Page {
+            items: Vec::new(),
+            total: 0,
+            page,
+            per_page,
+        });
+    };
+    let (ids, total) = repo::posts::search(&db.read, &fts, false, true, limit, offset).await?;
     let items = repo::posts::list_by_ids(&db.read, &ids).await?;
     Ok(Page {
         items,

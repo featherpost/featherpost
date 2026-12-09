@@ -139,6 +139,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         "settings.html",
         include_str!("../../templates/admin/settings.html"),
     ),
+    (
+        "posts.html",
+        include_str!("../../templates/admin/posts.html"),
+    ),
 ];
 
 impl AdminTemplates {
