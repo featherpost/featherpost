@@ -36,7 +36,8 @@ Checks that the database answers.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/` (impl.) | Home: the newest post as lead, then the list, 10 per page; the theme's `index.html` |
-| GET | `/page/{n}` (impl.) | Next pages of the list. `/page/1` is a `301` to `/`; a page past the end or a non-numeric `n` is a 404 |
+| GET | `/posts` (impl.) | The post list without the front page's lead post; the "Posts" menu item |
+| GET | `/page/{n}` (impl.) | Next pages of the list. `/page/1` is a `301` to `/posts`; a page past the end or a non-numeric `n` is a 404 |
 | GET | `/posts/{slug}` (impl.) | A published post (rich text, through `post.html`). A draft, scheduled, trashed or unknown slug is a 404. HTML posts: planned |
 | GET | `/tags` (impl.) | All tags that have a published post, with counts |
 | GET | `/tags/{slug}`, `/tags/{slug}/page/{n}` (impl.) | Published posts with a tag; `/tags/{slug}/page/1` is a `301` to `/tags/{slug}`; a tag with no published post is a 404 |

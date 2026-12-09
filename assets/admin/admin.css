@@ -195,8 +195,15 @@ a { color: var(--text); }
   min-height: 100vh;
 }
 
+/* The sidebar stays put at the full screen height; only the page scrolls. */
 .sidebar {
   flex: 0 0 220px;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -662,18 +669,59 @@ button.button { cursor: pointer; font-family: inherit; }
   gap: 14px;
 }
 
-fieldset.field {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
+/* Two controls side by side with their labels and boxes on one line. */
+.field-grid-2 {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: start;
 }
 
-fieldset.field legend {
-  margin-bottom: 6px;
-  padding: 0;
+.field-label {
   font-size: 14px;
   font-weight: 600;
+}
+
+/* A row that opens a form below it: chevron down when closed, up when open. */
+.disclosure {
+  border-top: 1px solid var(--divider);
+}
+
+.disclosure summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.disclosure summary::-webkit-details-marker { display: none; }
+
+.disclosure-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+}
+
+.disclosure-text .muted { font-size: 12px; }
+
+.disclosure summary .icon {
+  color: var(--text-2);
+  transition: transform 0.15s ease;
+}
+
+.disclosure[open] summary .icon { transform: rotate(180deg); }
+
+.disclosure summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.disclosure-body { padding: 4px 0 8px; }
+.disclosure-body .field-grid {
+  grid-template-columns: minmax(0, 420px);
 }
 
 .segmented {
@@ -706,6 +754,7 @@ fieldset.field legend {
   font-size: 14px;
   font-weight: 500;
   text-align: center;
+  white-space: nowrap;
 }
 
 .segment input:checked + span {
@@ -840,13 +889,27 @@ fieldset.field legend {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 16px;
-  font-size: 14px;
+  gap: 2px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
 .cell-actions form { margin: 0; }
-.cell-actions a { color: var(--text-2); }
+.icon-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.icon-action:hover { background: var(--selected); color: var(--text); }
 .link-button {
   padding: 0;
   border: 0;
@@ -858,6 +921,7 @@ fieldset.field legend {
   cursor: pointer;
 }
 .cell-actions .action-danger,
+.cell-actions .action-danger:hover,
 .link-button.action-danger { color: var(--danger); }
 .empty {
   display: flex;
@@ -897,23 +961,32 @@ fieldset.field legend {
     border-bottom: 1px solid var(--divider);
   }
   .post-table td { padding: 0; border: 0; }
-  .cell-title { grid-column: 1 / -1; }
   .cell-tags { grid-column: 1 / -1; }
   .cell-tags:empty { display: none; }
   .cell-status { grid-row: 2; }
   .cell-updated { grid-row: 2; justify-self: end; }
   .cell-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-    gap: 4px;
-    margin-top: 4px;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    gap: 0;
+    margin: -6px -8px 0 0;
   }
-  .cell-actions a,
-  .link-button {
-    display: inline-flex;
-    align-items: center;
+  .cell-title { grid-column: 1; }
+  /* Phones show the icons alone; the words stay for screen readers. */
+  .icon-action {
+    justify-content: center;
+    min-width: 40px;
     min-height: 44px;
-    padding: 0 12px;
+    padding: 0;
+  }
+  .icon-action .action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
   }
 }
 

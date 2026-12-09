@@ -1,4 +1,4 @@
-/* Featherpost default theme. No script: the mobile menu is <details>. */
+/* Featherpost default theme. No script. */
 
 /* Be Vietnam Pro (UI), SIL Open Font License: fonts/OFL-be-vietnam-pro.txt. */
 @font-face {
@@ -429,7 +429,11 @@ a:hover {
 
 /* ---- Header ---- */
 
+/* The header stays at the top while the page scrolls. */
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
 }
@@ -452,17 +456,29 @@ a:hover {
 
 .site-nav {
   display: flex;
-  gap: 20px;
+  gap: 4px;
   font-weight: 500;
 }
 
 .site-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
   text-decoration: none;
   color: var(--muted);
 }
 
 .site-nav a:hover {
   color: var(--ink);
+}
+
+/* The section the visitor is in. */
+.site-nav a[aria-current="page"] {
+  background: var(--chip);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .search-form {
@@ -511,16 +527,7 @@ a:hover {
   color: var(--ink);
 }
 
-.search-link,
-.menu {
-  display: none;
-}
-
-.menu summary {
-  list-style: none;
-}
-
-.menu summary::-webkit-details-marker {
+.search-link {
   display: none;
 }
 
@@ -1123,22 +1130,17 @@ main.wrap {
     padding: 0 16px;
   }
 
-  .site-header {
-    position: sticky;
-    top: 0;
-    z-index: 10;
-  }
-
   .header-inner {
+    flex-wrap: wrap;
     gap: 4px;
     min-height: 60px;
+    padding-top: 8px;
   }
 
   .site-title {
     font-size: 20px;
   }
 
-  .site-nav,
   .search-form,
   .rss-link {
     display: none;
@@ -1148,33 +1150,22 @@ main.wrap {
     display: inline-flex;
   }
 
-  .menu {
-    display: block;
+  /* The menu sits on its own line under the title. */
+  .site-nav {
+    order: 1;
+    width: 100%;
+    margin: 0 -14px;
+    padding-bottom: 8px;
+  }
+
+  .site-nav a {
+    min-height: 36px;
+    font-size: 14px;
   }
 
   .icon-button {
     width: 44px;
     height: 44px;
-  }
-
-  .menu-panel {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 60px;
-    display: flex;
-    flex-direction: column;
-    padding: 8px 16px 16px;
-    border-bottom: 1px solid var(--line);
-    background: var(--paper);
-  }
-
-  .menu-panel a {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-    font-weight: 500;
-    text-decoration: none;
   }
 
   main.wrap {

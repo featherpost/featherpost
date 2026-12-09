@@ -832,3 +832,30 @@ async fn split_admin_root_redirect_has_admin_headers() {
     assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
     assert_eq!(headers["cache-control"], "no-store");
 }
+
+#[tokio::test]
+async fn password_form_is_folded_until_needed() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    assert!(body.contains(r#"<details class="disclosure">"#), "{body}");
+    assert!(body.contains(r#"name="current_password""#));
+
+    // A failed change opens it again, so the error is seen.
+    let fields = "current_password=not+the+password&new_password=a+brand+new+passphrase&password_confirm=a+brand+new+passphrase";
+    let (_, _, body) = post_settings(&app, &a, "/admin/settings/password", fields).await;
+    assert!(
+        body.contains(r#"<details class="disclosure" open>"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn color_mode_labels_fit_one_line() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    assert!(body.contains(r#"role="radiogroup" aria-labelledby="color-mode-label""#));
+    assert!(body.contains(">System</span>"), "{body}");
+    assert!(!body.contains("Follow the system"));
+}

@@ -47,7 +47,9 @@
 <label for="account-email">{{ t("form.email") }}</label>
 <input id="account-email" type="email" value="{{ user.email }}" readonly>
 </div>
-<form class="section-form" method="post" action="/admin/settings/password">
+<details class="disclosure"{% if password_error %} open{% endif %}>
+<summary><span class="disclosure-text"><strong>{{ t("settings.change_password") }}</strong><span class="muted">{{ t("settings.password_summary") }}</span></span>{{ icon("chevron-down", 18) }}</summary>
+<form class="section-form disclosure-body" method="post" action="/admin/settings/password">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% if password_error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(password_error, minutes=locked_minutes) }}{% else %}{{ t(password_error) }}{% endif %}</p>{% endif %}
 <div class="field-grid">
@@ -67,6 +69,7 @@
 </div>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_password") }}</button></div>
 </form>
+</details>
 <div class="section-split section-buttons">
 <form method="post" action="/admin/settings/sessions">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -83,7 +86,7 @@
 <form class="section-form" method="post" action="/admin/settings/preferences">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% if preferences_error %}<p class="alert" role="alert">{{ t(preferences_error) }}</p>{% endif %}
-<div class="field-grid">
+<div class="field-grid field-grid-2">
 <div class="field">
 <label for="locale">{{ t("settings.language") }}</label>
 <select id="locale" name="locale">
@@ -92,16 +95,16 @@
 {%- endfor %}
 </select>
 </div>
-<fieldset class="field">
-<legend>{{ t("settings.color_mode") }}</legend>
-<div class="segmented">
+<div class="field">
+<span class="field-label" id="color-mode-label">{{ t("settings.color_mode") }}</span>
+<div class="segmented" role="radiogroup" aria-labelledby="color-mode-label">
 {%- for value, icon_name in [["light", "sun"], ["dark", "moon"], ["system", "monitor"]] %}
 <label class="segment"><input type="radio" name="color_mode" value="{{ value }}"{% if value == color_mode %} checked{% endif %}><span>{{ icon(icon_name, 16) }}{{ t("settings.color_" ~ value) }}</span></label>
 {%- endfor %}
 </div>
-<span class="hint">{{ t("settings.color_hint") }}</span>
-</fieldset>
 </div>
+</div>
+<span class="hint">{{ t("settings.color_hint") }}</span>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
 </form>
 </section>

@@ -128,8 +128,24 @@ fn cache_key(cfg: &Config, host: Option<&str>, path: &str) -> String {
     format!("{host}:{path}")
 }
 
-/// The context every theme template receives (`site`, `nav`, `canonical`,
-/// `theme_name`, `year`); page handlers add their own variables to it.
+/// The menu section a path belongs to, for marking the current menu item:
+/// `posts` (the post list, its pages and single posts), `tags`, `search`,
+/// or `home` for the front page.
+pub fn section(path: &str) -> &'static str {
+    if path == "/posts" || path.starts_with("/posts/") || path.starts_with("/page/") {
+        "posts"
+    } else if path == "/tags" || path.starts_with("/tags/") {
+        "tags"
+    } else if path == "/search" {
+        "search"
+    } else {
+        "home"
+    }
+}
+
+/// The context every theme template receives (`site`, `nav`, `section`,
+/// `canonical`, `theme_name`, `year`); page handlers add their own variables
+/// to it.
 pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Value {
     let year = site.timezone.to_datetime(jiff::Timestamp::now()).year();
     context! {
@@ -142,10 +158,12 @@ pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Va
         },
         nav => context! {
             home => url("/".to_string()),
+            posts => url("/posts".to_string()),
             tags => url("/tags".to_string()),
             search => url("/search".to_string()),
             feed => url("/feed.xml".to_string()),
         },
+        section => section(path.split('?').next().unwrap_or(path)),
         canonical => url(format!("{base_url}{path}")),
         theme_name => state.theme.name(),
         year => year,
