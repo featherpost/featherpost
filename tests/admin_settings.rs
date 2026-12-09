@@ -209,9 +209,10 @@ async fn upload_over_2mb_is_422() {
         &huge,
     )
     .await;
-    // Far over the limit the body fails before the file name is read.
+    // Well past 2 MB the rest of the body is read and dropped, so the
+    // answer still names the file (and the browser gets it, not a reset).
     assert_eq!(status, 422);
-    assert!(body.contains("The file is larger than 2 MB."), "{body}");
+    assert!(body.contains("“huge.png” is larger than 2 MB."), "{body}");
 }
 
 #[tokio::test]

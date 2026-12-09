@@ -38,9 +38,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/settings/icon/remove", post(remove_icon))
 }
 
-/// Request body limit of an image upload: the file plus room for the
-/// multipart framing and the CSRF field.
-const UPLOAD_LIMIT: usize = site_images::MAX_BYTES + 64 * 1024;
+/// Request body limit of an image upload. Files over
+/// [`site_images::MAX_BYTES`] are refused, but the rest of the body is read
+/// and dropped up to this limit before the answer, so the browser shows the
+/// size message rather than a reset connection.
+const UPLOAD_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct SavedQuery {

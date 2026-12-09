@@ -40,7 +40,24 @@ import { formatTime, optionText } from "./time_format.js";
     if (!input.form) return;
     input.form.classList.add("is-auto");
     input.addEventListener("change", function () {
-      if (input.files && input.files.length) input.form.submit();
+      var file = input.files && input.files[0];
+      if (!file) return;
+      // Too large: say so here instead of sending megabytes to be refused.
+      var max = Number(input.getAttribute("data-max-bytes"));
+      if (max && file.size > max) {
+        var rows = input.form.closest(".image-rows");
+        var alert = rows && rows.querySelector(":scope > .alert");
+        if (rows && !alert) {
+          alert = document.createElement("p");
+          alert.className = "alert";
+          alert.setAttribute("role", "alert");
+          rows.insertBefore(alert, rows.firstChild);
+        }
+        if (alert) alert.textContent = input.getAttribute("data-too-large");
+        input.value = "";
+        return;
+      }
+      input.form.submit();
     });
   });
 })();

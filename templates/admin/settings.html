@@ -55,7 +55,7 @@
 <span class="image-text">{% if site_logo %}<strong>{{ site_logo.name }}</strong><span class="muted">{{ t("settings.logo_meta", width=site_logo.width, height=site_logo.height, size=site_logo.size) }}</span>{% else %}<strong>{{ t("settings.logo_none") }}</strong><span class="muted">{{ t("settings.logo_none_hint") }}</span>{% endif %}</span>
 <form class="image-upload" method="post" action="/admin/settings/logo" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<label class="button{% if not site_logo %} button-primary{% endif %}">{{ icon("upload", 16) }}{% if site_logo %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_image") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-auto-submit aria-labelledby="logo-label"></label>
+<label class="button{% if not site_logo %} button-primary{% endif %}">{{ icon("upload", 16) }}{% if site_logo %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_image") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-auto-submit data-max-bytes="2097152" data-too-large="{{ t('error.upload_too_large') }}" aria-labelledby="logo-label"></label>
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 </form>
 </div>
@@ -73,7 +73,7 @@
 <span class="image-text">{% if site_icon %}<strong>{{ site_icon.name }}</strong><span class="muted">{{ t("settings.icon_meta", width=site_icon.width, height=site_icon.height, size=site_icon.size) }}</span>{% else %}<strong>{{ t("settings.icon_default") }}</strong><span class="muted">{{ t("settings.icon_default_hint") }}</span>{% endif %}</span>
 <form class="image-upload" method="post" action="/admin/settings/icon" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<label class="button">{{ icon("upload", 16) }}{% if site_icon %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_icon") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/x-icon" required data-auto-submit aria-labelledby="icon-label"></label>
+<label class="button">{{ icon("upload", 16) }}{% if site_icon %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_icon") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/x-icon" required data-auto-submit data-max-bytes="2097152" data-too-large="{{ t('error.upload_too_large') }}" aria-labelledby="icon-label"></label>
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 </form>
 </div>

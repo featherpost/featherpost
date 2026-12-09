@@ -147,7 +147,8 @@ impl<T: DeserializeOwned, const LIMIT: usize> FromRequest<AppState> for CsrfForm
 /// file problem is in `bytes` (`Err` holds a catalog key) so the handler
 /// can show it on the page. The file is read up to
 /// [`site_images::MAX_BYTES`](crate::services::site_images::MAX_BYTES) and
-/// no further.
+/// no further: past that, the rest of the body is read and dropped (up to
+/// the route's body limit) so the answer reaches the browser.
 pub(crate) struct CsrfUpload {
     /// The file name the browser sent (may be empty).
     pub name: String,
@@ -200,6 +201,13 @@ impl FromRequest<AppState> for CsrfUpload {
             match field.chunk().await {
                 Ok(Some(chunk)) => {
                     if bytes.len() + chunk.len() > MAX_BYTES {
+                        drop(bytes);
+                        // Drain: answering mid-upload makes the server close
+                        // the connection, which browsers show as a reset.
+                        while let Ok(Some(_)) = field.chunk().await {}
+                        while let Ok(Some(mut rest)) = form.next_field().await {
+                            while let Ok(Some(_)) = rest.chunk().await {}
+                        }
                         return Ok(too_large(name));
                     }
                     bytes.extend_from_slice(&chunk);
