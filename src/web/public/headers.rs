@@ -33,12 +33,17 @@ fn matches(headers: &HeaderMap, etag: &str) -> bool {
 /// A public page that may be revalidated: `no-cache` plus an `ETag`, and an
 /// empty `304` when the request already holds this version.
 pub fn page(request: &HeaderMap, html: String) -> Response {
-    let tag = etag(html.as_bytes());
+    document(request, "text/html; charset=utf-8", html)
+}
+
+/// Like [`page`] for any text document (feed, sitemap, robots.txt).
+pub fn document(request: &HeaderMap, content_type: &'static str, body: String) -> Response {
+    let tag = etag(body.as_bytes());
     let fresh = matches(request, &tag);
     let mut res = if fresh {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+        ([(header::CONTENT_TYPE, content_type)], body).into_response()
     };
     let headers = res.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));

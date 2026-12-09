@@ -454,6 +454,9 @@ pub struct PublicPost {
     pub published_at: String,
     /// Sanitised HTML from `render::doc`.
     pub body_html: String,
+    /// Plain text of the body, for the feed's description fallback.
+    #[serde(skip)]
+    pub body_text: String,
     pub fonts: Vec<String>,
     pub tags: Vec<Tag>,
     /// h2 and h3 headings in document order.
@@ -525,6 +528,7 @@ async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, 
         summary: post.summary,
         published_at: post.published_at.unwrap_or_default(),
         body_html: revision.body_html,
+        body_text: revision.body_text,
         fonts,
         tags,
         outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),

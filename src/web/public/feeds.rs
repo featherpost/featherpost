@@ -1,0 +1,176 @@
+//! `GET /feed.xml`, `GET /sitemap.xml` and `GET /robots.txt`.
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use jiff::Timestamp;
+use jiff::fmt::rfc2822;
+
+use super::{Request, headers};
+use crate::app::AppState;
+use crate::error::AppError;
+use crate::render::xml::Writer;
+use crate::services;
+
+/// Posts in the feed.
+const FEED_ITEMS: u32 = 20;
+/// Characters of the plain text used when a post has no summary.
+const DESCRIPTION_CHARS: usize = 300;
+
+pub(super) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/feed.xml", get(feed))
+        .route("/sitemap.xml", get(sitemap))
+        .route("/robots.txt", get(robots))
+}
+
+/// An RFC 2822 date in UTC from a stored RFC 3339 timestamp.
+fn rfc2822_date(stored: &str) -> Option<String> {
+    let ts: Timestamp = stored.parse().ok()?;
+    rfc2822::DateTimePrinter::new()
+        .timestamp_to_string(&ts)
+        .ok()
+}
+
+/// An RFC 3339 date in UTC from a stored timestamp.
+fn rfc3339_date(stored: &str) -> Option<String> {
+    stored.parse::<Timestamp>().ok().map(|ts| ts.to_string())
+}
+
+/// The summary, or the first characters of the plain text.
+fn description(summary: &str, body_text: &str) -> String {
+    if summary.trim().is_empty() {
+        body_text.trim().chars().take(DESCRIPTION_CHARS).collect()
+    } else {
+        summary.to_string()
+    }
+}
+
+async fn feed(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    match render_feed(&state, &req_headers).await {
+        Ok(res) => res,
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn render_feed(state: &AppState, req_headers: &HeaderMap) -> Result<Response, AppError> {
+    let req = Request::load(state, req_headers).await?;
+    let posts = services::posts::latest_for_feed(&state.db, FEED_ITEMS).await?;
+    let last_change = services::posts::last_change(&state.db).await?;
+    let base = &req.base;
+
+    let mut xml = Writer::new();
+    xml.open(
+        "rss",
+        &[
+            ("version", "2.0"),
+            ("xmlns:content", "http://purl.org/rss/1.0/modules/content/"),
+            ("xmlns:atom", "http://www.w3.org/2005/Atom"),
+        ],
+    );
+    xml.open("channel", &[]);
+    xml.text("title", &req.site.title);
+    xml.text("link", &format!("{base}/"));
+    let channel_description = if req.site.description.trim().is_empty() {
+        &req.site.title
+    } else {
+        &req.site.description
+    };
+    xml.text("description", channel_description);
+    xml.text("language", req.site.language.code());
+    if let Some(date) = last_change.as_deref().and_then(rfc2822_date) {
+        xml.text("lastBuildDate", &date);
+    }
+    xml.empty(
+        "atom:link",
+        &[
+            ("href", &format!("{base}/feed.xml")),
+            ("rel", "self"),
+            ("type", "application/rss+xml"),
+        ],
+    );
+    for post in &posts {
+        let link = format!("{base}/posts/{}", post.slug);
+        xml.open("item", &[]);
+        xml.text("title", &post.title);
+        xml.text("link", &link);
+        xml.text_with("guid", &[("isPermaLink", "true")], &link);
+        if let Some(date) = rfc2822_date(&post.published_at) {
+            xml.text("pubDate", &date);
+        }
+        for tag in &post.tags {
+            xml.text("category", &tag.name);
+        }
+        xml.text("description", &description(&post.summary, &post.body_text));
+        xml.cdata("content:encoded", &post.body_html);
+        xml.close("item");
+    }
+    xml.close("channel");
+    xml.close("rss");
+    Ok(headers::document(
+        req_headers,
+        "application/rss+xml; charset=utf-8",
+        xml.finish(),
+    ))
+}
+
+async fn sitemap(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    match render_sitemap(&state, &req_headers).await {
+        Ok(res) => res,
+        Err(err) => err.into_response(),
+    }
+}
+
+async fn render_sitemap(state: &AppState, req_headers: &HeaderMap) -> Result<Response, AppError> {
+    let req = Request::load(state, req_headers).await?;
+    let tags = services::tags::published_with_counts(&state.db).await?;
+    let posts = services::posts::sitemap_entries(&state.db).await?;
+    let base = &req.base;
+
+    let mut xml = Writer::new();
+    xml.open(
+        "urlset",
+        &[("xmlns", "http://www.sitemaps.org/schemas/sitemap/0.9")],
+    );
+    let mut url = |loc: String, lastmod: Option<String>| {
+        xml.open("url", &[]);
+        xml.text("loc", &loc);
+        if let Some(date) = lastmod {
+            xml.text("lastmod", &date);
+        }
+        xml.close("url");
+    };
+    url(format!("{base}/"), None);
+    url(format!("{base}/tags"), None);
+    for tag in &tags {
+        url(format!("{base}/tags/{}", tag.slug), None);
+    }
+    for post in &posts {
+        url(
+            format!("{base}/posts/{}", post.slug),
+            rfc3339_date(&post.updated_at),
+        );
+    }
+    xml.close("urlset");
+    Ok(headers::document(
+        req_headers,
+        "application/xml; charset=utf-8",
+        xml.finish(),
+    ))
+}
+
+async fn robots(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    match Request::load(&state, &req_headers).await {
+        Ok(req) => headers::document(
+            &req_headers,
+            "text/plain; charset=utf-8",
+            format!(
+                "User-agent: *\nAllow: /\nDisallow: /search\nDisallow: /preview/\nSitemap: {}/sitemap.xml\n",
+                req.base
+            ),
+        ),
+        Err(err) => err.into_response(),
+    }
+}

@@ -1,6 +1,7 @@
 //! Public blog routes, rendered through the theme (docs/themes.md).
 
 mod assets;
+mod feeds;
 pub(crate) mod headers;
 mod home;
 mod posts;
@@ -28,6 +29,7 @@ pub fn routes() -> Router<AppState> {
         .merge(tags::routes())
         .merge(search::routes())
         .merge(assets::routes())
+        .merge(feeds::routes())
         .fallback(fallback)
 }
 
@@ -75,10 +77,24 @@ fn url(text: String) -> Value {
 
 /// Absolute base URL of the blog, without a trailing slash:
 /// `https://{PUBLIC_HOST}` in split and single mode, `http://{Host}` locally.
+/// The local Host header ends up in URLs, so it is lowercased and used only
+/// when it holds nothing but letters, digits and `. : - [ ]`; otherwise the
+/// base is `http://localhost`.
 pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
     match (cfg.mode, cfg.public_host.as_deref()) {
         (DeployMode::Split | DeployMode::Single, Some(public)) => format!("https://{public}"),
-        _ => format!("http://{}", host.unwrap_or("localhost")),
+        _ => {
+            let host = host
+                .map(|h| h.trim().to_ascii_lowercase())
+                .filter(|h| {
+                    !h.is_empty()
+                        && h.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')
+                        })
+                })
+                .unwrap_or_else(|| "localhost".to_string());
+            format!("http://{host}")
+        }
     }
 }
 
@@ -178,6 +194,40 @@ async fn fallback(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config(vars: &[(&str, &str)]) -> Config {
+        let map: std::collections::HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Config::from_lookup(|k| map.get(k).cloned()).unwrap()
+    }
+
+    #[test]
+    fn base_url_by_mode() {
+        let split = config(&[
+            ("DEPLOY_MODE", "split"),
+            ("PUBLIC_HOST", "blog.example.com"),
+            ("ADMIN_HOST", "admin.example.com"),
+            ("PAGES_HOST", "pages.example.com"),
+            ("SESSION_SECRET", &"ab".repeat(32)),
+        ]);
+        assert_eq!(
+            base_url(&split, Some("evil.test")),
+            "https://blog.example.com"
+        );
+        let local = config(&[]);
+        assert_eq!(
+            base_url(&local, Some("127.0.0.1:8080")),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(base_url(&local, Some("Blog.Local")), "http://blog.local");
+        assert_eq!(base_url(&local, Some("[::1]:3000")), "http://[::1]:3000");
+        assert_eq!(base_url(&local, None), "http://localhost");
+        for bad in ["a/b", "a b", "x\"><script>", "", "a@b", "é.test"] {
+            assert_eq!(base_url(&local, Some(bad)), "http://localhost", "{bad}");
+        }
+    }
 
     #[test]
     fn plain_urls_are_not_escaped() {

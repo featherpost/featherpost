@@ -706,3 +706,147 @@ async fn stylesheet_serves_literata_and_post_fonts() {
         assert_eq!(headers["content-type"], "font/woff2");
     }
 }
+
+// ---- Feed, sitemap and robots.txt ----
+
+async fn titled(app: &TestApp, title: &str, text: &str, minute: i64, tags: &[&str]) -> i64 {
+    let id = draft(app, title, &doc(serde_json::json!([paragraph(text)])), tags).await;
+    let user = author(app).await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    set_date(app, id, minute).await;
+    id
+}
+
+#[tokio::test]
+async fn feed_escapes_and_strips_control_chars() {
+    let app = split_app().await;
+    titled(
+        &app,
+        "a & <b> \u{1}",
+        "code ]]> end & <i>",
+        1,
+        &["rust & co"],
+    )
+    .await;
+    let (status, headers, body) = get(&app, "blog.example.com", "/feed.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers["content-type"],
+        "application/rss+xml; charset=utf-8"
+    );
+    assert_eq!(headers["cache-control"], "no-cache");
+    assert!(headers.contains_key("etag"));
+    assert!(!body.contains('\u{1}'));
+    assert!(body.contains("<title>a &amp; &lt;b&gt; </title>"), "{body}");
+    assert!(body.contains("<category>rust &amp; co</category>"));
+    assert!(body.contains("<guid isPermaLink=\"true\">https://blog.example.com/posts/"));
+    assert!(body.contains("<language>en</language>"));
+    assert!(body.contains("<lastBuildDate>"));
+    assert!(body.contains("<pubDate>"));
+    assert!(body.contains("rel=\"self\""));
+    // The text `]]>` is HTML-escaped in the body, and any raw terminator
+    // inside content:encoded would be split: every CDATA section is closed
+    // exactly where one was opened.
+    let (opens, closes) = (
+        body.matches("<![CDATA[").count(),
+        body.matches("]]>").count(),
+    );
+    assert_eq!(opens, closes, "{body}");
+    // Description falls back to the plain text of the body.
+    assert!(
+        body.contains("<description>code ]]&gt; end &amp; &lt;i&gt;</description>"),
+        "{body}"
+    );
+    assert_eq!(body.matches("<?xml").count(), 1);
+    assert_eq!(body.matches("<rss ").count(), 1);
+    assert!(body.trim_end().ends_with("</rss>"));
+    // Revalidation.
+    let tag = headers["etag"].clone();
+    let (status, _, body) = get_with(
+        &app,
+        "blog.example.com",
+        "/feed.xml",
+        &[("if-none-match", tag.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn feed_lists_20_newest_published() {
+    let app = app_with(&[]).await;
+    for i in 1..=22 {
+        titled(&app, &format!("Post number {i:02}"), "text", i, &[]).await;
+    }
+    draft(
+        &app,
+        "Hidden draft",
+        &doc(serde_json::json!([paragraph("x")])),
+        &[],
+    )
+    .await;
+    let (_, _, body) = get(&app, "127.0.0.1:8080", "/feed.xml").await;
+    assert_eq!(body.matches("<item>").count(), 20);
+    assert!(body.contains("Post number 22"));
+    assert!(body.contains("Post number 03"));
+    assert!(!body.contains("Post number 02"));
+    assert!(!body.contains("Hidden draft"));
+    assert!(body.contains("<link>http://127.0.0.1:8080/</link>"));
+    assert!(body.find("Post number 22").unwrap() < body.find("Post number 21").unwrap());
+}
+
+#[tokio::test]
+async fn empty_feed_is_valid() {
+    let app = app_with(&[]).await;
+    let (status, _, body) = get(&app, "localhost", "/feed.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<channel>"));
+    assert!(body.contains("</channel>"));
+    assert!(!body.contains("<item>"));
+    assert!(!body.contains("<lastBuildDate>"));
+}
+
+#[tokio::test]
+async fn sitemap_lists_published_posts_and_tags_only() {
+    let app = split_app().await;
+    let id = titled(&app, "Live post", "text", 1, &["rust"]).await;
+    let slug: String = sqlx::query_scalar("SELECT slug FROM posts WHERE id = ?")
+        .bind(id)
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    draft(
+        &app,
+        "Secret draft",
+        &doc(serde_json::json!([paragraph("x")])),
+        &["only-draft"],
+    )
+    .await;
+    let (status, headers, body) = get(&app, "blog.example.com", "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/xml; charset=utf-8");
+    for loc in [
+        "https://blog.example.com/".to_string(),
+        "https://blog.example.com/tags".to_string(),
+        "https://blog.example.com/tags/rust".to_string(),
+        format!("https://blog.example.com/posts/{slug}"),
+    ] {
+        assert!(body.contains(&format!("<loc>{loc}</loc>")), "{loc}\n{body}");
+    }
+    assert!(!body.contains("only-draft"));
+    assert_eq!(body.matches("<loc>").count(), 4);
+    assert_eq!(body.matches("<lastmod>").count(), 1);
+}
+
+#[tokio::test]
+async fn robots_points_to_sitemap() {
+    let app = split_app().await;
+    let (status, headers, body) = get(&app, "blog.example.com", "/robots.txt").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/plain; charset=utf-8");
+    assert_eq!(
+        body,
+        "User-agent: *\nAllow: /\nDisallow: /search\nDisallow: /preview/\nSitemap: https://blog.example.com/sitemap.xml\n"
+    );
+}

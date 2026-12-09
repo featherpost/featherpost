@@ -7,3 +7,4 @@ pub mod i18n;
 pub mod sanitize;
 pub mod slug;
 pub mod theme;
+pub mod xml;
