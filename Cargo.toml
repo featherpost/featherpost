@@ -11,6 +11,7 @@ keywords = ["blog", "cms", "self-hosted", "sqlite"]
 categories = ["web-programming"]
 
 [dependencies]
+ammonia = "4.2.6"
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"

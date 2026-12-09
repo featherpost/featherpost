@@ -57,7 +57,7 @@ pub fn render(json: &str) -> Result<Rendered, DocError> {
     let mut out = Writer::default();
     out.children(&root);
     Ok(Rendered {
-        html: out.html,
+        html: crate::render::sanitize::clean(&out.html),
         text: out.text.trim().to_string(),
         fonts: out.fonts,
     })
@@ -300,7 +300,7 @@ impl Writer {
             _ => return,
         };
         self.html.push_str(&format!(
-            r#"<div class="embed"><iframe src="{src}" title="Video" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>"#
+            r#"<div class="embed"><iframe src="{src}" title="Video" allowfullscreen="" loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>"#
         ));
         self.text.push('\n');
     }
@@ -605,8 +605,13 @@ mod tests {
             node(&table),
             "<table><tbody><tr><td>x</td></tr></tbody></table>"
         );
-        let span = r#"{"type":"tableHeader","attrs":{"colspan":2,"rowspan":99},"content":[]}"#;
-        assert_eq!(node(span), r#"<th colspan="2"></th>"#);
+        let th = r#"{"type":"tableHeader","attrs":{"colspan":2,"rowspan":99},"content":[]}"#;
+        let table =
+            format!(r#"{{"type":"table","content":[{{"type":"tableRow","content":[{th}]}}]}}"#);
+        assert_eq!(
+            node(&table),
+            r#"<table><tbody><tr><th colspan="2"></th></tr></tbody></table>"#
+        );
         let code = format!(
             r#"{{"type":"codeBlock","attrs":{{"language":"rust"}},"content":[{}]}}"#,
             text("fn a() {}")
