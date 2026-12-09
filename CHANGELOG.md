@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.1.0] - UNRELEASED-DATE
+
 ### Added
 - Server skeleton: axum on tokio, graceful shutdown, structured logging.
 - Host-aware routing for the `split`, `single` and `local` deployment modes; unknown hosts get `421`.
@@ -43,6 +45,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Public headers: Content-Security-Policy without inline scripts, `ETag` with `304`, `no-store` for search and 404 pages.
 - In-memory page cache (32 MiB) cleared on any content change (writes that fail with a 4xx, draft creation, autosave, preview links, logout and account forms keep it; a new year clears it; in `local` mode only configured and loopback hosts are stored), and a scheduler that publishes scheduled posts every minute.
 - Heading anchors, an outline and a word count are stored with each revision (migration 0004).
+- Admin dashboard: post counts by status, posts added this month (in the site time zone), the next scheduled post, a link to the trash and the five most recent posts.
+- Localised admin error pages (400, 403, 404, 409, 500) that keep the status code and never show internal details.
+- "Coming in a later version" pages for Images, Themes, Storage, Import and Notifications instead of a 404.
+- Hourly database maintenance job: removes expired and idle sessions, checkpoints the WAL, runs `PRAGMA optimize` daily and `PRAGMA integrity_check` weekly.
+- Release upgrade test: every released database fixture in `tests/fixtures/upgrade/` must migrate and render with the current code.
+- `scripts/smoke-modes.sh`, a smoke test of the `local`, `split` and `single` modes against a Docker image or a binary, run in CI.
 
 ### Changed
 - Preview links now render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
@@ -52,3 +60,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.
+
+[Unreleased]: https://github.com/featherpost/featherpost/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/featherpost/featherpost/releases/tag/v0.1.0
