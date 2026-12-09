@@ -29,7 +29,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("repo", &["repo", "db"]),
     ("render", &["render"]),
     ("security", &["security"]),
-    // A root module: no `web`, no `repo`.
+    // Root modules: no `web`, no `repo`.
+    ("jobs", &["jobs", "services", "db", "page_cache"]),
     ("page_cache", &["page_cache"]),
 ];
 

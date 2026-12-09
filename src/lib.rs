@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod healthcheck;
+pub mod jobs;
 pub mod page_cache;
 pub mod render;
 pub mod repo;
