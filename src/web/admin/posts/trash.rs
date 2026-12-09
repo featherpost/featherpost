@@ -30,15 +30,14 @@ pub(super) fn notice_key(value: &str) -> Option<&'static str> {
 }
 
 /// The page a trash action returns to: the same-origin `Referer` when it is
-/// under `/admin/posts`, else the list. Only path and query are used, so a
-/// foreign host is never echoed; an old `notice`/`post` pair is dropped.
+/// the list (`/admin/posts`, so the notice and Undo show), else the list. Only
+/// path and query are used, so a foreign host is never echoed; an old `notice`/`post` pair is dropped.
 fn return_path(headers: &HeaderMap) -> String {
     let Some(path) = referer_path(headers) else {
         return "/admin/posts".to_string();
     };
     let (route, query) = path.split_once('?').unwrap_or((path.as_str(), ""));
-    let under_posts = route == "/admin/posts" || route.starts_with("/admin/posts/");
-    if !under_posts || route.contains("//") || route.contains("..") {
+    if route != "/admin/posts" {
         return "/admin/posts".to_string();
     }
     let kept: Vec<&str> = query

@@ -263,6 +263,9 @@ async fn trash_redirect_ignores_foreign_referer() {
         b"https://evil.example/admin/posts",
         b"http://localhost/admin/settings",
         b"http://localhost/admin/postsx",
+        b"http://localhost:8080/admin/posts?status=draft",
+        b"http://localhost/admin/posts//evil.example",
+        b"http://localhost/admin/posts/../settings",
     ] {
         let id = draft(&app, &user, "Bài").await;
         let reply = act(
@@ -400,4 +403,33 @@ async fn trash_actions_need_csrf() {
             .deleted_at
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn trash_from_editor_returns_to_list_with_undo() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài trong trình soạn").await;
+    let referer = format!("http://{HOST}/admin/posts/{id}/edit");
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/trash"),
+        &[("referer", referer.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 303);
+    let location = reply.1["location"].clone();
+    assert_eq!(location, format!("/admin/posts?notice=trashed&post={id}"));
+    let body = list(
+        &app,
+        &cookie,
+        location.strip_prefix("/admin/posts").unwrap(),
+        &[],
+    )
+    .await
+    .2;
+    assert!(body.contains("class=\"notice"));
+    assert!(body.contains(&format!("action=\"/admin/posts/{id}/restore\"")));
 }
