@@ -43,10 +43,25 @@
 </section>
 <section class="card section" id="account">
 <div class="section-head"><h2>{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc") }}</span></div>
+<details class="disclosure"{% if username_error %} open{% endif %}>
+<summary><span class="disclosure-text"><strong>{{ t("settings.username_row", name=account_username) }}</strong><span class="muted">{{ t("settings.username_summary") }}</span></span>{{ icon("chevron-down", 18) }}</summary>
+<form class="section-form disclosure-body" method="post" action="/admin/settings/username">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if username_error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(username_error, minutes=locked_minutes) }}{% else %}{{ t(username_error) }}{% endif %}</p>{% endif %}
+<div class="field-grid">
 <div class="field">
-<label for="account-email">{{ t("form.email") }}</label>
-<input id="account-email" type="email" value="{{ user.email }}" readonly>
+<label for="new_username">{{ t("settings.new_username") }}</label>
+<input id="new_username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._@\-]+" value="{{ username_value }}" aria-describedby="new-username-hint">
+<span class="hint" id="new-username-hint">{{ t("form.username_hint") }}</span>
 </div>
+<div class="field">
+<label for="username_current_password">{{ t("settings.current_password") }}</label>
+<input id="username_current_password" name="current_password" type="password" autocomplete="current-password" required>
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_username") }}</button></div>
+</form>
+</details>
 <details class="disclosure"{% if password_error %} open{% endif %}>
 <summary><span class="disclosure-text"><strong>{{ t("settings.change_password") }}</strong><span class="muted">{{ t("settings.password_summary") }}</span></span>{{ icon("chevron-down", 18) }}</summary>
 <form class="section-form disclosure-body" method="post" action="/admin/settings/password">

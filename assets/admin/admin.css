@@ -589,7 +589,7 @@ button.button { cursor: pointer; font-family: inherit; }
 .account-text strong { color: var(--text); }
 
 /* One line with an ellipsis; the full address is in the title attribute. */
-.account-email {
+.account-handle {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

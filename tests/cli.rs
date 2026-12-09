@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 
 fn create_admin(dir: &std::path::Path, stdin: &str) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
-        .args(["create-admin", "--email", "a@b.test"])
+        .args(["create-admin", "--username", "a@b.test"])
         .env("DATA_DIR", dir)
         .env("DEPLOY_MODE", "local")
         .env("RUST_LOG", "warn")
@@ -46,7 +46,7 @@ fn create_admin_rejects_weak_password() {
 }
 
 #[test]
-fn create_admin_refuses_a_mistyped_email() {
+fn create_admin_refuses_a_mistyped_username() {
     let dir = tempfile::tempdir().unwrap();
     assert!(
         create_admin(dir.path(), "correct horse battery staple\n")
@@ -54,7 +54,7 @@ fn create_admin_refuses_a_mistyped_email() {
             .success()
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
-        .args(["create-admin", "--email", "a@b.tset"])
+        .args(["create-admin", "--username", "a@b.tset"])
         .env("DATA_DIR", dir.path())
         .env("DEPLOY_MODE", "local")
         .stdin(Stdio::piped())

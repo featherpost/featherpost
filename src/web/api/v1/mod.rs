@@ -120,7 +120,7 @@ impl From<ServiceError> for ApiError {
             | ServiceError::OtherAdminExists(_)
             | ServiceError::Password(_)
             | ServiceError::PasswordMismatch => {
-                // No detail: `OtherAdminExists` carries an email address.
+                // No detail: `OtherAdminExists` carries an account name.
                 tracing::error!("unexpected setup or sign-in error in the api");
                 Self::internal()
             }

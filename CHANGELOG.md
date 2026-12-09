@@ -18,11 +18,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Self-hosted admin fonts (Be Vietnam Pro) and CSS, served with cache-busting URLs.
 - Typed errors: internal details are logged, never shown; settings repository and service layer.
 - First-run setup at `/admin/setup` with a one-time token printed in the log.
-- Password sign-in and sign-out; passwords hashed with argon2id, at least 12 characters, common passwords refused.
-- Sign-in rate limiting per client IP and per email: after 5 failures, locks of 1 to 15 minutes.
+- Sign-in with a username (3 to 64 letters, digits and `. _ - @`, unique ignoring case) and password, and sign-out; passwords hashed with argon2id, at least 12 characters, common passwords refused.
+- Sign-in rate limiting per client IP and per username: after 5 failures, locks of 1 to 15 minutes.
 - Sessions stored as SHA-256 hashes with a 7-day idle and 30-day absolute lifetime; `__Host-` cookies in `split` and `single` mode.
 - CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
-- Settings: change password behind a folding row (signs out other devices), sign out all other devices, admin language and colour mode per account.
+- Settings: change username and change password behind folding rows (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
 - `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
 - Post core (no editor yet): posts, revisions, tags and an FTS5 search index.

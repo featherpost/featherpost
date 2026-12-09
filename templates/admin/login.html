@@ -11,8 +11,8 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="next" value="{{ next }}">
 <div class="field">
-<label for="email">{{ t("form.email") }}</label>
-<input id="email" name="email" type="email" autocomplete="username" required value="{{ email or '' }}">
+<label for="username">{{ t("form.username") }}</label>
+<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required value="{{ username or '' }}">
 </div>
 <div class="field">
 <label for="password">{{ t("form.password") }}</label>

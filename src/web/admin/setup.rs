@@ -26,7 +26,7 @@ struct TokenQuery {
 #[derive(Deserialize)]
 struct SetupForm {
     token: String,
-    email: String,
+    username: String,
     display_name: String,
     password: String,
     password_confirm: String,
@@ -64,7 +64,7 @@ async fn create_admin(
     let result = if form.password == form.password_confirm {
         services::auth::setup_admin(
             &state.db,
-            &form.email,
+            &form.username,
             &form.display_name,
             &form.password,
             &form.site_title,
@@ -122,7 +122,7 @@ fn render(
         extra: context! {
             token => token,
             error => error,
-            email => form.map(|f| f.email.as_str()),
+            username => form.map(|f| f.username.as_str()),
             display_name => form.map(|f| f.display_name.as_str()),
             site_title => form.map(|f| f.site_title.as_str()),
         },

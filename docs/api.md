@@ -60,11 +60,11 @@ All under `/admin`. Require a session unless noted.
 |------|---------|-------------|
 | `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, five recent posts |
 | `/admin/setup?token=` (impl.) | GET, POST | First-run setup; one-time token printed in the logs while no account exists; no session; 404 otherwise |
-| `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or email gets 429 |
+| `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or username gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
 | `/admin/more` (impl.) | GET | Mobile "More" menu: account, other sections, sign-out |
-| `/admin/settings` (impl.: account, appearance and site sections) | GET | Settings; `?saved=password\|sessions\|preferences\|site` shows a notice |
-| `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences`, `/admin/settings/site` (impl.) | POST | Change password (other sessions end), sign out other devices, admin language and colour mode, site title, description, language (`en` or `vi`) and time zone (IANA name) |
+| `/admin/settings` (impl.: account, appearance and site sections) | GET | Settings; `?saved=username\|password\|sessions\|preferences\|site` shows a notice |
+| `/admin/settings/username`, `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences`, `/admin/settings/site` (impl.) | POST | Change username (current password required; unique ignoring case), change password (other sessions end), sign out other devices, admin language and colour mode, site title, description, language (`en` or `vi`) and time zone (IANA name) |
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
@@ -159,7 +159,7 @@ A change is **breaking** and needs `v{N+1}` when it removes or renames an endpoi
 featherpost [serve]                 run the server (default)
 featherpost migrate                 apply migrations and exit                       (impl.)
 featherpost healthcheck             exit 0 if GET /healthz on BIND_ADDR returns 200 (impl.)
-featherpost create-admin --email E [--name N]
+featherpost create-admin --username U [--name N]
                                     create the administrator, or reset its password  (impl.)
                                     and end its sessions; password on stdin
 featherpost restore-check           verify the latest backup                         (planned)

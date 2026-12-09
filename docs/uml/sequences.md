@@ -42,27 +42,27 @@ sequenceDiagram
     participant U as repo::users
     participant SS as repo::sessions
     participant AU as repo::audit
-    A->>W: POST /admin/login (email, password, _csrf)
+    A->>W: POST /admin/login (username, password, _csrf)
     W->>W: check Origin and CSRF token (403 if wrong)
-    W->>RL: check(client ip, email)
+    W->>RL: check(client ip, username)
     alt too many failures
         RL-->>W: limited
         W-->>A: 429 form, try again in N min
     else allowed
-        W->>S: sign_in(email, password)
-        S->>U: find_by_email
+        W->>S: sign_in(username, password)
+        S->>U: find_by_username
         U-->>S: user or none
         S->>S: argon2id verify (spawn_blocking)
-        alt wrong email or password
+        alt wrong username or password
             S->>AU: login_failed
             S-->>W: InvalidCredentials
-            W->>RL: fail(ip, email)
+            W->>RL: fail(ip, username)
             W-->>A: 200 form with one generic error
         else ok
             S->>SS: delete old session, insert sha256(new id)
             S->>AU: login_succeeded (same transaction)
             S-->>W: session id
-            W->>RL: succeed(ip, email)
+            W->>RL: succeed(ip, username)
             W-->>A: 303 to safe next (default /admin), Set-Cookie __Host-session
         end
     end

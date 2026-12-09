@@ -21,7 +21,7 @@ erDiagram
 
     users {
         int id PK
-        text email UK "COLLATE NOCASE"
+        text username UK "COLLATE NOCASE"
         text display_name
         text password_hash "NULL = Google only"
         text role "admin, editor, author"
@@ -253,7 +253,7 @@ classDiagram
     }
     class User {
         +i64 id
-        +String email
+        +String username
         +Role role
     }
     class Role {

@@ -1,4 +1,4 @@
-//! In-memory sign-in rate limiter: per client IP and per email.
+//! In-memory sign-in rate limiter: per client IP and per account name.
 //!
 //! Failures 1-4 are free. From the 5th failure a key is locked for 1, 2, 4
 //! and 8 minutes, then 15 minutes for every later failure.
@@ -118,8 +118,8 @@ fn record_failure(entries: &mut Entries, keys: &[String], now: Instant) {
 /// The rate-limit keys of one sign-in attempt.
 ///
 /// IPv6 clients are grouped by their /64 (one home or one server usually
-/// owns a whole /64). The email is hashed so a key never exceeds ~70 bytes.
-pub fn login_keys(ip: IpAddr, email: &str) -> Vec<String> {
+/// owns a whole /64). The account name is hashed so a key never exceeds ~70 bytes.
+pub fn login_keys(ip: IpAddr, username: &str) -> Vec<String> {
     let ip_key = match ip {
         IpAddr::V4(v4) => format!("ip:{v4}"),
         IpAddr::V6(v6) => {
@@ -127,8 +127,8 @@ pub fn login_keys(ip: IpAddr, email: &str) -> Vec<String> {
             format!("ip6:{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
         }
     };
-    let email = crate::security::tokens::sha256_hex(&email.trim().to_lowercase());
-    vec![ip_key, format!("email:{email}")]
+    let name = crate::security::tokens::sha256_hex(&username.trim().to_lowercase());
+    vec![ip_key, format!("name:{name}")]
 }
 
 #[cfg(test)]
@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn backoff_doubles_then_caps() {
         let limiter = RateLimiter::default();
-        let keys = vec!["email:x".to_string()];
+        let keys = vec!["name:x".to_string()];
         let now = Instant::now();
         fail_n(&limiter, &keys, 5, now);
         for (failure, minutes) in [
@@ -195,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn ip_key_locks_across_emails() {
+    fn ip_key_locks_across_usernames() {
         let limiter = RateLimiter::default();
         let now = Instant::now();
         for i in 0..5 {
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_normalise_email() {
+    fn keys_normalise_username() {
         assert_eq!(login_keys(IP, "  A@B.Test "), login_keys(IP, "a@b.test"));
         assert_eq!(login_keys(IP, "a@b.test")[0], "ip:203.0.113.9");
         assert_ne!(login_keys(IP, "a@b.test"), login_keys(IP, "c@b.test"));

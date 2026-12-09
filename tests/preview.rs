@@ -13,7 +13,7 @@ const PUBLIC: &str = "blog.example.com";
 const PREVIEW_CSP: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'";
 
 async fn author(app: &TestApp) -> User {
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()

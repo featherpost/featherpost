@@ -126,7 +126,7 @@ mod tests {
         )
         .await
         .unwrap();
-        repo::users::find_by_email(&db.read, "a@example.com")
+        repo::users::find_by_username(&db.read, "a@example.com")
             .await
             .unwrap()
             .unwrap()

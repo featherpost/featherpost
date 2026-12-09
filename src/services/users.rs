@@ -1,4 +1,4 @@
-//! Account changes: password, preferences, CLI recovery.
+//! Account changes: account name, password, preferences, CLI recovery.
 
 use serde_json::json;
 
@@ -6,10 +6,53 @@ use crate::db::Db;
 use crate::repo;
 use crate::security::{passwords, tokens};
 use crate::services::ServiceError;
-use crate::services::auth::{valid_email, valid_text};
+use crate::services::auth::{valid_text, valid_username};
 
 /// An account, as handlers see it.
 pub use crate::repo::users::User;
+
+/// Rename the account after checking its password. The new name must not
+/// belong to another account, ignoring case.
+pub async fn change_username(
+    db: &Db,
+    user_id: i64,
+    current_password: &str,
+    new_name: &str,
+) -> Result<(), ServiceError> {
+    let user = repo::users::find_by_id(&db.read, user_id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if !passwords::verify(current_password.to_string(), user.password_hash).await? {
+        repo::audit::insert(
+            &db.write,
+            Some(user_id),
+            "account.username_change_failed",
+            None,
+            &json!({}),
+        )
+        .await?;
+        return Err(ServiceError::InvalidCredentials);
+    }
+    let new_name = valid_username(new_name)?;
+
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    if let Some(other) = repo::users::find_by_username(&mut *tx, new_name).await?
+        && other.id != user_id
+    {
+        return Err(ServiceError::InvalidInput("error.username_taken"));
+    }
+    repo::users::set_username(&mut *tx, user_id, new_name).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(user_id),
+        "account.username_changed",
+        None,
+        &json!({}),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
 
 /// Change the password; every other session of the user is signed out.
 pub async fn change_password(
@@ -86,17 +129,17 @@ pub async fn set_preferences(
 /// and sign out all its sessions. Returns `true` when created.
 pub async fn create_or_reset_admin(
     db: &Db,
-    email: &str,
+    username: &str,
     display_name: &str,
     password: &str,
 ) -> Result<bool, ServiceError> {
-    let email = valid_email(email)?;
+    let username = valid_username(username)?;
     let display_name = valid_text(display_name, 80, "error.display_name")?;
     passwords::check_policy(password).map_err(ServiceError::Password)?;
     let hash = passwords::hash(password.to_string()).await?;
 
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let created = match repo::users::find_by_email(&mut *tx, email).await? {
+    let created = match repo::users::find_by_username(&mut *tx, username).await? {
         Some(user) => {
             repo::users::set_password(&mut *tx, user.id, &hash).await?;
             repo::sessions::delete_for_user_except(&mut *tx, user.id, None).await?;
@@ -111,12 +154,12 @@ pub async fn create_or_reset_admin(
             false
         }
         None => {
-            // v0.1 has a single administrator: a mistyped email must not
+            // v0.1 has a single administrator: a mistyped name must not
             // quietly create a second one.
-            if let Some(existing) = repo::users::first_email(&mut *tx).await? {
+            if let Some(existing) = repo::users::first_username(&mut *tx).await? {
                 return Err(ServiceError::OtherAdminExists(existing));
             }
-            let id = repo::users::insert(&mut *tx, email, display_name, Some(&hash)).await?;
+            let id = repo::users::insert(&mut *tx, username, display_name, Some(&hash)).await?;
             repo::audit::insert(
                 &mut *tx,
                 None,
@@ -161,6 +204,39 @@ mod tests {
         assert!(auth::current_user(&db, &a.token).await.unwrap().is_some());
         assert!(auth::current_user(&db, &b.token).await.unwrap().is_none());
         assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn change_username_checks_password_rules_and_duplicates() {
+        let (_dir, db) = test_db().await;
+        let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
+            .await
+            .unwrap();
+        crate::repo::users::insert(&db.write, "taken", "T", None)
+            .await
+            .unwrap();
+        let wrong = change_username(&db, a.user_id, "not the password", "kei").await;
+        assert!(matches!(wrong, Err(ServiceError::InvalidCredentials)));
+        let bad = change_username(&db, a.user_id, PW, "kei bui").await;
+        assert!(matches!(
+            bad,
+            Err(ServiceError::InvalidInput("error.username"))
+        ));
+        let dup = change_username(&db, a.user_id, PW, "TAKEN").await;
+        assert!(matches!(
+            dup,
+            Err(ServiceError::InvalidInput("error.username_taken"))
+        ));
+        // Changing only the case of one's own name is allowed.
+        change_username(&db, a.user_id, PW, "A@B.test")
+            .await
+            .unwrap();
+        change_username(&db, a.user_id, PW, " kei.bui ")
+            .await
+            .unwrap();
+        assert!(auth::sign_in(&db, "a@b.test", PW, None).await.is_err());
+        let s = auth::sign_in(&db, "Kei.Bui", PW, None).await.unwrap();
+        assert_eq!(s.user_id, a.user_id);
     }
 
     #[tokio::test]

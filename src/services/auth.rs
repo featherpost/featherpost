@@ -22,12 +22,12 @@ pub async fn needs_setup(db: &Db) -> Result<bool, ServiceError> {
 /// Create the first administrator, set the site title and sign them in.
 pub async fn setup_admin(
     db: &Db,
-    email: &str,
+    username: &str,
     display_name: &str,
     password: &str,
     site_title: &str,
 ) -> Result<NewSession, ServiceError> {
-    let email = valid_email(email)?;
+    let username = valid_username(username)?;
     let display_name = valid_text(display_name, 80, "error.display_name")?;
     let site_title = valid_text(site_title, 120, "error.site_title")?;
     passwords::check_policy(password).map_err(ServiceError::Password)?;
@@ -37,7 +37,7 @@ pub async fn setup_admin(
     if repo::users::count(&mut *tx).await? > 0 {
         return Err(ServiceError::AlreadySetUp);
     }
-    let user_id = repo::users::insert(&mut *tx, email, display_name, Some(&hash)).await?;
+    let user_id = repo::users::insert(&mut *tx, username, display_name, Some(&hash)).await?;
     repo::settings::set(&mut *tx, "site_title", site_title).await?;
     repo::audit::insert(&mut *tx, Some(user_id), "setup.completed", None, &json!({})).await?;
     let token = tokens::random_hex();
@@ -46,14 +46,14 @@ pub async fn setup_admin(
     Ok(NewSession { token, user_id })
 }
 
-/// Check email and password and open a new session (replacing `old_token`'s).
+/// Check account name and password and open a new session (replacing `old_token`'s).
 pub async fn sign_in(
     db: &Db,
-    email: &str,
+    username: &str,
     password: &str,
     old_token: Option<&str>,
 ) -> Result<NewSession, ServiceError> {
-    let user = repo::users::find_by_email(&db.read, email.trim()).await?;
+    let user = repo::users::find_by_username(&db.read, username.trim()).await?;
     let hash = user.as_ref().and_then(|u| u.password_hash.clone());
     let password_ok = passwords::verify(password.to_string(), hash).await?;
 
@@ -155,16 +155,21 @@ pub async fn revoke_other_sessions(
     Ok(count)
 }
 
-pub(crate) fn valid_email(email: &str) -> Result<&str, ServiceError> {
-    let email = email.trim();
-    let ok = email.len() <= 254
-        && email.split_once('@').is_some_and(|(local, domain)| {
-            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
-        });
+/// Longest account name, in characters.
+pub(crate) const USERNAME_MAX: usize = 64;
+
+/// An account name: 3 to 64 ASCII letters, digits and `. _ - @`, trimmed.
+/// An email address fits, so accounts made before names existed keep theirs.
+pub(crate) fn valid_username(name: &str) -> Result<&str, ServiceError> {
+    let name = name.trim();
+    let ok = (3..=USERNAME_MAX).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'));
     if ok {
-        Ok(email)
+        Ok(name)
     } else {
-        Err(ServiceError::InvalidInput("error.email"))
+        Err(ServiceError::InvalidInput("error.username"))
     }
 }
 
@@ -210,13 +215,27 @@ mod tests {
         let session = admin(&db).await;
         assert!(!needs_setup(&db).await.unwrap());
         let user = current_user(&db, &session.token).await.unwrap().unwrap();
-        assert_eq!(user.email, "admin@example.com");
+        assert_eq!(user.username, "admin@example.com");
         assert_eq!(
             crate::services::settings::site_title(&db).await.unwrap(),
             "Blog"
         );
         let actions: Vec<_> = audit_rows(&db).await.into_iter().map(|r| r.0).collect();
         assert_eq!(actions, ["setup.completed"]);
+    }
+
+    #[test]
+    fn usernames_take_letters_digits_and_dot_underscore_dash_at() {
+        for ok in [
+            "kei",
+            "kei.bui",
+            "kei_bui-2",
+            "a@b.test",
+            " Kei ",
+            &"a".repeat(64),
+        ] {
+            assert_eq!(valid_username(ok).unwrap(), ok.trim(), "{ok}");
+        }
     }
 
     #[tokio::test]
@@ -236,16 +255,18 @@ mod tests {
             weak,
             Err(ServiceError::Password(PasswordProblem::TooShort))
         ));
-        for (email, name, title, key) in [
-            ("no-at-sign", "A", "Blog", "error.email"),
-            ("@b.test", "A", "Blog", "error.email"),
+        for (username, name, title, key) in [
+            ("ab", "A", "Blog", "error.username"),
+            ("kei bui", "A", "Blog", "error.username"),
+            ("bùi", "A", "Blog", "error.username"),
+            (&"a".repeat(65), "A", "Blog", "error.username"),
             ("a@b.test", "  ", "Blog", "error.display_name"),
             ("a@b.test", "A", "", "error.site_title"),
         ] {
-            let result = setup_admin(&db, email, name, PW, title).await;
+            let result = setup_admin(&db, username, name, PW, title).await;
             assert!(
                 matches!(result, Err(ServiceError::InvalidInput(k)) if k == key),
-                "{email} {name} {title}"
+                "{username} {name} {title}"
             );
         }
         assert!(needs_setup(&db).await.unwrap());

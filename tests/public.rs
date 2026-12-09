@@ -109,7 +109,7 @@ const PUBLIC_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self
 
 async fn author(app: &TestApp) -> User {
     services_admin(app).await;
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()
@@ -117,7 +117,7 @@ async fn author(app: &TestApp) -> User {
 
 async fn services_admin(app: &TestApp) {
     if repo::users::count(&app.db.read).await.unwrap() == 0 {
-        featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+        featherpost::services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
             .await
             .unwrap();
     }
@@ -1112,7 +1112,7 @@ async fn cache_cleared_after_setup() {
     let body = serde_urlencoded::to_string([
         ("_csrf", CSRF),
         ("token", token.as_str()),
-        ("email", EMAIL),
+        ("username", USERNAME),
         ("display_name", "Admin"),
         ("password", PASSWORD),
         ("password_confirm", PASSWORD),

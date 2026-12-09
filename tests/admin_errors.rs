@@ -49,7 +49,7 @@ async fn forbidden_without_session_uses_auth_layout() {
         HOST,
         "/admin/login",
         &[("content-type", b"application/x-www-form-urlencoded")],
-        "email=a&password=b",
+        "username=a&password=b",
         None,
     )
     .await;
@@ -266,7 +266,7 @@ async fn rendering_an_error_page_does_not_refresh_the_session() {
             ("content-type", b"application/x-www-form-urlencoded"),
             ("cookie", cookie.as_bytes()),
         ],
-        "email=a&password=b",
+        "username=a&password=b",
         None,
     )
     .await;

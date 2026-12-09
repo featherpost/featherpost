@@ -9,7 +9,7 @@ use featherpost::services::users::User;
 const HOST: &str = "localhost";
 
 async fn author(app: &TestApp) -> User {
-    repo::users::find_by_email(&app.db.read, EMAIL)
+    repo::users::find_by_username(&app.db.read, USERNAME)
         .await
         .unwrap()
         .unwrap()

@@ -22,7 +22,7 @@ pub enum ServiceError {
     PasswordMismatch,
     #[error("already set up")]
     AlreadySetUp,
-    /// v0.1 has one administrator; the value is the existing account's email.
+    /// v0.1 has one administrator; the value is the existing account's name.
     #[error("another administrator exists: {0}")]
     OtherAdminExists(String),
     /// Invalid input; the value is the catalog key of the message to show.

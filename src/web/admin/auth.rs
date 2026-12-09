@@ -57,7 +57,7 @@ struct NextQuery {
 
 #[derive(Deserialize)]
 struct LoginForm {
-    email: String,
+    username: String,
     password: String,
     #[serde(default)]
     next: String,
@@ -66,7 +66,7 @@ struct LoginForm {
 /// What the login form shows besides its fields.
 struct LoginView<'a> {
     next: &'a str,
-    email: Option<&'a str>,
+    username: Option<&'a str>,
     error: Option<&'static str>,
     locked_minutes: Option<u64>,
 }
@@ -87,7 +87,7 @@ async fn show_login(
     }
     let view = LoginView {
         next,
-        email: None,
+        username: None,
         error: None,
         locked_minutes: None,
     };
@@ -103,13 +103,13 @@ async fn sign_in(
     CsrfForm(form): CsrfForm<LoginForm>,
 ) -> Result<Response, AppError> {
     let next = safe_next(Some(&form.next));
-    let keys = login_keys(client_ip(peer, &headers), &form.email);
+    let keys = login_keys(client_ip(peer, &headers), &form.username);
 
     // Counted as a failure up front: parallel requests cannot all get through.
     if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
         let view = LoginView {
             next,
-            email: Some(&form.email),
+            username: Some(&form.username),
             error: Some("login.locked"),
             locked_minutes: Some(remaining.as_secs().div_ceil(60).max(1)),
         };
@@ -118,7 +118,7 @@ async fn sign_in(
     }
 
     let old = cookies::read(&headers, cookies::names(state.cfg.mode).session);
-    match services::auth::sign_in(&state.db, &form.email, &form.password, old.as_deref()).await {
+    match services::auth::sign_in(&state.db, &form.username, &form.password, old.as_deref()).await {
         Ok(session) => {
             state.limiter.succeed(&keys);
             Ok((
@@ -133,7 +133,7 @@ async fn sign_in(
         Err(ServiceError::InvalidCredentials) => {
             let view = LoginView {
                 next,
-                email: Some(&form.email),
+                username: Some(&form.username),
                 error: Some("login.invalid"),
                 locked_minutes: None,
             };
@@ -163,7 +163,7 @@ async fn render(
         extra: context! {
             host => host,
             next => view.next,
-            email => view.email,
+            username => view.username,
             error => view.error,
             locked_minutes => view.locked_minutes,
             setup_hint => setup_hint,
