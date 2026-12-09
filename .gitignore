@@ -11,3 +11,7 @@ deploy/secrets/
 CLAUDE.local.md
 *.local.md
 /design/
+
+# Editor bundle
+/web/node_modules
+/web/dist
