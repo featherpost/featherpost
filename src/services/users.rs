@@ -1,0 +1,197 @@
+//! Account changes: password, preferences, CLI recovery.
+
+use serde_json::json;
+
+use crate::db::Db;
+use crate::repo;
+use crate::security::{passwords, tokens};
+use crate::services::ServiceError;
+use crate::services::auth::{valid_email, valid_text};
+
+/// Change the password; every other session of the user is signed out.
+pub async fn change_password(
+    db: &Db,
+    user_id: i64,
+    current: &str,
+    new: &str,
+    confirm: &str,
+    keep_token: &str,
+) -> Result<(), ServiceError> {
+    let user = repo::users::find_by_id(&db.read, user_id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if !passwords::verify(current.to_string(), user.password_hash).await? {
+        return Err(ServiceError::InvalidCredentials);
+    }
+    if new != confirm {
+        return Err(ServiceError::PasswordMismatch);
+    }
+    passwords::check_policy(new).map_err(ServiceError::Password)?;
+    let hash = passwords::hash(new.to_string()).await?;
+
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    repo::users::set_password(&mut *tx, user_id, &hash).await?;
+    let keep = tokens::sha256_hex(keep_token);
+    let ended = repo::sessions::delete_for_user_except(&mut *tx, user_id, Some(&keep)).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(user_id),
+        "account.password_changed",
+        None,
+        &json!({ "sessions_ended": ended }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Store the admin language (`None` = follow the browser) and colour mode.
+pub async fn set_preferences(
+    db: &Db,
+    user_id: i64,
+    locale: Option<&str>,
+    color_mode: &str,
+) -> Result<(), ServiceError> {
+    let locale_ok = locale.is_none_or(|l| matches!(l, "en" | "vi"));
+    let mode_ok = matches!(color_mode, "light" | "dark" | "system");
+    if !locale_ok || !mode_ok {
+        return Err(ServiceError::InvalidInput("error.preferences"));
+    }
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    repo::users::set_preferences(&mut *tx, user_id, locale, color_mode).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(user_id),
+        "account.preferences_changed",
+        None,
+        &json!({ "locale": locale, "color_mode": color_mode }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// For the `create-admin` CLI: create the account, or reset its password
+/// and sign out all its sessions. Returns `true` when created.
+pub async fn create_or_reset_admin(
+    db: &Db,
+    email: &str,
+    display_name: &str,
+    password: &str,
+) -> Result<bool, ServiceError> {
+    let email = valid_email(email)?;
+    let display_name = valid_text(display_name, 80, "error.display_name")?;
+    passwords::check_policy(password).map_err(ServiceError::Password)?;
+    let hash = passwords::hash(password.to_string()).await?;
+
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let created = match repo::users::find_by_email(&mut *tx, email).await? {
+        Some(user) => {
+            repo::users::set_password(&mut *tx, user.id, &hash).await?;
+            repo::sessions::delete_for_user_except(&mut *tx, user.id, None).await?;
+            repo::audit::insert(
+                &mut *tx,
+                None,
+                "cli.password_reset",
+                Some(&user.id.to_string()),
+                &json!({}),
+            )
+            .await?;
+            false
+        }
+        None => {
+            let id = repo::users::insert(&mut *tx, email, display_name, Some(&hash)).await?;
+            repo::audit::insert(
+                &mut *tx,
+                None,
+                "cli.admin_created",
+                Some(&id.to_string()),
+                &json!({}),
+            )
+            .await?;
+            true
+        }
+    };
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(created)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_db;
+    use crate::services::auth;
+
+    const PW: &str = "correct horse battery staple";
+    const NEW: &str = "another long passphrase";
+
+    #[tokio::test]
+    async fn change_password_signs_out_others() {
+        let (_dir, db) = test_db().await;
+        let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
+            .await
+            .unwrap();
+        let b = auth::sign_in(&db, "a@b.test", PW, None).await.unwrap();
+        let wrong = change_password(&db, a.user_id, "not the password", NEW, NEW, &a.token).await;
+        assert!(matches!(wrong, Err(ServiceError::InvalidCredentials)));
+        let mismatch =
+            change_password(&db, a.user_id, PW, NEW, "something else entirely", &a.token).await;
+        assert!(matches!(mismatch, Err(ServiceError::PasswordMismatch)));
+        let weak = change_password(&db, a.user_id, PW, "short", "short", &a.token).await;
+        assert!(matches!(weak, Err(ServiceError::Password(_))));
+        change_password(&db, a.user_id, PW, NEW, NEW, &a.token)
+            .await
+            .unwrap();
+        assert!(auth::current_user(&db, &a.token).await.unwrap().is_some());
+        assert!(auth::current_user(&db, &b.token).await.unwrap().is_none());
+        assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn preferences_validated() {
+        let (_dir, db) = test_db().await;
+        let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
+            .await
+            .unwrap();
+        set_preferences(&db, a.user_id, Some("vi"), "dark")
+            .await
+            .unwrap();
+        let user = crate::repo::users::find_by_id(&db.read, a.user_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (user.locale.as_deref(), user.color_mode.as_str()),
+            (Some("vi"), "dark")
+        );
+        for (locale, mode) in [(Some("fr"), "dark"), (None, "blue")] {
+            let bad = set_preferences(&db, a.user_id, locale, mode).await;
+            assert!(matches!(
+                bad,
+                Err(ServiceError::InvalidInput("error.preferences"))
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn create_or_reset_admin_resets_existing() {
+        let (_dir, db) = test_db().await;
+        assert!(
+            create_or_reset_admin(&db, "a@b.test", "A", PW)
+                .await
+                .unwrap()
+        );
+        let s = auth::sign_in(&db, "a@b.test", PW, None).await.unwrap();
+        assert!(
+            !create_or_reset_admin(&db, "A@B.test", "A", NEW)
+                .await
+                .unwrap()
+        );
+        assert!(auth::current_user(&db, &s.token).await.unwrap().is_none());
+        assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());
+        assert!(matches!(
+            create_or_reset_admin(&db, "a@b.test", "A", "short").await,
+            Err(ServiceError::Password(_))
+        ));
+    }
+}

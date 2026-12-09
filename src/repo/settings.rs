@@ -3,10 +3,13 @@
 use anyhow::Context;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sqlx::SqlitePool;
+use sqlx::SqliteExecutor;
 
 /// Read a setting and decode its JSON value; `None` when the key is missing.
-pub async fn get<T: DeserializeOwned>(pool: &SqlitePool, key: &str) -> anyhow::Result<Option<T>> {
+pub async fn get<T: DeserializeOwned>(
+    pool: impl SqliteExecutor<'_>,
+    key: &str,
+) -> anyhow::Result<Option<T>> {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
         .bind(key)
         .fetch_optional(pool)
@@ -19,7 +22,7 @@ pub async fn get<T: DeserializeOwned>(pool: &SqlitePool, key: &str) -> anyhow::R
 
 /// Insert or replace a setting, stored as JSON.
 pub async fn set<T: Serialize + ?Sized>(
-    pool: &SqlitePool,
+    pool: impl SqliteExecutor<'_>,
     key: &str,
     value: &T,
 ) -> anyhow::Result<()> {

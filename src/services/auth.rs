@@ -1,0 +1,321 @@
+//! First-run setup, sign-in and sessions.
+
+use serde_json::json;
+
+use crate::db::Db;
+use crate::repo::{self, users::User};
+use crate::security::{passwords, tokens};
+use crate::services::ServiceError;
+
+/// A freshly created session. `token` goes into the cookie; only its hash is stored.
+#[derive(Debug)]
+pub struct NewSession {
+    pub token: String,
+    pub user_id: i64,
+}
+
+/// True while no account exists (first run).
+pub async fn needs_setup(db: &Db) -> Result<bool, ServiceError> {
+    Ok(repo::users::count(&db.read).await? == 0)
+}
+
+/// Create the first administrator, set the site title and sign them in.
+pub async fn setup_admin(
+    db: &Db,
+    email: &str,
+    display_name: &str,
+    password: &str,
+    site_title: &str,
+) -> Result<NewSession, ServiceError> {
+    let email = valid_email(email)?;
+    let display_name = valid_text(display_name, 80, "error.display_name")?;
+    let site_title = valid_text(site_title, 120, "error.site_title")?;
+    passwords::check_policy(password).map_err(ServiceError::Password)?;
+    let hash = passwords::hash(password.to_string()).await?;
+
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    if repo::users::count(&mut *tx).await? > 0 {
+        return Err(ServiceError::AlreadySetUp);
+    }
+    let user_id = repo::users::insert(&mut *tx, email, display_name, Some(&hash)).await?;
+    repo::settings::set(&mut *tx, "site_title", site_title).await?;
+    repo::audit::insert(&mut *tx, Some(user_id), "setup.completed", None, &json!({})).await?;
+    let token = tokens::random_hex();
+    repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(NewSession { token, user_id })
+}
+
+/// Check email and password and open a new session (replacing `old_token`'s).
+pub async fn sign_in(
+    db: &Db,
+    email: &str,
+    password: &str,
+    old_token: Option<&str>,
+) -> Result<NewSession, ServiceError> {
+    let user = repo::users::find_by_email(&db.read, email.trim()).await?;
+    let hash = user.as_ref().and_then(|u| u.password_hash.clone());
+    let password_ok = passwords::verify(password.to_string(), hash).await?;
+
+    let failure = match &user {
+        None => Some("unknown_user"),
+        Some(u) if u.disabled_at.is_some() => Some("disabled"),
+        Some(_) if !password_ok => Some("wrong_password"),
+        Some(_) => None,
+    };
+    let user_id = user.as_ref().map(|u| u.id);
+    if let Some(reason) = failure {
+        repo::audit::insert(
+            &db.write,
+            user_id,
+            "auth.login_failed",
+            None,
+            &json!({ "reason": reason }),
+        )
+        .await?;
+        return Err(ServiceError::InvalidCredentials);
+    }
+    let user_id = user_id.ok_or_else(|| anyhow::anyhow!("user vanished during sign-in"))?;
+
+    let token = tokens::random_hex();
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    if let Some(old) = old_token {
+        repo::sessions::delete(&mut *tx, &tokens::sha256_hex(old)).await?;
+    }
+    repo::sessions::delete_expired(&mut *tx).await?;
+    repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(user_id),
+        "auth.login_succeeded",
+        None,
+        &json!({}),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    let session = NewSession { token, user_id };
+    Ok(session)
+}
+
+/// The signed-in user of a session cookie value, if the session is valid.
+pub async fn current_user(db: &Db, token: &str) -> Result<Option<User>, ServiceError> {
+    let id_hash = tokens::sha256_hex(token);
+    let Some(user_id) = repo::sessions::find_valid(&db.read, &id_hash).await? else {
+        return Ok(None);
+    };
+    let user = repo::users::find_by_id(&db.read, user_id)
+        .await?
+        .filter(|u| u.disabled_at.is_none());
+    if user.is_some() {
+        repo::sessions::touch(&db.write, &id_hash).await?;
+    }
+    Ok(user)
+}
+
+/// End a session.
+pub async fn sign_out(db: &Db, token: &str, user_id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    repo::sessions::delete(&mut *tx, &tokens::sha256_hex(token)).await?;
+    repo::audit::insert(&mut *tx, Some(user_id), "auth.logout", None, &json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Sign out every other device of the user; returns how many sessions ended.
+pub async fn revoke_other_sessions(
+    db: &Db,
+    user_id: i64,
+    keep_token: &str,
+) -> Result<u64, ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let keep = tokens::sha256_hex(keep_token);
+    let count = repo::sessions::delete_for_user_except(&mut *tx, user_id, Some(&keep)).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(user_id),
+        "account.sessions_revoked",
+        None,
+        &json!({ "count": count }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(count)
+}
+
+pub(crate) fn valid_email(email: &str) -> Result<&str, ServiceError> {
+    let email = email.trim();
+    let ok = email.len() <= 254
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        });
+    if ok {
+        Ok(email)
+    } else {
+        Err(ServiceError::InvalidInput("error.email"))
+    }
+}
+
+pub(crate) fn valid_text<'a>(
+    text: &'a str,
+    max_chars: usize,
+    key: &'static str,
+) -> Result<&'a str, ServiceError> {
+    let text = text.trim();
+    let len = text.chars().count();
+    if (1..=max_chars).contains(&len) {
+        Ok(text)
+    } else {
+        Err(ServiceError::InvalidInput(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_db;
+    use crate::security::passwords::PasswordProblem;
+
+    const PW: &str = "correct horse battery staple";
+
+    async fn audit_rows(db: &Db) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id")
+            .fetch_all(&db.read)
+            .await
+            .unwrap()
+    }
+
+    async fn admin(db: &Db) -> NewSession {
+        setup_admin(db, "admin@example.com", "Admin", PW, "Blog")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn setup_creates_admin_and_session() {
+        let (_dir, db) = test_db().await;
+        assert!(needs_setup(&db).await.unwrap());
+        let session = admin(&db).await;
+        assert!(!needs_setup(&db).await.unwrap());
+        let user = current_user(&db, &session.token).await.unwrap().unwrap();
+        assert_eq!(user.email, "admin@example.com");
+        assert_eq!(
+            crate::services::settings::site_title(&db).await.unwrap(),
+            "Blog"
+        );
+        let actions: Vec<_> = audit_rows(&db).await.into_iter().map(|r| r.0).collect();
+        assert_eq!(actions, ["setup.completed"]);
+    }
+
+    #[tokio::test]
+    async fn setup_twice_fails() {
+        let (_dir, db) = test_db().await;
+        admin(&db).await;
+        let again = setup_admin(&db, "other@example.com", "O", PW, "Blog").await;
+        assert!(matches!(again, Err(ServiceError::AlreadySetUp)));
+        assert_eq!(crate::repo::users::count(&db.read).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn setup_validates_input() {
+        let (_dir, db) = test_db().await;
+        let weak = setup_admin(&db, "a@b.test", "A", "short", "Blog").await;
+        assert!(matches!(
+            weak,
+            Err(ServiceError::Password(PasswordProblem::TooShort))
+        ));
+        for (email, name, title, key) in [
+            ("no-at-sign", "A", "Blog", "error.email"),
+            ("@b.test", "A", "Blog", "error.email"),
+            ("a@b.test", "  ", "Blog", "error.display_name"),
+            ("a@b.test", "A", "", "error.site_title"),
+        ] {
+            let result = setup_admin(&db, email, name, PW, title).await;
+            assert!(
+                matches!(result, Err(ServiceError::InvalidInput(k)) if k == key),
+                "{email} {name} {title}"
+            );
+        }
+        assert!(needs_setup(&db).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn sign_in_ok_and_wrong() {
+        let (_dir, db) = test_db().await;
+        admin(&db).await;
+        let session = sign_in(&db, "ADMIN@example.com", PW, None).await.unwrap();
+        assert!(current_user(&db, &session.token).await.unwrap().is_some());
+        let wrong = sign_in(&db, "admin@example.com", "wrong password here", None).await;
+        assert!(matches!(wrong, Err(ServiceError::InvalidCredentials)));
+        let unknown = sign_in(&db, "nobody@example.com", PW, None).await;
+        assert!(matches!(unknown, Err(ServiceError::InvalidCredentials)));
+        let rows = audit_rows(&db).await;
+        assert!(
+            rows.iter()
+                .any(|(a, d)| a == "auth.login_failed" && d.contains("wrong_password"))
+        );
+        assert!(
+            rows.iter()
+                .any(|(a, d)| a == "auth.login_failed" && d.contains("unknown_user"))
+        );
+        assert!(rows.iter().any(|(a, _)| a == "auth.login_succeeded"));
+        assert!(
+            rows.iter()
+                .all(|(_, d)| !d.contains("horse") && !d.contains("wrong password"))
+        );
+    }
+
+    #[tokio::test]
+    async fn sign_in_replaces_old_session() {
+        let (_dir, db) = test_db().await;
+        let first = admin(&db).await;
+        let second = sign_in(&db, "admin@example.com", PW, Some(&first.token))
+            .await
+            .unwrap();
+        assert!(current_user(&db, &first.token).await.unwrap().is_none());
+        assert!(current_user(&db, &second.token).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn disabled_user_cannot_sign_in_or_use_session() {
+        let (_dir, db) = test_db().await;
+        let session = admin(&db).await;
+        sqlx::query("UPDATE users SET disabled_at = '2026-01-01T00:00:00.000Z'")
+            .execute(&db.write)
+            .await
+            .unwrap();
+        assert!(current_user(&db, &session.token).await.unwrap().is_none());
+        let again = sign_in(&db, "admin@example.com", PW, None).await;
+        assert!(matches!(again, Err(ServiceError::InvalidCredentials)));
+    }
+
+    #[tokio::test]
+    async fn sign_out_deletes_row() {
+        let (_dir, db) = test_db().await;
+        let session = admin(&db).await;
+        sign_out(&db, &session.token, session.user_id)
+            .await
+            .unwrap();
+        assert!(current_user(&db, &session.token).await.unwrap().is_none());
+        assert!(
+            audit_rows(&db)
+                .await
+                .iter()
+                .any(|(a, _)| a == "auth.logout")
+        );
+    }
+
+    #[tokio::test]
+    async fn revoke_other_sessions_keeps_current() {
+        let (_dir, db) = test_db().await;
+        let a = admin(&db).await;
+        let b = sign_in(&db, "admin@example.com", PW, None).await.unwrap();
+        assert_eq!(
+            revoke_other_sessions(&db, a.user_id, &a.token)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(current_user(&db, &a.token).await.unwrap().is_some());
+        assert!(current_user(&db, &b.token).await.unwrap().is_none());
+    }
+}

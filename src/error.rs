@@ -9,14 +9,21 @@ use crate::services::ServiceError;
 #[derive(Debug)]
 pub enum AppError {
     NotFound,
+    BadRequest,
     Internal(anyhow::Error),
 }
 
 impl From<ServiceError> for AppError {
     fn from(err: ServiceError) -> Self {
         match err {
-            ServiceError::NotFound => Self::NotFound,
+            ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
+            // Handlers show these on their forms; reaching here means a form
+            // forgot to, so answer without detail.
+            ServiceError::InvalidCredentials
+            | ServiceError::Password(_)
+            | ServiceError::PasswordMismatch
+            | ServiceError::InvalidInput(_) => Self::BadRequest,
         }
     }
 }
@@ -31,6 +38,7 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         let (status, text) = match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "Not found"),
+            Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "request failed");
                 (
