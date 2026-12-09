@@ -169,15 +169,30 @@ pub struct PostListRow {
     pub published_at: Option<String>,
     pub updated_at: String,
     pub deleted_at: Option<String>,
-    /// Tag names, comma-separated, in alphabetical order.
-    pub tags: String,
+    /// Tag names in alphabetical order. A name may contain a comma, so
+    /// they are read from a JSON array, never split from a joined string.
+    #[sqlx(try_from = "TagNamesJson")]
+    pub tags: Vec<String>,
+}
+
+/// The `tags` column of [`PostListRow`]: a JSON array of names.
+#[derive(sqlx::Type)]
+#[sqlx(transparent)]
+pub struct TagNamesJson(String);
+
+impl TryFrom<TagNamesJson> for Vec<String> {
+    type Error = serde_json::Error;
+
+    fn try_from(json: TagNamesJson) -> Result<Self, Self::Error> {
+        serde_json::from_str(&json.0)
+    }
 }
 
 const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
      posts.updated_at, posts.deleted_at, \
-     COALESCE((SELECT group_concat(name, ', ') FROM \
+     COALESCE((SELECT json_group_array(name) FROM \
      (SELECT tags.name FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
-     WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '') AS tags";
+     WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '[]') AS tags";
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status.

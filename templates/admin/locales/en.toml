@@ -75,7 +75,7 @@
 "posts.tab_draft" = "Drafts"
 "posts.tab_scheduled" = "Scheduled"
 "posts.tab_trash" = "Trash"
-"posts.search" = "Search by title"
+"posts.search" = "Search posts"
 "posts.col_title" = "Title"
 "posts.col_status" = "Status"
 "posts.col_tags" = "Tags"

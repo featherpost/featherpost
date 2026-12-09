@@ -473,3 +473,42 @@ async fn list_clamps_page_past_the_end() {
     assert!(!body.contains("rel=\"next\""));
     assert!(body.contains(&format!("action=\"/admin/posts/{on_last}/restore\"")));
 }
+
+#[tokio::test]
+async fn list_shows_each_tag_even_with_a_comma_in_its_name() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = posts::create(&app.db, &user).await.unwrap();
+    let d = Draft {
+        title: "Tagged",
+        summary: "",
+        slug: None,
+        content_json: featherpost::render::doc::empty_doc(),
+        tags: &["Rust, the language", "Go"],
+    };
+    posts::save(&app.db, &user, id, &d).await.unwrap();
+    let page = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].tags, ["Go", "Rust, the language"]);
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(
+        body.contains(r#"<li class="tag">Go</li><li class="tag">Rust, the language</li>"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn search_label_says_it_searches_posts() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let en = list(&app, &cookie, "", &[("accept-language", b"en")])
+        .await
+        .2;
+    assert!(en.contains(r#"placeholder="Search posts""#), "{en}");
+    let vi = list(&app, &cookie, "", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(vi.contains(r#"placeholder="Tìm bài viết""#), "{vi}");
+}

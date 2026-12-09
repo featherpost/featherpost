@@ -52,7 +52,7 @@
 <span class="post-slug">{% if post.slug %}/posts/{{ post.slug }}{% else %}{{ t("posts.no_slug") }}{% endif %}</span>
 </td>
 <td class="cell-status"><span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span></td>
-<td class="cell-tags">{{ post.tags }}</td>
+<td class="cell-tags">{% if post.tags %}<ul class="tag-list">{% for tag in post.tags %}<li class="tag">{{ tag }}</li>{% endfor %}</ul>{% endif %}</td>
 <td class="cell-updated"><time datetime="{{ post.updated_at }}" data-format="date">{{ post.updated_date }}</time></td>
 <td class="cell-actions">
 {%- if status == "trash" %}

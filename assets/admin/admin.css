@@ -112,6 +112,13 @@
   --on-accent: #ffffff;
   --button-border: #d3d7df;
   --danger: #b4231a;
+  /* Status chips: grey draft, green published, blue scheduled. */
+  --chip-bg: #eef0f3;
+  --chip-text: #33384a;
+  --chip-published-bg: #e6f4ee;
+  --chip-published-text: #1d6b4a;
+  --chip-scheduled-bg: #e8eefc;
+  --chip-scheduled-text: #1d3a8a;
   --font: "Be Vietnam Pro", system-ui, sans-serif;
 }
 
@@ -129,6 +136,12 @@
   --on-accent: #15171c;
   --button-border: #3a404d;
   --danger: #e5534b;
+  --chip-bg: #2c3039;
+  --chip-text: #c5cad6;
+  --chip-published-bg: #17352a;
+  --chip-published-text: #7fd1ac;
+  --chip-scheduled-bg: #1c2a4d;
+  --chip-scheduled-text: #9db6f2;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -146,7 +159,13 @@
     --on-accent: #15171c;
     --button-border: #3a404d;
     --danger: #e5534b;
-  }
+    --chip-bg: #2c3039;
+    --chip-text: #c5cad6;
+    --chip-published-bg: #17352a;
+    --chip-published-text: #7fd1ac;
+    --chip-scheduled-bg: #1c2a4d;
+    --chip-scheduled-text: #9db6f2;
+}
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -793,22 +812,23 @@ fieldset.field legend {
   display: inline-block;
   padding: 2px 10px;
   border-radius: 999px;
-  background: #eef0f3;
-  color: #33384a;
+  background: var(--chip-bg);
+  color: var(--chip-text);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
-.chip-published { background: #e6f4ee; color: #1d6b4a; }
-.chip-scheduled { background: #e8eefc; color: #1d3a8a; }
-[data-color-mode="dark"] .chip { background: #2c3039; color: #c5cad6; }
-[data-color-mode="dark"] .chip-published { background: #17352a; color: #7fd1ac; }
-[data-color-mode="dark"] .chip-scheduled { background: #1c2a4d; color: #9db6f2; }
-@media (prefers-color-scheme: dark) {
-  [data-color-mode="system"] .chip { background: #2c3039; color: #c5cad6; }
-  [data-color-mode="system"] .chip-published { background: #17352a; color: #7fd1ac; }
-  [data-color-mode="system"] .chip-scheduled { background: #1c2a4d; color: #9db6f2; }
+.chip-published { background: var(--chip-published-bg); color: var(--chip-published-text); }
+.chip-scheduled { background: var(--chip-scheduled-bg); color: var(--chip-scheduled-text); }
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
+.tag-list .tag:not(:last-child)::after { content: ","; }
 .cell-actions {
   display: flex;
   align-items: center;
