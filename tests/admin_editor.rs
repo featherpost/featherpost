@@ -740,3 +740,99 @@ async fn expired_session_submit_drops_stale_saved_notice() {
         "/admin/login?next=%2Fadmin%2Fposts%2F5%2Fedit"
     );
 }
+
+#[tokio::test]
+async fn create_with_invalid_input_stores_nothing() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let content = doc("typed before the first save").to_string();
+    let body = form(&[
+        ("title", "Tiêu đề mới"),
+        ("slug", "Bad Slug"),
+        ("content_json", &content),
+        ("action", "save"),
+    ]);
+    let reply = submit(&app, &cookie, "/admin/posts", &body).await;
+    assert_eq!(reply.0, 422, "{}", reply.2);
+    assert!(reply.2.contains("id=\"slug-error\""));
+    assert!(reply.2.contains("value=\"Bad Slug\""));
+    // The form posts to create again, and the typed text comes back.
+    assert!(reply.2.contains("action=\"/admin/posts\""));
+    assert_eq!(
+        post_data(&reply.2)["content"],
+        doc("typed before the first save")
+    );
+    assert_eq!(post_count(&app).await, 0);
+
+    // A slug another post uses: also nothing stored.
+    let user = author(&app).await;
+    draft(&app, &user, "Taken", "x").await;
+    let body = form(&[
+        ("title", "Again"),
+        ("slug", "taken"),
+        ("content_json", &content),
+        ("action", "save"),
+    ]);
+    let reply = submit(&app, &cookie, "/admin/posts", &body).await;
+    assert_eq!(reply.0, 422, "{}", reply.2);
+    assert!(reply.2.contains("id=\"slug-error\""));
+    assert_eq!(post_count(&app).await, 1);
+}
+
+#[tokio::test]
+async fn document_is_embedded_once() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "only in post-data").await;
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/edit"))
+        .await
+        .2;
+    // editor.js fills the field on submit; the document is only in post-data.
+    assert!(
+        body.contains(r#"<input type="hidden" name="content_json" value="">"#),
+        "{body}"
+    );
+    assert_eq!(body.matches("only in post-data").count(), 1);
+    assert_eq!(post_data(&body)["content"], doc("only in post-data"));
+
+    // Without JavaScript the field is sent empty: the text is kept.
+    let reply = submit(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}"),
+        &form(&[
+            ("title", "New title"),
+            ("content_json", ""),
+            ("action", "save"),
+        ]),
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    assert_eq!(ed.post.title, "New title");
+    assert_eq!(
+        serde_json::from_str::<Value>(&ed.revision.content_json).unwrap(),
+        doc("only in post-data")
+    );
+
+    // With JavaScript the field carries the editor's document.
+    let content = doc("from the editor").to_string();
+    let reply = submit(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}"),
+        &form(&[
+            ("title", "New title"),
+            ("content_json", &content),
+            ("action", "save"),
+        ]),
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&ed.revision.content_json).unwrap(),
+        doc("from the editor")
+    );
+}

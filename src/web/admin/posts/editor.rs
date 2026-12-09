@@ -191,6 +191,8 @@ pub(crate) async fn edit(
 }
 
 /// `POST /admin/posts`: create a post from the form, then act like `update`.
+/// The post and its first save are stored together: a form the save
+/// rejects leaves no empty post behind.
 pub(crate) async fn create(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -198,33 +200,47 @@ pub(crate) async fn create(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<PostForm, EDITOR_FORM_BYTES>,
 ) -> Result<Response, AppError> {
-    // Check the request before storing anything.
-    let (action, at) = match parse_action(&form)? {
-        Ok(parsed) => parsed,
-        Err(errors) => {
-            let view = View {
-                errors,
-                ..View::default()
-            }
-            .with_input(&form);
-            return render(
-                &state,
-                &headers,
-                &current,
-                &csrf,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                &view,
-            );
-        }
-    };
-    let id = posts::create(&state.db, &current.user).await?;
     let ctx = Ctx {
         state: &state,
         headers: &headers,
         current: &current,
         csrf: &csrf,
     };
-    act(&ctx, id, &form, action, at).await
+    // Check the request before storing anything.
+    let (action, at) = match parse_action(&form)? {
+        Ok(parsed) => parsed,
+        Err(errors) => return render_unsaved(&ctx, &form, errors),
+    };
+    let tags = form_tags(&form);
+    let draft = form_draft(&form, doc::empty_doc(), &tags);
+    match posts::create_with(&state.db, &current.user, &draft).await {
+        Ok(id) => finish(&ctx, id, &form, action, apply(&ctx, id, action, at).await).await,
+        Err(err) => match FieldErrors::from_service(&err) {
+            Some(errors) => render_unsaved(&ctx, &form, errors),
+            None => Err(err.into()),
+        },
+    }
+}
+
+/// The new-post editor again with status 422: nothing was stored.
+fn render_unsaved(
+    ctx: &Ctx<'_>,
+    form: &PostForm,
+    errors: FieldErrors,
+) -> Result<Response, AppError> {
+    let view = View {
+        errors,
+        ..View::default()
+    }
+    .with_input(form);
+    render(
+        ctx.state,
+        ctx.headers,
+        ctx.current,
+        ctx.csrf,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        &view,
+    )
 }
 
 /// `POST /admin/posts/{id}`: save, then perform the form's action.
@@ -272,6 +288,33 @@ fn parse_action(form: &PostForm) -> Result<Result<Parsed, FieldErrors>, AppError
     })
 }
 
+/// Tag names from the comma-separated field.
+fn form_tags(form: &PostForm) -> Vec<&str> {
+    form.tags
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+/// The draft a form saves; an empty `content_json` (no JavaScript) keeps
+/// `current_content`.
+fn form_draft<'a>(form: &'a PostForm, current_content: &'a str, tags: &'a [&'a str]) -> Draft<'a> {
+    let content_json = if form.content_json.trim().is_empty() {
+        current_content
+    } else {
+        form.content_json.as_str()
+    };
+    Draft {
+        title: &form.title,
+        summary: &form.summary,
+        slug: Some(form.slug.trim()).filter(|s| !s.is_empty()),
+        content_json,
+        tags,
+    }
+}
+
+/// Save the form, then perform its action.
 async fn act(
     ctx: &Ctx<'_>,
     id: i64,
@@ -279,40 +322,44 @@ async fn act(
     action: Action,
     at: Option<jiff::Timestamp>,
 ) -> Result<Response, AppError> {
-    let db = &ctx.state.db;
-    let actor = &ctx.current.user;
-    let editable = posts::get_for_edit(db, id).await?;
-    let tags: Vec<&str> = form
-        .tags
-        .split(',')
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .collect();
-    let content_json = if form.content_json.trim().is_empty() {
-        editable.revision.content_json.as_str()
-    } else {
-        form.content_json.as_str()
-    };
-    let draft = Draft {
-        title: &form.title,
-        summary: &form.summary,
-        slug: Some(form.slug.trim()).filter(|s| !s.is_empty()),
-        content_json,
-        tags: &tags,
-    };
-    let mut result = posts::save(db, actor, id, &draft).await;
+    let editable = posts::get_for_edit(&ctx.state.db, id).await?;
+    let tags = form_tags(form);
+    let draft = form_draft(form, &editable.revision.content_json, &tags);
+    let mut result = posts::save(&ctx.state.db, &ctx.current.user, id, &draft).await;
     if result.is_ok() {
-        result = match (action, at) {
-            (Action::Save, _) => Ok(()),
-            (Action::Publish, _) => posts::publish(db, actor, id).await,
-            (Action::Schedule, Some(at)) => {
-                posts::schedule(db, actor, id, at, jiff::Timestamp::now()).await
-            }
-            (Action::Schedule, None) => Err(ServiceError::InvalidInput("error.post_schedule_time")),
-            (Action::Unschedule, _) => posts::unschedule(db, actor, id).await,
-            (Action::Unpublish, _) => posts::unpublish(db, actor, id).await,
-        };
+        result = apply(ctx, id, action, at).await;
     }
+    finish(ctx, id, form, action, result).await
+}
+
+/// The status change of an action, after its save.
+async fn apply(
+    ctx: &Ctx<'_>,
+    id: i64,
+    action: Action,
+    at: Option<jiff::Timestamp>,
+) -> Result<(), ServiceError> {
+    let (db, actor) = (&ctx.state.db, &ctx.current.user);
+    match (action, at) {
+        (Action::Save, _) => Ok(()),
+        (Action::Publish, _) => posts::publish(db, actor, id).await,
+        (Action::Schedule, Some(at)) => {
+            posts::schedule(db, actor, id, at, jiff::Timestamp::now()).await
+        }
+        (Action::Schedule, None) => Err(ServiceError::InvalidInput("error.post_schedule_time")),
+        (Action::Unschedule, _) => posts::unschedule(db, actor, id).await,
+        (Action::Unpublish, _) => posts::unpublish(db, actor, id).await,
+    }
+}
+
+/// The answer to a form action on a stored post.
+async fn finish(
+    ctx: &Ctx<'_>,
+    id: i64,
+    form: &PostForm,
+    action: Action,
+    result: Result<(), ServiceError>,
+) -> Result<Response, AppError> {
     let edit_url = format!("/admin/posts/{id}/edit");
     match result {
         Ok(()) => Ok(Redirect::to(&format!("{edit_url}?saved={}", action.saved())).into_response()),
@@ -601,7 +648,6 @@ fn render(
             summary => &view.summary,
             slug => &view.slug,
             tags => &view.tags,
-            content_json => content_json,
             status => view.status(),
             status_key => status_key,
             trashed => view.trashed,

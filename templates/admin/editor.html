@@ -52,7 +52,9 @@
 {%- endif %}
 <div id="editor" class="editor-body" aria-label="{{ t('editor.content_label') }}"></div>
 <noscript><p class="notice noscript-notice">{{ t("editor.needs_js") }}</p></noscript>
-<input type="hidden" name="content_json" value="{{ content_json }}">
+{#- Filled by editor.js on submit (the document is in post-data). Sent
+    empty without JavaScript, which keeps the stored text. #}
+<input type="hidden" name="content_json" value="">
 <input type="hidden" name="publish_at" value="{{ publish_at }}">
 </div>
 <dialog id="post-settings" class="post-settings" open aria-labelledby="settings-heading">

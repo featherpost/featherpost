@@ -60,6 +60,21 @@ pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     Ok(id)
 }
 
+/// Create a post with its first save in one go; returns its ID. When the
+/// draft is not valid nothing is stored, so a failed first save leaves no
+/// empty post behind.
+pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64, ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = repo::posts::insert(&mut *tx, actor.id).await?;
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+    // Dropping `tx` on an error rolls the insert back.
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
 /// Save the editor's content as a new revision.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
