@@ -24,11 +24,11 @@ flowchart TB
         import["import/ (planned)"]
     end
     repo["repo/<br/>SQL per aggregate"]
-    subgraph blocks["Building blocks (planned)"]
-        render["render/"]
-        storage["storage/"]
-        security["security/"]
-        notify["notify/"]
+    subgraph blocks["Building blocks"]
+        render["render/<br/>i18n, admin templates"]
+        storage["storage/ (planned)"]
+        security["security/ (planned)"]
+        notify["notify/ (planned)"]
     end
 
     main --> app
@@ -39,7 +39,7 @@ flowchart TB
     app -.-> api
     web --> services
     api -.-> services
-    web -.-> render
+    web --> render
     web -.-> security
     jobs -.-> services
     services --> repo

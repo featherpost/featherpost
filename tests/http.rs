@@ -50,11 +50,20 @@ async fn get(
     host: &str,
     path: &str,
 ) -> (StatusCode, HashMap<String, String>, String) {
-    let req = Request::builder()
-        .uri(path)
-        .header(header::HOST, host)
-        .body(Body::empty())
-        .unwrap();
+    get_with(app, host, path, &[]).await
+}
+
+async fn get_with(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+    extra: &[(&str, &str)],
+) -> (StatusCode, HashMap<String, String>, String) {
+    let mut builder = Request::builder().uri(path).header(header::HOST, host);
+    for (name, value) in extra {
+        builder = builder.header(*name, *value);
+    }
+    let req = builder.body(Body::empty()).unwrap();
     let res = app.router.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let headers = res
@@ -101,7 +110,7 @@ async fn split_mode_separates_public_and_admin() {
 
     let (status, headers, body) = get(&app, "admin.example.com", "/admin").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Featherpost admin"));
+    assert!(body.contains("Featherpost"));
     assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
     assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
 
@@ -126,7 +135,7 @@ async fn local_mode_serves_everything_on_one_host() {
     assert_eq!(status, StatusCode::OK);
     let (status, _, body) = get(&app, "192.168.1.20:3000", "/admin").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Featherpost admin"));
+    assert!(body.contains("Featherpost"));
 }
 
 #[tokio::test]
@@ -210,4 +219,60 @@ async fn public_host_does_not_serve_admin_assets() {
     let app = split_app().await;
     let (status, _, _) = get(&app, "blog.example.com", "/admin/assets/admin.css").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+const VI: (&str, &str) = ("accept-language", "vi-VN,vi;q=0.9");
+
+#[tokio::test]
+async fn admin_shell_in_vietnamese() {
+    let app = app_with(&[]).await;
+    let (status, headers, body) = get_with(&app, "localhost", "/admin", &[VI]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "text/html; charset=utf-8");
+    for needle in [
+        r#"lang="vi""#,
+        r#"data-color-mode="system""#,
+        "Tổng quan",
+        "Cài đặt",
+        "Viết bài mới",
+        r#"href="/admin/posts/new""#,
+        "/admin/assets/admin.css?v=",
+        r#"href="/admin" aria-current="page""#,
+    ] {
+        assert!(body.contains(needle), "missing {needle}");
+    }
+}
+
+#[tokio::test]
+async fn admin_shell_defaults_to_english() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/admin").await;
+    assert!(body.contains(r#"lang="en""#));
+    assert!(body.contains("Overview"));
+    assert!(body.contains("New post"));
+}
+
+#[tokio::test]
+async fn admin_more_page() {
+    let app = app_with(&[]).await;
+    let (status, _, body) = get_with(&app, "localhost", "/admin/more", &[VI]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Đổi giao diện, kho theme"));
+    assert!(body.contains(r#"href="/admin/themes""#));
+    assert!(body.contains(r#"href="/admin/more" aria-current="page""#));
+    assert!(!body.contains(r#"href="/admin" aria-current="page""#));
+}
+
+#[tokio::test]
+async fn admin_pages_have_no_inline_style_or_script() {
+    let app = app_with(&[]).await;
+    for path in ["/admin", "/admin/more"] {
+        for lang in ["en", "vi"] {
+            let (_, _, body) =
+                get_with(&app, "localhost", path, &[("accept-language", lang)]).await;
+            for bad in ["style=", "<style", "<script"] {
+                assert!(!body.contains(bad), "{path} ({lang}) contains {bad}");
+            }
+        }
+    }
 }

@@ -11,6 +11,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/healthz` endpoint and `featherpost healthcheck` command.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose files and Caddyfiles for `split` and `single`.
 - CI (fmt, clippy, tests, cargo-deny, Docker smoke test) and multi-arch image release workflow.
+- Admin layout shell: desktop sidebar, mobile tab bar and "More" page, light and dark styles that follow the system.
+- Admin UI in English and Vietnamese, chosen from the browser language.
+- Self-hosted admin fonts (Be Vietnam Pro) and CSS, served with cache-busting URLs.
+- Typed errors: internal details are logged, never shown; settings repository and service layer.
 
 ### Fixed
 - Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.

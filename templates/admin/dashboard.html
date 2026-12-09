@@ -1,0 +1,12 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.dashboard") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav.dashboard") }}</h1>
+<div class="actions">
+<a class="button" href="/admin/import">{{ icon("upload") }}{{ t("dashboard.import") }}</a>
+<a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("dashboard.new_post") }}</a>
+</div>
+</div>
+{% endblock %}

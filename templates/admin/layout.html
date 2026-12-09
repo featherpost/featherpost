@@ -1,10 +1,44 @@
+{% from "macros.html" import logo, icon, bell %}
+{%- set sidebar = [
+  ["dashboard", "/admin"],
+  ["posts", "/admin/posts"],
+  ["media", "/admin/media"],
+  ["themes", "/admin/themes"],
+  ["storage", "/admin/storage"],
+  ["settings", "/admin/settings"],
+] -%}
+{%- set tabs = [
+  ["dashboard", "/admin"],
+  ["posts", "/admin/posts"],
+  ["write", "/admin/posts/new"],
+  ["media", "/admin/media"],
+  ["more", "/admin/more"],
+] -%}
 <!doctype html>
-<html lang="{{ locale }}">
+<html lang="{{ locale }}" data-color-mode="{{ color_mode }}">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} · Featherpost</title>
+<link rel="stylesheet" href="{{ asset_url('admin.css') }}">
 </head>
 <body>
+<div class="shell">
+<nav class="sidebar" aria-label="{{ t('admin.label') }}">
+<div class="brand">{{ logo(26) }}<strong>Featherpost</strong>{{ bell() }}</div>
+{%- for key, href in sidebar %}
+<a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="nav-item">{{ icon(key) }}<span>{{ t("nav." ~ key) }}</span></a>
+{%- endfor %}
+</nav>
+<header class="topbar">{{ logo(24) }}<strong>Featherpost</strong>{{ bell() }}</header>
+<main class="main">
 {% block content %}{% endblock %}
+</main>
+<nav class="tabbar" aria-label="{{ t('admin.label') }}">
+{%- for key, href in tabs %}
+<a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="tab"><span class="tab-pill">{{ icon(key, 22) }}</span><span>{{ t("nav." ~ key) }}</span></a>
+{%- endfor %}
+</nav>
+</div>
 </body>
 </html>

@@ -43,7 +43,8 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `src/` | the single Rust crate (no Cargo workspace until a second binary is needed) |
 | `migrations/` | numbered SQL migrations, embedded at compile time |
 | `tests/` | integration tests; shared helpers in `tests/common/`; sample inputs in `tests/fixtures/<area>/` |
-| `templates/admin/` | admin minijinja templates, embedded in the binary *(planned)* |
+| `templates/admin/` | admin minijinja templates and string catalogs (`locales/en.toml`, `locales/vi.toml`, same keys), embedded in the binary |
+| `assets/admin/` | static admin files (CSS, fonts with their licence), embedded in the binary and served under `/admin/assets/` |
 | `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` *(planned)* |
 | `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed *(planned)* |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |

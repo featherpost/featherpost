@@ -66,10 +66,21 @@ pub struct AdminTemplates {
     env: Environment<'static>,
 }
 
-const TEMPLATES: &[(&str, &str)] = &[(
-    "layout.html",
-    include_str!("../../templates/admin/layout.html"),
-)];
+const TEMPLATES: &[(&str, &str)] = &[
+    (
+        "macros.html",
+        include_str!("../../templates/admin/macros.html"),
+    ),
+    (
+        "layout.html",
+        include_str!("../../templates/admin/layout.html"),
+    ),
+    (
+        "dashboard.html",
+        include_str!("../../templates/admin/dashboard.html"),
+    ),
+    ("more.html", include_str!("../../templates/admin/more.html")),
+];
 
 impl AdminTemplates {
     /// Compile every embedded admin template.
@@ -106,9 +117,10 @@ fn t(state: &State, key: &str) -> Result<String, Error> {
 }
 
 /// Template function `asset_url(name)`: cache-busting URL of an admin asset.
-fn asset_url(name: &str) -> Result<String, Error> {
+/// Marked safe: built only from registered asset names and a hex hash.
+fn asset_url(name: &str) -> Result<Value, Error> {
     asset(name)
-        .map(|a| format!("/admin/assets/{}?v={:016x}", a.name, a.version))
+        .map(|a| Value::from_safe_string(format!("/admin/assets/{}?v={:016x}", a.name, a.version)))
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidOperation,
