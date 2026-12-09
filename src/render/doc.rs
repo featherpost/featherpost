@@ -534,6 +534,22 @@ mod tests {
         );
     }
 
+    /// The id rules shared with `web/src/nodes/embed.js` (its tests read
+    /// the same file).
+    #[test]
+    fn embeds_follow_the_shared_fixture() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/editor/embeds.json")).unwrap();
+        for case in fixture["ids"].as_array().unwrap() {
+            let attrs = serde_json::json!({"provider": case["provider"], "id": case["id"]});
+            let html = node(&serde_json::json!({"type": "embed", "attrs": attrs}).to_string());
+            match case["src"].as_str() {
+                Some(src) => assert!(html.contains(&format!(r#"src="{src}""#)), "{case}: {html}"),
+                None => assert!(!html.contains("<iframe"), "{case}: {html}"),
+            }
+        }
+    }
+
     #[test]
     fn embeds() {
         let yt = node(r#"{"type":"embed","attrs":{"provider":"youtube","id":"dQw4w9WgXcQ"}}"#);

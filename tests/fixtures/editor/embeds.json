@@ -1,0 +1,32 @@
+{
+  "//": "Video ids shared by render::doc (Rust) and web/src/nodes/embed.js (JS). Both test suites read this file, so the two rule sets stay in sync.",
+  "ids": [
+    { "provider": "youtube", "id": "dQw4w9WgXcQ", "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" },
+    { "provider": "youtube", "id": "a_b-C1d2E3f", "src": "https://www.youtube-nocookie.com/embed/a_b-C1d2E3f" },
+    { "provider": "youtube", "id": "short", "src": null },
+    { "provider": "youtube", "id": "dQw4w9WgXcQx", "src": null },
+    { "provider": "youtube", "id": "dQw4w9WgXc!", "src": null },
+    { "provider": "youtube", "id": "x\" onload=\"y", "src": null },
+    { "provider": "youtube", "id": "", "src": null },
+    { "provider": "vimeo", "id": "76979871", "src": "https://player.vimeo.com/video/76979871" },
+    { "provider": "vimeo", "id": "1", "src": "https://player.vimeo.com/video/1" },
+    { "provider": "vimeo", "id": "123456789012", "src": "https://player.vimeo.com/video/123456789012" },
+    { "provider": "vimeo", "id": "1234567890123", "src": null },
+    { "provider": "vimeo", "id": "12a", "src": null },
+    { "provider": "vimeo", "id": "", "src": null },
+    { "provider": "dailymotion", "id": "x7tgad0", "src": null }
+  ],
+  "urls": [
+    { "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "provider": "youtube", "id": "dQw4w9WgXcQ" },
+    { "url": "https://youtube.com/watch?v=dQw4w9WgXcQ&t=3", "provider": "youtube", "id": "dQw4w9WgXcQ" },
+    { "url": "https://m.youtube.com/watch?v=dQw4w9WgXcQ", "provider": "youtube", "id": "dQw4w9WgXcQ" },
+    { "url": "https://youtu.be/dQw4w9WgXcQ", "provider": "youtube", "id": "dQw4w9WgXcQ" },
+    { "url": "https://www.youtube.com/shorts/dQw4w9WgXcQ", "provider": "youtube", "id": "dQw4w9WgXcQ" },
+    { "url": "https://vimeo.com/123456789", "provider": "vimeo", "id": "123456789" },
+    { "url": "https://evil.example/watch?v=dQw4w9WgXcQ", "provider": null },
+    { "url": "https://www.youtube.com/watch?v=short", "provider": null },
+    { "url": "https://vimeo.com/abc", "provider": null },
+    { "url": "javascript:alert(1)", "provider": null },
+    { "url": "not a url", "provider": null }
+  ]
+}
