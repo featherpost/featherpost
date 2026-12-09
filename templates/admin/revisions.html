@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("revisions.title") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("revisions.title") }}</h1>
+<div class="actions">
+<a class="button" href="/admin/posts/{{ id }}/edit">{{ t("revisions.back") }}</a>
+</div>
+</div>
+<div class="revisions">
+<aside class="card revision-side" aria-label="{{ t('revisions.list') }}">
+<form class="revision-picker" method="get" action="/admin/posts/{{ id }}/revisions">
+<label class="visually-hidden" for="revision-select">{{ t("revisions.list") }}</label>
+<select id="revision-select" name="rev" data-auto-submit>
+{%- for r in revisions %}
+<option value="{{ r.id }}"{% if r.selected %} selected{% endif %}>{{ r.fallback }} · {{ t("revisions.autosave") if r.is_autosave else t("revisions.manual") }} · {{ r.title or t("posts.untitled") }}</option>
+{%- endfor %}
+</select>
+<button class="button" type="submit">{{ t("revisions.show") }}</button>
+</form>
+<ul class="revision-list">
+{%- for r in revisions %}
+<li>
+<a href="/admin/posts/{{ id }}/revisions?rev={{ r.id }}"{% if r.selected %} aria-current="true"{% endif %}>
+<span class="revision-kind">{{ t("revisions.autosave") if r.is_autosave else t("revisions.manual") }}{% if r.current %} · {{ t("editor.current_version") }}{% endif %}</span>
+<time datetime="{{ r.created_at }}" data-format="datetime">{{ r.fallback }}</time>
+<span class="revision-title">{{ r.title or t("posts.untitled") }}</span>
+</a>
+</li>
+{%- endfor %}
+</ul>
+</aside>
+<section class="card revision-main" aria-labelledby="revision-heading">
+<div class="revision-head">
+<div>
+<h2 id="revision-heading">{{ selected.title or t("posts.untitled") }}</h2>
+<p class="muted">{{ t("revisions.autosave") if selected.is_autosave else t("revisions.manual") }} · <time datetime="{{ selected.created_at }}" data-format="datetime">{{ selected.fallback }}</time></p>
+</div>
+{%- if not selected.current %}
+<form method="post" action="/admin/posts/{{ id }}/revisions/{{ selected.id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-primary" type="submit">{{ t("revisions.restore") }}</button>
+</form>
+{%- else %}
+<span class="chip">{{ t("editor.current_version") }}</span>
+{%- endif %}
+</div>
+<article class="revision-preview">
+{# body_html comes from render::doc (allow-listed and sanitised) #}
+{{ selected.body_html|safe }}
+</article>
+</section>
+</div>
+{% endblock %}

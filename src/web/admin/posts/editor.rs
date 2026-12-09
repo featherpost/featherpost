@@ -346,6 +346,7 @@ fn saved_key(value: &str) -> Option<&'static str> {
         "scheduled" => "editor.saved_scheduled",
         "unscheduled" => "editor.saved_unscheduled",
         "unpublished" => "editor.saved_unpublished",
+        "restored" => "editor.saved_restored",
         _ => return None,
     })
 }

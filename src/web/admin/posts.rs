@@ -16,6 +16,7 @@ use crate::services::posts::{self, AdminFilter, PostListItem};
 use crate::web::extract::{CsrfToken, CurrentUser};
 
 mod editor;
+mod revisions;
 
 const PER_PAGE: u32 = 20;
 
@@ -25,6 +26,11 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/posts/new", get(editor::new_post))
         .route("/admin/posts/{id}", post(editor::update))
         .route("/admin/posts/{id}/edit", get(editor::edit))
+        .route("/admin/posts/{id}/revisions", get(revisions::show))
+        .route(
+            "/admin/posts/{id}/revisions/{revision_id}/restore",
+            post(revisions::restore),
+        )
 }
 
 #[derive(Deserialize)]

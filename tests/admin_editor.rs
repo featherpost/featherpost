@@ -530,3 +530,137 @@ async fn save_button_label_follows_status() {
     let body = get_with(&app, HOST, &path, &en).await.2;
     assert!(save_button(&body).is_none());
 }
+
+/// Save `title`/`text` as a new manual revision of an existing post.
+async fn resave(app: &TestApp, user: &User, id: i64, title: &str, text: &str) {
+    let content = doc(text).to_string();
+    let d = Draft {
+        title,
+        summary: "",
+        slug: None,
+        content_json: &content,
+        tags: &[],
+    };
+    posts::save(&app.db, user, id, &d).await.unwrap();
+}
+
+#[tokio::test]
+async fn revisions_page_lists_and_previews() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Tiêu đề một", "nội dung đầu").await;
+    resave(&app, &user, id, "Tiêu đề hai", "nội dung sau").await;
+    let revs = manual_revisions(&app, id).await;
+    let (newest, first) = (revs[0].id, revs[1].id);
+
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions"))
+        .await
+        .2;
+    assert!(body.contains("Tiêu đề một") && body.contains("Tiêu đề hai"));
+    assert!(body.contains("class=\"revision-preview\""));
+    // Default: the newest, which is the current one, so no restore button.
+    assert!(body.contains("nội dung sau") && !body.contains("nội dung đầu"));
+    assert!(!body.contains("/restore\""));
+    assert!(body.contains("data-format=\"datetime\""));
+
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions?rev={first}"),
+    )
+    .await
+    .2;
+    assert!(body.contains("nội dung đầu") && !body.contains("nội dung sau"));
+    assert!(body.contains(&format!(
+        "action=\"/admin/posts/{id}/revisions/{first}/restore\""
+    )));
+    assert!(!body.contains(&format!("revisions/{newest}/restore")));
+}
+
+#[tokio::test]
+async fn revisions_preview_is_sanitised_html() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = posts::create(&app.db, &user).await.unwrap();
+    let content = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": "bấm vào đây", "marks": [
+            {"type": "link", "attrs": {"href": "javascript:x"}}]}
+    ]}]})
+    .to_string();
+    let d = Draft {
+        title: "Link",
+        summary: "",
+        slug: None,
+        content_json: &content,
+        tags: &[],
+    };
+    posts::save(&app.db, &user, id, &d).await.unwrap();
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions"))
+        .await
+        .2;
+    assert!(body.contains("bấm vào đây"));
+    assert!(!body.contains("javascript:"));
+}
+
+#[tokio::test]
+async fn restore_from_page() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Cũ", "bản cũ").await;
+    resave(&app, &user, id, "Mới", "bản mới").await;
+    let old = manual_revisions(&app, id).await[1].id;
+
+    let reply = submit(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/revisions/{old}/restore"),
+        &form(&[]),
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts/{id}/edit?saved=restored")
+    );
+    let editable = posts::get_for_edit(&app.db, id).await.unwrap();
+    assert!(editable.revision.content_json.contains("bản cũ"));
+    assert_eq!(editable.revision.title, "Cũ");
+
+    let body = page(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/edit?saved=restored"),
+    )
+    .await
+    .2;
+    assert!(body.contains("Version restored."));
+}
+
+#[tokio::test]
+async fn restore_foreign_revision_404() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let a = draft(&app, &user, "A", "a").await;
+    let b = draft(&app, &user, "B", "b").await;
+    let foreign = manual_revisions(&app, b).await[0].id;
+    let reply = submit(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{a}/revisions/{foreign}/restore"),
+        &form(&[]),
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{a}/revisions?rev={foreign}"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+}

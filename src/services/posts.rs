@@ -121,6 +121,14 @@ pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, Service
     Ok(repo::revisions::list(&db.read, id).await?)
 }
 
+/// One revision of a post; `NotFound` when it belongs to another post.
+pub async fn revision(db: &Db, id: i64, revision_id: i64) -> Result<Revision, ServiceError> {
+    repo::revisions::find(&db.read, revision_id)
+        .await?
+        .filter(|rev| rev.post_id == id)
+        .ok_or(ServiceError::NotFound)
+}
+
 /// Make an old revision current again, as a new revision. Summary, slug and
 /// tags stay as they are.
 pub async fn restore_revision(
