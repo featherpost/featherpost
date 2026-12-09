@@ -495,3 +495,184 @@ fn on_attribute_check_works() {
     assert!(has_on_attribute("<a\nonclick=\"x\">"));
     assert!(!has_on_attribute("<p>read on: online</p>"));
 }
+
+#[tokio::test]
+async fn tag_page_lists_only_published() {
+    let app = app_with(&[]).await;
+    published(&app, "Visible rust post", 1, &["Rust"]).await;
+    published(&app, "Other post", 2, &["go"]).await;
+    draft(
+        &app,
+        "Hidden rust draft",
+        &doc(serde_json::json!([paragraph("x")])),
+        &["rust"],
+    )
+    .await;
+    let (status, headers, body) = get(&app, "localhost", "/tags/rust").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "no-cache");
+    assert!(body.contains("Posts tagged “Rust”"));
+    assert!(body.contains("Visible rust post"));
+    assert!(!body.contains("Hidden rust draft"));
+    assert!(!body.contains("Other post"));
+    // Row headings sit one level below the page's h1.
+    assert!(body.contains(r#"<h2 class="post-row-title">"#));
+    assert!(!body.contains("<h3"));
+}
+
+#[tokio::test]
+async fn tag_used_only_by_drafts_is_404() {
+    let app = app_with(&[]).await;
+    draft(
+        &app,
+        "Secret draft",
+        &doc(serde_json::json!([paragraph("x")])),
+        &["secret"],
+    )
+    .await;
+    let (status, headers, body) = get(&app, "localhost", "/tags/secret").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(!body.contains("Secret draft"));
+    let (status, _, _) = get(&app, "localhost", "/tags/never-seen").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn tag_slug_edges() {
+    let app = app_with(&[]).await;
+    for i in 0..11 {
+        published(&app, &format!("Hanoi post {i:02}"), i, &["Hà Nội"]).await;
+    }
+    let (status, _, body) = get(&app, "localhost", "/tags/ha-noi").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Hà Nội"));
+    assert!(body.contains(r#"href="/tags/ha-noi/page/2""#));
+    let (status, _, _) = get(&app, "localhost", "/tags/H%C3%A0-N%E1%BB%99i").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, headers, _) = get(&app, "localhost", "/tags/ha-noi/page/1").await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers["location"], "/tags/ha-noi");
+    let (status, _, body) = get(&app, "localhost", "/tags/ha-noi/page/2").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.matches("Hanoi post").count(), 1);
+    for path in [
+        "/tags/ha-noi/page/3",
+        "/tags/ha-noi/page/0",
+        "/tags/ha-noi/page/x",
+    ] {
+        let (status, _, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn tags_index_counts() {
+    let app = app_with(&[]).await;
+    published(&app, "One", 1, &["rust", "web"]).await;
+    published(&app, "Two", 2, &["rust"]).await;
+    draft(
+        &app,
+        "Draft",
+        &doc(serde_json::json!([paragraph("x")])),
+        &["draftonly"],
+    )
+    .await;
+    let (status, _, body) = get(&app, "localhost", "/tags").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("All tags"));
+    assert!(body.contains(r#"href="/tags/rust""#));
+    assert!(body.contains("2 posts"));
+    assert!(body.contains("1 posts"));
+    assert!(!body.contains("draftonly"));
+    set_setting(&app, "site_language", "vi").await;
+    let (_, _, body) = get(&app, "localhost", "/tags").await;
+    assert!(body.contains("Tất cả tag"));
+    assert!(body.contains("2 bài"));
+}
+
+#[tokio::test]
+async fn search_finds_without_accents() {
+    let app = app_with(&[]).await;
+    published(&app, "Hà Nội mùa thu", 1, &[]).await;
+    published(&app, "Unrelated", 2, &[]).await;
+    let (status, _, body) = get(&app, "localhost", "/search?q=ha%20noi").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Hà Nội mùa thu"));
+    assert!(!body.contains("Unrelated"));
+    assert!(body.contains("1 results for “ha noi”"));
+    assert!(body.contains(r#"<h2 class="post-row-title">"#));
+    let (_, _, body) = get(&app, "localhost", "/search?q=zzzz").await;
+    assert!(body.contains("No posts match “zzzz”."));
+    let (status, _, body) = get(&app, "localhost", "/search").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("No posts match"));
+    assert!(!body.contains("results for"));
+    set_setting(&app, "site_language", "vi").await;
+    let (_, _, body) = get(&app, "localhost", "/search?q=ha%20noi").await;
+    assert!(body.contains("1 kết quả cho “ha noi”"));
+}
+
+#[tokio::test]
+async fn search_ignores_fts_syntax() {
+    let app = app_with(&[]).await;
+    published(&app, "Hello world", 1, &[]).await;
+    for q in ["%22", "NEAR(", "a%20OR", "*", "title%3Ax", "-", "%22%22%22"] {
+        let (status, _, _) = get(&app, "localhost", &format!("/search?q={q}")).await;
+        assert_eq!(status, StatusCode::OK, "{q}");
+    }
+    // Longer than 200 characters: cut, not an error.
+    let long = "a".repeat(500);
+    let (status, _, body) = get(&app, "localhost", &format!("/search?q={long}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(&"a".repeat(200)));
+    assert!(!body.contains(&"a".repeat(201)));
+    let (status, _, _) = get(&app, "localhost", "/search?q=hello&page=abc").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn search_is_no_store() {
+    let app = app_with(&[]).await;
+    published(&app, "Hello", 1, &[]).await;
+    for path in ["/search", "/search?q=hello"] {
+        let (status, headers, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["cache-control"], "no-store", "{path}");
+        assert!(!headers.contains_key("etag"), "{path}");
+        assert_eq!(headers["content-security-policy"], PUBLIC_CSP, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn search_escapes_query() {
+    let app = app_with(&[]).await;
+    let (status, _, body) = get(&app, "localhost", "/search?q=%3Cscript%3E").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("&lt;script&gt;"));
+    assert!(!body.contains("<script"));
+}
+
+#[tokio::test]
+async fn search_pages_keep_the_query() {
+    let app = app_with(&[]).await;
+    for i in 0..11 {
+        published(&app, &format!("Needle {i:02}"), i, &[]).await;
+    }
+    let (_, _, body) = get(&app, "localhost", "/search?q=needle%20x").await;
+    assert!(!body.contains("href=\"/search?q=needle"));
+    let (_, _, body) = get(&app, "localhost", "/search?q=needle").await;
+    assert_eq!(body.matches(r#"class="post-row""#).count(), 10);
+    assert!(body.contains("/search?q=needle&amp;page=2"));
+    let (_, _, body) = get(&app, "localhost", "/search?q=needle&page=2").await;
+    assert_eq!(body.matches(r#"class="post-row""#).count(), 1);
+    let (status, _, _) = get(&app, "localhost", "/search?q=needle&page=9").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn nav_feed_label_comes_from_catalog() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(body.contains(r#"aria-label="RSS""#));
+}

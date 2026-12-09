@@ -4,6 +4,8 @@ mod assets;
 pub(crate) mod headers;
 mod home;
 mod posts;
+mod search;
+mod tags;
 
 use axum::Router;
 use axum::extract::State;
@@ -23,6 +25,8 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .merge(home::routes())
         .merge(posts::routes())
+        .merge(tags::routes())
+        .merge(search::routes())
         .merge(assets::routes())
         .fallback(fallback)
 }
@@ -51,17 +55,21 @@ pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Va
     }
 }
 
-/// A URL for an `href`. Escaping would turn every `/` into `&#x2f;`, so a
-/// URL with no character that is special in HTML (`& < > " '`, whitespace)
-/// is passed as is; anything else is escaped like other text.
+/// A URL for an `href`. Callers must pass server-built paths and URLs only
+/// (a path they assembled, or the base URL from the configuration), never a
+/// URL a visitor or author supplied: a `javascript:` or other absolute URL
+/// would pass through unchanged. Escaping would turn every `/` into
+/// `&#x2f;`, so a URL with none of `< > " '`, whitespace or control
+/// characters is passed as is, with only `&` written as `&amp;` (a query
+/// string); anything else is escaped like other text.
 fn url(text: String) -> Value {
     if text
         .chars()
-        .any(|c| matches!(c, '&' | '<' | '>' | '"' | '\'') || c.is_whitespace() || c.is_control())
+        .any(|c| matches!(c, '<' | '>' | '"' | '\'') || c.is_whitespace() || c.is_control())
     {
         Value::from(text)
     } else {
-        Value::from_safe_string(text)
+        Value::from_safe_string(text.replace('&', "&amp;"))
     }
 }
 
@@ -110,6 +118,11 @@ fn post_item(item: &PostListItem) -> Value {
 /// `TagRef` of the contract.
 fn tag_ref(name: &str, slug: &str) -> Value {
     context! { name => name, slug => slug, url => tag_url(slug) }
+}
+
+/// `TagCount` of the contract.
+fn tag_count(name: &str, slug: &str, count: i64) -> Value {
+    context! { name => name, slug => slug, url => tag_url(slug), count => count }
 }
 
 fn tag_url(slug: &str) -> Value {
@@ -172,5 +185,6 @@ mod tests {
         assert!(url("http://localhost:8080/".into()).is_safe());
         assert!(!url("/x\"><b>".into()).is_safe());
         assert!(!url("/a b".into()).is_safe());
+        assert_eq!(url("/s?q=a&page=2".into()).to_string(), "/s?q=a&amp;page=2");
     }
 }

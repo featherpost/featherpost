@@ -2,6 +2,6 @@
 {% block title %}{{ tag.name }} · {{ site.title }}{% endblock %}
 {% block content %}
 <h1>{{ t('tag.title', name=tag.name) }}</h1>
-{% for item in posts %}{% include "_post_item.html" %}{% endfor %}
+{% set row_level = 2 %}{% for item in posts %}{% include "_post_item.html" %}{% endfor %}
 {% include "_paging.html" %}
 {% endblock %}

@@ -2,6 +2,7 @@
 "nav.posts" = "Posts"
 "nav.tags" = "Tags"
 "nav.search" = "Search"
+"nav.feed" = "RSS"
 "nav.menu" = "Open menu"
 "search.placeholder" = "Search posts"
 "home.lead" = "Featured"

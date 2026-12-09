@@ -29,7 +29,7 @@
 <svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
 <input type="search" name="q" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('nav.search') }}">
 </form>
-<a class="icon-button rss-link" href="{{ nav.feed }}" title="RSS" aria-label="RSS"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/><circle cx="6" cy="18" r="1.5"/></svg></a>
+<a class="icon-button rss-link" href="{{ nav.feed }}" title="{{ t('nav.feed') }}" aria-label="{{ t('nav.feed') }}"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/><circle cx="6" cy="18" r="1.5"/></svg></a>
 <a class="icon-button search-link" href="{{ nav.search }}" aria-label="{{ t('nav.search') }}"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
 <details class="menu">
 <summary class="icon-button" aria-label="{{ t('nav.menu') }}"><svg class="icon" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></summary>
@@ -37,7 +37,7 @@
 <a href="{{ nav.home }}">{{ t('nav.posts') }}</a>
 <a href="{{ nav.tags }}">{{ t('nav.tags') }}</a>
 <a href="{{ nav.search }}">{{ t('nav.search') }}</a>
-<a href="{{ nav.feed }}">RSS</a>
+<a href="{{ nav.feed }}">{{ t('nav.feed') }}</a>
 </nav>
 </details>
 </div>
@@ -48,7 +48,7 @@
 <footer class="site-footer">
 <div class="wrap footer-inner">
 <p>© {{ year }} {{ site.title }}</p>
-<p>{{ t('footer.powered') }} <a class="powered" href="https://github.com/featherpost/featherpost"><img src="{{ asset_url('logo.svg') }}" alt="" width="16" height="16">Featherpost</a> · <a href="{{ nav.feed }}">RSS</a></p>
+<p>{{ t('footer.powered') }} <a class="powered" href="https://github.com/featherpost/featherpost"><img src="{{ asset_url('logo.svg') }}" alt="" width="16" height="16">Featherpost</a> · <a href="{{ nav.feed }}">{{ t('nav.feed') }}</a></p>
 </div>
 </footer>
 </body>

@@ -1,6 +1,6 @@
 <article class="post-row">
 <p class="meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time> · {{ t('post.minutes', n=item.reading_minutes) }}</p>
-<h3 class="post-row-title"><a href="{{ item.url }}">{{ item.title }}</a></h3>
+{% set h = row_level|default(3) %}<h{{ h }} class="post-row-title"><a href="{{ item.url }}">{{ item.title }}</a></h{{ h }}>
 {% if item.summary %}<p class="summary">{{ item.summary }}</p>
 {% endif %}{% if item.tags %}<p class="tags">{% for tag in item.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>
 {% endif %}</article>

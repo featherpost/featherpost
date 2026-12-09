@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use minijinja::{Value, context};
 
-use super::{Request, finish, headers, post_item, tag_url, url};
+use super::{Request, finish, headers, post_item, tag_count, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
@@ -43,7 +43,7 @@ async fn numbered(
 }
 
 /// A page number as written in a URL: digits only, no leading zero, from 1.
-fn parse_page(text: &str) -> Option<u32> {
+pub(super) fn parse_page(text: &str) -> Option<u32> {
     if text.is_empty() || text.starts_with('0') || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -79,9 +79,7 @@ async fn page(
         .await?
         .iter()
         .take(SIDEBAR_TAGS)
-        .map(|tag| {
-            context! { name => tag.name.as_str(), slug => tag.slug.as_str(), url => tag_url(&tag.slug), count => tag.count }
-        })
+        .map(|tag| tag_count(&tag.name, &tag.slug, tag.count))
         .collect();
     let newer_url = (number > 1).then(|| url(page_path(number - 1)));
     let older_url = (number < total_pages).then(|| url(page_path(number + 1)));
