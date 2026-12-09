@@ -29,6 +29,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - Publishing, scheduling, unpublishing, trash, restore and purge; every change is audited, and nothing is deleted automatically.
 - Slugs from titles with Vietnamese accents removed (`Đường về nhà` → `duong-ve-nha`), unique with `-2`, `-3` suffixes.
 - Accent-insensitive search that ignores query syntax typed by readers.
+- Post list at `/admin/posts` with status tabs, search and paging.
+- Rich-text editor (TipTap) with toolbar, images by URL, callouts and YouTube and Vimeo embeds; its own Content-Security-Policy; the JavaScript bundle is built by esbuild and embedded in the binary.
+- Autosave through `POST /api/v1/posts/{id}/autosave` (retries with back-off, local copy in the browser when the session ends) and `POST /api/v1/posts` to create drafts; every API response carries `API-Version: 1`.
+- Save, publish, schedule, unschedule and unpublish from the editor; admin times shown and entered in the browser's time zone.
+- Revision history with restore, and trash, restore and permanent delete from the post list.
+- Signed preview links (`/preview/{token}`, valid for 30 minutes) shown on the public host.
+- CI job "editor bundle": installs with `npm ci`, checks JavaScript licences, runs the tests and builds the bundle; the Docker image builds it in a Node stage.
 
 ### Changed
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.

@@ -23,7 +23,14 @@ docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/feath
 # mở http://localhost:3000 và http://localhost:3000/admin
 ```
 
-Hoặc chạy từ mã nguồn (Rust 1.100+): `cargo run`
+Hoặc chạy từ mã nguồn (Rust 1.100+):
+
+```bash
+npm --prefix web ci && npm --prefix web run build   # bundle trình soạn thảo; cần Node 24
+cargo run
+```
+
+Chỉ cần Node 24 để build bundle trình soạn thảo; không có Node thì `cargo run` vẫn chạy (bản giả được nhúng và `cargo` in cảnh báo), nhưng trình soạn thảo sẽ không tải được.
 
 ### Lần chạy đầu tiên
 

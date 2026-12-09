@@ -28,9 +28,12 @@ docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/feath
 Or from source (Rust 1.100+):
 
 ```bash
+npm --prefix web ci && npm --prefix web run build   # editor bundle; needs Node 24
 cargo run
 # DATA_DIR defaults to ./data, BIND_ADDR to 0.0.0.0:3000, DEPLOY_MODE to local
 ```
+
+Building the editor bundle needs Node 24; without it `cargo run` still works (a stub is embedded and `cargo` prints a warning), but the editor does not load.
 
 ### First run
 

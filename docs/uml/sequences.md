@@ -101,7 +101,7 @@ sequenceDiagram
 
 ## 4. Autosave through the versioned API
 
-The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)).
+The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)). It waits 2 seconds after the last change, retries after 2, 5, 15 and 30 seconds on a network error or a 500, and stops on `unauthenticated`, `csrf`, `too_large`, `invalid_content`, `in_trash` and `not_found`.
 
 ```mermaid
 sequenceDiagram
@@ -111,24 +111,31 @@ sequenceDiagram
     participant S as services::posts
     participant RD as render::doc
     participant P as repo::posts
-    E->>V: POST /api/v1/posts/42/autosave {content_json, title} + X-CSRF-Token
-    V->>V: check session, CSRF, Origin, then parse AutosaveRequest
-    V->>S: autosave(user, post_id, draft)
-    S->>S: check permission
-    S->>RD: validate node schema
-    alt invalid document
-        RD-->>S: error
-        S-->>V: InvalidContent
-        V-->>E: 422 {"error": {"code": "invalid_content"}}
-    else valid
-        S->>P: upsert autosave revision (is_autosave = 1)
-        P-->>S: saved_at
-        S-->>V: ok
-        V-->>E: 200 AutosaveResponse {saved_at}, API-Version: 1
+    E->>V: POST /api/v1/posts/42/autosave {title, content_json} + X-CSRF-Token
+    V->>V: check session, CSRF, Origin, then parse the body
+    alt no valid session
+        V-->>E: 401 {"error": {"code": "unauthenticated"}}
+        E->>E: copy the text to localStorage featherpost:draft:42, offer to restore it
+    else CSRF or Origin check fails
+        V-->>E: 403 {"error": {"code": "csrf"}}
+        E->>E: copy the text to localStorage featherpost:draft:42, offer to restore it
+    else session and CSRF ok
+        V->>S: autosave(user, post_id, title, content_json)
+        S->>RD: validate node schema
+        alt invalid document
+            RD-->>S: error
+            S-->>V: InvalidInput
+            V-->>E: 422 {"error": {"code": "invalid_content"}}
+        else valid
+            S->>P: upsert autosave revision (is_autosave = 1)
+            P-->>S: saved_at
+            S-->>V: ok
+            V-->>E: 200 {saved_at}, API-Version: 1
+        end
     end
 ```
 
-Autosave does not create a new revision each time, does not touch the page cache and is not audited.
+Autosave does not create a new revision each time, does not touch the page cache and is not audited. Every response, errors included, carries `API-Version: 1`. Submitting the editor form waits for a running autosave first.
 
 ## 5. Publish a rich-text post
 
