@@ -5,5 +5,6 @@ pub mod posts;
 pub mod revisions;
 pub mod sessions;
 pub mod settings;
+pub mod site_images;
 pub mod tags;
 pub mod users;

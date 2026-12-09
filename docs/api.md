@@ -46,6 +46,7 @@ Checks that the database answers.
 | GET | `/sitemap.xml` (impl.) | Home, tags and published posts, `lastmod` in RFC 3339 UTC |
 | GET | `/robots.txt` (impl.) | Allows everything except `/search` and `/preview/`, and points to the sitemap |
 | GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or unknown file is a 404 |
+| GET | `/site-image/{kind}-{hash16}.{ext}` (impl.) | The blog's logo or page icon (`kind` is `logo` or `icon`, `hash16` the first 16 hex characters of the SHA-256 of the bytes); also on the admin host. `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; an old or unknown name is a plain 404 |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
 | GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached |
 | GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |
@@ -63,8 +64,10 @@ All under `/admin`. Require a session unless noted.
 | `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or username gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
 | `/admin/more` (impl.) | GET | Mobile "More" menu: account, other sections, sign-out |
-| `/admin/settings` (impl.: account, appearance and site sections) | GET | Settings; `?saved=username\|password\|sessions\|preferences\|site` shows a notice |
+| `/admin/settings` (impl.: account, appearance and site sections) | GET | Settings; `?saved=username\|password\|sessions\|preferences\|site\|logo\|icon\|logo_removed\|icon_removed` shows a notice |
 | `/admin/settings/username`, `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences`, `/admin/settings/site` (impl.) | POST | Change username (current password required; unique ignoring case), change password (other sessions end), sign out other devices, admin language and colour mode, site title, description, language (`en` or `vi`) and time zone (IANA name) |
+| `/admin/settings/logo`, `/admin/settings/icon` (impl.) | POST | `multipart/form-data`: `_csrf`, then `file`. Sets the blog's logo or page icon (rules in [security.md](security.md) §4.7); `303` to `?saved=logo\|icon#site`, `422` with the settings page and a message naming the file when the image is refused, `403` without a valid token |
+| `/admin/settings/logo/remove`, `/admin/settings/icon/remove` (impl.) | POST | Removes the logo (the header shows the name only) or the own icon (the theme's icon comes back); `303` to `?saved=logo_removed\|icon_removed#site` |
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |

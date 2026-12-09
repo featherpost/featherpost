@@ -5,6 +5,7 @@ pub mod dashboard;
 pub mod posts;
 pub mod search;
 pub mod settings;
+pub mod site_images;
 pub mod slugs;
 pub mod tags;
 pub mod users;

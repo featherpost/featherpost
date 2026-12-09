@@ -31,3 +31,33 @@ import { formatTime, optionText } from "./time_format.js";
     });
   });
 })();
+
+// An <input type="file" data-auto-submit> sends its form as soon as a file
+// is picked; the form's own upload button does the same without JavaScript.
+(function () {
+  var inputs = document.querySelectorAll("input[type=file][data-auto-submit]");
+  Array.prototype.forEach.call(inputs, function (input) {
+    if (!input.form) return;
+    input.form.classList.add("is-auto");
+    input.addEventListener("change", function () {
+      var file = input.files && input.files[0];
+      if (!file) return;
+      // Too large: say so here instead of sending megabytes to be refused.
+      var max = Number(input.getAttribute("data-max-bytes"));
+      if (max && file.size > max) {
+        var rows = input.form.closest(".image-rows");
+        var alert = rows && rows.querySelector(":scope > .alert");
+        if (rows && !alert) {
+          alert = document.createElement("p");
+          alert.className = "alert";
+          alert.setAttribute("role", "alert");
+          rows.insertBefore(alert, rows.firstChild);
+        }
+        if (alert) alert.textContent = input.getAttribute("data-too-large");
+        input.value = "";
+        return;
+      }
+      input.form.submit();
+    });
+  });
+})();

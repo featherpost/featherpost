@@ -80,9 +80,22 @@ CREATE TABLE audit_log (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
 CREATE INDEX audit_log_created_at ON audit_log (created_at);
+
+-- 0006_site_images.sql: the blog's logo and page icon, kept in the
+-- database so backups and exports carry them
+CREATE TABLE site_images (
+    kind          TEXT PRIMARY KEY NOT NULL CHECK (kind IN ('logo', 'icon')),
+    content_type  TEXT NOT NULL,      -- image/png, image/jpeg, image/webp, image/x-icon
+    bytes         BLOB NOT NULL,      -- as uploaded, at most 2 MB
+    width         INTEGER NOT NULL,
+    height        INTEGER NOT NULL,
+    hash          TEXT NOT NULL,      -- SHA-256 hex; the first 16 chars are in the URL
+    original_name TEXT NOT NULL,
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
 ```
 
-Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`. Details never hold passwords or tokens.
+Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). Details never hold passwords or tokens.
 
 `_sqlx_migrations` is managed by sqlx.
 

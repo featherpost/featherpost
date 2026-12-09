@@ -460,6 +460,16 @@ a:hover {
   line-height: 1.2;
   text-decoration: none;
   margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The blog's own logo, before its name. */
+.site-logo {
+  flex: none;
+  width: auto;
+  height: 32px;
 }
 
 .site-nav {
@@ -1222,7 +1232,12 @@ main.wrap {
      second. */
   .site-title {
     flex-basis: 100%;
+    gap: 10px;
     font-size: 20px;
+  }
+
+  .site-logo {
+    height: 28px;
   }
 
   .search-form {

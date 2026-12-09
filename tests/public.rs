@@ -1427,3 +1427,50 @@ async fn menu_marks_the_current_section_only() {
         assert_eq!(current(&body), 1, "{path}");
     }
 }
+
+#[tokio::test]
+async fn header_shows_logo_when_set() {
+    let app = app_with(&[]).await;
+    let url = save_site_image(&app, "logo", &png(200, 50)).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    let (_, rest) = body.split_once(r#"<a class="site-title""#).unwrap();
+    let (link, _) = rest.split_once("</a>").unwrap();
+    assert!(
+        link.contains(&format!(
+            r#"<img class="site-logo" src="{url}" alt="" width="200" height="50">"#
+        )),
+        "{link}"
+    );
+    assert!(link.contains("<span>"), "{link}");
+}
+
+#[tokio::test]
+async fn no_logo_keeps_header() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(!body.contains("site-logo"));
+    assert!(!body.contains("/site-image/"));
+}
+
+#[tokio::test]
+async fn icon_links() {
+    let app = app_with(&[]).await;
+    // A square logo alone is not the icon: the theme's default stays.
+    save_site_image(&app, "logo", &png(512, 512)).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(
+        body.contains(r#"<link rel="icon" type="image/svg+xml" href="/assets/default/"#),
+        "{body}"
+    );
+    assert!(!body.contains("apple-touch-icon"));
+    let url = save_site_image(&app, "icon", &png(180, 180)).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(
+        body.contains(&format!(
+            r#"<link rel="icon" type="image/png" href="{url}">"#
+        )),
+        "{body}"
+    );
+    assert!(body.contains(&format!(r#"<link rel="apple-touch-icon" href="{url}">"#)));
+    assert!(!body.contains(r#"type="image/svg+xml""#));
+}

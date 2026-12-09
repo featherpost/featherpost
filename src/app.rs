@@ -105,8 +105,11 @@ pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
     let public_routes = || web::public::routes(&state).merge(web::preview::routes());
     let public = public_routes().with_state(state.clone());
+    // The public routes serve the site images on the combined host; the
+    // admin host gets them here, outside the admin's `no-store` layer.
     let admin = web::admin::routes(&state, true)
         .merge(web::api::routes(&state))
+        .merge(web::site_images::routes())
         .with_state(state.clone());
     let combined = public_routes().with_state(state.clone()).merge(
         web::admin::routes(&state, false)

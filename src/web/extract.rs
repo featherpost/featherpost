@@ -142,6 +142,102 @@ impl<T: DeserializeOwned, const LIMIT: usize> FromRequest<AppState> for CsrfForm
     }
 }
 
+/// A `multipart/form-data` upload of one image: a `_csrf` field matching the
+/// CSRF cookie, then a `file` field. A missing or wrong token is a 403; a
+/// file problem is in `bytes` (`Err` holds a catalog key) so the handler
+/// can show it on the page. The file is read up to
+/// [`site_images::MAX_BYTES`](crate::services::site_images::MAX_BYTES) and
+/// no further: past that, the rest of the body is read and dropped (up to
+/// the route's body limit) so the answer reaches the browser.
+pub(crate) struct CsrfUpload {
+    /// The file name the browser sent (may be empty).
+    pub name: String,
+    pub bytes: Result<Vec<u8>, &'static str>,
+}
+
+impl FromRequest<AppState> for CsrfUpload {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        use crate::services::site_images::MAX_BYTES;
+        let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
+        let mut form = axum::extract::Multipart::from_request(req, state)
+            .await
+            .map_err(|_| forbidden())?;
+        // A body far over the limit can fail before the token is read: say
+        // the file is too large (no state changes without a valid token).
+        let too_big = |err: &axum::extract::multipart::MultipartError| {
+            err.status() == StatusCode::PAYLOAD_TOO_LARGE
+        };
+        // The token comes first, so nothing of the file is read without it.
+        let sent = match form.next_field().await {
+            Ok(Some(field)) if field.name() == Some("_csrf") => match field.text().await {
+                Ok(text) => text,
+                Err(err) if too_big(&err) => return Ok(Self::too_large_unnamed()),
+                Err(_) => return Err(forbidden()),
+            },
+            Err(err) if too_big(&err) => return Ok(Self::too_large_unnamed()),
+            _ => return Err(forbidden()),
+        };
+        let valid = cookie.is_some_and(|cookie| tokens::constant_time_eq(&cookie, &sent));
+        if !valid {
+            return Err(forbidden());
+        }
+        let missing = |name: String| Self {
+            name,
+            bytes: Err("error.image_missing"),
+        };
+        let mut field = match form.next_field().await {
+            Ok(Some(field)) if field.name() == Some("file") => field,
+            _ => return Ok(missing(String::new())),
+        };
+        let name = field.file_name().unwrap_or_default().to_string();
+        let too_large = |name: String| Self {
+            name,
+            bytes: Err("error.image_too_large"),
+        };
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    if bytes.len() + chunk.len() > MAX_BYTES {
+                        drop(bytes);
+                        // Drain: answering mid-upload makes the server close
+                        // the connection, which browsers show as a reset.
+                        while let Ok(Some(_)) = field.chunk().await {}
+                        while let Ok(Some(mut rest)) = form.next_field().await {
+                            while let Ok(Some(_)) = rest.chunk().await {}
+                        }
+                        return Ok(too_large(name));
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(err) if err.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                    return Ok(too_large(name));
+                }
+                Err(_) => return Ok(missing(name)),
+            }
+        }
+        if bytes.is_empty() {
+            return Ok(missing(name));
+        }
+        Ok(Self {
+            name,
+            bytes: Ok(bytes),
+        })
+    }
+}
+
+impl CsrfUpload {
+    fn too_large_unnamed() -> Self {
+        Self {
+            name: String::new(),
+            bytes: Err("error.upload_too_large"),
+        }
+    }
+}
+
 /// Marker that the `X-CSRF-Token` header equals the CSRF cookie (JSON API).
 pub(crate) struct CsrfHeader;
 

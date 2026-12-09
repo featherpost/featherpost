@@ -42,6 +42,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Theme engine (minijinja) with the built-in `default` theme and a documented contract v1 ([docs/themes.md](docs/themes.md)): English and Vietnamese string catalogs, strict undefined variables, a render fuel limit, assets at hashed immutable URLs.
 - Self-hosted fonts in the theme: Be Vietnam Pro, Literata, Inter and Source Serif 4 (SIL OFL-1.1, licence file per family); Inter and Source Serif 4 are new post-font choices in the editor.
 - Site settings: description, language (`en` or `vi`) and time zone for public dates (Settings, Site section).
+- Site logo and page icon (Settings, Site section): the logo shows before the blog name in the header; the icon is used for the browser tab and the home screen, with the theme's icon when none is set. PNG, JPG or WebP up to 2 MB (the icon also ICO, square, at least 180 × 180); picking a file saves it, a × removes it. Served from `/site-image/` by content hash.
 - Public headers: Content-Security-Policy without inline scripts, `ETag` with `304`, `no-store` for search and 404 pages.
 - In-memory page cache (32 MiB) cleared on any content change (writes that fail with a 4xx, draft creation, autosave, preview links, logout and account forms keep it; a new year clears it; in `local` mode only configured and loopback hosts are stored), and a scheduler that publishes scheduled posts every minute.
 - Heading anchors, an outline and a word count are stored with each revision (migration 0004).
