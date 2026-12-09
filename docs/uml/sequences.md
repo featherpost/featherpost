@@ -167,8 +167,8 @@ sequenceDiagram
     S->>P: status = published, published_at = now
     S->>AU: post.published
     S->>P: COMMIT
-    S->>PC: clear (planned)
     S-->>W: ok
+    W->>PC: clear (cache-clear layer: non-GET, not 4xx)
     W-->>A: 303 /admin/posts/42/edit with "Published" message
 ```
 
