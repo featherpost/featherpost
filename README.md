@@ -77,10 +77,10 @@ Before applying migrations to an existing database, Featherpost writes a backup 
 
 ## Roadmap
 
-- **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes
+- **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML folder import, theme starter kit
 - **v0.3**: images and fonts, storage alerts, backups (Litestream), export/import
-- **v0.4**: Google sign-in, admin in English and Vietnamese, importers (WordPress, Ghost, Hugo), community theme store
+- **v0.4**: Google sign-in, multiple authors and roles, importers (WordPress, Ghost, Hugo), community theme store
 
 ## Contributing
 
