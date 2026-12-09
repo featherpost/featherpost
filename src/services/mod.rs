@@ -1,7 +1,9 @@
 //! Business rules, transactions and permission checks.
 
 pub mod auth;
+pub mod search;
 pub mod settings;
+pub mod slugs;
 pub mod users;
 
 /// Error returned by every service; handlers map it to a response.
