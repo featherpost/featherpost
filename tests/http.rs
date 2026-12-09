@@ -13,6 +13,7 @@ use featherpost::db;
 
 struct TestApp {
     router: Router,
+    db: db::Db,
     _dir: tempfile::TempDir,
 }
 
@@ -29,9 +30,13 @@ async fn app_with(vars: &[(&str, &str)]) -> TestApp {
         .unwrap();
     let router = app::router(AppState {
         cfg: Arc::new(cfg),
-        db: database,
+        db: database.clone(),
     });
-    TestApp { router, _dir: dir }
+    TestApp {
+        router,
+        db: database,
+        _dir: dir,
+    }
 }
 
 async fn split_app() -> TestApp {
@@ -148,4 +153,27 @@ async fn reopening_database_is_idempotent() {
     second.ping().await.unwrap();
     // No migration was pending on the second open, so no backup was taken.
     assert!(!backups.exists());
+}
+
+#[tokio::test]
+async fn public_index_shows_site_title_escaped() {
+    let app = app_with(&[]).await;
+    sqlx::query("UPDATE settings SET value = ? WHERE key = 'site_title'")
+        .bind(r#""<b>Blog</b>""#)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let (status, _, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("&lt;b&gt;Blog&lt;/b&gt;"));
+    assert!(!body.contains("<b>Blog</b>"));
+}
+
+#[tokio::test]
+async fn database_failure_gives_generic_500() {
+    let app = app_with(&[]).await;
+    app.db.read.close().await;
+    let (status, _, body) = get(&app, "localhost", "/").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, "Something went wrong. Please try again.");
 }

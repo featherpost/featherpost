@@ -53,7 +53,7 @@ HTTP → tower middleware (trace, security headers, [session, CSRF, rate limit, 
 ```
 
 Rules:
-- Handlers never run SQL directly once `repo/` exists (M0's index page is the only exception).
+- Handlers never run SQL directly: they call `services/`, which call `repo/`.
 - Permission checks live in services, not only in handlers.
 - Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`, behind a semaphore of 1 for image work.
 

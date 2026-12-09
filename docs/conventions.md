@@ -65,7 +65,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 Rules:
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
-- **Only `repo/` contains SQL** (the M0 index page is the documented exception until `repo/` exists).
+- **Only `repo/` contains SQL.**
 - **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts.rs` → `repo/posts.rs`.
 - **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`web::escape`) or give it a named module (`slug.rs`).
 
