@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented in M0 unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0, M1) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -20,15 +20,19 @@ src/
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
+├── error.rs           AppError → HTTP response (generic text; details only in logs)
+├── repo/              SQL per aggregate; settings.rs today
+├── services/          business rules and transactions; ServiceError; settings.rs today
+├── render/
+│   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
+│   └── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 └── web/
     ├── mod.rs         HTML helpers (temporary until the theme engine)
     ├── health.rs      GET /healthz
     ├── public.rs      public routes
-    └── admin.rs       admin routes
+    └── admin/         mod.rs (routes, page rendering), dashboard.rs, more.rs, assets.rs
 (planned)
-├── error.rs           AppError → HTTP response
-├── repo/              SQL per aggregate (posts, revisions, html_pages, media, tags, users, settings, notifications, audit)
-├── services/          business rules and transactions; permission checks
+├── repo/, services/   posts, revisions, html_pages, media, tags, users, notifications, audit
 ├── render/            doc.rs (TipTap JSON → HTML), markdown.rs, sanitize.rs, theme.rs, fonts.rs
 ├── web/api/v1/        versioned JSON API used by the admin JavaScript (see api.md §6)
 ├── storage/           atomic file writes, safe zip extraction, disk usage
@@ -38,7 +42,8 @@ src/
 └── import/            bundle analysis and confirmation (Markdown and HTML)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router)
-templates/admin/       admin templates, embedded in the binary (planned)
+templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
+assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 themes/                built-in themes (planned)
 web/                   admin JavaScript sources: TipTap editor, bundled with esbuild in CI/Docker (planned)
 ```
@@ -53,7 +58,7 @@ HTTP → tower middleware (trace, security headers, [session, CSRF, rate limit, 
 ```
 
 Rules:
-- Handlers never run SQL directly once `repo/` exists (M0's index page is the only exception).
+- Handlers never run SQL directly: they call `services/`, which call `repo/`.
 - Permission checks live in services, not only in handlers.
 - Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`, behind a semaphore of 1 for image work.
 

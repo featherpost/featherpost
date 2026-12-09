@@ -1,0 +1,139 @@
+//! Admin UI translations (English and Vietnamese) and language negotiation.
+
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+/// A supported admin language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Locale {
+    En,
+    Vi,
+}
+
+impl Locale {
+    /// BCP 47 code used in `lang` attributes and templates.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Vi => "vi",
+        }
+    }
+
+    /// Parse a code produced by [`Locale::code`].
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "en" => Some(Self::En),
+            "vi" => Some(Self::Vi),
+            _ => None,
+        }
+    }
+}
+
+static CATALOGS: LazyLock<HashMap<Locale, HashMap<String, String>>> = LazyLock::new(|| {
+    let parse = |text: &str| -> HashMap<String, String> {
+        // Embedded at compile time; validity checked by `catalogs_parse_and_match`.
+        toml::from_str(text).expect("embedded admin catalog is valid TOML")
+    };
+    HashMap::from([
+        (
+            Locale::En,
+            parse(include_str!("../../templates/admin/locales/en.toml")),
+        ),
+        (
+            Locale::Vi,
+            parse(include_str!("../../templates/admin/locales/vi.toml")),
+        ),
+    ])
+});
+
+/// The translation of `key`, or `None` if the catalog lacks it.
+pub fn translate(locale: Locale, key: &str) -> Option<&'static str> {
+    CATALOGS.get(&locale)?.get(key).map(String::as_str)
+}
+
+/// Pick the admin language from an `Accept-Language` header; English by default.
+pub fn negotiate(accept_language: Option<&str>) -> Locale {
+    let mut best: Option<(Locale, f32)> = None;
+    for entry in accept_language.unwrap_or_default().split(',') {
+        let mut parts = entry.split(';');
+        let tag = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
+        // Keep only the letters of the primary subtag, so a stray byte
+        // ("vi\u{fffd}") does not hide the language.
+        let primary: String = tag
+            .split('-')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .collect();
+        let Some(locale) = Locale::from_code(&primary) else {
+            continue;
+        };
+        let mut q = Some(1.0_f32);
+        for param in parts {
+            let Some((name, value)) = param.split_once('=') else {
+                continue;
+            };
+            if name.trim().eq_ignore_ascii_case("q") {
+                q = value.trim().parse::<f32>().ok().filter(|q| q.is_finite());
+            }
+        }
+        let Some(q) = q.filter(|q| *q > 0.0) else {
+            continue;
+        };
+        if best.is_none_or(|(_, best_q)| q > best_q) {
+            best = Some((locale, q));
+        }
+    }
+    best.map_or(Locale::En, |(locale, _)| locale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    fn keys(locale: Locale) -> BTreeSet<String> {
+        CATALOGS[&locale].keys().cloned().collect()
+    }
+
+    #[test]
+    fn catalogs_parse_and_match() {
+        let en = keys(Locale::En);
+        let vi = keys(Locale::Vi);
+        assert!(!en.is_empty());
+        assert_eq!(en, vi, "en.toml and vi.toml must have the same keys");
+    }
+
+    #[test]
+    fn translates_vietnamese() {
+        assert_eq!(translate(Locale::Vi, "nav.dashboard"), Some("Tổng quan"));
+        assert_eq!(translate(Locale::En, "nav.dashboard"), Some("Overview"));
+        assert_eq!(translate(Locale::En, "missing.key"), None);
+    }
+
+    #[test]
+    fn locale_codes_round_trip() {
+        for l in [Locale::En, Locale::Vi] {
+            assert_eq!(Locale::from_code(l.code()), Some(l));
+        }
+        assert_eq!(Locale::from_code("fr"), None);
+    }
+
+    #[test]
+    fn negotiation() {
+        assert_eq!(negotiate(None), Locale::En);
+        assert_eq!(negotiate(Some("")), Locale::En);
+        assert_eq!(negotiate(Some("vi")), Locale::Vi);
+        assert_eq!(negotiate(Some("vi-VN,vi;q=0.9,en;q=0.8")), Locale::Vi);
+        assert_eq!(negotiate(Some("fr-FR,vi;q=0.5")), Locale::Vi);
+        assert_eq!(negotiate(Some("vi-VN;q=0.8, en;q=0.9")), Locale::En);
+        assert_eq!(negotiate(Some("VI")), Locale::Vi);
+        assert_eq!(negotiate(Some("*")), Locale::En);
+        assert_eq!(negotiate(Some("fr")), Locale::En);
+        assert_eq!(negotiate(Some(";;q=abc,vi;q=0")), Locale::En);
+        assert_eq!(negotiate(Some("en;q=abc, vi;q=0.3")), Locale::Vi);
+        assert_eq!(negotiate(Some("vi;Q=0.1, en;q=0.5")), Locale::En);
+        assert_eq!(negotiate(Some("vi\u{fffd}")), Locale::Vi);
+    }
+}

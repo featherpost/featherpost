@@ -43,7 +43,8 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `src/` | the single Rust crate (no Cargo workspace until a second binary is needed) |
 | `migrations/` | numbered SQL migrations, embedded at compile time |
 | `tests/` | integration tests; shared helpers in `tests/common/`; sample inputs in `tests/fixtures/<area>/` |
-| `templates/admin/` | admin minijinja templates, embedded in the binary *(planned)* |
+| `templates/admin/` | admin minijinja templates and string catalogs (`locales/en.toml`, `locales/vi.toml`, same keys), embedded in the binary |
+| `assets/admin/` | static admin files (CSS, fonts with their licence), embedded in the binary and served under `/admin/assets/` |
 | `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` *(planned)* |
 | `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed *(planned)* |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |
@@ -65,7 +66,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 Rules:
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
-- **Only `repo/` contains SQL** (the M0 index page is the documented exception until `repo/` exists).
+- **Only `repo/` contains SQL.**
 - **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts.rs` → `repo/posts.rs`.
 - **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`web::escape`) or give it a named module (`slug.rs`).
 

@@ -19,16 +19,16 @@ flowchart TB
         api["web/api/v1/ (planned)"]
     end
     jobs["jobs/ (planned)<br/>scheduler, storage monitor, maintenance"]
-    subgraph domain["Domain layer (planned)"]
+    subgraph domain["Domain layer"]
         services["services/"]
-        import["import/"]
+        import["import/ (planned)"]
     end
-    repo["repo/ (planned)<br/>SQL per aggregate"]
-    subgraph blocks["Building blocks (planned)"]
-        render["render/"]
-        storage["storage/"]
-        security["security/"]
-        notify["notify/"]
+    repo["repo/<br/>SQL per aggregate"]
+    subgraph blocks["Building blocks"]
+        render["render/<br/>i18n, admin templates"]
+        storage["storage/ (planned)"]
+        security["security/ (planned)"]
+        notify["notify/ (planned)"]
     end
 
     main --> app
@@ -37,12 +37,12 @@ flowchart TB
     main -.-> jobs
     app --> web
     app -.-> api
-    web -.-> services
+    web --> services
     api -.-> services
-    web -.-> render
+    web --> render
     web -.-> security
     jobs -.-> services
-    services -.-> repo
+    services --> repo
     import -.-> repo
     services -.-> render
     services -.-> storage
@@ -50,11 +50,8 @@ flowchart TB
     services -.-> notify
     import -.-> storage
     import -.-> render
-    repo -.-> db
-    web --> db
+    repo --> db
 ```
-
-`web --> db` is the M0 exception (the index page queries directly); it is removed when `repo/` lands.
 
 ## 2. HTTP layer
 

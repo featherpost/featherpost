@@ -1,0 +1,79 @@
+//! Application errors and how they become HTTP responses.
+
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+
+use crate::services::ServiceError;
+
+/// Error returned by handlers. Internal details are logged, never shown.
+#[derive(Debug)]
+pub enum AppError {
+    NotFound,
+    Internal(anyhow::Error),
+}
+
+impl From<ServiceError> for AppError {
+    fn from(err: ServiceError) -> Self {
+        match err {
+            ServiceError::NotFound => Self::NotFound,
+            ServiceError::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
+impl From<minijinja::Error> for AppError {
+    fn from(err: minijinja::Error) -> Self {
+        Self::Internal(err.into())
+    }
+}
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        let (status, text) = match self {
+            Self::NotFound => (StatusCode::NOT_FOUND, "Not found"),
+            Self::Internal(err) => {
+                tracing::error!(error = ?err, "request failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Something went wrong. Please try again.",
+                )
+            }
+        };
+        (
+            status,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            text,
+        )
+            .into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use http_body_util::BodyExt;
+
+    async fn body(err: AppError) -> (StatusCode, String) {
+        let res = err.into_response();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    async fn internal_error_hides_details() {
+        let (status, text) = body(AppError::Internal(anyhow::anyhow!("secret sqlx detail"))).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!text.contains("secret"));
+        assert_eq!(text, "Something went wrong. Please try again.");
+    }
+
+    #[tokio::test]
+    async fn not_found_is_404() {
+        let (status, text) = body(AppError::NotFound).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(text, "Not found");
+    }
+}

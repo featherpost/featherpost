@@ -1,0 +1,236 @@
+//! Admin templates (minijinja, embedded in the binary) and static assets.
+
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
+
+use crate::render::i18n::{self, Locale};
+
+/// A static file embedded in the binary and served under `/admin/assets/`.
+pub struct Asset {
+    pub name: &'static str,
+    pub content_type: &'static str,
+    pub bytes: Cow<'static, [u8]>,
+    /// FNV-1a 64 hash of `bytes`, used to bust browser caches.
+    pub version: u64,
+}
+
+impl Asset {
+    fn new(name: &'static str, content_type: &'static str, bytes: Cow<'static, [u8]>) -> Self {
+        let version = fnv1a64(&bytes);
+        Self {
+            name,
+            content_type,
+            bytes,
+            version,
+        }
+    }
+
+    /// The version as it appears in URLs and `ETag`s.
+    pub fn version_hex(&self) -> String {
+        format!("{:016x}", self.version)
+    }
+}
+
+macro_rules! font {
+    ($file:literal) => {
+        (
+            concat!("fonts/", $file),
+            include_bytes!(concat!("../../assets/admin/fonts/", $file)) as &[u8],
+        )
+    };
+}
+
+static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
+    let fonts: [(&'static str, &'static [u8]); 12] = [
+        font!("be-vietnam-pro-vietnamese-400-normal.woff2"),
+        font!("be-vietnam-pro-vietnamese-500-normal.woff2"),
+        font!("be-vietnam-pro-vietnamese-600-normal.woff2"),
+        font!("be-vietnam-pro-vietnamese-700-normal.woff2"),
+        font!("be-vietnam-pro-latin-ext-400-normal.woff2"),
+        font!("be-vietnam-pro-latin-ext-500-normal.woff2"),
+        font!("be-vietnam-pro-latin-ext-600-normal.woff2"),
+        font!("be-vietnam-pro-latin-ext-700-normal.woff2"),
+        font!("be-vietnam-pro-latin-400-normal.woff2"),
+        font!("be-vietnam-pro-latin-500-normal.woff2"),
+        font!("be-vietnam-pro-latin-600-normal.woff2"),
+        font!("be-vietnam-pro-latin-700-normal.woff2"),
+    ];
+    let mut assets: Vec<Asset> = fonts
+        .into_iter()
+        .map(|(name, bytes)| Asset::new(name, "font/woff2", Cow::Borrowed(bytes)))
+        .collect();
+    // Give every font URL in the stylesheet its content hash, so fonts can be
+    // cached forever like the stylesheet itself.
+    let mut css = include_str!("../../assets/admin/admin.css").to_string();
+    for font in &assets {
+        css = css.replace(
+            &format!("url(\"{}\")", font.name),
+            &format!("url(\"{}?v={}\")", font.name, font.version_hex()),
+        );
+    }
+    assets.push(Asset::new(
+        "admin.css",
+        "text/css; charset=utf-8",
+        Cow::Owned(css.into_bytes()),
+    ));
+    assets
+});
+
+/// Look up an embedded admin asset by its exact name (e.g. `fonts/x.woff2`).
+pub fn asset(name: &str) -> Option<&'static Asset> {
+    ASSETS.iter().find(|a| a.name == name)
+}
+
+/// The admin template environment.
+pub struct AdminTemplates {
+    env: Environment<'static>,
+}
+
+const TEMPLATES: &[(&str, &str)] = &[
+    (
+        "macros.html",
+        include_str!("../../templates/admin/macros.html"),
+    ),
+    (
+        "layout.html",
+        include_str!("../../templates/admin/layout.html"),
+    ),
+    (
+        "dashboard.html",
+        include_str!("../../templates/admin/dashboard.html"),
+    ),
+    ("more.html", include_str!("../../templates/admin/more.html")),
+];
+
+impl AdminTemplates {
+    /// Compile every embedded admin template.
+    pub fn new() -> Result<Self, Error> {
+        let mut env = Environment::new();
+        // A typo in a template (unknown icon, missing variable) must fail loudly.
+        env.set_undefined_behavior(UndefinedBehavior::Strict);
+        for (name, source) in TEMPLATES {
+            env.add_template(name, source)?;
+        }
+        env.add_function("t", t);
+        env.add_function("asset_url", asset_url);
+        Ok(Self { env })
+    }
+
+    /// Render a template by name.
+    pub fn render(&self, name: &str, ctx: Value) -> Result<String, Error> {
+        self.env.get_template(name)?.render(ctx)
+    }
+}
+
+/// Template function `t(key)`: translate into the `locale` of the render context.
+fn t(state: &State, key: &str) -> Result<String, Error> {
+    let locale = state
+        .lookup("locale")
+        .and_then(|v| v.as_str().and_then(Locale::from_code))
+        .unwrap_or(Locale::En);
+    i18n::translate(locale, key)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("missing translation {key:?} for {}", locale.code()),
+            )
+        })
+}
+
+/// Template function `asset_url(name)`: cache-busting URL of an admin asset.
+/// Marked safe: built only from registered asset names and a hex hash.
+fn asset_url(name: &str) -> Result<Value, Error> {
+    asset(name)
+        .map(|a| Value::from_safe_string(format!("/admin/assets/{}?v={}", a.name, a.version_hex())))
+        .ok_or_else(|| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("unknown asset {name:?}"),
+            )
+        })
+}
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
+        (hash ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use minijinja::context;
+
+    fn render_str(src: &str, ctx: minijinja::Value) -> Result<String, minijinja::Error> {
+        AdminTemplates::new().unwrap().env.render_str(src, ctx)
+    }
+
+    #[test]
+    fn t_translates_by_locale() {
+        let out = render_str(r#"{{ t("nav.dashboard") }}"#, context! { locale => "vi" }).unwrap();
+        assert_eq!(out, "Tổng quan");
+        let out = render_str(r#"{{ t("nav.dashboard") }}"#, context! { locale => "en" }).unwrap();
+        assert_eq!(out, "Overview");
+    }
+
+    #[test]
+    fn unknown_icon_name_errors() {
+        let src = r#"{% from "macros.html" import icon %}{{ icon("nope") }}"#;
+        assert!(render_str(src, context! { locale => "en" }).is_err());
+    }
+
+    #[test]
+    fn t_missing_key_errors() {
+        assert!(render_str(r#"{{ t("nope.nope") }}"#, context! { locale => "en" }).is_err());
+    }
+
+    #[test]
+    fn autoescape_is_on_for_html_templates() {
+        let templates = AdminTemplates::new().unwrap();
+        let out = templates
+            .render(
+                "layout.html",
+                context! {
+                    locale => "en\"><script>x</script>",
+                    color_mode => "system",
+                    active => "dashboard",
+                },
+            )
+            .unwrap();
+        assert!(!out.contains("<script>"));
+        assert!(out.contains("&lt;script&gt;"));
+    }
+
+    #[test]
+    fn asset_url_has_version() {
+        let out = render_str(r#"{{ asset_url("admin.css") }}"#, context! {}).unwrap();
+        let version = out.strip_prefix("/admin/assets/admin.css?v=").unwrap();
+        assert_eq!(version.len(), 16);
+        assert!(version.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(render_str(r#"{{ asset_url("nope.css") }}"#, context! {}).is_err());
+    }
+
+    #[test]
+    fn every_font_file_is_registered() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/admin/fonts");
+        let mut count = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".woff2") {
+                let found = asset(&format!("fonts/{name}")).unwrap();
+                assert_eq!(found.content_type, "font/woff2");
+                count += 1;
+            }
+        }
+        assert_eq!(count, 12);
+    }
+
+    #[test]
+    fn unknown_asset_is_none() {
+        assert!(asset("../Cargo.toml").is_none());
+        assert!(asset("admin.css\0").is_none());
+    }
+}
