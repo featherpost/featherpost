@@ -93,7 +93,7 @@ The central rule: **untrusted code never runs on the admin origin**.
 | `X-Content-Type-Options: nosniff` | all responses | impl. |
 | `Referrer-Policy: strict-origin-when-cross-origin` | all responses | impl. |
 | `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin, in every mode | impl. |
-| `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` | editor pages only (`/admin/posts/new`, `/admin/posts/{id}/edit`); in `split` mode `form-action` also lists `https://PUBLIC_HOST` so the preview redirect is allowed | impl. |
+| `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` | editor pages and the revision preview only (`/admin/posts/new`, `/admin/posts/{id}/edit`, `/admin/posts/{id}/revisions`); in `split` mode `form-action` also lists `https://PUBLIC_HOST` so the preview redirect is allowed | impl. |
 | `X-Robots-Tag: noindex, nofollow` | admin, in every mode | impl. |
 | `Content-Security-Policy: default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` | `/preview/{token}` | impl. |
 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |

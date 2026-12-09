@@ -62,7 +62,7 @@ All under `/admin`. Require a session unless noted.
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
-| `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging; `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo |
+| `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo |
 | `/admin/posts/new` (impl.) | GET | Empty editor |
 | `/admin/posts` (impl.) | POST | Create a draft from the editor form |
 | `/admin/posts/{id}/edit` (impl.) | GET | Editor (TipTap) with its own CSP, see [security §4.6](security.md#46-response-headers) |
@@ -109,13 +109,13 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/v1/posts` (impl.) | Create an empty draft; 201 `{"id": 42, "edit_url": "/admin/posts/42/edit"}` |
+| POST | `/api/v1/posts` (impl.) | Create an empty draft; 201 `{"id": 42, "edit_url": "/admin/posts/42/edit", "revision_id": 7}` (`revision_id`: its current revision) |
 | POST | `/api/v1/posts/{id}/autosave` (impl.) | Autosave draft (overwrites the autosave revision); body `{"title", "content_json"}`; 200 `{"saved_at": "<RFC 3339 UTC>"}` |
 | POST | `/api/v1/media` | Image upload from the editor; returns the media record |
 | GET | `/api/v1/media?q=&page=` | Media picker for the editor |
 | GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |
 
-Both implemented endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB.
+Both implemented endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
 
 Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}`:
 
@@ -126,8 +126,8 @@ Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}
 | 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed |
 | 404 | `not_found` | Unknown post or path, including a non-numeric `{id}` |
 | 409 | `in_trash` | The post is in the trash |
-| 413 | `too_large` | Body over 3 MiB |
-| 422 | `invalid_content` | `content_json` is not a document the node allow-list accepts |
+| 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`) |
+| 422 | `invalid_content` | `content_json` is not a document the node allow-list accepts, or is nested too deeply |
 | 422 | `invalid_input` | Another field is not valid |
 | 500 | `internal` | Unexpected failure (details only in the log) |
 

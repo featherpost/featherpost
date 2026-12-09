@@ -101,7 +101,7 @@ sequenceDiagram
 
 ## 4. Autosave through the versioned API
 
-The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)). It waits 2 seconds after the last change, retries after 2, 5, 15 and 30 seconds on a network error or a 500, and stops on `unauthenticated`, `csrf`, `too_large`, `invalid_content`, `in_trash` and `not_found`.
+The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)). It waits 2 seconds after the last change, retries after 2, 5, 15 and 30 seconds on a network error or a 500, and stops on `unauthenticated`, `csrf`, `too_large`, `invalid_content`, `in_trash` and `not_found`. An answer that is not JSON (a reverse proxy's page) is read from its HTTP status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
 
 ```mermaid
 sequenceDiagram
@@ -122,7 +122,11 @@ sequenceDiagram
     else session and CSRF ok
         V->>S: autosave(user, post_id, title, content_json)
         S->>RD: validate node schema
-        alt invalid document
+        alt document over 2 MiB
+            RD-->>S: TooLarge
+            S-->>V: InvalidInput(error.post_content_too_large)
+            V-->>E: 413 {"error": {"code": "too_large"}}
+        else invalid document
             RD-->>S: error
             S-->>V: InvalidInput
             V-->>E: 422 {"error": {"code": "invalid_content"}}
@@ -135,7 +139,7 @@ sequenceDiagram
     end
 ```
 
-Autosave does not create a new revision each time, does not touch the page cache and is not audited. Every response, errors included, carries `API-Version: 1`. Submitting the editor form waits for a running autosave first.
+Autosave does not create a new revision each time, does not touch the page cache and is not audited. Every response, errors included, carries `API-Version: 1`. Submitting the editor form waits for a running autosave first and ignores a second click while it is under way. It also copies the text to `featherpost:draft:42` first; the copy is removed only when the page that comes back confirms the save (`?saved=` or `?notice=`) and shows a newer revision than the one the form was sent from, so an expired session, a network or a proxy error keeps it. The editor then takes `saved` and `notice` out of the address. A copy offered for restore is kept under `featherpost:offer:42` until Restore or Discard, and offered again on the next open if neither was clicked. Leaving with changed summary, slug, tags or schedule time (saved only by the form) asks for confirmation.
 
 ## 5. Publish a rich-text post
 
