@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("purge.title") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("purge.title") }}</h1>
+</div>
+<section class="card purge-card">
+<p>“{{ post_title or t("posts.untitled") }}” {{ t("purge.text") }}</p>
+<div class="purge-actions">
+<a class="button" href="/admin/posts?status=trash">{{ t("purge.cancel") }}</a>
+<form method="post" action="/admin/posts/{{ id }}/purge">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-danger-solid" type="submit">{{ t("posts.purge") }}</button>
+</form>
+</div>
+</section>
+{% endblock %}

@@ -125,6 +125,23 @@ async fn admin_assets_are_served_immutable() {
 }
 
 #[tokio::test]
+async fn admin_scripts_are_served() {
+    let app = app_with(&[]).await;
+    for (name, content_type) in [
+        ("admin.js", "text/javascript; charset=utf-8"),
+        ("editor.js", "text/javascript; charset=utf-8"),
+        ("editor.css", "text/css; charset=utf-8"),
+    ] {
+        let (status, headers, _) = get(&app, "localhost", &format!("/admin/assets/{name}")).await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        assert_eq!(headers["content-type"], content_type, "{name}");
+    }
+    // The shared layout (every signed-in page) loads admin.js.
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[]).await;
+    assert!(body.contains("/admin/assets/admin.js?v="));
+}
+
+#[tokio::test]
 async fn admin_assets_reject_unknown_and_traversal() {
     let app = app_with(&[]).await;
     for path in [
@@ -217,6 +234,8 @@ async fn admin_pages_have_no_inline_style_or_script() {
                 &[("accept-language", lang.as_bytes())],
             )
             .await;
+            // External, same-origin scripts are fine; inline ones are not.
+            let body = body.replace(r#"<script src="/admin/assets/"#, "");
             for bad in ["style=", "<style", "<script"] {
                 assert!(!body.contains(bad), "{path} ({lang}) contains {bad}");
             }

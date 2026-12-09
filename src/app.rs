@@ -15,6 +15,7 @@ use tower_http::trace::TraceLayer;
 use crate::config::{Config, Site};
 use crate::db::Db;
 use crate::render::admin::AdminTemplates;
+use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::web;
 
@@ -26,18 +27,26 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,
     /// One-time first-run setup token, while no account exists.
     pub setup_token: Arc<Mutex<Option<String>>>,
+    /// Signs preview links: derived from `SESSION_SECRET`, else random per
+    /// process (local mode), so links die with a restart.
+    pub preview_key: Arc<[u8; 32]>,
 }
 
 impl AppState {
     /// Build the shared state, compiling the embedded admin templates.
     pub fn new(cfg: Config, db: Db) -> anyhow::Result<Self> {
         let admin = AdminTemplates::new().context("cannot compile admin templates")?;
+        let preview_key = match &cfg.session_secret {
+            Some(secret) => preview::derive_key(secret.expose()),
+            None => preview::random_key(),
+        };
         Ok(Self {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
             limiter: Arc::new(RateLimiter::default()),
             setup_token: Arc::new(Mutex::new(None)),
+            preview_key: Arc::new(preview_key),
         })
     }
 }
@@ -84,11 +93,17 @@ struct Sites {
 /// - single/local mode: one host serves both, admin under `/admin`;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
-    let public = web::public::routes().with_state(state.clone());
-    let admin = web::admin::routes(&state, true).with_state(state.clone());
-    let combined = web::public::routes()
-        .with_state(state.clone())
-        .merge(web::admin::routes(&state, false).with_state(state.clone()));
+    // Previews live with the public routes only: never on the admin host.
+    let public_routes = || web::public::routes().merge(web::preview::routes());
+    let public = public_routes().with_state(state.clone());
+    let admin = web::admin::routes(&state, true)
+        .merge(web::api::routes(&state))
+        .with_state(state.clone());
+    let combined = public_routes().with_state(state.clone()).merge(
+        web::admin::routes(&state, false)
+            .merge(web::api::routes(&state))
+            .with_state(state.clone()),
+    );
 
     let sites = Sites {
         cfg: state.cfg.clone(),

@@ -24,7 +24,7 @@ src/
 ├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      posts (drafts, revisions, life cycle, queries), slugs, search (FTS5 query building)
-├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post preview tokens)
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
@@ -38,13 +38,15 @@ src/
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
     ├── middleware.rs  same-origin check, session requirement, no-store
-    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs
+    ├── preview.rs     GET /preview/{token} (public routes only)
+    ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave); see api.md §6
+    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
+                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs
 (planned)
 ├── repo/, services/   html_pages, media, notifications
 ├── render/            markdown.rs, theme.rs, fonts.rs
-├── web/api/v1/        versioned JSON API used by the admin JavaScript (see api.md §6)
 ├── storage/           atomic file writes, safe zip extraction, disk usage
-├── security/          OIDC, preview tokens
+├── security/          OIDC
 ├── notify/            email (lettre), webhooks
 ├── jobs/              storage monitor, scheduler, maintenance
 └── import/            bundle analysis and confirmation (Markdown and HTML)
@@ -53,7 +55,8 @@ tests/                 HTTP integration tests (tower::ServiceExt::oneshot agains
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 themes/                built-in themes (planned)
-web/                   admin JavaScript sources: TipTap editor, bundled with esbuild in CI/Docker (planned)
+build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
+web/                   admin JavaScript: TipTap editor and autosave in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 ```
 
 ## 3. Layers

@@ -1,0 +1,514 @@
+//! The admin post list: tabs, search, paging, escaping and language.
+mod common;
+
+use common::*;
+use featherpost::repo;
+use featherpost::services::posts::{self, Draft};
+use featherpost::services::users::User;
+
+const HOST: &str = "localhost";
+
+async fn author(app: &TestApp) -> User {
+    repo::users::find_by_email(&app.db.read, EMAIL)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// A draft with a title and a one-paragraph body.
+async fn draft(app: &TestApp, user: &User, title: &str) -> i64 {
+    let id = posts::create(&app.db, user).await.unwrap();
+    let content = serde_json::json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "body"}]}
+    ]})
+    .to_string();
+    let d = Draft {
+        title,
+        summary: "",
+        slug: None,
+        content_json: &content,
+        tags: &["rust"],
+    };
+    posts::save(&app.db, user, id, &d).await.unwrap();
+    id
+}
+
+async fn list(app: &TestApp, cookie: &str, query: &str, extra: &[(&str, &[u8])]) -> Reply {
+    let mut headers: Vec<(&str, &[u8])> = extra.to_vec();
+    headers.push(("cookie", cookie.as_bytes()));
+    let reply = get_with(app, HOST, &format!("/admin/posts{query}"), &headers).await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    reply
+}
+
+#[tokio::test]
+async fn list_requires_session() {
+    let app = app_with(&[]).await;
+    let reply = get(&app, HOST, "/admin/posts").await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/login?next=%2Fadmin%2Fposts");
+}
+
+#[tokio::test]
+async fn list_tabs_filter() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    draft(&app, &user, "Bản nháp một").await;
+    let live = draft(&app, &user, "Bài đã đăng").await;
+    posts::publish(&app.db, &user, live).await.unwrap();
+    let trashed = draft(&app, &user, "Bài đã xóa").await;
+    posts::trash(&app.db, &user, trashed).await.unwrap();
+
+    let body = list(&app, &cookie, "?status=draft", &[]).await.2;
+    assert!(body.contains("Bản nháp một"));
+    assert!(!body.contains("Bài đã đăng"));
+    assert!(!body.contains("Bài đã xóa"));
+
+    let body = list(&app, &cookie, "?status=trash", &[]).await.2;
+    assert!(body.contains("Bài đã xóa"));
+    assert!(!body.contains("Bản nháp một"));
+    assert!(body.contains(&format!("/admin/posts/{trashed}/purge")));
+
+    let body = list(&app, &cookie, "?status=published", &[]).await.2;
+    assert!(body.contains("Bài đã đăng"));
+    assert!(!body.contains("Bản nháp một"));
+    assert!(body.contains("target=\"_blank\""));
+
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(body.contains("Bản nháp một") && body.contains("Bài đã đăng"));
+    assert!(!body.contains("Bài đã xóa"));
+    assert!(body.contains("rust"));
+
+    let body = list(&app, &cookie, "?status=nonsense", &[]).await.2;
+    assert!(body.contains("Bài đã đăng") && !body.contains("Bài đã xóa"));
+}
+
+#[tokio::test]
+async fn list_marks_only_the_active_tab() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = list(&app, &cookie, "?status=trash", &[]).await.2;
+    let tabs = body.split("class=\"tabs\"").nth(1).unwrap();
+    let tabs = tabs.split("</nav>").next().unwrap();
+    assert_eq!(tabs.matches("aria-current=\"page\"").count(), 1);
+    let at = tabs.find("aria-current=\"page\"").unwrap();
+    assert!(tabs[at..].contains("Thùng rác") || tabs[at..].contains("Trash"));
+}
+
+#[tokio::test]
+async fn list_search_by_title() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    draft(&app, &user, "Đường về nhà").await;
+    draft(&app, &user, "Chuyện khác").await;
+    let trashed = draft(&app, &user, "Đường đã xóa").await;
+    posts::trash(&app.db, &user, trashed).await.unwrap();
+    let body = list(&app, &cookie, "?q=duong", &[]).await.2;
+    assert!(body.contains("Đường về nhà"));
+    assert!(!body.contains("Chuyện khác"));
+    assert!(!body.contains("Đường đã xóa"));
+    // q is ignored outside the All tab.
+    let body = list(&app, &cookie, "?status=draft&q=duong", &[]).await.2;
+    assert!(body.contains("Chuyện khác"));
+}
+
+#[tokio::test]
+async fn list_paginates() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    for i in 0..21 {
+        draft(&app, &user, &format!("Bài số {i:02}")).await;
+    }
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 20);
+    assert!(body.contains("page=2"));
+    let body = list(&app, &cookie, "?page=2", &[]).await.2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 1);
+    assert!(body.contains("rel=\"prev\""));
+}
+
+#[tokio::test]
+async fn list_escapes_titles() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    draft(&app, &user, "<img src=x onerror=1>").await;
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(!body.contains("<img src=x"));
+    assert!(body.contains("&lt;img src=x onerror=1&gt;"));
+}
+
+#[tokio::test]
+async fn list_is_bilingual() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let en = list(&app, &cookie, "", &[("accept-language", b"en")])
+        .await
+        .2;
+    assert!(en.contains("Write a post"));
+    let vi = list(&app, &cookie, "", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(vi.contains("Viết bài mới"));
+}
+
+#[tokio::test]
+async fn list_view_link_uses_public_host_in_split_mode() {
+    let app = split_app().await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Xin chào").await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let reply = get_with(
+        &app,
+        "admin.example.com",
+        "/admin/posts?status=published",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    // The template escapes "/" in attribute values; browsers read it back.
+    let html = reply.2.replace("&#x2f;", "/");
+    assert!(html.contains("href=\"https://blog.example.com/posts/xin-chao\""));
+}
+
+/// A urlencoded form carrying only the CSRF field.
+fn csrf_form() -> String {
+    format!("_csrf={CSRF}")
+}
+
+async fn act(app: &TestApp, cookie: &str, path: &str, extra: &[(&str, &[u8])]) -> Reply {
+    post_form_from(app, HOST, path, cookie, &csrf_form(), extra, None).await
+}
+
+#[tokio::test]
+async fn trash_and_restore_from_list() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài sẽ xóa").await;
+
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts?notice=trashed&post={id}")
+    );
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_some()
+    );
+
+    // The notice offers Undo as a POST restore form.
+    let body = list(&app, &cookie, &format!("?notice=trashed&post={id}"), &[])
+        .await
+        .2;
+    assert!(body.contains(&format!("action=\"/admin/posts/{id}/restore\"")));
+    assert!(body.contains("Hoàn tác") || body.contains("Undo"));
+    // A non-numeric post id offers no Undo form.
+    let body = list(&app, &cookie, "?notice=trashed&post=x%22%3E", &[])
+        .await
+        .2;
+    assert!(!body.contains("/restore\""));
+
+    // The Referer under /admin/posts is kept, with its query.
+    let other = draft(&app, &user, "Bài khác").await;
+    let referer = b"http://localhost/admin/posts?status=draft&page=2";
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{other}/trash"),
+        &[("referer", referer)],
+    )
+    .await;
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts?status=draft&page=2&notice=trashed&post={other}")
+    );
+
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/restore"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=trash&notice=restored"
+    );
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_none()
+    );
+    let body = list(&app, &cookie, "?status=trash&notice=restored", &[])
+        .await
+        .2;
+    assert!(body.contains("class=\"notice"));
+}
+
+#[tokio::test]
+async fn trash_redirect_ignores_foreign_referer() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    for referer in [
+        &b"https://evil.example/"[..],
+        b"https://evil.example/admin/posts",
+        b"http://localhost/admin/settings",
+        b"http://localhost/admin/postsx",
+        b"http://localhost:8080/admin/posts?status=draft",
+        b"http://localhost/admin/posts//evil.example",
+        b"http://localhost/admin/posts/../settings",
+    ] {
+        let id = draft(&app, &user, "Bài").await;
+        let reply = act(
+            &app,
+            &cookie,
+            &format!("/admin/posts/{id}/trash"),
+            &[("referer", referer)],
+        )
+        .await;
+        assert_eq!(reply.0, 303);
+        assert_eq!(
+            reply.1["location"],
+            format!("/admin/posts?notice=trashed&post={id}"),
+            "{}",
+            String::from_utf8_lossy(referer)
+        );
+    }
+}
+
+#[tokio::test]
+async fn purge_needs_confirmation_page_then_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài <b>xóa</b> hẳn").await;
+    posts::trash(&app.db, &user, id).await.unwrap();
+
+    let path = format!("/admin/posts/{id}/purge");
+    let en = get_with(
+        &app,
+        HOST,
+        &path,
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"en")],
+    )
+    .await;
+    assert_eq!(en.0, 200, "{}", en.2);
+    assert!(en.2.contains("Delete forever?"));
+    assert!(
+        en.2.contains("&lt;b&gt;xóa&lt;&#x2f;b&gt;") || en.2.contains("&lt;b&gt;xóa&lt;/b&gt;")
+    );
+    assert!(!en.2.contains("<b>xóa</b>"));
+    assert!(en.2.contains("This cannot be undone."));
+    assert!(en.2.contains("status=trash"));
+    assert!(en.2.contains("method=\"post\""));
+    let vi = get_with(
+        &app,
+        HOST,
+        &path,
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert!(vi.2.contains("Xóa vĩnh viễn?"));
+    assert!(vi.2.contains("Không thể hoàn tác."));
+
+    // Still there after the GET.
+    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+    let reply = act(&app, &cookie, &path, &[]).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=trash&notice=purged"
+    );
+    assert!(posts::get_for_edit(&app.db, id).await.is_err());
+    let body = list(&app, &cookie, "?status=trash&notice=purged", &[])
+        .await
+        .2;
+    assert!(body.contains("class=\"notice"));
+}
+
+#[tokio::test]
+async fn purge_live_post_is_404_on_get_and_redirects_on_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài còn sống").await;
+    let path = format!("/admin/posts/{id}/purge");
+
+    let reply = get_with(&app, HOST, &path, &[("cookie", cookie.as_bytes())]).await;
+    assert_eq!(reply.0, 404);
+    let reply = act(&app, &cookie, &path, &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=not_in_trash");
+    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+
+    // Restoring a live post and trashing a trashed one conflict the same way.
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/restore"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=not_in_trash");
+    posts::trash(&app.db, &user, id).await.unwrap();
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=in_trash");
+    let body = list(&app, &cookie, "?notice=in_trash", &[]).await.2;
+    assert!(body.contains("class=\"notice"));
+
+    // Unknown ids are 404 everywhere.
+    let reply = get_with(
+        &app,
+        HOST,
+        "/admin/posts/9999/purge",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+    for action in ["trash", "restore", "purge"] {
+        let reply = act(&app, &cookie, &format!("/admin/posts/9999/{action}"), &[]).await;
+        assert_eq!(reply.0, 404, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn trash_actions_need_csrf() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài").await;
+    for action in ["trash", "restore", "purge"] {
+        let reply = post_form_from(
+            &app,
+            HOST,
+            &format!("/admin/posts/{id}/{action}"),
+            &cookie,
+            "_csrf=wrong",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(reply.0, 403, "{action}");
+    }
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn trash_from_editor_returns_to_list_with_undo() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài trong trình soạn").await;
+    let referer = format!("http://{HOST}/admin/posts/{id}/edit");
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/trash"),
+        &[("referer", referer.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 303);
+    let location = reply.1["location"].clone();
+    assert_eq!(location, format!("/admin/posts?notice=trashed&post={id}"));
+    let body = list(
+        &app,
+        &cookie,
+        location.strip_prefix("/admin/posts").unwrap(),
+        &[],
+    )
+    .await
+    .2;
+    assert!(body.contains("class=\"notice"));
+    assert!(body.contains(&format!("action=\"/admin/posts/{id}/restore\"")));
+}
+
+#[tokio::test]
+async fn list_clamps_page_past_the_end() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let mut ids = Vec::new();
+    for i in 0..21 {
+        ids.push(draft(&app, &user, &format!("Bài số {i:02}")).await);
+    }
+    // A page past the end shows the last page, not an empty list.
+    let body = list(&app, &cookie, "?page=99", &[]).await.2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 1);
+    assert!(body.contains("21–21 / 21"), "range");
+    assert!(body.contains("rel=\"prev\""));
+    assert!(!body.contains("rel=\"next\""));
+
+    // Trashing the only post on page 2 returns to page 2, which is now
+    // past the end: page 1 with its 20 posts and the Undo notice.
+    let on_last = ids[0];
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{on_last}/trash"),
+        &[("referer", b"http://localhost/admin/posts?page=2")],
+    )
+    .await;
+    let location = reply.1["location"].clone();
+    assert_eq!(
+        location,
+        format!("/admin/posts?page=2&notice=trashed&post={on_last}")
+    );
+    let body = list(&app, &cookie, &location["/admin/posts".len()..], &[])
+        .await
+        .2;
+    assert_eq!(body.matches("class=\"post-title\"").count(), 20);
+    assert!(body.contains("1–20 / 20"), "range");
+    assert!(!body.contains("rel=\"next\""));
+    assert!(body.contains(&format!("action=\"/admin/posts/{on_last}/restore\"")));
+}
+
+#[tokio::test]
+async fn list_shows_each_tag_even_with_a_comma_in_its_name() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = posts::create(&app.db, &user).await.unwrap();
+    let d = Draft {
+        title: "Tagged",
+        summary: "",
+        slug: None,
+        content_json: featherpost::render::doc::empty_doc(),
+        tags: &["Rust, the language", "Go"],
+    };
+    posts::save(&app.db, &user, id, &d).await.unwrap();
+    let page = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].tags, ["Go", "Rust, the language"]);
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(
+        body.contains(r#"<li class="tag">Go</li><li class="tag">Rust, the language</li>"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn search_label_says_it_searches_posts() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let en = list(&app, &cookie, "", &[("accept-language", b"en")])
+        .await
+        .2;
+    assert!(en.contains(r#"placeholder="Search posts""#), "{en}");
+    let vi = list(&app, &cookie, "", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(vi.contains(r#"placeholder="Tìm bài viết""#), "{vi}");
+}

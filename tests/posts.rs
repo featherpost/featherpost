@@ -182,6 +182,9 @@ async fn invalid_inputs() {
         "]".repeat(500) + "]}"
     );
     check(draft("t", &deep, &[]), "error.post_content").await;
+    // Over the document size limit: its own message.
+    let big = doc_with(&"a".repeat(2 * 1024 * 1024 + 1024));
+    check(draft("t", &big, &[]), "error.post_content_too_large").await;
     // Nothing above was stored.
     assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 1);
 }
@@ -211,11 +214,11 @@ async fn tags_are_deduplicated_by_slug() {
 async fn save_indexes_for_search() {
     let e = env().await;
     let id = saved(&e, "Đường về nhà", "Sao lưu dữ liệu").await;
-    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, false, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
-    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, false, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
@@ -226,12 +229,14 @@ async fn autosave_keeps_current_revision() {
     let e = env().await;
     let id = saved(&e, "T", "first").await;
     let before = post(&e, id).await.current_revision_id;
-    posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
+    let first = posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
         .await
         .unwrap();
-    posts::autosave(&e.db, &e.user, id, "T3", &doc_with("more"))
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second = posts::autosave(&e.db, &e.user, id, "T3", &doc_with("more"))
         .await
         .unwrap();
+    assert!(second > first, "overwritten autosave returns the new time");
     let p = post(&e, id).await;
     assert_eq!(p.current_revision_id, before);
     assert_eq!(p.title, "T");
@@ -316,7 +321,7 @@ async fn audit_count(e: &Env, action: &str) -> i64 {
         .unwrap()
 }
 
-fn conflict(r: Result<(), ServiceError>) -> &'static str {
+fn conflict<T: std::fmt::Debug>(r: Result<T, ServiceError>) -> &'static str {
     match r {
         Err(ServiceError::Conflict(code)) => code,
         other => panic!("expected a conflict, got {other:?}"),
@@ -567,7 +572,7 @@ async fn purge_requires_trash_and_removes_everything() {
             .unwrap();
     assert_eq!(revisions, 0);
     assert!(
-        repo::posts::search(&e.db.read, r#""purge"*"#, false, 10, 0)
+        repo::posts::search(&e.db.read, r#""purge"*"#, false, false, 10, 0)
             .await
             .unwrap()
             .0
@@ -604,7 +609,7 @@ async fn autosave_does_not_change_published_content() {
         .unwrap()
         .unwrap();
     assert_eq!(current.body_text, "published text");
-    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, false, 10, 0)
         .await
         .unwrap();
     assert!(ids.is_empty());
@@ -933,4 +938,20 @@ async fn republishing_keeps_the_original_date() {
     let fresh = saved(&e, "Fresh", "x").await;
     posts::publish(&e.db, &e.user, fresh).await.unwrap();
     assert!(post(&e, fresh).await.published_at >= first);
+}
+
+#[tokio::test]
+async fn preview_check_needs_a_live_post() {
+    let e = env().await;
+    let id = saved(&e, "T", "x").await;
+    posts::check_previewable(&e.db, id).await.unwrap();
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    assert!(matches!(
+        posts::check_previewable(&e.db, id).await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        posts::check_previewable(&e.db, 999_999).await,
+        Err(ServiceError::NotFound)
+    ));
 }

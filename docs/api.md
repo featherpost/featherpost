@@ -43,6 +43,7 @@ Checks that the database answers.
 | GET | `/feed.xml`, `/sitemap.xml`, `/robots.txt` | Feeds and crawling |
 | GET | `/assets/{theme}/{path}` | Theme assets, `Cache-Control: immutable` with hashed names |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
+| GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and a strict CSP (the banner text is English only until the theme engine) |
 | GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |
 
 ## 5. Admin routes
@@ -61,7 +62,17 @@ All under `/admin`. Require a session unless noted.
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
-| `/admin/posts` (+ `/new`, `/{id}/edit`, `/{id}/revisions`, `/{id}/publish`, `/{id}/delete`) | GET, POST | Rich-text posts |
+| `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo |
+| `/admin/posts/new` (impl.) | GET | Empty editor |
+| `/admin/posts` (impl.) | POST | Create a draft from the editor form; the post and its first save are stored together, so a rejected form (422) stores nothing |
+| `/admin/posts/{id}/edit` (impl.) | GET | Editor (TipTap) with its own CSP, see [security §4.6](security.md#46-response-headers) |
+| `/admin/posts/{id}` (impl.) | POST | Editor form; field `action` is `save`, `publish`, `schedule`, `unschedule` or `unpublish`. The form body limit is 3 x 2 MiB + 64 KiB (other forms: 64 KiB) |
+| `/admin/posts/{id}/revisions?rev=` (impl.) | GET | Revision history; `rev` shows one revision (default and non-numeric `rev`: the current revision; an unknown number: 404) |
+| `/admin/posts/{id}/revisions/{rev}/restore` (impl.) | POST | Restore an older revision, then open the editor (`?saved=restored`); the current revision changes nothing (`?notice=already_current`) |
+| `/admin/posts/{id}/trash` (impl.) | POST | Move to the trash; 303 to `/admin/posts?notice=trashed&post={id}`, or back to the list page the request came from, keeping its query |
+| `/admin/posts/{id}/restore` (impl.) | POST | Restore from the trash |
+| `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash) |
+| `/admin/posts/{id}/preview` (impl.) | POST | Issue a signed link; 303 to the public host's `/preview/{token}` |
 | `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
 | `/admin/import` (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
 | `/admin/media` | GET, POST | Media library, image upload |
@@ -98,10 +109,28 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/v1/posts/{id}/autosave` | Autosave draft (overwrites the autosave revision) |
+| POST | `/api/v1/posts` (impl.) | Create an empty draft; 201 `{"id": 42, "edit_url": "/admin/posts/42/edit", "revision_id": 7}` (`revision_id`: its current revision) |
+| POST | `/api/v1/posts/{id}/autosave` (impl.) | Autosave draft (overwrites the autosave revision); body `{"title", "content_json"}`; 200 `{"saved_at": "<RFC 3339 UTC>"}` |
 | POST | `/api/v1/media` | Image upload from the editor; returns the media record |
 | GET | `/api/v1/media?q=&page=` | Media picker for the editor |
 | GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |
+
+Both implemented endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
+
+Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}`:
+
+| Status | `code` | When |
+|--------|--------|------|
+| 400 | `bad_request` | Body is not valid JSON or lacks a field |
+| 401 | `unauthenticated` | No valid session |
+| 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed (only that check's rejection is rewritten to this code) |
+| 404 | `not_found` | Unknown post or path, including a non-numeric `{id}` |
+| 409 | `in_trash` | The post is in the trash |
+| 409 | `conflict` | Any other change that does not fit the post's current state ("reload and try again"); the editor stops autosave with its own message |
+| 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`) |
+| 422 | `invalid_content` | `content_json` is not a document the node allow-list accepts, or is nested too deeply |
+| 422 | `invalid_input` | Another field is not valid |
+| 500 | `internal` | Unexpected failure (details only in the log), including a service error no v1 endpoint should return |
 
 ### 6.4 When to create a new version
 

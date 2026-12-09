@@ -217,3 +217,23 @@ pub async fn another_session(app: &TestApp) -> String {
         csrf_name(app)
     )
 }
+
+/// POST to the JSON API with a session cookie, the CSRF header and a same-origin `Origin`.
+pub async fn api_post(app: &TestApp, host: &str, path: &str, cookie: &str, body: &str) -> Reply {
+    let origin = format!("http://{host}");
+    send(
+        app,
+        Method::POST,
+        host,
+        path,
+        &[
+            ("content-type", b"application/json"),
+            ("cookie", cookie.as_bytes()),
+            ("origin", origin.as_bytes()),
+            ("x-csrf-token", CSRF.as_bytes()),
+        ],
+        body,
+        None,
+    )
+    .await
+}

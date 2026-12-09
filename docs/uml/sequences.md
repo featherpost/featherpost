@@ -101,7 +101,7 @@ sequenceDiagram
 
 ## 4. Autosave through the versioned API
 
-The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)).
+The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)). It waits 2 seconds after the last change and retries after 2, 5, 15 and 30 seconds on a network error or a 500 (`network`, `internal`). While it waits to retry, the text is copied to `localStorage` (`featherpost:draft:42`), again after each pause in typing, so it survives a closed tab. Every other code stops autosave: `unauthenticated` and `csrf` (the text is kept on this device after each pause in typing and when the page is left; focusing the tab again, e.g. after signing in in another tab, tries once more), `too_large`, `invalid_content`, `invalid_input`, `conflict` and `bad_request` (each with its own message; the next edit tries once more), `in_trash`, `not_found` and any code the editor does not know (they stay stopped until the page is reloaded). An answer that is not JSON (a reverse proxy's page) is read from its HTTP status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx `bad_request`, 5xx retry.
 
 ```mermaid
 sequenceDiagram
@@ -111,24 +111,35 @@ sequenceDiagram
     participant S as services::posts
     participant RD as render::doc
     participant P as repo::posts
-    E->>V: POST /api/v1/posts/42/autosave {content_json, title} + X-CSRF-Token
-    V->>V: check session, CSRF, Origin, then parse AutosaveRequest
-    V->>S: autosave(user, post_id, draft)
-    S->>S: check permission
-    S->>RD: validate node schema
-    alt invalid document
-        RD-->>S: error
-        S-->>V: InvalidContent
-        V-->>E: 422 {"error": {"code": "invalid_content"}}
-    else valid
-        S->>P: upsert autosave revision (is_autosave = 1)
-        P-->>S: saved_at
-        S-->>V: ok
-        V-->>E: 200 AutosaveResponse {saved_at}, API-Version: 1
+    E->>V: POST /api/v1/posts/42/autosave {title, content_json} + X-CSRF-Token
+    V->>V: check session, CSRF, Origin, then parse the body
+    alt no valid session
+        V-->>E: 401 {"error": {"code": "unauthenticated"}}
+        E->>E: copy the text to localStorage featherpost:draft:42, offer to restore it
+    else CSRF or Origin check fails
+        V-->>E: 403 {"error": {"code": "csrf"}}
+        E->>E: copy the text to localStorage featherpost:draft:42, offer to restore it
+    else session and CSRF ok
+        V->>S: autosave(user, post_id, title, content_json)
+        S->>RD: validate node schema
+        alt document over 2 MiB
+            RD-->>S: TooLarge
+            S-->>V: InvalidInput(error.post_content_too_large)
+            V-->>E: 413 {"error": {"code": "too_large"}}
+        else invalid document
+            RD-->>S: error
+            S-->>V: InvalidInput
+            V-->>E: 422 {"error": {"code": "invalid_content"}}
+        else valid
+            S->>P: upsert autosave revision (is_autosave = 1)
+            P-->>S: saved_at
+            S-->>V: ok
+            V-->>E: 200 {saved_at}, API-Version: 1
+        end
     end
 ```
 
-Autosave does not create a new revision each time, does not touch the page cache and is not audited.
+Autosave does not create a new revision each time, does not touch the page cache and is not audited. Every response, errors included, carries `API-Version: 1`. Submitting the editor form waits for a running autosave first and ignores a second click while it is under way. It also copies the text to `featherpost:draft:42` first; the copy is removed only when the page that comes back is where a form save lands (`?saved=` of a form action, not `restored`, or `?notice=`) and shows a newer revision than the one the form was sent from, so an expired session, a network or a proxy error keeps it. The editor then takes `saved` and `notice` out of the address. A local copy records the revision it was made from and is offered while no newer revision exists (no clock comparison). A copy offered for restore is kept under `featherpost:offer:42` until Restore or Discard and offered again, before any newer copy, on the next open if neither was clicked. A new post's copies move from the `new` keys to the post's id once it is created; the moved local copy counts as made from the post's first revision, so it is still offered on the next open. If an autosave the form submit cancelled then fails signed out or offline, its text is kept on this device too. Leaving with changed summary, slug, tags or schedule time (saved only by the form) asks for confirmation.
 
 ## 5. Publish a rich-text post
 

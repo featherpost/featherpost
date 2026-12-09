@@ -54,6 +54,39 @@ pub const FONTS: &[(&str, &str)] = &[
     ("Noto Serif", "font-noto-serif"),
 ];
 
+/// Node names `node()` handles. `web/schema.json` must be a subset.
+pub const NODES: &[&str] = &[
+    "text",
+    "paragraph",
+    "heading",
+    "hardBreak",
+    "horizontalRule",
+    "blockquote",
+    "bulletList",
+    "orderedList",
+    "listItem",
+    "codeBlock",
+    "table",
+    "tableRow",
+    "tableHeader",
+    "tableCell",
+    "image",
+    "callout",
+    "embed",
+];
+
+/// Mark names `mark()` handles. `web/schema.json` must be a subset.
+pub const MARKS: &[&str] = &[
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "code",
+    "link",
+    "textStyle",
+    "highlight",
+];
+
 /// The document a new post starts with.
 pub fn empty_doc() -> &'static str {
     r#"{"type":"doc","content":[]}"#
@@ -501,6 +534,22 @@ mod tests {
         );
     }
 
+    /// The id rules shared with `web/src/nodes/embed.js` (its tests read
+    /// the same file).
+    #[test]
+    fn embeds_follow_the_shared_fixture() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/editor/embeds.json")).unwrap();
+        for case in fixture["ids"].as_array().unwrap() {
+            let attrs = serde_json::json!({"provider": case["provider"], "id": case["id"]});
+            let html = node(&serde_json::json!({"type": "embed", "attrs": attrs}).to_string());
+            match case["src"].as_str() {
+                Some(src) => assert!(html.contains(&format!(r#"src="{src}""#)), "{case}: {html}"),
+                None => assert!(!html.contains("<iframe"), "{case}: {html}"),
+            }
+        }
+    }
+
     #[test]
     fn embeds() {
         let yt = node(r#"{"type":"embed","attrs":{"provider":"youtube","id":"dQw4w9WgXcQ"}}"#);
@@ -730,5 +779,90 @@ mod tests {
             "<p>c</p>"
         );
         assert_eq!(node(r#"{"type":"horizontalRule"}"#), "<hr>");
+    }
+
+    const EDITOR_SCHEMA: &str = include_str!("../../web/schema.json");
+    const EDITOR_FIXTURE: &str = include_str!("../../tests/fixtures/editor/all-nodes.json");
+
+    #[test]
+    fn editor_schema_is_supported() {
+        let schema: Value = serde_json::from_str(EDITOR_SCHEMA).unwrap();
+        for (key, supported) in [("nodes", NODES), ("marks", MARKS)] {
+            let names = schema[key].as_array().unwrap();
+            assert!(!names.is_empty());
+            for name in names {
+                let name = name.as_str().unwrap();
+                assert!(supported.contains(&name), "{key}: {name} is not rendered");
+            }
+        }
+    }
+
+    #[test]
+    fn editor_fixture_renders_every_node() {
+        fn collect(v: &Value, nodes: &mut Vec<String>, marks: &mut Vec<String>) {
+            if let Some(t) = v.get("type").and_then(Value::as_str) {
+                nodes.push(t.to_string());
+            }
+            for m in v
+                .get("marks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                marks.push(m["type"].as_str().unwrap().to_string());
+            }
+            for c in v
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                collect(c, nodes, marks);
+            }
+        }
+        let fixture: Value = serde_json::from_str(EDITOR_FIXTURE).unwrap();
+        let schema: Value = serde_json::from_str(EDITOR_SCHEMA).unwrap();
+        let (mut used_nodes, mut used_marks) = (Vec::new(), Vec::new());
+        collect(&fixture, &mut used_nodes, &mut used_marks);
+        for (key, used) in [("nodes", &used_nodes), ("marks", &used_marks)] {
+            for name in schema[key].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert!(
+                    used.iter().any(|u| u == name),
+                    "fixture does not use {key} {name}"
+                );
+            }
+        }
+        let html = render(EDITOR_FIXTURE).unwrap().html;
+        for needle in [
+            "<h2",
+            "<h3",
+            "<ul>",
+            "<ol",
+            "<blockquote>",
+            "<pre><code",
+            "<table>",
+            "<img",
+            r#"class="callout"#,
+            "youtube-nocookie.com/embed/",
+            "<strong>",
+            "<em>",
+            "<u>",
+            "<s>",
+            "<code>",
+            "<a href",
+            r##"style="color:#"##,
+            r#"class="font-"#,
+            "<mark",
+            r#"class="align-center""#,
+            "<hr>",
+            "<br>",
+            "<li>",
+            "<tr>",
+            "<th",
+            "<td",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
     }
 }

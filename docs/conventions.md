@@ -46,7 +46,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `templates/admin/` | admin minijinja templates and string catalogs (`locales/en.toml`, `locales/vi.toml`, same keys), embedded in the binary |
 | `assets/admin/` | static admin files (CSS, fonts with their licence), embedded in the binary and served under `/admin/assets/` |
 | `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` *(planned)* |
-| `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed *(planned)* |
+| `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed; `build.rs` embeds the result, or a stub that says the bundle is missing |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |
 | `docs/` | engineering documentation |
 
@@ -140,7 +140,8 @@ Example: tags.
 ## 4. Frontend (admin JavaScript, templates)
 
 - Admin pages are server-rendered; htmx for small interactions; TipTap for the editor. No SPA framework.
-- Sources in `web/`, bundled with esbuild in CI/Docker; the runtime image has no Node.
+- Sources in `web/src/`, bundled with esbuild in CI/Docker; the runtime image has no Node.
+- Build the bundle before `cargo build` when you work on the editor: `npm --prefix web ci && npm --prefix web run build` (Node 24). `cargo build` and `cargo test` work without Node: `build.rs` then embeds a stub and prints a `cargo:warning`. JavaScript checks: `npm --prefix web run licenses` and `npm --prefix web test`.
 - Only MIT/permissively licensed packages; no TipTap Pro packages.
 - Templates (minijinja): auto-escaping on, no inline `<script>` on public pages (CSP `script-src 'self'`).
 - Text in the admin UI goes through the i18n layer (English and Vietnamese).

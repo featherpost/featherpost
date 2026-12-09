@@ -62,6 +62,7 @@ The central rule: **untrusted code never runs on the admin origin**.
 - Idle timeout 7 days, absolute lifetime 30 days. Sign-out deletes the row, not only the cookie (impl.). Expired rows are deleted at each sign-in for now.
 - Changing the password signs out every other session of that user; Settings also has "Sign out all other devices" (impl.). Wrong current passwords are audited and rate limited per account like sign-in (impl.).
 - Preview tokens are signed (HMAC with `SESSION_SECRET`), carry the target and an expiry of at most 30 minutes, and give read-only access to one preview.
+- Post preview links (impl.): the token is `{post_id}.{expires_at}.{mac}`, with the MAC (HMAC-SHA256, base64url without padding) over `{post_id}.{expires_at}`. The key is HMAC-SHA256(`SESSION_SECRET`, `"featherpost preview v1"`), so the session secret itself never signs anything else. With no secret (`local` mode) the key is 32 random bytes per process, so previews stop working at restart. Verification parses canonical ids only and compares in constant time; an expired, tampered, unknown or trashed target gets the same plain 404. `/preview/{token}` exists only on the public routes (the public host in `split` mode). The token is part of the URL, so it appears in request-trace logs; that is acceptable because it expires within 30 minutes and only shows a post the admin could read anyway.
 
 ### 4.3 CSRF and request origin
 
@@ -92,13 +93,17 @@ The central rule: **untrusted code never runs on the admin origin**.
 | `X-Content-Type-Options: nosniff` | all responses | impl. |
 | `Referrer-Policy: strict-origin-when-cross-origin` | all responses | impl. |
 | `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin, in every mode | impl. |
+| `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` | editor pages and the revision preview only (`/admin/posts/new`, `/admin/posts/{id}/edit`, `/admin/posts/{id}/revisions`); in `split` mode `form-action` also lists `https://PUBLIC_HOST` so the preview redirect is allowed | impl. |
 | `X-Robots-Tag: noindex, nofollow` | admin, in every mode | impl. |
+| `Content-Security-Policy: default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` | `/preview/{token}` | impl. |
 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |
 | `Content-Security-Policy` with `script-src 'self'`, `frame-src` for `PAGES_HOST` and video embeds, `object-src 'none'` | public | planned |
 | `Content-Security-Policy: sandbox …` | HTML posts in `single` mode | planned |
 | `Cache-Control: no-store` | admin pages and anything with a session | impl. |
 
 Public pages have no inline `<script>`; admin pages load scripts only from `/admin/assets/`.
+
+The editor CSP is the only admin policy that differs from the strict one, and it allows two things the strict one does not. `img-src` accepts any `https:`, `http:` and `data:` image, because posts embed images from anywhere and the editor shows them. `style-src` allows `'unsafe-inline'` because the editor sets inline styles from script (text colour and font marks from TipTap, and the position of toolbar panels). Scripts stay `'self'` only: `'unsafe-inline'` applies to styles, never to `script-src` (which falls back to `default-src 'self'`), so injected markup cannot run code. Content typed in the editor is validated and sanitised on the server before it is stored ([§4.5](#45-output-and-content)).
 
 ### 4.7 Uploads and imports
 
@@ -158,6 +163,7 @@ The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backup
 - Dependabot updates Cargo and GitHub Actions dependencies (impl.).
 - The Rust toolchain is pinned ([decision 16](decisions.md)); `Cargo.lock` is committed.
 - Admin JavaScript dependencies are installed with a lockfile (`npm ci`) in CI and Docker only; the runtime image has no Node.
+- CI checks the licence of every JavaScript package that can reach `web/dist/`, including indirect ones (`npm --prefix web run licenses`, job "editor bundle"): only MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause and 0BSD are allowed, and any other licence fails the build (impl.). Build-only packages are exempt: those `web/package-lock.json` marks `dev` (reachable only from `devDependencies`, today esbuild and its platform binaries), which never reach the bundle. Everything bundled stays in `dependencies`, and a test fails if `web/src/` imports a package that is not listed there. esbuild's install script is allowed for its pinned version only (`allowScripts` in `web/package.json`).
 - Each new dependency is justified in its PR; prefer crates that forbid `unsafe` or are widely audited.
 
 ## 5. Review checklist

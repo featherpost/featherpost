@@ -1,0 +1,33 @@
+{
+  "name": "featherpost-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "//": [
+    "dependencies: everything bundled into dist/ (the @tiptap packages). They stay here, not in devDependencies, because scripts/check-licenses.mjs checks every package npm does not mark dev, and dist/ ships them.",
+    "devDependencies: build tools that never reach dist/ (esbuild); the licence check skips them. test/bundle_imports.test.mjs fails if src/ imports a package that is not in dependencies.",
+    "allowScripts: esbuild@<version> runs its postinstall (it checks the native binary). Pinned, so a new esbuild version asks for review again: npm install-scripts approve esbuild."
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "licenses": "node scripts/check-licenses.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.35.2",
+    "@tiptap/extension-highlight": "3.35.2",
+    "@tiptap/extension-image": "3.35.2",
+    "@tiptap/extension-table": "3.35.2",
+    "@tiptap/extension-text-align": "3.35.2",
+    "@tiptap/extension-text-style": "3.35.2",
+    "@tiptap/extensions": "3.35.2",
+    "@tiptap/pm": "3.35.2",
+    "@tiptap/starter-kit": "3.35.2"
+  },
+  "allowScripts": {
+    "esbuild@0.25.0": true
+  }
+}

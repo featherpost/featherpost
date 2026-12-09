@@ -60,6 +60,21 @@ pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     Ok(id)
 }
 
+/// Create a post with its first save in one go; returns its ID. When the
+/// draft is not valid nothing is stored, so a failed first save leaves no
+/// empty post behind.
+pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64, ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = repo::posts::insert(&mut *tx, actor.id).await?;
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+    // Dropping `tx` on an error rolls the insert back.
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
 /// Save the editor's content as a new revision.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
@@ -70,25 +85,26 @@ pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(
 }
 
 /// Store unsaved work. Readers keep seeing the last manual save.
+/// Returns when it was stored (RFC 3339, UTC).
 pub async fn autosave(
     db: &Db,
     actor: &User,
     id: i64,
     title: &str,
     content_json: &str,
-) -> Result<(), ServiceError> {
+) -> Result<String, ServiceError> {
     let title = valid_title(title)?;
     let rendered = render(content_json)?;
     let fonts = fonts_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     editable_post(&mut tx, id).await?;
-    repo::revisions::upsert_autosave(
+    let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
         &new_revision(id, title, content_json, &rendered, &fonts, actor),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(())
+    Ok(saved_at)
 }
 
 pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
@@ -112,6 +128,51 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     })
 }
 
+/// What a preview link shows.
+#[derive(Clone, Debug)]
+pub struct PreviewPost {
+    pub id: i64,
+    pub title: String,
+    /// Sanitised HTML from `render::doc`.
+    pub body_html: String,
+}
+
+/// The newest text of a post for its preview: the autosave if there is one,
+/// else the current revision, whatever the status. A trashed post is
+/// `NotFound`.
+pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
+        .await?
+        .filter(|post| post.deleted_at.is_none())
+        .ok_or(ServiceError::NotFound)?;
+    let revision = match repo::revisions::find_autosave(&db.read, id).await? {
+        Some(autosave) => autosave,
+        None => {
+            let revision_id = post
+                .current_revision_id
+                .ok_or_else(|| anyhow::anyhow!("post {id} has no current revision"))?;
+            repo::revisions::find(&db.read, revision_id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?
+        }
+    };
+    Ok(PreviewPost {
+        id,
+        title: revision.title,
+        body_html: revision.body_html,
+    })
+}
+
+/// `Ok` when a preview link may be made for the post: it exists and is
+/// not in the trash. Reads only the post row, not its text.
+pub async fn check_previewable(db: &Db, id: i64) -> Result<(), ServiceError> {
+    repo::posts::find(&db.read, id)
+        .await?
+        .filter(|post| post.deleted_at.is_none())
+        .map(|_| ())
+        .ok_or(ServiceError::NotFound)
+}
+
 /// The post's revisions, newest first.
 pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, ServiceError> {
     repo::posts::find(&db.read, id)
@@ -120,8 +181,17 @@ pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, Service
     Ok(repo::revisions::list(&db.read, id).await?)
 }
 
+/// One revision of a post; `NotFound` when it belongs to another post.
+pub async fn revision(db: &Db, id: i64, revision_id: i64) -> Result<Revision, ServiceError> {
+    repo::revisions::find(&db.read, revision_id)
+        .await?
+        .filter(|rev| rev.post_id == id)
+        .ok_or(ServiceError::NotFound)
+}
+
 /// Make an old revision current again, as a new revision. Summary, slug and
-/// tags stay as they are.
+/// tags stay as they are. The current revision itself is
+/// `Conflict("already_current")`: restoring it would only add a copy.
 pub async fn restore_revision(
     db: &Db,
     actor: &User,
@@ -134,6 +204,9 @@ pub async fn restore_revision(
         .await?
         .filter(|rev| rev.post_id == id)
         .ok_or(ServiceError::NotFound)?;
+    if post.current_revision_id == Some(revision_id) {
+        return Err(ServiceError::Conflict("already_current"));
+    }
     let draft = Draft {
         title: &old.title,
         summary: &post.summary,
@@ -502,7 +575,34 @@ pub async fn search_published(
             per_page,
         });
     };
-    let (ids, total) = repo::posts::search(&db.read, &fts, true, limit, offset).await?;
+    let (ids, total) = repo::posts::search(&db.read, &fts, true, true, limit, offset).await?;
+    let items = repo::posts::list_by_ids(&db.read, &ids).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// Search the admin's posts by title, summary and text, ignoring accents.
+/// Drafts and scheduled posts are included, the trash is not.
+pub async fn search_admin(
+    db: &Db,
+    query: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let Some(fts) = fts_query(query) else {
+        return Ok(Page {
+            items: Vec::new(),
+            total: 0,
+            page,
+            per_page,
+        });
+    };
+    let (ids, total) = repo::posts::search(&db.read, &fts, false, true, limit, offset).await?;
     let items = repo::posts::list_by_ids(&db.read, &ids).await?;
     Ok(Page {
         items,
@@ -637,8 +737,15 @@ fn valid_tags(names: &[&str]) -> Result<Vec<(String, String)>, ServiceError> {
     Ok(tags)
 }
 
+/// Render a document. One over the size limit gets its own message: the
+/// writer has to shorten it, not fix it.
 fn render(content_json: &str) -> Result<Rendered, ServiceError> {
-    doc::render(content_json).map_err(|_| ServiceError::InvalidInput("error.post_content"))
+    doc::render(content_json).map_err(|err| match err {
+        doc::DocError::TooLarge => ServiceError::InvalidInput("error.post_content_too_large"),
+        doc::DocError::TooDeep | doc::DocError::Invalid => {
+            ServiceError::InvalidInput("error.post_content")
+        }
+    })
 }
 
 fn new_revision<'a>(

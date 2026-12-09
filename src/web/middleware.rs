@@ -10,12 +10,19 @@ use crate::services;
 use crate::web::cookies;
 use crate::web::extract::CurrentUser;
 
+/// Marks the 403 answered by [`require_same_origin`] (a response
+/// extension), so the API can turn exactly that one into its JSON `csrf` error.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SameOriginRejected;
+
 /// Reject state-changing requests whose `Origin` (or `Referer`) is not this host.
 pub(crate) async fn require_same_origin(req: Request, next: Next) -> Response {
     if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(&req) {
         next.run(req).await
     } else {
-        (StatusCode::FORBIDDEN, "Forbidden").into_response()
+        let mut res = (StatusCode::FORBIDDEN, "Forbidden").into_response();
+        res.extensions_mut().insert(SameOriginRejected);
+        res
     }
 }
 
@@ -43,36 +50,50 @@ fn authority(url: &str) -> Option<&str> {
     (!authority.is_empty() && !authority.contains('@')).then_some(authority)
 }
 
+/// The user of the session cookie in `headers`, if it names a valid
+/// session. Shared by the admin pages and the JSON API, which answer a
+/// missing session differently.
+pub(crate) async fn session_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<CurrentUser>, services::ServiceError> {
+    let Some(token) = cookies::read(headers, cookies::names(state.cfg.mode).session) else {
+        return Ok(None);
+    };
+    Ok(services::auth::current_user(&state.db, &token)
+        .await?
+        .map(|user| CurrentUser { user, token }))
+}
+
 /// Require a valid session; puts [`CurrentUser`] into the request extensions.
 pub(crate) async fn require_session(
     State(state): State<AppState>,
     mut req: Request,
     next: Next,
 ) -> Response {
-    let token = cookies::read(req.headers(), cookies::names(state.cfg.mode).session);
-    if let Some(token) = token {
-        match services::auth::current_user(&state.db, &token).await {
-            Ok(Some(user)) => {
-                req.extensions_mut().insert(CurrentUser { user, token });
-                return next.run(req).await;
-            }
-            Ok(None) => {}
-            Err(err) => return crate::error::AppError::from(err).into_response(),
+    match session_user(&state, req.headers()).await {
+        Ok(Some(current)) => {
+            req.extensions_mut().insert(current);
+            return next.run(req).await;
         }
+        Ok(None) => {}
+        Err(err) => return crate::error::AppError::from(err).into_response(),
     }
     // GET: come back to this page after signing in. Other methods (a form
     // posted after the session expired): come back to the page the form was on.
+    // The form was not handled, so a `saved` or `notice` message left in
+    // that page's address from an earlier action would be wrong.
     let target = if matches!(*req.method(), Method::GET | Method::HEAD) {
         req.uri().path_and_query().map(|p| p.as_str().to_string())
     } else {
-        referer_path(req.headers())
+        referer_path(req.headers()).map(|path| without_params(&path, &["saved", "notice"]))
     };
     let target = target.unwrap_or_else(|| "/admin".to_string());
     Redirect::to(&format!("/admin/login?next={}", percent_encode(&target))).into_response()
 }
 
 /// Path and query of a same-origin `Referer`.
-fn referer_path(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn referer_path(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
     let referer = headers.get(header::REFERER)?.to_str().ok()?;
     let authority = authority(referer)?;
@@ -82,6 +103,23 @@ fn referer_path(headers: &HeaderMap) -> Option<String> {
     let rest = referer.split_once(authority)?.1;
     let path = rest.split('#').next().unwrap_or_default();
     (!path.is_empty()).then(|| path.to_string())
+}
+
+/// `path` (with its query) minus the query parameters named in `drop`.
+fn without_params(path: &str, drop: &[&str]) -> String {
+    let Some((route, query)) = path.split_once('?') else {
+        return path.to_string();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| !drop.contains(&pair.split('=').next().unwrap_or_default()))
+        .collect();
+    if kept.is_empty() {
+        route.to_string()
+    } else {
+        format!("{route}?{}", kept.join("&"))
+    }
 }
 
 /// Admin pages must not be stored by browsers or proxies.

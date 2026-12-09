@@ -1,0 +1,100 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.posts") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav.posts") }}</h1>
+<div class="actions">
+<a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
+</div>
+</div>
+{%- if notice %}
+<div class="notice list-notice" role="status">
+<span>{{ t(notice) }}</span>
+{%- if undo_id %}
+<form method="post" action="/admin/posts/{{ undo_id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="link-button" type="submit">{{ t("posts.undo") }}</button>
+</form>
+{%- endif %}
+</div>
+{%- endif %}
+<div class="list-bar">
+<nav class="tabs" aria-label="{{ t('nav.posts') }}">
+{%- for tab in status_tabs %}
+<a class="tab-link" href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ t(tab.key) }}</a>
+{%- endfor %}
+</nav>
+{%- if status == "all" %}
+<form class="search" method="get" action="/admin/posts" role="search">
+<label class="visually-hidden" for="post-search">{{ t("posts.search") }}</label>
+<input id="post-search" name="q" type="search" value="{{ q }}" placeholder="{{ t('posts.search') }}">
+</form>
+{%- endif %}
+</div>
+<section class="card post-card">
+{%- if rows %}
+<table class="post-table">
+<thead>
+<tr>
+<th scope="col">{{ t("posts.col_title") }}</th>
+<th scope="col">{{ t("posts.col_status") }}</th>
+<th scope="col">{{ t("posts.col_tags") }}</th>
+<th scope="col">{{ t("posts.col_updated") }}</th>
+<th scope="col"><span class="visually-hidden">{{ t("posts.col_actions") }}</span></th>
+</tr>
+</thead>
+<tbody>
+{%- for post in rows %}
+<tr>
+<td class="cell-title">
+<a class="post-title" href="/admin/posts/{{ post.id }}/edit">{{ post.title or t("posts.untitled") }}</a>
+<span class="post-slug">{% if post.slug %}/posts/{{ post.slug }}{% else %}{{ t("posts.no_slug") }}{% endif %}</span>
+</td>
+<td class="cell-status"><span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span></td>
+<td class="cell-tags">{% if post.tags %}<ul class="tag-list">{% for tag in post.tags %}<li class="tag">{{ tag }}</li>{% endfor %}</ul>{% endif %}</td>
+<td class="cell-updated"><time datetime="{{ post.updated_at }}" data-format="date">{{ post.updated_date }}</time></td>
+<td class="cell-actions">
+{%- if status == "trash" %}
+<form method="post" action="/admin/posts/{{ post.id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="link-button" type="submit">{{ t("posts.restore") }}</button>
+</form>
+<a class="action-danger" href="/admin/posts/{{ post.id }}/purge">{{ t("posts.purge") }}</a>
+{%- else %}
+<a href="/admin/posts/{{ post.id }}/edit">{{ t("posts.edit") }}</a>
+{%- if post.view_url %}
+<a href="{{ post.view_url }}" target="_blank" rel="noopener">{{ t("posts.view") }}</a>
+{%- endif %}
+<form method="post" action="/admin/posts/{{ post.id }}/trash">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="link-button action-danger" type="submit">{{ t("posts.trash") }}</button>
+</form>
+{%- endif %}
+</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- else %}
+<div class="empty">
+{%- if status == "trash" %}
+<p>{{ t("posts.empty_trash") }}</p>
+{%- elif q %}
+<p>{{ t("posts.empty_search") }}</p>
+{%- else %}
+<p>{{ t("posts.empty") }}</p>
+<a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
+{%- endif %}
+</div>
+{%- endif %}
+<footer class="list-foot">
+<span class="muted">{{ t("posts.trash_note") }}</span>
+<span class="pager">
+<span class="muted">{% if total %}{{ first }}–{{ last }} / {{ total }}{% else %}0{% endif %}</span>
+{%- if prev_url %}<a href="{{ prev_url }}" rel="prev">{{ t("posts.prev") }}</a>{% endif %}
+{%- if next_url %}<a href="{{ next_url }}" rel="next">{{ t("posts.next") }}</a>{% endif %}
+</span>
+</footer>
+</section>
+{% endblock %}

@@ -1,0 +1,228 @@
+//! The `/admin/posts` area: the post list, and the editor with its form
+//! actions (in `posts/editor.rs`).
+
+use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::{Html, Redirect};
+use axum::routing::{get, post};
+use axum::{Extension, Router};
+use minijinja::{Value, context};
+use serde::Deserialize;
+
+use crate::app::AppState;
+use crate::config::DeployMode;
+use crate::error::AppError;
+use crate::security::preview;
+use crate::services::posts::{self, AdminFilter, PostListItem};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+
+mod editor;
+mod revisions;
+mod trash;
+
+const PER_PAGE: u32 = 20;
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/admin/posts", get(list).post(editor::create))
+        .route("/admin/posts/new", get(editor::new_post))
+        .route("/admin/posts/{id}", post(editor::update))
+        .route("/admin/posts/{id}/edit", get(editor::edit))
+        .route("/admin/posts/{id}/revisions", get(revisions::show))
+        .route("/admin/posts/{id}/preview", post(preview))
+        .route("/admin/posts/{id}/trash", post(trash::trash))
+        .route("/admin/posts/{id}/restore", post(trash::restore))
+        .route(
+            "/admin/posts/{id}/purge",
+            get(trash::confirm_purge).post(trash::purge),
+        )
+        .route(
+            "/admin/posts/{id}/revisions/{revision_id}/restore",
+            post(revisions::restore),
+        )
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    status: Option<String>,
+    q: Option<String>,
+    /// Parsed by hand: a stray `page=abc` shows page 1 instead of an error.
+    page: Option<String>,
+    /// `trashed`, `restored`, `purged`, `in_trash` or `not_in_trash`.
+    notice: Option<String>,
+    /// The post the notice is about (for the Undo form); numeric or ignored.
+    post: Option<String>,
+}
+
+/// The tabs, in display order: query value, catalog key, filter.
+const TABS: [(&str, &str, AdminFilter); 5] = [
+    ("all", "posts.tab_all", AdminFilter::All),
+    ("published", "posts.tab_published", AdminFilter::Published),
+    ("draft", "posts.tab_draft", AdminFilter::Drafts),
+    ("scheduled", "posts.tab_scheduled", AdminFilter::Scheduled),
+    ("trash", "posts.tab_trash", AdminFilter::Trash),
+];
+
+/// One table row for the template.
+fn row(item: PostListItem, public_base: &str) -> Value {
+    let status_key = match item.status.as_str() {
+        "published" => "posts.status_published",
+        "scheduled" => "posts.status_scheduled",
+        _ => "posts.status_draft",
+    };
+    let view_url = match (&item.slug, item.status.as_str()) {
+        (Some(slug), "published") if item.deleted_at.is_none() => {
+            Some(format!("{public_base}/posts/{slug}"))
+        }
+        _ => None,
+    };
+    // `updated_at` is RFC 3339 UTC; its first ten characters are the date,
+    // shown until the browser formats the `<time>` element.
+    let updated_date: String = item.updated_at.chars().take(10).collect();
+    context! {
+        id => item.id,
+        title => item.title,
+        slug => item.slug,
+        status => item.status,
+        status_key => status_key,
+        tags => item.tags,
+        updated_at => item.updated_at,
+        updated_date => updated_date,
+        view_url => view_url,
+    }
+}
+
+/// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
+/// links stay relative.
+pub(super) fn public_base(state: &AppState) -> String {
+    match (state.cfg.mode, state.cfg.public_host.as_deref()) {
+        (DeployMode::Split, Some(host)) => format!("https://{host}"),
+        _ => String::new(),
+    }
+}
+
+/// `POST /admin/posts/{id}/preview`: sign a short-lived link and send the
+/// browser to the public host. Saves nothing; the form carries only `_csrf`.
+async fn preview(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    CsrfForm(_): CsrfForm<trash::Empty>,
+) -> Result<Redirect, AppError> {
+    // Unknown and trashed posts get no link.
+    posts::check_previewable(&state.db, id).await?;
+    let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
+    let token = preview::sign(&state.preview_key, id, expires_at);
+    Ok(Redirect::to(&format!(
+        "{}/preview/{token}",
+        public_base(&state)
+    )))
+}
+
+/// A list URL for a tab, search text and page.
+fn list_url(status: &str, q: &str, page: u32) -> String {
+    let mut pairs: Vec<(&str, String)> = Vec::new();
+    if status != "all" {
+        pairs.push(("status", status.to_string()));
+    }
+    if !q.is_empty() {
+        pairs.push(("q", q.to_string()));
+    }
+    if page > 1 {
+        pairs.push(("page", page.to_string()));
+    }
+    let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
+    if query.is_empty() {
+        "/admin/posts".to_string()
+    } else {
+        format!("/admin/posts?{query}")
+    }
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<ListQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Html<String>, AppError> {
+    let (status, filter) = TABS
+        .iter()
+        .find(|(name, _, _)| Some(*name) == query.status.as_deref())
+        .map_or(("all", AdminFilter::All), |(name, _, f)| (*name, *f));
+    // Search only applies to the "All" tab.
+    let q = match (status, query.q.as_deref().map(str::trim)) {
+        ("all", Some(q)) => q.to_string(),
+        _ => String::new(),
+    };
+    let page_no = query
+        .page
+        .as_deref()
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+
+    let fetch = |page_no| {
+        let (db, q) = (&state.db, &q);
+        async move {
+            if q.is_empty() {
+                posts::list_admin(db, filter, page_no, PER_PAGE).await
+            } else {
+                posts::search_admin(db, q, page_no, PER_PAGE).await
+            }
+        }
+    };
+    let mut result = fetch(page_no).await?;
+    let pages = result.pages();
+    // A page past the end (e.g. after trashing the only post on the last
+    // page) shows the last page instead of an empty list.
+    if result.page > pages {
+        result = fetch(pages).await?;
+    }
+    let first = if result.total == 0 {
+        0
+    } else {
+        i64::from(result.page - 1) * i64::from(PER_PAGE) + 1
+    };
+    let last = first + i64::try_from(result.items.len()).unwrap_or(0) - 1;
+    let base = public_base(&state);
+    let total = result.total;
+    let current_page = result.page;
+    let rows: Vec<Value> = result.items.into_iter().map(|i| row(i, &base)).collect();
+    let tabs: Vec<Value> = TABS
+        .iter()
+        .map(|(name, key, _)| {
+            context! {
+                key => *key,
+                href => list_url(name, "", 1),
+                current => *name == status,
+            }
+        })
+        .collect();
+
+    let notice = query.notice.as_deref().and_then(trash::notice_key);
+    let undo_id = match (query.notice.as_deref(), query.post.as_deref()) {
+        (Some("trashed"), Some(id)) => id.parse::<i64>().ok(),
+        _ => None,
+    };
+
+    let page = super::Page {
+        template: "posts.html",
+        active: "posts",
+        user: Some(&current),
+        csrf: Some(csrf.value.as_str()),
+        extra: context! {
+            rows => rows,
+            notice => notice,
+            undo_id => undo_id,
+            status_tabs => tabs,
+            status => status,
+            q => &q,
+            first => first,
+            last => last,
+            total => total,
+            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1)),
+            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1)),
+        },
+    };
+    super::render_page(&state, &headers, page)
+}

@@ -169,10 +169,30 @@ pub struct PostListRow {
     pub published_at: Option<String>,
     pub updated_at: String,
     pub deleted_at: Option<String>,
+    /// Tag names in alphabetical order. A name may contain a comma, so
+    /// they are read from a JSON array, never split from a joined string.
+    #[sqlx(try_from = "TagNamesJson")]
+    pub tags: Vec<String>,
+}
+
+/// The `tags` column of [`PostListRow`]: a JSON array of names.
+#[derive(sqlx::Type)]
+#[sqlx(transparent)]
+pub struct TagNamesJson(String);
+
+impl TryFrom<TagNamesJson> for Vec<String> {
+    type Error = serde_json::Error;
+
+    fn try_from(json: TagNamesJson) -> Result<Self, Self::Error> {
+        serde_json::from_str(&json.0)
+    }
 }
 
 const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
-     posts.updated_at, posts.deleted_at";
+     posts.updated_at, posts.deleted_at, \
+     COALESCE((SELECT json_group_array(name) FROM \
+     (SELECT tags.name FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
+     WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '[]') AS tags";
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status.
@@ -290,11 +310,14 @@ pub async fn unindex(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<()>
 }
 
 /// Post IDs matching an FTS5 query (built by `services::search::fts_query`),
-/// best match first, and the total number of matches.
+/// best match first, and the total number of matches. `published_only` keeps
+/// published posts; `exclude_trashed` drops trashed ones (implied by
+/// `published_only`).
 pub async fn search<'c, E>(
     db: E,
     fts_query: &str,
     published_only: bool,
+    exclude_trashed: bool,
     limit: i64,
     offset: i64,
 ) -> anyhow::Result<(Vec<i64>, i64)>
@@ -303,6 +326,8 @@ where
 {
     let filter = if published_only {
         " AND posts.status = 'published' AND posts.deleted_at IS NULL"
+    } else if exclude_trashed {
+        " AND posts.deleted_at IS NULL"
     } else {
         ""
     };
@@ -464,11 +489,13 @@ pub(crate) mod tests {
     async fn search_matches_without_accents() {
         let (_dir, db) = test_db().await;
         let id = published(&db, "Sao lưu dữ liệu", "").await;
-        let (ids, total) = search(&db.read, r#""sao" "luu"*"#, false, 10, 0)
+        let (ids, total) = search(&db.read, r#""sao" "luu"*"#, false, false, 10, 0)
             .await
             .unwrap();
         assert_eq!((ids, total), (vec![id], 1));
-        let (ids, _) = search(&db.read, r#""khac"*"#, false, 10, 0).await.unwrap();
+        let (ids, _) = search(&db.read, r#""khac"*"#, false, false, 10, 0)
+            .await
+            .unwrap();
         assert!(ids.is_empty());
     }
 
@@ -483,20 +510,47 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
         }
-        let (ids, total) = search(&db.read, r#""rust"*"#, false, 10, 0).await.unwrap();
+        let (ids, total) = search(&db.read, r#""rust"*"#, false, false, 10, 0)
+            .await
+            .unwrap();
         assert_eq!((ids.len(), total), (3, 3));
-        let (ids, total) = search(&db.read, r#""rust"*"#, true, 10, 0).await.unwrap();
+        let (ids, total) = search(&db.read, r#""rust"*"#, true, false, 10, 0)
+            .await
+            .unwrap();
         assert_eq!(total, 2);
         assert!(!ids.contains(&draft));
-        let (page2, total) = search(&db.read, r#""rust"*"#, true, 1, 1).await.unwrap();
+        let (page2, total) = search(&db.read, r#""rust"*"#, true, false, 1, 1)
+            .await
+            .unwrap();
         assert_eq!((page2.len(), total), (1, 2));
         set_deleted(&db.write, a, Some("2026-01-02T00:00:00.000Z"))
             .await
             .unwrap();
         assert_eq!(
-            search(&db.read, r#""rust"*"#, true, 10, 0).await.unwrap().1,
+            search(&db.read, r#""rust"*"#, true, false, 10, 0)
+                .await
+                .unwrap()
+                .1,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn search_can_exclude_trashed() {
+        let (_dir, db) = test_db().await;
+        let live = published(&db, "zebra", "").await;
+        let gone = published(&db, "zebra", "").await;
+        set_deleted(&db.write, gone, Some("2026-01-02T00:00:00.000Z"))
+            .await
+            .unwrap();
+        let (ids, total) = search(&db.read, r#""zebra"*"#, false, false, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!((ids.len(), total), (2, 2));
+        let (ids, total) = search(&db.read, r#""zebra"*"#, false, true, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!((ids, total), (vec![live], 1));
     }
 
     #[tokio::test]
@@ -505,19 +559,22 @@ pub(crate) mod tests {
         let id = published(&db, "old", "").await;
         index(&db.write, id, "new", "", "").await.unwrap();
         assert!(
-            search(&db.read, r#""old"*"#, false, 10, 0)
+            search(&db.read, r#""old"*"#, false, false, 10, 0)
                 .await
                 .unwrap()
                 .0
                 .is_empty()
         );
         assert_eq!(
-            search(&db.read, r#""new"*"#, false, 10, 0).await.unwrap().0,
+            search(&db.read, r#""new"*"#, false, false, 10, 0)
+                .await
+                .unwrap()
+                .0,
             [id]
         );
         unindex(&db.write, id).await.unwrap();
         assert!(
-            search(&db.read, r#""new"*"#, false, 10, 0)
+            search(&db.read, r#""new"*"#, false, false, 10, 0)
                 .await
                 .unwrap()
                 .0
