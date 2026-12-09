@@ -11,11 +11,13 @@ keywords = ["blog", "cms", "self-hosted", "sqlite"]
 categories = ["web-programming"]
 
 [dependencies]
+ammonia = "4.2.6"
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 getrandom = "0.4.4"
+jiff = "1.1.1"
 minijinja = "3.1.0"
 rpassword = "7.5.5"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -31,6 +33,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["trace", "set-header"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+unicode-normalization = "0.1.26"
 
 [dev-dependencies]
 http-body-util = "0.1.5"

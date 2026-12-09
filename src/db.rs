@@ -119,6 +119,12 @@ impl Db {
     }
 }
 
+/// A time in the stored timestamp format (`%Y-%m-%dT%H:%M:%fZ`, UTC,
+/// milliseconds), so it compares correctly with SQLite's `strftime` values.
+pub fn timestamp(t: jiff::Timestamp) -> String {
+    t.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
 /// A fresh, migrated database in a temporary directory (tests only).
 #[cfg(test)]
 pub(crate) async fn test_db() -> (tempfile::TempDir, Db) {

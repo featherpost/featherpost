@@ -10,6 +10,8 @@ use crate::services::ServiceError;
 pub enum AppError {
     NotFound,
     BadRequest,
+    /// The change conflicts with the current state (HTTP 409).
+    Conflict,
     Internal(anyhow::Error),
 }
 
@@ -18,6 +20,7 @@ impl From<ServiceError> for AppError {
         match err {
             ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
+            ServiceError::Conflict(_) => Self::Conflict,
             // Handlers show these on their forms; reaching here means a form
             // forgot to, so answer without detail.
             ServiceError::InvalidCredentials
@@ -40,6 +43,10 @@ impl IntoResponse for AppError {
         let (status, text) = match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "Not found"),
             Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
+            Self::Conflict => (
+                StatusCode::CONFLICT,
+                "This changed in the meantime. Reload and try again.",
+            ),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "request failed");
                 (
@@ -84,5 +91,13 @@ mod tests {
         let (status, text) = body(AppError::NotFound).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(text, "Not found");
+    }
+
+    #[tokio::test]
+    async fn conflict_is_409() {
+        let err = AppError::from(ServiceError::Conflict("slug_taken"));
+        let (status, text) = body(err).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(!text.contains("slug_taken"));
     }
 }

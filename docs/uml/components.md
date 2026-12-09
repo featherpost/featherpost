@@ -71,15 +71,15 @@ flowchart LR
     admin --> admmods["posts, media, themes, storage, settings (planned)"]
 ```
 
-## 3. Rendering pipeline (planned)
+## 3. Rendering pipeline (partly impl.)
 
-Components involved in turning stored content into a page.
+Components involved in turning stored content into a page. `render::doc` and `render::sanitize` exist; Markdown, themes and the page cache are planned.
 
 ```mermaid
 flowchart LR
-    tiptap["TipTap JSON<br/>post_revisions.content_json"] --> doc["render::doc<br/>allow-list"]
+    tiptap["TipTap JSON<br/>post_revisions.content_json"] --> doc["render::doc<br/>allow-list (impl.)"]
     md["Markdown import"] --> markdown["render::markdown<br/>comrak"] --> doc
-    doc --> sanitize["render::sanitize<br/>ammonia"]
+    doc --> sanitize["render::sanitize<br/>ammonia (impl.)"]
     sanitize --> stored["body_html, body_text"]
     stored --> theme["render::theme<br/>minijinja, active theme"]
     theme --> cache["page cache<br/>moka"]

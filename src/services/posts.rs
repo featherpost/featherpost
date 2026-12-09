@@ -1,0 +1,695 @@
+//! Rich-text posts: drafts, revisions, tags, the life cycle and queries
+//! (docs/uml/states.md §1).
+
+use serde_json::json;
+use sqlx::SqliteConnection;
+
+use crate::db::{self, Db};
+use crate::render::doc::{self, Rendered};
+use crate::repo;
+use crate::repo::revisions::NewRevision;
+use crate::services::ServiceError;
+use crate::services::search::{fold_d, fts_query};
+use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
+use crate::services::users::User;
+
+pub use crate::repo::posts::PostRow as Post;
+pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
+pub use crate::repo::tags::Tag;
+
+const MAX_TITLE_CHARS: usize = 200;
+const MAX_SUMMARY_CHARS: usize = 300;
+const MAX_TAGS: usize = 20;
+const MAX_TAG_CHARS: usize = 50;
+
+/// What the editor sends on a manual save.
+#[derive(Clone, Debug)]
+pub struct Draft<'a> {
+    pub title: &'a str,
+    pub summary: &'a str,
+    /// A slug typed by the admin; `None` keeps the current one (or derives
+    /// one from the title while there is none).
+    pub slug: Option<&'a str>,
+    pub content_json: &'a str,
+    pub tags: &'a [&'a str],
+}
+
+/// Everything the editor needs to open a post.
+#[derive(Clone, Debug)]
+pub struct Editable {
+    pub post: Post,
+    pub revision: Revision,
+    /// Unsaved work newer than `revision`, offered for recovery.
+    pub autosave: Option<Revision>,
+    pub tags: Vec<Tag>,
+}
+
+/// Create an empty draft; returns its ID.
+pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
+    let rendered = render(doc::empty_doc())?;
+    let fonts = fonts_json(&rendered);
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = repo::posts::insert(&mut *tx, actor.id).await?;
+    let revision = repo::revisions::insert(
+        &mut *tx,
+        &new_revision(id, "", doc::empty_doc(), &rendered, &fonts, actor),
+    )
+    .await?;
+    repo::posts::set_current_revision(&mut *tx, id, revision).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
+/// Save the editor's content as a new revision.
+pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Store unsaved work. Readers keep seeing the last manual save.
+pub async fn autosave(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    title: &str,
+    content_json: &str,
+) -> Result<(), ServiceError> {
+    let title = valid_title(title)?;
+    let rendered = render(content_json)?;
+    let fonts = fonts_json(&rendered);
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    editable_post(&mut tx, id).await?;
+    repo::revisions::upsert_autosave(
+        &mut *tx,
+        &new_revision(id, title, content_json, &rendered, &fonts, actor),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    let revision_id = post
+        .current_revision_id
+        .ok_or_else(|| anyhow::anyhow!("post {id} has no current revision"))?;
+    let revision = repo::revisions::find(&db.read, revision_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
+    // A manual save deletes the autosave, so one that exists is newer.
+    let autosave = repo::revisions::find_autosave(&db.read, id).await?;
+    let tags = repo::tags::for_post(&db.read, id).await?;
+    Ok(Editable {
+        post,
+        revision,
+        autosave,
+        tags,
+    })
+}
+
+/// The post's revisions, newest first.
+pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, ServiceError> {
+    repo::posts::find(&db.read, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    Ok(repo::revisions::list(&db.read, id).await?)
+}
+
+/// Make an old revision current again, as a new revision. Summary, slug and
+/// tags stay as they are.
+pub async fn restore_revision(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    revision_id: i64,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    let old = repo::revisions::find(&mut *tx, revision_id)
+        .await?
+        .filter(|rev| rev.post_id == id)
+        .ok_or(ServiceError::NotFound)?;
+    let draft = Draft {
+        title: &old.title,
+        summary: &post.summary,
+        slug: None,
+        content_json: &old.content_json,
+        tags: &[],
+    };
+    save_in(&mut tx, actor, &post, &draft, None).await?;
+    audit(
+        &mut tx,
+        Some(actor.id),
+        "post.revision_restored",
+        id,
+        json!({ "revision_id": revision_id }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Publish now. Needs a title; derives a slug if there is none.
+pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if !matches!(post.status.as_str(), "draft" | "scheduled") {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    ensure_slug(&mut tx, &post).await?;
+    // A draft with a date was published before (then unpublished): it keeps
+    // its original date. Others are published now.
+    let published_at = match (&post.status[..], post.published_at) {
+        ("draft", Some(earlier)) => earlier,
+        _ => db::timestamp(jiff::Timestamp::now()),
+    };
+    repo::posts::set_status(&mut *tx, id, "published", Some(&published_at)).await?;
+    audit(&mut tx, Some(actor.id), "post.published", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Publish at `at`, which must be after `now`. Also moves a scheduled post.
+pub async fn schedule(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    at: jiff::Timestamp,
+    now: jiff::Timestamp,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if !matches!(post.status.as_str(), "draft" | "scheduled") {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    if at <= now {
+        return Err(ServiceError::InvalidInput("error.post_schedule_past"));
+    }
+    ensure_slug(&mut tx, &post).await?;
+    let at = db::timestamp(at);
+    repo::posts::set_status(&mut *tx, id, "scheduled", Some(&at)).await?;
+    audit(
+        &mut tx,
+        Some(actor.id),
+        "post.scheduled",
+        id,
+        json!({ "at": at }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Scheduled → draft.
+pub async fn unschedule(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    back_to_draft(db, actor, id, "scheduled", "post.unscheduled").await
+}
+
+/// Published → draft, keeping `published_at` for a later republish.
+pub async fn unpublish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    back_to_draft(db, actor, id, "published", "post.unpublished").await
+}
+
+async fn back_to_draft(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    from: &str,
+    action: &str,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    if post.status != from {
+        return Err(ServiceError::Conflict("wrong_status"));
+    }
+    // Unpublishing keeps the date so republishing restores it; a schedule
+    // is cancelled together with its time.
+    let keep = if from == "published" {
+        post.published_at.as_deref()
+    } else {
+        None
+    };
+    repo::posts::set_status(&mut *tx, id, "draft", keep).await?;
+    audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Move to the trash. The post keeps its status.
+pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    editable_post(&mut tx, id).await?;
+    let now = db::timestamp(jiff::Timestamp::now());
+    repo::posts::set_deleted(&mut *tx, id, Some(&now)).await?;
+    audit(&mut tx, Some(actor.id), "post.trashed", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Take out of the trash. A scheduled post comes back as a draft, so it is
+/// never published by surprise.
+pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = trashed_post(&mut tx, id).await?;
+    if post.status == "scheduled" {
+        repo::posts::set_status(&mut *tx, id, "draft", None).await?;
+    }
+    repo::posts::set_deleted(&mut *tx, id, None).await?;
+    audit(&mut tx, Some(actor.id), "post.restored", id, json!({})).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Delete a trashed post for good, with its revisions and tag links.
+pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = trashed_post(&mut tx, id).await?;
+    repo::posts::unindex(&mut *tx, id).await?;
+    repo::posts::delete(&mut *tx, id).await?;
+    audit(
+        &mut tx,
+        Some(actor.id),
+        "post.purged",
+        id,
+        json!({ "title": post.title, "slug": post.slug }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// Publish every scheduled post whose time has come (called by the
+/// scheduler). Returns the IDs published.
+pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let due = repo::posts::due_scheduled(&mut *tx, &db::timestamp(now)).await?;
+    for &id in &due {
+        let post = repo::posts::find(&mut *tx, id)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+        repo::posts::set_status(&mut *tx, id, "published", post.published_at.as_deref()).await?;
+        audit(
+            &mut tx,
+            None,
+            "post.published",
+            id,
+            json!({ "by": "scheduler" }),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(due)
+}
+
+/// Before publishing or scheduling: a title is required, and a post without
+/// a slug gets one from its title (or `post-{id}`).
+async fn ensure_slug(tx: &mut SqliteConnection, post: &Post) -> Result<(), ServiceError> {
+    if post.title.trim().is_empty() {
+        return Err(ServiceError::InvalidInput("error.post_title_required"));
+    }
+    if post.slug.is_some() {
+        return Ok(());
+    }
+    let slug = match derive_slug(tx, &post.title, post.id).await? {
+        Some(slug) => slug,
+        None => format!("post-{}", post.id),
+    };
+    repo::posts::set_meta(&mut *tx, post.id, &post.title, &post.summary, Some(&slug)).await?;
+    Ok(())
+}
+
+/// The post, if it exists and is in the trash.
+async fn trashed_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if post.deleted_at.is_none() {
+        return Err(ServiceError::Conflict("not_in_trash"));
+    }
+    Ok(post)
+}
+
+pub use crate::repo::posts::PostListRow as PostListItem;
+
+const MAX_PER_PAGE: u32 = 50;
+
+/// One page of results. `page` starts at 1.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: i64,
+    pub page: u32,
+    pub per_page: u32,
+}
+
+impl<T> Page<T> {
+    /// Number of pages (at least 1).
+    pub fn pages(&self) -> u32 {
+        let per_page = i64::from(self.per_page.max(1));
+        u32::try_from((self.total + per_page - 1) / per_page)
+            .unwrap_or(u32::MAX)
+            .max(1)
+    }
+}
+
+/// Which posts the admin list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminFilter {
+    /// Every post not in the trash.
+    All,
+    Drafts,
+    Scheduled,
+    Published,
+    Trash,
+}
+
+/// A published post, ready for the theme.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PublicPost {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub summary: String,
+    pub published_at: String,
+    /// Sanitised HTML from `render::doc`.
+    pub body_html: String,
+    pub fonts: Vec<String>,
+    pub tags: Vec<Tag>,
+}
+
+/// Clamp paging input: page from 1, 1 to 50 per page. Returns
+/// (page, per_page, limit, offset).
+fn paging(page: u32, per_page: u32) -> (u32, u32, i64, i64) {
+    let page = page.max(1);
+    let per_page = per_page.clamp(1, MAX_PER_PAGE);
+    let offset = (i64::from(page) - 1) * i64::from(per_page);
+    (page, per_page, i64::from(per_page), offset)
+}
+
+pub async fn list_admin(
+    db: &Db,
+    filter: AdminFilter,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (status, trashed) = match filter {
+        AdminFilter::All => (None, false),
+        AdminFilter::Drafts => (Some("draft"), false),
+        AdminFilter::Scheduled => (Some("scheduled"), false),
+        AdminFilter::Published => (Some("published"), false),
+        AdminFilter::Trash => (None, true),
+    };
+    let (items, total) = repo::posts::list_admin(&db.read, status, trashed, limit, offset).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// A published post by slug; `None` for drafts, scheduled and trashed posts.
+pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>, ServiceError> {
+    let Some(post) = repo::posts::find_by_slug(&db.read, slug).await? else {
+        return Ok(None);
+    };
+    if post.status != "published" || post.deleted_at.is_some() {
+        return Ok(None);
+    }
+    let revision_id = post
+        .current_revision_id
+        .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
+    let revision = repo::revisions::find(&db.read, revision_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
+    let fonts = serde_json::from_str(&revision.fonts_used).unwrap_or_default();
+    let tags = repo::tags::for_post(&db.read, post.id).await?;
+    Ok(Some(PublicPost {
+        id: post.id,
+        slug: post.slug.unwrap_or_default(),
+        title: post.title,
+        summary: post.summary,
+        published_at: post.published_at.unwrap_or_default(),
+        body_html: revision.body_html,
+        fonts,
+        tags,
+    }))
+}
+
+/// Published posts, newest first.
+pub async fn list_published(
+    db: &Db,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (items, total) = repo::posts::list_published(&db.read, None, limit, offset).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// Published posts with a tag; `None` when the tag does not exist or no
+/// published post uses it (so drafts do not reveal their tags).
+pub async fn list_published_by_tag(
+    db: &Db,
+    tag_slug: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Option<(Tag, Page<PostListItem>)>, ServiceError> {
+    let Some(tag) = repo::tags::find_by_slug(&db.read, tag_slug).await? else {
+        return Ok(None);
+    };
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (items, total) = repo::posts::list_published(&db.read, Some(tag.id), limit, offset).await?;
+    if total == 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        tag,
+        Page {
+            items,
+            total,
+            page,
+            per_page,
+        },
+    )))
+}
+
+/// Search published posts, ignoring accents. Anything a reader types is
+/// safe: it never reaches FTS5 as query syntax.
+pub async fn search_published(
+    db: &Db,
+    query: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let Some(fts) = fts_query(query) else {
+        return Ok(Page {
+            items: Vec::new(),
+            total: 0,
+            page,
+            per_page,
+        });
+    };
+    let (ids, total) = repo::posts::search(&db.read, &fts, true, limit, offset).await?;
+    let items = repo::posts::list_by_ids(&db.read, &ids).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// The shared body of `save` and `restore_revision`; `tags: None` keeps the
+/// post's tags.
+async fn save_in(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    post: &Post,
+    draft: &Draft<'_>,
+    tags: Option<&[&str]>,
+) -> Result<(), ServiceError> {
+    let title = valid_title(draft.title)?;
+    // Readers see published posts and will see scheduled ones: keep a title.
+    if title.is_empty() && post.status != "draft" {
+        return Err(ServiceError::InvalidInput("error.post_title_required"));
+    }
+    let summary = draft.summary.trim();
+    if summary.chars().count() > MAX_SUMMARY_CHARS {
+        return Err(ServiceError::InvalidInput("error.post_summary"));
+    }
+    let tags = tags.map(valid_tags).transpose()?;
+    let rendered = render(draft.content_json)?;
+    let fonts = fonts_json(&rendered);
+    let slug = match draft.slug {
+        Some(slug) => {
+            if !valid_slug(slug) {
+                return Err(ServiceError::InvalidInput("error.post_slug"));
+            }
+            if repo::posts::slug_taken(&mut *tx, slug, Some(post.id)).await? {
+                return Err(ServiceError::Conflict("slug_taken"));
+            }
+            Some(slug.to_string())
+        }
+        None => match &post.slug {
+            Some(slug) => Some(slug.clone()),
+            None => derive_slug(tx, title, post.id).await?,
+        },
+    };
+
+    let revision = repo::revisions::insert(
+        &mut *tx,
+        &new_revision(post.id, title, draft.content_json, &rendered, &fonts, actor),
+    )
+    .await?;
+    repo::revisions::delete_autosave(&mut *tx, post.id).await?;
+    repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
+    repo::posts::set_meta(&mut *tx, post.id, title, summary, slug.as_deref()).await?;
+    if let Some(tags) = tags {
+        let mut ids = Vec::with_capacity(tags.len());
+        for (slug, name) in &tags {
+            ids.push(repo::tags::upsert(&mut *tx, slug, name).await?);
+        }
+        repo::tags::set_for_post(tx, post.id, &ids).await?;
+    }
+    repo::posts::index(
+        &mut *tx,
+        post.id,
+        &fold_d(title),
+        &fold_d(summary),
+        &fold_d(&rendered.text),
+    )
+    .await?;
+    Ok(())
+}
+
+/// A free slug derived from the title: `base`, `base-2` … `base-99`, then
+/// `base-{id}`. `None` when the title gives no slug.
+async fn derive_slug(
+    tx: &mut SqliteConnection,
+    title: &str,
+    id: i64,
+) -> Result<Option<String>, ServiceError> {
+    let base = slugify(title);
+    if base.is_empty() {
+        return Ok(None);
+    }
+    for n in 1..=100 {
+        let candidate = if n == 1 {
+            base.clone()
+        } else if n < 100 {
+            with_suffix(&base, &n.to_string())
+        } else {
+            with_suffix(&base, &id.to_string())
+        };
+        if !repo::posts::slug_taken(&mut *tx, &candidate, Some(id)).await? {
+            return Ok(Some(candidate));
+        }
+    }
+    Err(ServiceError::Conflict("slug_taken"))
+}
+
+/// `base-suffix`, shortening `base` so the result stays within the limit.
+fn with_suffix(base: &str, suffix: &str) -> String {
+    let room = MAX_SLUG_LEN - suffix.len() - 1;
+    let base = base[..base.len().min(room)].trim_end_matches('-');
+    format!("{base}-{suffix}")
+}
+
+fn valid_title(title: &str) -> Result<&str, ServiceError> {
+    let title = title.trim();
+    if title.chars().count() > MAX_TITLE_CHARS {
+        return Err(ServiceError::InvalidInput("error.post_title"));
+    }
+    Ok(title)
+}
+
+/// Tag names as (slug, name), deduplicated by slug, first spelling wins.
+/// Blank names and names without a usable slug are skipped.
+fn valid_tags(names: &[&str]) -> Result<Vec<(String, String)>, ServiceError> {
+    let mut tags: Vec<(String, String)> = Vec::new();
+    for name in names {
+        let name = name.trim();
+        if name.chars().count() > MAX_TAG_CHARS {
+            return Err(ServiceError::InvalidInput("error.post_tags"));
+        }
+        let slug = slugify(name);
+        if slug.is_empty() || tags.iter().any(|(s, _)| *s == slug) {
+            continue;
+        }
+        tags.push((slug, name.to_string()));
+    }
+    if tags.len() > MAX_TAGS {
+        return Err(ServiceError::InvalidInput("error.post_tags"));
+    }
+    Ok(tags)
+}
+
+fn render(content_json: &str) -> Result<Rendered, ServiceError> {
+    doc::render(content_json).map_err(|_| ServiceError::InvalidInput("error.post_content"))
+}
+
+fn new_revision<'a>(
+    post_id: i64,
+    title: &'a str,
+    content_json: &'a str,
+    rendered: &'a Rendered,
+    fonts: &'a str,
+    actor: &User,
+) -> NewRevision<'a> {
+    NewRevision {
+        post_id,
+        title,
+        content_json,
+        body_html: &rendered.html,
+        body_text: &rendered.text,
+        fonts_used: fonts,
+        author_id: actor.id,
+    }
+}
+
+/// `fonts_used` as stored: a JSON array of font names.
+fn fonts_json(rendered: &Rendered) -> String {
+    serde_json::to_string(&rendered.fonts).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// The post, if it exists and is not in the trash.
+async fn editable_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if post.deleted_at.is_some() {
+        return Err(ServiceError::Conflict("in_trash"));
+    }
+    Ok(post)
+}
+
+async fn audit(
+    tx: &mut SqliteConnection,
+    user_id: Option<i64>,
+    action: &str,
+    id: i64,
+    detail: serde_json::Value,
+) -> Result<(), ServiceError> {
+    repo::audit::insert(
+        &mut *tx,
+        user_id,
+        action,
+        Some(&format!("post:{id}")),
+        &detail,
+    )
+    .await?;
+    Ok(())
+}

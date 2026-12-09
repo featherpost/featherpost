@@ -132,6 +132,8 @@ Autosave does not create a new revision each time, does not touch the page cache
 
 ## 5. Publish a rich-text post
 
+`publish` publishes the current revision as it stands, so the handler saves the editor's content first (two transactions). Syncing `post_media` arrives with media (v0.3).
+
 ```mermaid
 sequenceDiagram
     autonumber
@@ -142,18 +144,19 @@ sequenceDiagram
     participant P as repo::posts
     participant AU as repo::audit
     participant PC as page cache
-    A->>W: POST /admin/posts/42/publish (_csrf)
-    W->>S: publish(user, 42)
-    S->>S: check permission, slug unique
+    A->>W: POST /admin/posts/42/publish (_csrf, editor content)
+    W->>S: save(user, 42, draft)
     S->>RD: render content_json
     RD-->>S: body_html, body_text, fonts_used
-    S->>P: BEGIN
-    S->>P: insert revision, set current_revision_id
+    S->>P: BEGIN, insert revision, set current_revision_id
+    S->>P: drop autosave, sync post_tags, posts_fts, COMMIT
+    W->>S: publish(user, 42)
+    S->>P: BEGIN, check not trashed, status, title
+    S->>P: slug from title if missing
     S->>P: status = published, published_at = now
-    S->>P: sync post_media, post_tags, posts_fts
     S->>AU: post.published
     S->>P: COMMIT
-    S->>PC: clear
+    S->>PC: clear (planned)
     S-->>W: ok
     W-->>A: 303 /admin/posts/42/edit with "Published" message
 ```

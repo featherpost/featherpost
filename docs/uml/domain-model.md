@@ -49,9 +49,9 @@ erDiagram
         text status "draft, scheduled, published"
         text published_at
         int author_id FK
-        int cover_media_id FK
+        int cover_media_id FK "v0.3"
         int current_revision_id FK
-        int current_html_version_id FK
+        int current_html_version_id FK "HTML posts"
         text deleted_at
     }
     post_revisions {
@@ -59,7 +59,9 @@ erDiagram
         int post_id FK
         text content_json "source of truth"
         text body_html
-        int is_autosave
+        text body_text
+        text fonts_used "JSON array"
+        int is_autosave "at most one per post"
     }
     html_page_versions {
         int id PK
@@ -147,9 +149,60 @@ classDiagram
     Config ..> Site : classify() returns
 ```
 
+### Post core (impl.)
+
+The types `services::posts` and `render::doc` work with (milestone M3).
+
+```mermaid
+classDiagram
+    class Post {
+        +i64 id
+        +Option~String~ slug
+        +String title
+        +String status
+        +Option~String~ published_at
+        +Option~i64~ current_revision_id
+        +Option~String~ deleted_at
+    }
+    class Revision {
+        +i64 id
+        +String content_json
+        +String body_html
+        +String body_text
+        +bool is_autosave
+    }
+    class Tag {
+        +String slug
+        +String name
+    }
+    class Draft {
+        +str title
+        +str summary
+        +Option~str~ slug
+        +str content_json
+        +Vec~str~ tags
+    }
+    class Page~T~ {
+        +Vec~T~ items
+        +i64 total
+        +u32 page
+        +u32 per_page
+        +pages() u32
+    }
+    class Rendered {
+        +String html
+        +String text
+        +Vec~String~ fonts
+    }
+    Post "1" *-- "1..*" Revision : current_revision_id
+    Post "0..*" -- "0..*" Tag : post_tags
+    Draft ..> Revision : save() creates
+    Revision ..> Rendered : body from render::doc
+```
+
 ## 3. Domain types (planned)
 
-How the service layer will model content. Names follow the tables; field lists are indicative.
+How the service layer will model content. Names follow the tables; field lists are indicative. `Post`, `Revision` and `Tag` exist since M3 (see §2), with status as a string rather than an enum; the rest is planned.
 
 ```mermaid
 classDiagram
