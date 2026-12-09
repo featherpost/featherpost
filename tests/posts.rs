@@ -226,9 +226,6 @@ async fn autosave_keeps_current_revision() {
     let e = env().await;
     let id = saved(&e, "T", "first").await;
     let before = post(&e, id).await.current_revision_id;
-    posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
-        .await
-        .unwrap();
     let first = posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
         .await
         .unwrap();

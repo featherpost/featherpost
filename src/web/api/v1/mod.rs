@@ -4,11 +4,10 @@ use std::borrow::Cow;
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
-use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::render::i18n::{self, Locale};
@@ -25,11 +24,8 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(posts::routes())
         .route_layer(from_fn_with_state(state.clone(), require_api_session))
+        .fallback(not_found)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(SetResponseHeaderLayer::overriding(
-            HeaderName::from_static("api-version"),
-            HeaderValue::from_static("1"),
-        ))
 }
 
 /// An error answer: `{"error": {"code": "...", "message": "..."}}`.
@@ -122,7 +118,16 @@ impl From<ServiceError> for ApiError {
     }
 }
 
+/// Fallback for unknown `/api/v1/...` paths.
+async fn not_found() -> ApiError {
+    ApiError::not_found()
+}
+
 impl ApiError {
+    pub fn not_found() -> Self {
+        Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.")
+    }
+
     fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

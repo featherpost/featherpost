@@ -118,6 +118,8 @@ async fn api_requires_csrf_header() {
     )
     .await;
     assert_eq!(reply.0, 403);
+    assert_eq!(code(&reply), "csrf");
+    assert_eq!(reply.1.get("api-version").map(String::as_str), Some("1"));
 }
 
 #[tokio::test]
@@ -227,4 +229,51 @@ async fn api_works_in_every_mode() {
     let cookie = signed_in(&app).await;
     let reply = api_post(&app, HOST, "/api/v1/posts", &cookie, "").await;
     assert_eq!(reply.0, 201, "{}", reply.2);
+}
+
+#[tokio::test]
+async fn unknown_api_path_is_json_404() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let reply = api_post(&app, HOST, "/api/v1/nope", &cookie, "").await;
+    assert_eq!(reply.0, 404);
+    assert_eq!(code(&reply), "not_found");
+    assert_eq!(reply.1.get("api-version").map(String::as_str), Some("1"));
+    let reply = get(&app, HOST, "/api/v1/nope").await;
+    assert_eq!(reply.0, 404);
+    assert_eq!(code(&reply), "not_found");
+    // Admin routes are not swallowed.
+    let reply = get(&app, HOST, "/admin/login").await;
+    assert_eq!(reply.0, 200);
+}
+
+#[tokio::test]
+async fn non_numeric_id_is_json_404() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let reply = api_post(
+        &app,
+        HOST,
+        "/api/v1/posts/abc/autosave",
+        &cookie,
+        &body("T", &doc("x")),
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+    assert_eq!(code(&reply), "not_found");
+}
+
+#[tokio::test]
+async fn body_limit_is_three_mib() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = json_of(&api_post(&app, HOST, "/api/v1/posts", &cookie, "").await)["id"]
+        .as_i64()
+        .unwrap();
+    let path = format!("/api/v1/posts/{id}/autosave");
+    // About 2.5 MiB of JSON: valid content plus whitespace padding.
+    let mut text = body("T", &doc("x"));
+    text.push_str(&" ".repeat(2 * 1024 * 1024 + 512 * 1024));
+    let reply = api_post(&app, HOST, &path, &cookie, &text).await;
+    assert_eq!(reply.0, 200, "{}", &reply.2[..reply.2.len().min(200)]);
 }
