@@ -162,8 +162,13 @@ pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
         return Err(ServiceError::Conflict("wrong_status"));
     }
     ensure_slug(&mut tx, &post).await?;
-    let now = db::timestamp(jiff::Timestamp::now());
-    repo::posts::set_status(&mut *tx, id, "published", Some(&now)).await?;
+    // A draft with a date was published before (then unpublished): it keeps
+    // its original date. Others are published now.
+    let published_at = match (&post.status[..], post.published_at) {
+        ("draft", Some(earlier)) => earlier,
+        _ => db::timestamp(jiff::Timestamp::now()),
+    };
+    repo::posts::set_status(&mut *tx, id, "published", Some(&published_at)).await?;
     audit(&mut tx, Some(actor.id), "post.published", id, json!({})).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
@@ -205,7 +210,7 @@ pub async fn unschedule(db: &Db, actor: &User, id: i64) -> Result<(), ServiceErr
     back_to_draft(db, actor, id, "scheduled", "post.unscheduled").await
 }
 
-/// Published → draft.
+/// Published → draft, keeping `published_at` for a later republish.
 pub async fn unpublish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     back_to_draft(db, actor, id, "published", "post.unpublished").await
 }
@@ -222,7 +227,14 @@ async fn back_to_draft(
     if post.status != from {
         return Err(ServiceError::Conflict("wrong_status"));
     }
-    repo::posts::set_status(&mut *tx, id, "draft", None).await?;
+    // Unpublishing keeps the date so republishing restores it; a schedule
+    // is cancelled together with its time.
+    let keep = if from == "published" {
+        post.published_at.as_deref()
+    } else {
+        None
+    };
+    repo::posts::set_status(&mut *tx, id, "draft", keep).await?;
     audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())

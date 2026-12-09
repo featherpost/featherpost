@@ -28,7 +28,7 @@ stateDiagram-v2
 
 Rules: public queries show only `published` posts with `deleted_at IS NULL`; a scheduled post that is trashed is not published by the scheduler; nothing reaches the final state automatically.
 
-`published_at` (impl., `services::posts`): set to now by publish and to the chosen time by schedule (which may also move a scheduled post); set to NULL by unpublish, unschedule and by restoring a scheduled post; unchanged when a published post is edited. Publishing or scheduling needs a title. Autosave never changes the published content: only a manual save moves `current_revision_id`.
+`published_at` (impl., `services::posts`): set to now by publish and to the chosen time by schedule (which may also move a scheduled post); kept by unpublish, so publishing again restores the original date; set to NULL by unschedule and by restoring a scheduled post; unchanged when a published post is edited. Publishing or scheduling needs a title. Autosave never changes the published content: only a manual save moves `current_revision_id`.
 
 ## 2. Import
 

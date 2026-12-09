@@ -210,6 +210,13 @@ impl Writer {
         let Some(text) = node.get("text").and_then(Value::as_str) else {
             return;
         };
+        // Control characters are invisible and dropped by the HTML parser;
+        // drop them here too so the stored text matches what readers see.
+        let text: String = text
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\t' | '\n'))
+            .collect();
+        let text = text.as_str();
         let marks: Vec<&Value> = node
             .get("marks")
             .and_then(Value::as_array)
@@ -343,6 +350,11 @@ enum LinkKind {
 
 /// Classify an (already trimmed) URL, or `None` if it is not allowed.
 fn link_kind(url: &str) -> Option<LinkKind> {
+    // Browsers delete tabs and newlines inside URLs, so "/\t/x" would become
+    // the external "//x". No control character is ever needed in a link.
+    if url.chars().any(char::is_control) {
+        return None;
+    }
     if url.starts_with('#')
         || (url.starts_with('/') && !url.starts_with("//") && !url.starts_with("/\\"))
     {
@@ -567,6 +579,27 @@ mod tests {
         assert_eq!(r.html, "hi");
         let r = render(&doc(&para(&marked("hi", r#"{"type":"evil"}"#)))).unwrap();
         assert_eq!(r.html, "<p>hi</p>");
+    }
+
+    #[test]
+    fn link_with_control_characters_is_dropped() {
+        for bad in [
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "/\r/evil.example",
+            "https://a\u{0}b/",
+        ] {
+            let html = link(bad);
+            assert!(!html.contains("<a"), "{bad:?}: {html}");
+        }
+        assert!(link("/posts/a b").contains("<a"));
+    }
+
+    #[test]
+    fn control_characters_are_removed_from_text() {
+        let r = render(&doc(&para(&text("a\u{0}b\u{7}c\td")))).unwrap();
+        assert_eq!(r.text, "abc\td");
+        assert_eq!(r.html, "<p>abc\td</p>");
     }
 
     #[test]

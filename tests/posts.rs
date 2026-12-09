@@ -401,9 +401,10 @@ async fn transitions_follow_state_diagram() {
         conflict(posts::schedule(&e.db, &e.user, id, at(now, 60), now).await),
         "wrong_status"
     );
+    let published_at = post(&e, id).await.published_at;
     posts::unpublish(&e.db, &e.user, id).await.unwrap();
     let p = post(&e, id).await;
-    assert_eq!((p.status.as_str(), p.published_at), ("draft", None));
+    assert_eq!((p.status.as_str(), p.published_at), ("draft", published_at));
     for action in ["post.unscheduled", "post.unpublished"] {
         assert_eq!(audit_count(&e, action).await, 1, "{action}");
     }
@@ -907,4 +908,29 @@ async fn admin_filters() {
         .await
         .unwrap();
     assert!(trash.items[0].deleted_at.is_some());
+}
+
+#[tokio::test]
+async fn republishing_keeps_the_original_date() {
+    let e = env().await;
+    let id = published_post(&e, "T", "x", &[]).await;
+    let first = post(&e, id).await.published_at;
+    posts::unpublish(&e.db, &e.user, id).await.unwrap();
+    let p = post(&e, id).await;
+    assert_eq!(
+        (p.status.as_str(), p.published_at.clone()),
+        ("draft", first.clone())
+    );
+    assert!(
+        posts::published_by_slug(&e.db, "t")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    assert_eq!(post(&e, id).await.published_at, first);
+    // A draft that was never published gets the current time.
+    let fresh = saved(&e, "Fresh", "x").await;
+    posts::publish(&e.db, &e.user, fresh).await.unwrap();
+    assert!(post(&e, fresh).await.published_at >= first);
 }
