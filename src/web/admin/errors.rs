@@ -12,25 +12,69 @@ use minijinja::context;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::web::extract::CurrentUser;
-use crate::web::middleware::session_user;
+use crate::web::middleware::peek_session_user;
 
 use super::{Page, render_page};
 
-/// Sections that have a nav item but no page yet: path, nav key, version.
-const COMING_SOON: [(&str, &str, &str); 5] = [
-    ("/admin/media", "media", "v0.3"),
-    ("/admin/themes", "themes", "v0.2"),
-    ("/admin/storage", "storage", "v0.3"),
-    ("/admin/import", "import", "v0.2"),
-    ("/admin/notifications", "notifications", "v0.3"),
+/// A section that has a nav item but no page yet.
+struct ComingSoon {
+    path: &'static str,
+    /// Catalog name: `nav.<section>` and `coming.hint.<section>`.
+    section: &'static str,
+    version: &'static str,
+    /// Item to highlight in the sidebar ("" for none).
+    sidebar: &'static str,
+    /// Item to highlight in the mobile tab bar.
+    tab: &'static str,
+}
+
+const COMING_SOON: [ComingSoon; 5] = [
+    ComingSoon {
+        path: "/admin/media",
+        section: "media",
+        version: "v0.3",
+        sidebar: "media",
+        tab: "media",
+    },
+    // Themes and Storage are under "More" on mobile.
+    ComingSoon {
+        path: "/admin/themes",
+        section: "themes",
+        version: "v0.2",
+        sidebar: "themes",
+        tab: "more",
+    },
+    ComingSoon {
+        path: "/admin/storage",
+        section: "storage",
+        version: "v0.3",
+        sidebar: "storage",
+        tab: "more",
+    },
+    // Import lives inside Posts.
+    ComingSoon {
+        path: "/admin/import",
+        section: "import",
+        version: "v0.2",
+        sidebar: "posts",
+        tab: "posts",
+    },
+    // Notifications open from the bell, not from the sidebar.
+    ComingSoon {
+        path: "/admin/notifications",
+        section: "notifications",
+        version: "v0.3",
+        sidebar: "",
+        tab: "more",
+    },
 ];
 
 /// Routes for the coming-later sections and the unknown-path 404.
 /// Needs a session: merged into the protected router.
 pub(crate) fn routes() -> Router<AppState> {
     let mut router = Router::new();
-    for (path, _, _) in COMING_SOON {
-        router = router.route(path, get(coming_soon));
+    for section in &COMING_SOON {
+        router = router.route(section.path, get(coming_soon));
     }
     // Static routes win over this wildcard, so it only sees unknown paths.
     router.route("/admin/{*rest}", any(unknown))
@@ -46,16 +90,20 @@ async fn coming_soon(
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let (_, section, version) = COMING_SOON
+    let soon = COMING_SOON
         .iter()
-        .find(|(path, _, _)| *path == uri.path())
+        .find(|soon| soon.path == uri.path())
         .ok_or(AppError::NotFound)?;
     let page = Page {
         template: "coming_soon.html",
-        active: section,
+        active: soon.sidebar,
         user: Some(&current),
         csrf: None,
-        extra: context! { section => *section, version => *version },
+        extra: context! {
+            section => soon.section,
+            version => soon.version,
+            tab_active => soon.tab,
+        },
     };
     Ok(render_page(&state, &headers, page)?.into_response())
 }
@@ -101,7 +149,7 @@ fn should_rewrite(res: &Response, path: &str) -> bool {
 /// The error page for `status`; `None` if it cannot be rendered.
 async fn error_page(state: &AppState, headers: &HeaderMap, status: StatusCode) -> Option<Response> {
     // A failed lookup shows the signed-out page rather than hiding the error.
-    let user = session_user(state, headers).await.ok().flatten();
+    let user = peek_session_user(state, headers).await.ok().flatten();
     let page = Page {
         template: "error.html",
         active: "",
@@ -143,9 +191,7 @@ mod tests {
         assert!(!should_rewrite(&bare, "/admin"));
     }
 
-    #[tokio::test]
-    async fn internal_error_page_hides_details() {
-        use http_body_util::BodyExt;
+    async fn state() -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().to_string_lossy().into_owned();
         let cfg = crate::config::Config::from_lookup(|key| match key {
@@ -157,15 +203,70 @@ mod tests {
         let database = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
             .unwrap();
-        let state = AppState::new(cfg, database).unwrap();
-        let page = error_page(&state, &HeaderMap::new(), StatusCode::INTERNAL_SERVER_ERROR)
-            .await
-            .expect("renders");
-        assert_eq!(page.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        let bytes = page.into_body().collect().await.unwrap().to_bytes();
-        let body = String::from_utf8_lossy(&bytes);
+        (dir, AppState::new(cfg, database).unwrap())
+    }
+
+    async fn text(res: Response) -> String {
+        use http_body_util::BodyExt;
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[tokio::test]
+    async fn internal_error_page_hides_details() {
+        let (_dir, state) = state().await;
+        let app = Router::new()
+            .route(
+                "/admin/boom",
+                get(|| async { plain(StatusCode::INTERNAL_SERVER_ERROR, "secret sqlx detail") }),
+            )
+            .layer(axum::middleware::from_fn_with_state(
+                state.clone(),
+                admin_error_pages,
+            ))
+            .with_state(state);
+        let req = Request::builder()
+            .uri("/admin/boom")
+            .body(Body::empty())
+            .unwrap();
+        let res = tower::ServiceExt::oneshot(app, req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            res.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let body = text(res).await;
         assert!(body.contains("<html"));
         assert!(body.contains("Something went wrong"));
         assert!(!body.contains("secret sqlx detail"));
+    }
+
+    #[tokio::test]
+    async fn bad_request_and_conflict_pages_have_their_own_copy() {
+        let (_dir, state) = state().await;
+        let cases = [
+            (
+                StatusCode::BAD_REQUEST,
+                "Bad request",
+                "Yêu cầu không hợp lệ",
+            ),
+            (
+                StatusCode::CONFLICT,
+                "Changed in the meantime",
+                "Nội dung đã thay đổi",
+            ),
+        ];
+        for (status, en, vi) in cases {
+            for (lang, expected) in [("en", en), ("vi", vi)] {
+                let mut headers = HeaderMap::new();
+                headers.insert(header::ACCEPT_LANGUAGE, lang.parse().unwrap());
+                let page = error_page(&state, &headers, status).await.expect("renders");
+                assert_eq!(page.status(), status);
+                let body = text(page).await;
+                assert!(body.contains(expected), "{status} {lang}");
+            }
+        }
     }
 }

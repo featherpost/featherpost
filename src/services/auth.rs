@@ -104,18 +104,25 @@ pub async fn purge_expired_sessions(db: &Db, now: jiff::Timestamp) -> Result<u64
 }
 
 /// The signed-in user of a session cookie value, if the session is valid.
+/// Resets the session's idle timer.
 pub async fn current_user(db: &Db, token: &str) -> Result<Option<User>, ServiceError> {
+    let user = peek_user(db, token).await?;
+    if user.is_some() {
+        repo::sessions::touch(&db.write, &tokens::sha256_hex(token)).await?;
+    }
+    Ok(user)
+}
+
+/// Like [`current_user`] but read-only: the idle timer stays as it is. For
+/// pages that only show who is signed in, such as error pages.
+pub async fn peek_user(db: &Db, token: &str) -> Result<Option<User>, ServiceError> {
     let id_hash = tokens::sha256_hex(token);
     let Some(user_id) = repo::sessions::find_valid(&db.read, &id_hash).await? else {
         return Ok(None);
     };
-    let user = repo::users::find_by_id(&db.read, user_id)
+    Ok(repo::users::find_by_id(&db.read, user_id)
         .await?
-        .filter(|u| u.disabled_at.is_none());
-    if user.is_some() {
-        repo::sessions::touch(&db.write, &id_hash).await?;
-    }
-    Ok(user)
+        .filter(|u| u.disabled_at.is_none()))
 }
 
 /// End a session.

@@ -21,6 +21,25 @@ pub(crate) struct CurrentUser {
     pub token: String,
 }
 
+/// Path parameters of an admin page. Unlike axum's `Path`, a value that does
+/// not parse (`/admin/posts/abc/edit`) is a 404, not a 400: no such page.
+pub(crate) struct PathParams<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for PathParams<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = crate::error::AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Path(value)| Self(value))
+            .map_err(|_| crate::error::AppError::NotFound)
+    }
+}
+
 /// The CSRF token for forms on this page. When the visitor has none yet a
 /// new one is made; the handler must then send [`CsrfToken::set_cookie`].
 pub(crate) struct CsrfToken {

@@ -1,7 +1,7 @@
 //! The `/admin/posts` area: the post list, and the editor with its form
 //! actions (in `posts/editor.rs`).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
@@ -14,7 +14,7 @@ use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, PostListItem};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 mod editor;
 mod revisions;
@@ -110,7 +110,7 @@ pub(super) fn public_base(state: &AppState) -> String {
 /// browser to the public host. Saves nothing; the form carries only `_csrf`.
 async fn preview(
     State(state): State<AppState>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
     // Unknown and trashed posts get no link.

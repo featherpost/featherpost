@@ -1,7 +1,7 @@
 //! Trash, restore and delete-forever.
 
 use axum::Extension;
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{Html, Redirect};
 use minijinja::context;
@@ -11,7 +11,7 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::services::{ServiceError, posts};
 use crate::web::admin::{Page, render_page};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 use crate::web::middleware::referer_path;
 
 #[derive(Deserialize)]
@@ -75,7 +75,7 @@ fn conflict_redirect(err: ServiceError) -> Result<Redirect, AppError> {
 pub(crate) async fn trash(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     headers: HeaderMap,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
@@ -92,7 +92,7 @@ pub(crate) async fn trash(
 pub(crate) async fn restore(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
     match posts::restore(&state.db, &current.user, id).await {
@@ -105,7 +105,7 @@ pub(crate) async fn restore(
 pub(crate) async fn confirm_purge(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
@@ -130,7 +130,7 @@ pub(crate) async fn confirm_purge(
 pub(crate) async fn purge(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
     match posts::purge(&state.db, &current.user, id).await {

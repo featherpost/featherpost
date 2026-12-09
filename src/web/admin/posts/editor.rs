@@ -2,7 +2,7 @@
 //! the editor's content first, then changes the status (docs/uml/sequences.md §5).
 
 use axum::Extension;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use minijinja::value::Serde;
@@ -16,7 +16,7 @@ use crate::render::i18n;
 use crate::services::ServiceError;
 use crate::services::posts::{self, Draft, Editable, RevisionSummary};
 use crate::web::admin::{Page, locale_for, render_page};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 /// The editor's own policy: TipTap sets inline styles, and embeds may load
 /// YouTube and Vimeo players. Every other admin page keeps the strict one.
@@ -177,7 +177,7 @@ pub(crate) async fn new_post(
 pub(crate) async fn edit(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     Query(query): Query<EditQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
@@ -247,7 +247,7 @@ fn render_unsaved(
 pub(crate) async fn update(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     csrf: CsrfToken,
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<PostForm, EDITOR_FORM_BYTES>,

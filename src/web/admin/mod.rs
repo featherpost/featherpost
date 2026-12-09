@@ -43,7 +43,13 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let mut public = Router::new()
         .merge(assets::routes())
         .merge(setup::routes())
-        .merge(auth::public_routes());
+        .merge(auth::public_routes())
+        // The wildcard in `errors` needs a non-empty rest, so the bare
+        // trailing slash is handled here, with or without a session.
+        .route(
+            "/admin/",
+            axum::routing::get(|| async { axum::response::Redirect::permanent("/admin") }),
+        );
     if root_redirect {
         public = public.route("/", axum::routing::get(dashboard::redirect_to_admin));
     }

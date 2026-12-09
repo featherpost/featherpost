@@ -4,5 +4,6 @@
 <div class="page-head">
 <h1>{{ t("nav." ~ section) }}</h1>
 </div>
-<p class="muted">{{ t("coming.body", section=t("nav." ~ section), version=version) }}</p>
+<p class="muted">{{ t("coming.hint." ~ section) }}</p>
+<p class="muted">{{ t("coming.body", version=version) }}</p>
 {% endblock %}
