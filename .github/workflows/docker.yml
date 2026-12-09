@@ -1,0 +1,56 @@
+# Docker image build and smoke test: the slowest job, so only when the
+# image's recipe changes, weekly on main, by hand, and before every release
+# (release-image.yml calls it and publishes only if it passes).
+name: Docker
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "build.rs"
+      - "scripts/**"
+      - "deploy/**"
+      - "web/package.json"
+      - "web/package-lock.json"
+      - ".github/workflows/docker.yml"
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker:
+    name: docker build (smoke test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: featherpost:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Deployment modes (split, single, local)
+        run: sh scripts/smoke-modes.sh --image featherpost:ci
+      - name: Container healthcheck
+        run: |
+          docker run -d --name fp -p 3000:3000 featherpost:ci
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/healthz; then echo; break; fi
+            sleep 1
+          done
+          docker exec fp /usr/local/bin/featherpost healthcheck
+          docker stop fp
