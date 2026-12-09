@@ -1110,6 +1110,10 @@ main.wrap {
 
 .footer-inner p {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
 }
 
 .powered {

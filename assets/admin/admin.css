@@ -195,14 +195,22 @@ a { color: var(--text); }
   min-height: 100vh;
 }
 
-/* The sidebar stays put at the full screen height; only the page scrolls. */
+/* Wide screens: the sidebar is fixed to the window and the page does not
+   bounce at its ends, so the sidebar never moves while scrolling. */
+@media (min-width: 768px) {
+  html { overscroll-behavior-y: none; }
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 220px;
+  }
+  .main { margin-left: 220px; }
+}
+
 .sidebar {
   flex: 0 0 220px;
-  position: sticky;
-  top: 0;
-  align-self: flex-start;
-  height: 100vh;
-  height: 100dvh;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -501,13 +509,30 @@ h1 {
   padding: 0 12px;
   border: 1px solid var(--button-border);
   border-radius: 8px;
-  background: var(--surface);
+  background-color: var(--surface);
   color: var(--text);
   font: inherit;
   font-size: 15px;
 }
 
 .field input[readonly] { background: var(--bg); }
+
+/* Form selects draw their own arrow, inset from the border like the text.
+   The editor toolbar keeps the browser's own compact selects. */
+select:not(.tb-select),
+.field select:not(.tb-select) {
+  appearance: none;
+  padding-right: 40px;
+  background-image: url("select-arrow.svg");
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 16px 16px;
+}
+
+[data-color-mode="dark"] select:not(.tb-select) { background-image: url("select-arrow-dark.svg"); }
+@media (prefers-color-scheme: dark) {
+  [data-color-mode="system"] select:not(.tb-select) { background-image: url("select-arrow-dark.svg"); }
+}
 
 .hint {
   font-size: 12px;

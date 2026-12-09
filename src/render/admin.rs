@@ -62,8 +62,22 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
         .into_iter()
         .map(|(name, bytes)| Asset::new(name, "font/woff2", Cow::Borrowed(bytes)))
         .collect();
-    // Give every font URL in the stylesheet its content hash, so fonts can be
-    // cached forever like the stylesheet itself.
+    // The arrow of every select, light and dark. A file, not a `data:` URL:
+    // the admin Content-Security-Policy only loads images from the site.
+    for (name, bytes) in [
+        (
+            "select-arrow.svg",
+            include_bytes!("../../assets/admin/select-arrow.svg") as &[u8],
+        ),
+        (
+            "select-arrow-dark.svg",
+            include_bytes!("../../assets/admin/select-arrow-dark.svg"),
+        ),
+    ] {
+        assets.push(Asset::new(name, "image/svg+xml", Cow::Borrowed(bytes)));
+    }
+    // Give every font and image URL in the stylesheet its content hash, so
+    // they can be cached forever like the stylesheet itself.
     let mut css = include_str!("../../assets/admin/admin.css").to_string();
     for font in &assets {
         css = css.replace(
@@ -302,6 +316,18 @@ mod tests {
             }
         }
         assert_eq!(count, 12);
+    }
+
+    #[test]
+    fn select_arrows_are_same_origin_files_with_hashed_urls() {
+        let css = std::str::from_utf8(&asset("admin.css").unwrap().bytes).unwrap();
+        for name in ["select-arrow.svg", "select-arrow-dark.svg"] {
+            let found = asset(name).unwrap();
+            assert_eq!(found.content_type, "image/svg+xml");
+            let url = format!("url(\"{name}?v={}\")", found.version_hex());
+            assert!(css.contains(&url), "{url}");
+        }
+        assert!(!css.contains("data:image"));
     }
 
     #[test]
