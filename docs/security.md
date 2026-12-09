@@ -163,7 +163,7 @@ The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backup
 - Dependabot updates Cargo and GitHub Actions dependencies (impl.).
 - The Rust toolchain is pinned ([decision 16](decisions.md)); `Cargo.lock` is committed.
 - Admin JavaScript dependencies are installed with a lockfile (`npm ci`) in CI and Docker only; the runtime image has no Node.
-- CI checks the licence of every JavaScript dependency, including indirect ones (`npm --prefix web run licenses`, job "editor bundle"): only MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause and 0BSD are allowed, and any other licence fails the build (impl.).
+- CI checks the licence of every JavaScript package that can reach `web/dist/`, including indirect ones (`npm --prefix web run licenses`, job "editor bundle"): only MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause and 0BSD are allowed, and any other licence fails the build (impl.). Build-only packages are exempt: those `web/package-lock.json` marks `dev` (reachable only from `devDependencies`, today esbuild and its platform binaries), which never reach the bundle. Everything bundled stays in `dependencies`, and a test fails if `web/src/` imports a package that is not listed there. esbuild's install script is allowed for its pinned version only (`allowScripts` in `web/package.json`).
 - Each new dependency is justified in its PR; prefer crates that forbid `unsafe` or are widely audited.
 
 ## 5. Review checklist

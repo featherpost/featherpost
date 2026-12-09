@@ -64,11 +64,11 @@ All under `/admin`. Require a session unless noted.
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
 | `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo |
 | `/admin/posts/new` (impl.) | GET | Empty editor |
-| `/admin/posts` (impl.) | POST | Create a draft from the editor form |
+| `/admin/posts` (impl.) | POST | Create a draft from the editor form; the post and its first save are stored together, so a rejected form (422) stores nothing |
 | `/admin/posts/{id}/edit` (impl.) | GET | Editor (TipTap) with its own CSP, see [security §4.6](security.md#46-response-headers) |
 | `/admin/posts/{id}` (impl.) | POST | Editor form; field `action` is `save`, `publish`, `schedule`, `unschedule` or `unpublish`. The form body limit is 3 x 2 MiB + 64 KiB (other forms: 64 KiB) |
-| `/admin/posts/{id}/revisions?rev=` (impl.) | GET | Revision history; `rev` shows one revision |
-| `/admin/posts/{id}/revisions/{rev}/restore` (impl.) | POST | Restore an older revision, then open the editor (`?saved=restored`) |
+| `/admin/posts/{id}/revisions?rev=` (impl.) | GET | Revision history; `rev` shows one revision (default and non-numeric `rev`: the current revision; an unknown number: 404) |
+| `/admin/posts/{id}/revisions/{rev}/restore` (impl.) | POST | Restore an older revision, then open the editor (`?saved=restored`); the current revision changes nothing (`?notice=already_current`) |
 | `/admin/posts/{id}/trash` (impl.) | POST | Move to the trash; 303 to `/admin/posts?notice=trashed&post={id}`, or back to the list page the request came from, keeping its query |
 | `/admin/posts/{id}/restore` (impl.) | POST | Restore from the trash |
 | `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash) |
