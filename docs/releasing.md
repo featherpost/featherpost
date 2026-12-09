@@ -2,11 +2,11 @@
 
 Checklist for a release. Only the maintainer pushes tags and creates releases. Replace `<version>` with the number, for example `0.1.0`.
 
-1. The final chain is green on `main`, and the Docker workflow passes on `main` (Actions › Docker › Run workflow, or `gh workflow run docker.yml --ref main`): `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && npm --prefix web ci && npm --prefix web run licenses && npm --prefix web test && npm --prefix web run build`.
+1. The final chain is green on `main`: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && npm --prefix web ci && npm --prefix web run licenses && npm --prefix web test && npm --prefix web run build`.
 2. Generate the upgrade fixture and commit it (see [the fixtures README](../tests/fixtures/upgrade/README.md)): `cargo run --example upgrade_fixture -- tests/fixtures/upgrade/v<version>.db`. Never edit or regenerate an existing fixture: `tests/fixtures/upgrade/v0.1.0.db` is already committed, so this step applies from the next release on.
 3. In `CHANGELOG.md`, replace `UNRELEASED-DATE` with the release date and check the version links at the bottom.
 4. Bump `version` in `Cargo.toml` if needed, and check that `cargo run -- --version` prints `featherpost <version>`.
 5. Create a signed tag and push it: `git tag -s v<version>` then `git push origin v<version>`.
-6. Watch the release-image workflow, then check that the image has amd64 and arm64: `docker buildx imagetools inspect ghcr.io/featherpost/featherpost:<version>`.
+6. Watch the release-image workflow: it first builds the image and runs the smoke test (the Docker workflow), and builds and pushes amd64 and arm64 only if that passes. Then check that the image has amd64 and arm64: `docker buildx imagetools inspect ghcr.io/featherpost/featherpost:<version>`.
 7. Create a GitHub release with the matching `CHANGELOG.md` section.
 8. Run the pushed image through the smoke test: `sh scripts/smoke-modes.sh --image ghcr.io/featherpost/featherpost:<version>`.

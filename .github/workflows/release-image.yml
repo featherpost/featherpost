@@ -15,7 +15,13 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # Build the image and run the smoke test first; nothing is published
+  # unless it passes.
+  smoke:
+    uses: ./.github/workflows/docker.yml
+
   build:
+    needs: smoke
     strategy:
       matrix:
         include:
