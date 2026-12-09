@@ -18,7 +18,10 @@ Database changes go in `migrations/` as new, numbered files (`0002_add_posts.sql
 
 ## Pull requests
 
+The full rules are in [docs/conventions.md §6.1](docs/conventions.md#61-pull-request-flow). In short:
+
 - Keep PRs focused; open an issue first for larger changes.
+- The PR title is a Conventional Commit line; PRs are squash-merged once CI is green.
 - CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and a Docker smoke test.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, e.g. `feat: add tag pages`, `fix(admin): ...`. Breaking changes use `feat!:`.
 - Add tests for new behaviour.

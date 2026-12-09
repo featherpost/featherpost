@@ -18,7 +18,7 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 |------|----------|
 | Security headers (impl.) | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` on all responses; admin adds `X-Robots-Tag: noindex, nofollow` and a strict CSP |
 | Forms (planned) | `application/x-www-form-urlencoded` or `multipart/form-data`; every state-changing request needs a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx) |
-| JSON endpoints (planned) | `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
+| JSON endpoints (planned) | Only under a versioned prefix `/api/v{N}/` (see [§6](#6-json-api-versioned)); `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
 | Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` no permission / bad CSRF, `404`, `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` storage full, `503` unhealthy |
 
 ## 3. Health
@@ -57,7 +57,6 @@ All under `/admin`. Require a session unless noted.
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Password, linked Google account |
 | `/admin/posts` (+ `/new`, `/{id}/edit`, `/{id}/revisions`, `/{id}/publish`, `/{id}/delete`) | GET, POST | Rich-text posts |
-| `/admin/posts/{id}/autosave` | POST (JSON) | Autosave draft (overwrites the autosave revision) |
 | `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
 | `/admin/import` (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
 | `/admin/media` | GET, POST | Media library, image upload |
@@ -68,7 +67,49 @@ All under `/admin`. Require a session unless noted.
 | `/admin/notifications` | GET, POST | Notifications |
 | `/admin/settings`, `/admin/users`, `/admin/audit` | GET, POST | Settings, users, audit log |
 
-## 6. CLI
+## 6. JSON API (versioned)
+
+HTML pages, feeds, `/healthz` and form posts are **not** versioned: browsers follow whatever the server renders. Every endpoint that accepts or returns JSON lives under a version prefix, including the ones used only by the admin JavaScript.
+
+### 6.1 Naming
+
+- Path: `/api/v{N}/<resource>[/{id}[/<action>]]`, where `N` is a positive integer: `/api/v1/posts/42/autosave`. Only the major version appears in the path; there is no `v1.1`.
+- Resources are plural `snake_case` nouns, the same names as the service and repo modules (`posts`, `media`, `tags`). Actions that are not CRUD are a verb segment after the ID: `…/publish`, `…/autosave`.
+- JSON fields are `snake_case`. Dates are RFC 3339 strings in UTC. IDs are integers.
+- Every response carries `API-Version: {N}`.
+
+### 6.2 Hosts and authentication
+
+| Mode | Served on |
+|------|-----------|
+| `split` | `ADMIN_HOST/api/v{N}/…` |
+| `single`, `local` | `PUBLIC_HOST/api/v{N}/…` (routed with the admin router) |
+
+v1 is authenticated by the admin session cookie and therefore needs a CSRF token for every state-changing request, exactly like forms. Token authentication for scripts and integrations is planned; it will be added inside the current version because it does not change existing contracts. A public read-only API, if one is added, uses the same scheme under `PUBLIC_HOST/api/v{N}/public/…`.
+
+### 6.3 v1 endpoints
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/api/v1/posts/{id}/autosave` | Autosave draft (overwrites the autosave revision) |
+| POST | `/api/v1/media` | Image upload from the editor; returns the media record |
+| GET | `/api/v1/media?q=&page=` | Media picker for the editor |
+| GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |
+
+### 6.4 When to create a new version
+
+Inside a version, only **additive** changes are allowed: new endpoints, new optional request fields, new response fields, new error codes on new paths. Clients must ignore unknown response fields.
+
+A change is **breaking** and needs `v{N+1}` when it removes or renames an endpoint or field, changes a field's type or meaning, makes an optional field required, changes status codes or error codes for existing cases, or changes authentication.
+
+### 6.5 Deprecation
+
+- When `v{N+1}` ships, `v{N}` keeps working for at least **two minor releases** (and at least 6 months after 1.0).
+- Responses of a deprecated version carry `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers and a `Link` to the upgrade notes.
+- The changelog lists the deprecation in the release that introduces it and the removal in the release that removes it.
+- At most two versions are served at the same time.
+
+## 7. CLI
 
 ```
 featherpost [serve]                 run the server (default)
@@ -80,7 +121,7 @@ featherpost theme check|dev|pack    theme author tools                          
 featherpost --version | --help
 ```
 
-## 7. Configuration
+## 8. Configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|

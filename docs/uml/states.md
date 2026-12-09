@@ -1,0 +1,123 @@
+# State machine diagrams
+
+Every status column or lifecycle in the code has a diagram here. A transition that is not drawn is a bug.
+
+## 1. Post
+
+`posts.status` plus `posts.deleted_at`. Trash is orthogonal to status: a post keeps its status while in the trash and gets it back on restore.
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft : create / import confirmed
+    draft --> draft : save, autosave
+    draft --> scheduled : schedule(at > now)
+    draft --> published : publish
+    scheduled --> draft : unschedule
+    scheduled --> published : scheduler, at <= now
+    published --> draft : unpublish
+    published --> published : edit (new revision)
+
+    state "in trash (deleted_at set)" as trashed
+    draft --> trashed : delete
+    scheduled --> trashed : delete
+    published --> trashed : delete
+    trashed --> draft : restore (was draft or scheduled)
+    trashed --> published : restore (was published)
+    trashed --> [*] : purge (confirmed, audited)
+```
+
+Rules: public queries show only `published` posts with `deleted_at IS NULL`; a scheduled post that is trashed is not published by the scheduler; nothing reaches the final state automatically.
+
+## 2. Import
+
+An upload under `data/tmp/import-<uuid>/` ([architecture §6.2](../architecture.md#62-import-folder-zip-md-html)).
+
+```mermaid
+stateDiagram-v2
+    [*] --> receiving : POST /admin/import
+    receiving --> rejected : over limit, bad type, unsafe zip
+    receiving --> analysing : upload complete
+    analysing --> rejected : no entry file found
+    analysing --> reported : report ready
+    reported --> confirmed : POST /admin/import/{uuid}/confirm
+    reported --> cancelled : POST /admin/import/{uuid}/cancel
+    reported --> expired : 24 h without action
+    confirmed --> [*] : draft post created, temp files removed
+    rejected --> [*] : temp files removed
+    cancelled --> [*] : temp files removed
+    expired --> [*] : maintenance job removes temp files
+```
+
+## 3. Theme version
+
+One installed version under `data/themes/<name>/<version>/` ([architecture §6.3](../architecture.md#63-theme-activation)).
+
+```mermaid
+stateDiagram-v2
+    [*] --> validating : upload or install from store
+    validating --> failed : bad manifest, template error, fixture render error
+    validating --> installed : all checks pass
+    failed --> [*]
+    installed --> previewing : preview token issued
+    previewing --> installed : token expires
+    installed --> active : activate
+    previewing --> active : activate
+    active --> installed : another version or theme activated
+    active --> active : options changed
+    installed --> [*] : delete (never the active one)
+```
+
+Only one version of one theme is `active` at a time. If a page fails to render with the active theme, that request falls back to the default theme and admins are notified; the state does not change.
+
+## 4. Storage level
+
+Computed by the storage monitor every 10 minutes and before each upload ([system design §8](../system-design.md#8-storage-backup-and-alerts)). Leaving a level needs 2 percentage points of margin (hysteresis) so alerts do not flap.
+
+```mermaid
+stateDiagram-v2
+    [*] --> ok
+    ok --> warning : used >= 80 %
+    warning --> ok : used < 78 %
+    warning --> critical : used >= 90 %
+    critical --> warning : used < 88 %
+    critical --> blocked : used >= 95 % or free < 500 MB
+    blocked --> critical : used < 93 % and free >= 500 MB
+    note right of blocked
+        Uploads refused with 507.
+        Text editing keeps working.
+    end note
+```
+
+Each transition to a worse level sends one notification (admin, email, Telegram); returning to `ok` sends one "resolved" notification.
+
+## 5. Admin session
+
+```mermaid
+stateDiagram-v2
+    [*] --> active : sign-in (new random ID)
+    active --> active : request (idle timer reset)
+    active --> expired : idle 7 days or 30 days since sign-in
+    active --> revoked : sign-out, password change elsewhere, user disabled
+    expired --> [*] : row deleted by maintenance
+    revoked --> [*] : row deleted immediately
+```
+
+See [security.md §4.2](../security.md#42-sessions-and-cookies).
+
+## 6. Pull request
+
+The rules are in [conventions §6.1](../conventions.md#61-pull-request-flow).
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft : open as draft
+    [*] --> ready : open ready
+    draft --> ready : work done
+    ready --> draft : back to work
+    ready --> merged : CI green, squash merge
+    draft --> closed : abandoned
+    ready --> closed : rejected or abandoned
+    closed --> draft : reopened
+    merged --> [*]
+    closed --> [*]
+```

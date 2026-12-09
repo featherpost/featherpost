@@ -63,7 +63,7 @@ The app chooses its router from the `Host` header. In `split` mode the public ho
 
 ## 5. Security model
 
-The main risk is untrusted code: JavaScript inside static HTML posts and uploaded themes. The design keeps it away from admin sessions.
+The main risk is untrusted code: JavaScript inside static HTML posts and uploaded themes. The design keeps it away from admin sessions. Threats, every control and the review checklist are in [security.md](security.md).
 
 | Boundary | Mechanism |
 |----------|-----------|

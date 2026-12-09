@@ -1,0 +1,196 @@
+# Security
+
+This document is for people who write or review Featherpost code. It lists what we protect, where the trust boundaries are and which control covers each risk. Items marked **(impl.)** are in the code today; everything else is the agreed design for later milestones.
+
+Related documents:
+- [SECURITY.md](../SECURITY.md): how to report a vulnerability.
+- [System design §5](system-design.md#5-security-model): short summary of the security model.
+- [Conventions §1](conventions.md#1-rust): coding rules, including the security rules every PR follows.
+
+## 1. What we protect
+
+| Asset | Why it matters |
+|-------|----------------|
+| Admin sessions and accounts | Whoever holds them controls the whole site |
+| Content (posts, revisions, media, HTML posts) | Must never be lost or silently changed ([decision 11](decisions.md)) |
+| Secrets (session secret, OIDC client secret, SMTP URL, Telegram bot token, backup keys) | Give access to other systems |
+| Readers of the public blog | Must not be served malware, trackers or injected scripts |
+| The server | Small VPS shared with other software; must not be taken over or exhausted |
+
+## 2. Threats
+
+| Actor | Can do | Main risks |
+|-------|--------|------------|
+| Anonymous visitor | Any HTTP request to any host | Password guessing, injection, resource exhaustion, probing admin routes |
+| Author of an uploaded HTML post or theme | Runs JavaScript and templates on our origins | Stealing admin sessions, acting as the admin, phishing readers |
+| Signed-in user with a lower role (v0.4) | Uses admin routes | Privilege escalation, reading or changing other users' content |
+| Malicious upload (zip, Markdown, image) | Sent by an admin who trusts the file | Path traversal, zip bombs, files that execute or render as HTML |
+| Compromised dependency or theme store entry | Code in our build or install path | Supply-chain compromise |
+
+Out of scope: an attacker who already has shell access to the host or the Docker daemon, and denial of service beyond what rate limits and body limits can absorb (that is the reverse proxy's or the hosting provider's job).
+
+## 3. Trust boundaries
+
+The central rule: **untrusted code never runs on the admin origin**.
+
+| Boundary | `split` mode | `single` mode | `local` mode |
+|----------|--------------|---------------|--------------|
+| Admin | `ADMIN_HOST` only; `/admin` is not routed on other hosts (impl.) | `PUBLIC_HOST/admin` | any host |
+| HTML posts | `PAGES_HOST`, served by Caddy; embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host | `/p/…` with `Content-Security-Policy: sandbox` (opaque origin) | no isolation |
+| Theme JavaScript | runs only on `PUBLIC_HOST` | disabled | allowed |
+| Previews of themes and drafts | on the public host with a signed, short-lived token; never on the admin origin | same | same |
+| Unknown `Host` | `421 Misdirected Request` (impl.) | same | accepted |
+
+`local` mode has no isolation and no TLS. It is for development and LAN testing only; the server logs a warning at startup when it binds to a non-loopback address in `local` mode.
+
+## 4. Controls
+
+### 4.1 Authentication
+
+- Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser.
+- Minimum password length 12; no composition rules; reject the 10,000 most common passwords.
+- Login is **rate limited** per IP and per account (5 failures → exponential back-off, max 15 minutes). The error message is the same for an unknown email and a wrong password.
+- **First-run setup** uses a one-time token printed in the logs; the `/setup` route returns `404` once an admin exists.
+- **Google sign-in** (OIDC + PKCE, `state` and `nonce` checked) only links to users that already exist; it never creates accounts ([decision 10](decisions.md)). The ID token's `email_verified` must be true.
+- Disabled users (`users.disabled_at`) cannot sign in and their sessions are deleted.
+
+### 4.2 Sessions and cookies
+
+- Session cookie `__Host-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, so it is bound to the admin host.
+- Session IDs are 256-bit random values; the `sessions` table stores only their SHA-256 hash.
+- A new session ID is issued at sign-in and on any privilege change; the old one is deleted.
+- Idle timeout 7 days, absolute lifetime 30 days. Sign-out deletes the row, not only the cookie.
+- Changing the password signs out every other session of that user.
+- Preview tokens are signed (HMAC with `SESSION_SECRET`), carry the target and an expiry of at most 30 minutes, and give read-only access to one preview.
+
+### 4.3 CSRF and request origin
+
+- `GET` and `HEAD` never change state.
+- Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time.
+- In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the admin host; requests without either are rejected.
+- No CORS headers are sent by the admin or the JSON API; cross-origin reads are blocked by the browser.
+- The versioned JSON API ([api.md §6](api.md#6-json-api-versioned)) follows the same rules while it uses session cookies; bearer-token clients (planned) are exempt from CSRF because the browser never sends the token on its own.
+
+### 4.4 Authorization
+
+- Permission checks live in **services**, not only in handlers ([conventions §2.2](conventions.md#22-layers-in-src)). A handler that forgets a check must still be safe.
+- v0.1 has a single administrator; from v0.4 every service function takes the acting user and checks the role (`admin`, `editor`, `author`).
+- Objects are looked up by ID **and** checked for ownership or role; a guessed ID returns `404`, not `403`, so their existence does not leak.
+
+### 4.5 Output and content
+
+- Templates auto-escape (minijinja); manual HTML uses `web::escape` (impl.). `|safe` is allowed only on HTML produced by `render::` and must have a comment saying where it came from.
+- Rich text is stored as JSON and rendered from an **allow-list** of nodes, marks and attributes; links allow only `https`, `http` and `mailto`; the result is sanitised again with ammonia.
+- Markdown imports go through the same pipeline: raw HTML in Markdown is dropped, not passed through.
+- Embeds are limited to YouTube (`youtube-nocookie.com`) and Vimeo and are rendered by our own template, never from user-supplied iframe code.
+- User-facing errors never contain internal messages, SQL, paths or stack traces.
+
+### 4.6 Response headers
+
+| Header | Where | Status |
+|--------|-------|--------|
+| `X-Content-Type-Options: nosniff` | all responses | impl. |
+| `Referrer-Policy: strict-origin-when-cross-origin` | all responses | impl. |
+| `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin | impl. |
+| `X-Robots-Tag: noindex, nofollow` | admin | impl. |
+| `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |
+| `Content-Security-Policy` with `script-src 'self'`, `frame-src` for `PAGES_HOST` and video embeds, `object-src 'none'` | public | planned |
+| `Content-Security-Policy: sandbox …` | HTML posts in `single` mode | planned |
+| `Cache-Control: no-store` | admin pages and anything with a session | planned |
+
+Public pages have no inline `<script>`; admin pages load scripts only from `/admin/assets/`.
+
+### 4.7 Uploads and imports
+
+- Limits from Settings ([decision 19](decisions.md)), enforced while streaming, not after buffering: image 20 MB, zip 100 MB, 2,000 files per zip. The reverse proxy's `request_body max_size` must exceed the biggest limit plus multipart overhead (the shipped Caddyfiles use 110 MB); operators who raise a limit in Settings must raise it too.
+- File type is checked by extension **and** magic bytes. Only the allow-listed types of phase 1 are accepted.
+- **SVG** is not accepted as a media upload (it can carry scripts and is served from the public origin). SVG inside an HTML post bundle is fine because it lives on the pages origin.
+- Zip extraction rejects absolute paths, `..` components, symlinks, device files and entries whose name is not valid UTF-8; names are NFC-normalised; the total uncompressed size and the per-entry compression ratio are capped (zip-bomb check).
+- Stored media get content-hash file names; the original name is kept only in the database and is escaped on output.
+- Uploads are written to `data/tmp/` first and moved atomically into place; temporary imports expire after 24 hours.
+- Nothing uploaded is ever executed on the server.
+
+### 4.8 Themes
+
+- Templates run in minijinja with no filesystem or network access beyond the theme's own files, and with a **fuel limit** so a template cannot loop forever.
+- Theme uploads go through the same zip checks as imports, plus manifest validation and a test render with fixture data before install.
+- Theme assets are served with `nosniff` and an explicit content type; `.html` files in a theme are never served as pages.
+- In `single` mode theme JavaScript is stripped at install because it would share an origin with the admin.
+- Theme store installs check the signature of `index.json` and the SHA-256 of each release zip before running the normal upload pipeline ([decision 14](decisions.md)).
+
+### 4.9 Outbound requests
+
+The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backups, the theme store and (later) webhooks.
+
+- Every outbound request has a connect and total timeout and a response size limit.
+- URLs that admins type (webhooks, custom backup endpoints) are resolved first and **rejected if they point to loopback, private, link-local or metadata addresses**, unless the operator opts in with an environment variable.
+- The importer reports external links and images but **never fetches them**.
+
+### 4.10 Secrets and configuration
+
+- Secrets come from environment variables or `*_FILE` variables (Docker secrets); they are never stored in the database or editable in the admin ([decision 26](decisions.md)).
+- `SESSION_SECRET` must be at least 32 random bytes; startup fails in `split` and `single` mode if it is missing or too short.
+- `Config`'s `Debug` output redacts secrets; secrets are never included in error contexts.
+- `.env` files, databases and `data/` are git-ignored and must never be committed ([conventions §6](conventions.md#6-git-workflow)).
+
+### 4.11 Logging and audit
+
+- `tracing` logs never contain passwords, tokens, cookies, session IDs, `Authorization` headers or full request bodies. Log the user ID, not the email.
+- Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change.
+- Sign-in successes and failures, password changes, theme installs and permanent deletes are always audited.
+
+### 4.12 Data at rest and backups
+
+- The data directory holds password hashes, session hashes and unpublished drafts. Backups must go to a **private** bucket; the install guide says so and recommends server-side encryption.
+- Backup credentials need only write access to their own prefix where the provider supports it.
+- Permanent deletion (trash purge) is explicit, confirmed and audited; nothing is auto-deleted.
+
+### 4.13 Deployment
+
+- Distroless image, non-root user, read-only root filesystem; only `/data` is writable (impl.).
+- TLS is terminated by Caddy with automatic certificates; the app itself listens on HTTP inside the Docker network and must not be exposed directly to the internet.
+- The admin host can be limited to known IP addresses in the Caddyfile (commented example in `deploy/Caddyfile.split`).
+- Memory limit set in Compose so a runaway request cannot take down the host.
+
+### 4.14 Supply chain
+
+- `cargo-deny` checks licences, advisories (RustSec) and banned crates in CI (impl.).
+- Dependabot updates Cargo and GitHub Actions dependencies (impl.).
+- The Rust toolchain is pinned ([decision 16](decisions.md)); `Cargo.lock` is committed.
+- Admin JavaScript dependencies are installed with a lockfile (`npm ci`) in CI and Docker only; the runtime image has no Node.
+- Each new dependency is justified in its PR; prefer crates that forbid `unsafe` or are widely audited.
+
+## 5. Review checklist
+
+Copy into the PR description when a change touches authentication, sessions, uploads, rendering, themes, routing or outbound requests.
+
+- [ ] New state-changing routes use `POST` (or another non-`GET` method) and check CSRF and `Origin`.
+- [ ] Permission checks are in the service, and there is a test for the forbidden case.
+- [ ] All user-controlled text is escaped; no new `|safe` without a comment.
+- [ ] New SQL uses bind parameters only.
+- [ ] Upload or file-path handling cannot escape its directory (`..`, absolute paths, symlinks).
+- [ ] No secrets, tokens or personal data in logs or error messages.
+- [ ] Outbound requests have timeouts and size limits; user-supplied URLs are checked against private addresses.
+- [ ] Response headers for new route groups match §4.6.
+- [ ] This document is updated if a boundary or control changed.
+
+## 6. Security tests
+
+Security behaviour is tested like any other behaviour ([conventions §5](conventions.md#5-testing)). Each control gets at least one test that fails if the control is removed:
+
+- host routing: admin routes are unreachable from the public and pages hosts; unknown hosts get `421` (impl.);
+- security headers on public and admin responses (impl.);
+- `escape` and rendering of malicious input (impl. for `escape`);
+- CSRF rejection, missing or foreign `Origin`, expired and tampered sessions and preview tokens;
+- zip fixtures with traversal paths, symlinks, absolute paths and high compression ratios in `tests/fixtures/import/`;
+- rate limiting of login;
+- the forbidden case of every permission check (from v0.4).
+
+Fuzzing targets for the Markdown, zip and rich-text JSON parsers are planned with `cargo-fuzz`.
+
+## 7. Handling vulnerabilities
+
+1. Reports arrive through GitHub Private Vulnerability Reporting ([SECURITY.md](../SECURITY.md)); acknowledge within 7 days.
+2. Fix in a private fork or a draft security advisory, with a test that reproduces the issue.
+3. Release a patch version, publish the GitHub Security Advisory (with a CVE when relevant) and credit the reporter.
+4. Add the entry under `Security` in `CHANGELOG.md` with upgrade instructions.
