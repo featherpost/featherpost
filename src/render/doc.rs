@@ -783,6 +783,40 @@ mod tests {
 
     #[test]
     fn editor_fixture_renders_every_node() {
+        fn collect(v: &Value, nodes: &mut Vec<String>, marks: &mut Vec<String>) {
+            if let Some(t) = v.get("type").and_then(Value::as_str) {
+                nodes.push(t.to_string());
+            }
+            for m in v
+                .get("marks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                marks.push(m["type"].as_str().unwrap().to_string());
+            }
+            for c in v
+                .get("content")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                collect(c, nodes, marks);
+            }
+        }
+        let fixture: Value = serde_json::from_str(EDITOR_FIXTURE).unwrap();
+        let schema: Value = serde_json::from_str(EDITOR_SCHEMA).unwrap();
+        let (mut used_nodes, mut used_marks) = (Vec::new(), Vec::new());
+        collect(&fixture, &mut used_nodes, &mut used_marks);
+        for (key, used) in [("nodes", &used_nodes), ("marks", &used_marks)] {
+            for name in schema[key].as_array().unwrap() {
+                let name = name.as_str().unwrap();
+                assert!(
+                    used.iter().any(|u| u == name),
+                    "fixture does not use {key} {name}"
+                );
+            }
+        }
         let html = render(EDITOR_FIXTURE).unwrap().html;
         for needle in [
             "<h2",
