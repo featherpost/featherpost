@@ -1,0 +1,112 @@
+//! Tower middleware for the admin: same-origin check, sessions, no-store.
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Redirect, Response};
+
+use crate::app::AppState;
+use crate::services;
+use crate::web::cookies;
+use crate::web::extract::CurrentUser;
+
+/// Reject state-changing requests whose `Origin` (or `Referer`) is not this host.
+pub(crate) async fn require_same_origin(req: Request, next: Next) -> Response {
+    if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(req.headers()) {
+        next.run(req).await
+    } else {
+        (StatusCode::FORBIDDEN, "Forbidden").into_response()
+    }
+}
+
+fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let source = headers
+        .get(header::ORIGIN)
+        .or_else(|| headers.get(header::REFERER))
+        .and_then(|v| v.to_str().ok());
+    source
+        .and_then(authority)
+        .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+}
+
+/// `host[:port]` of an absolute `http(s)://` URL.
+fn authority(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    (!authority.is_empty() && !authority.contains('@')).then_some(authority)
+}
+
+/// Require a valid session; puts [`CurrentUser`] into the request extensions.
+pub(crate) async fn require_session(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    let token = cookies::read(req.headers(), cookies::names(state.cfg.mode).session);
+    if let Some(token) = token {
+        match services::auth::current_user(&state.db, &token).await {
+            Ok(Some(user)) => {
+                req.extensions_mut().insert(CurrentUser { user, token });
+                return next.run(req).await;
+            }
+            Ok(None) => {}
+            Err(err) => return crate::error::AppError::from(err).into_response(),
+        }
+    }
+    if matches!(*req.method(), Method::GET | Method::HEAD) {
+        let target = req.uri().path_and_query().map_or("/admin", |p| p.as_str());
+        Redirect::to(&format!("/admin/login?next={}", percent_encode(target))).into_response()
+    } else {
+        (StatusCode::UNAUTHORIZED, "Unauthorized").into_response()
+    }
+}
+
+/// Admin pages must not be stored by browsers or proxies.
+pub(crate) async fn no_store(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    if !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+    }
+    res
+}
+
+/// Percent-encode everything except RFC 3986 unreserved characters.
+pub(crate) fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn authority_parsing() {
+        assert_eq!(authority("http://localhost"), Some("localhost"));
+        assert_eq!(authority("https://a.test:8443/x?y"), Some("a.test:8443"));
+        assert_eq!(authority("null"), None);
+        assert_eq!(authority("https://user@evil.test"), None);
+        assert_eq!(authority("ftp://a.test"), None);
+    }
+
+    #[test]
+    fn encodes_next() {
+        assert_eq!(percent_encode("/admin/more?x=1"), "%2Fadmin%2Fmore%3Fx%3D1");
+    }
+}

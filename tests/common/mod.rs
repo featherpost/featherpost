@@ -1,0 +1,178 @@
+//! Helpers shared by the integration tests.
+#![allow(dead_code)] // each test binary uses a different subset
+
+use std::collections::HashMap;
+use std::net::SocketAddr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderValue, Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
+use featherpost::app::{self, AppState};
+use featherpost::config::{Config, DeployMode};
+use featherpost::db;
+use featherpost::services;
+
+pub const PASSWORD: &str = "correct horse battery staple";
+pub const EMAIL: &str = "admin@example.com";
+/// A 64-hex `SESSION_SECRET` for split and single mode.
+pub const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+/// CSRF value used by the helpers (cookie and form field).
+pub const CSRF: &str = "test-csrf-token-0123456789";
+
+pub struct TestApp {
+    pub router: Router,
+    pub db: db::Db,
+    pub state: AppState,
+    pub mode: DeployMode,
+    _dir: tempfile::TempDir,
+}
+
+pub type Reply = (StatusCode, HashMap<String, String>, String);
+
+pub async fn app_with(vars: &[(&str, &str)]) -> TestApp {
+    let dir = tempfile::tempdir().unwrap();
+    let mut map: HashMap<String, String> = vars
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+    map.insert("DATA_DIR".into(), dir.path().to_string_lossy().into_owned());
+    map.entry("SESSION_SECRET".into())
+        .or_insert_with(|| SECRET.into());
+    let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
+    let mode = cfg.mode;
+    let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
+        .await
+        .unwrap();
+    let state = AppState::new(cfg, database.clone()).unwrap();
+    let router = app::router(state.clone());
+    TestApp {
+        router,
+        db: database,
+        state,
+        mode,
+        _dir: dir,
+    }
+}
+
+pub async fn split_app() -> TestApp {
+    app_with(&[
+        ("DEPLOY_MODE", "split"),
+        ("PUBLIC_HOST", "blog.example.com"),
+        ("ADMIN_HOST", "admin.example.com"),
+        ("PAGES_HOST", "pages.example.com"),
+    ])
+    .await
+}
+
+pub fn session_name(app: &TestApp) -> &'static str {
+    if app.mode == DeployMode::Local {
+        "fp_session"
+    } else {
+        "__Host-session"
+    }
+}
+
+pub fn csrf_name(app: &TestApp) -> &'static str {
+    if app.mode == DeployMode::Local {
+        "fp_csrf"
+    } else {
+        "__Host-csrf"
+    }
+}
+
+/// Create the administrator (if needed) and return a `Cookie` header value
+/// with a fresh session and the helper CSRF cookie.
+pub async fn signed_in(app: &TestApp) -> String {
+    services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+        .await
+        .unwrap();
+    let session = services::auth::sign_in(&app.db, EMAIL, PASSWORD, None)
+        .await
+        .unwrap();
+    format!(
+        "{}={}; {}={CSRF}",
+        session_name(app),
+        session.token,
+        csrf_name(app)
+    )
+}
+
+pub async fn send(
+    app: &TestApp,
+    method: Method,
+    host: &str,
+    path: &str,
+    headers: &[(&str, &[u8])],
+    body: &str,
+    peer: Option<SocketAddr>,
+) -> Reply {
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::HOST, host);
+    for (name, value) in headers {
+        builder = builder.header(*name, HeaderValue::from_bytes(value).unwrap());
+    }
+    let mut req = builder.body(Body::from(body.to_string())).unwrap();
+    if let Some(peer) = peer {
+        req.extensions_mut().insert(ConnectInfo(peer));
+    }
+    let res = app.router.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let mut map: HashMap<String, String> = HashMap::new();
+    for (k, v) in res.headers() {
+        let v = v.to_str().unwrap_or_default().to_string();
+        map.entry(k.as_str().to_string())
+            .and_modify(|e| {
+                e.push('\n');
+                e.push_str(&v);
+            })
+            .or_insert(v);
+    }
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (status, map, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub async fn get(app: &TestApp, host: &str, path: &str) -> Reply {
+    get_with(app, host, path, &[]).await
+}
+
+pub async fn get_with(app: &TestApp, host: &str, path: &str, extra: &[(&str, &[u8])]) -> Reply {
+    send(app, Method::GET, host, path, extra, "", None).await
+}
+
+/// POST a urlencoded form. `origin` = `None` sends no Origin header.
+pub async fn post_form(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+    cookie: &str,
+    body: &str,
+    origin: Option<&str>,
+) -> Reply {
+    let mut headers: Vec<(&str, &[u8])> = vec![
+        ("content-type", b"application/x-www-form-urlencoded"),
+        ("cookie", cookie.as_bytes()),
+    ];
+    if let Some(origin) = origin {
+        headers.push(("origin", origin.as_bytes()));
+    }
+    send(app, Method::POST, host, path, &headers, body, None).await
+}
+
+/// GET as the signed-in administrator.
+pub async fn get_signed_in(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+    extra: &[(&str, &[u8])],
+) -> Reply {
+    let cookie = signed_in(app).await;
+    let mut headers: Vec<(&str, &[u8])> = extra.to_vec();
+    headers.push(("cookie", cookie.as_bytes()));
+    get_with(app, host, path, &headers).await
+}

@@ -1,45 +1,106 @@
 //! Admin routes. All admin paths live under `/admin`.
 
 use axum::Router;
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, HeaderValue, header};
+use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::Html;
-use minijinja::context;
+use minijinja::{Value, context};
+use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::render::i18n;
+use crate::render::i18n::{self, Locale};
+use crate::web::extract::CurrentUser;
+use crate::web::middleware::{no_store, require_same_origin, require_session};
 
 mod assets;
+mod auth;
 pub(crate) mod dashboard;
 mod more;
 
-pub fn routes() -> Router<AppState> {
-    Router::new()
+/// Every admin route. Pages need a session, except sign-in, setup and assets.
+/// The whole admin answers with the admin CSP and `X-Robots-Tag`, in every mode.
+pub fn routes(state: &AppState) -> Router<AppState> {
+    let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
-        .merge(assets::routes())
+        .merge(auth::protected_routes())
+        .route_layer(from_fn_with_state(state.clone(), require_session));
+    let public = Router::new().merge(assets::routes());
+
+    Router::new()
+        .merge(public)
+        .merge(protected)
+        .layer(from_fn(no_store))
+        .layer(from_fn(require_same_origin))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex, nofollow"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
+        ))
 }
 
-/// Render an admin page in the visitor's language. `active` names the
-/// navigation item to highlight.
-fn render_page(
-    state: &AppState,
-    headers: &HeaderMap,
-    template: &str,
-    active: &str,
-) -> Result<Html<String>, AppError> {
+/// What one admin page needs to render.
+pub(crate) struct Page<'a> {
+    pub template: &'a str,
+    /// Navigation item to highlight.
+    pub active: &'a str,
+    pub user: Option<&'a CurrentUser>,
+    /// CSRF token for the page's forms.
+    pub csrf: Option<&'a str>,
+    /// Page-specific template values.
+    pub extra: Value,
+}
+
+/// The admin language: the account's choice, else the browser's.
+pub(crate) fn locale_for(headers: &HeaderMap, user: Option<&CurrentUser>) -> Locale {
+    if let Some(locale) = user
+        .and_then(|u| u.user.locale.as_deref())
+        .and_then(Locale::from_code)
+    {
+        return locale;
+    }
     // Lossy decoding: one stray non-ASCII byte must not discard the whole header.
     let accept = headers
         .get(header::ACCEPT_LANGUAGE)
         .map(|v| String::from_utf8_lossy(v.as_bytes()));
-    let locale = i18n::negotiate(accept.as_deref());
+    i18n::negotiate(accept.as_deref())
+}
+
+/// Render an admin page in the right language and colour mode.
+pub(crate) fn render_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    page: Page<'_>,
+) -> Result<Html<String>, AppError> {
+    let locale = locale_for(headers, page.user);
+    let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
+    let user = page.user.map(|u| {
+        let initial: String = u
+            .user
+            .display_name
+            .chars()
+            .take(1)
+            .flat_map(char::to_uppercase)
+            .collect();
+        context! {
+            display_name => &u.user.display_name,
+            email => &u.user.email,
+            initial => initial,
+        }
+    });
     let html = state.admin.render(
-        template,
+        page.template,
         context! {
             locale => locale.code(),
-            // Stored per account from M2 on; until then follow the system.
-            color_mode => "system",
-            active => active,
+            color_mode => color_mode,
+            active => page.active,
+            user => user,
+            csrf => page.csrf,
+            ..page.extra
         },
     )?;
     Ok(Html(html))

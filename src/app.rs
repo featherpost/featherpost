@@ -1,6 +1,6 @@
 //! Application state and the host-aware router.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use axum::Router;
@@ -15,6 +15,7 @@ use tower_http::trace::TraceLayer;
 use crate::config::{Config, Site};
 use crate::db::Db;
 use crate::render::admin::AdminTemplates;
+use crate::security::rate_limit::RateLimiter;
 use crate::web;
 
 #[derive(Clone)]
@@ -22,6 +23,9 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
     pub admin: Arc<AdminTemplates>,
+    pub limiter: Arc<RateLimiter>,
+    /// One-time first-run setup token, while no account exists.
+    pub setup_token: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
@@ -32,6 +36,8 @@ impl AppState {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
+            limiter: Arc::new(RateLimiter::default()),
+            setup_token: Arc::new(Mutex::new(None)),
         })
     }
 }
@@ -53,20 +59,12 @@ struct Sites {
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     let public = web::public::routes().with_state(state.clone());
-    let admin = web::admin::routes()
+    let admin = web::admin::routes(&state)
         .route("/", get(web::admin::dashboard::redirect_to_admin))
-        .with_state(state.clone())
-        .layer(SetResponseHeaderLayer::overriding(
-            header::HeaderName::from_static("x-robots-tag"),
-            HeaderValue::from_static("noindex, nofollow"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
-        ));
+        .with_state(state.clone());
     let combined = web::public::routes()
         .with_state(state.clone())
-        .merge(web::admin::routes().with_state(state.clone()));
+        .merge(web::admin::routes(&state).with_state(state.clone()));
 
     let sites = Sites {
         cfg: state.cfg.clone(),

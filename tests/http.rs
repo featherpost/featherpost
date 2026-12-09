@@ -1,84 +1,9 @@
-use std::collections::HashMap;
+mod common;
 
-use axum::Router;
-use axum::body::Body;
-use axum::http::{HeaderValue, Request, StatusCode, header};
-use http_body_util::BodyExt;
-use tower::ServiceExt;
+use axum::http::StatusCode;
 
-use featherpost::app::{self, AppState};
-use featherpost::config::Config;
+use common::{app_with, get, get_signed_in, get_with, split_app};
 use featherpost::db;
-
-struct TestApp {
-    router: Router,
-    db: db::Db,
-    _dir: tempfile::TempDir,
-}
-
-async fn app_with(vars: &[(&str, &str)]) -> TestApp {
-    let dir = tempfile::tempdir().unwrap();
-    let mut map: HashMap<String, String> = vars
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    map.insert("DATA_DIR".into(), dir.path().to_string_lossy().into_owned());
-    let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
-    let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
-        .await
-        .unwrap();
-    let router = app::router(AppState::new(cfg, database.clone()).unwrap());
-    TestApp {
-        router,
-        db: database,
-        _dir: dir,
-    }
-}
-
-async fn split_app() -> TestApp {
-    app_with(&[
-        ("DEPLOY_MODE", "split"),
-        ("PUBLIC_HOST", "blog.example.com"),
-        ("ADMIN_HOST", "admin.example.com"),
-        ("PAGES_HOST", "pages.example.com"),
-    ])
-    .await
-}
-
-async fn get(
-    app: &TestApp,
-    host: &str,
-    path: &str,
-) -> (StatusCode, HashMap<String, String>, String) {
-    get_with(app, host, path, &[]).await
-}
-
-async fn get_with(
-    app: &TestApp,
-    host: &str,
-    path: &str,
-    extra: &[(&str, &[u8])],
-) -> (StatusCode, HashMap<String, String>, String) {
-    let mut builder = Request::builder().uri(path).header(header::HOST, host);
-    for (name, value) in extra {
-        builder = builder.header(*name, HeaderValue::from_bytes(value).unwrap());
-    }
-    let req = builder.body(Body::empty()).unwrap();
-    let res = app.router.clone().oneshot(req).await.unwrap();
-    let status = res.status();
-    let headers = res
-        .headers()
-        .iter()
-        .map(|(k, v)| {
-            (
-                k.as_str().to_string(),
-                v.to_str().unwrap_or_default().to_string(),
-            )
-        })
-        .collect();
-    let body = res.into_body().collect().await.unwrap().to_bytes();
-    (status, headers, String::from_utf8_lossy(&body).into_owned())
-}
 
 #[tokio::test]
 async fn healthz_answers_on_any_host() {
@@ -108,7 +33,7 @@ async fn split_mode_separates_public_and_admin() {
     let (status, _, _) = get(&app, "blog.example.com", "/admin").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let (status, headers, body) = get(&app, "admin.example.com", "/admin").await;
+    let (status, headers, body) = get_signed_in(&app, "admin.example.com", "/admin", &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Featherpost"));
     assert_eq!(headers["x-robots-tag"], "noindex, nofollow");
@@ -133,7 +58,7 @@ async fn local_mode_serves_everything_on_one_host() {
     let app = app_with(&[]).await;
     let (status, _, _) = get(&app, "localhost:3000", "/").await;
     assert_eq!(status, StatusCode::OK);
-    let (status, _, body) = get(&app, "192.168.1.20:3000", "/admin").await;
+    let (status, _, body) = get_signed_in(&app, "192.168.1.20:3000", "/admin", &[]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Featherpost"));
 }
@@ -141,7 +66,7 @@ async fn local_mode_serves_everything_on_one_host() {
 #[tokio::test]
 async fn single_mode_only_serves_its_host() {
     let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "myblog.test")]).await;
-    let (status, _, _) = get(&app, "myblog.test", "/admin").await;
+    let (status, _, _) = get_signed_in(&app, "myblog.test", "/admin", &[]).await;
     assert_eq!(status, StatusCode::OK);
     let (status, _, _) = get(&app, "other.test", "/").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
@@ -225,7 +150,7 @@ const VI: (&str, &[u8]) = ("accept-language", b"vi-VN,vi;q=0.9");
 #[tokio::test]
 async fn admin_shell_in_vietnamese() {
     let app = app_with(&[]).await;
-    let (status, headers, body) = get_with(&app, "localhost", "/admin", &[VI]).await;
+    let (status, headers, body) = get_signed_in(&app, "localhost", "/admin", &[VI]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers["content-type"], "text/html; charset=utf-8");
     for needle in [
@@ -245,7 +170,7 @@ async fn admin_shell_in_vietnamese() {
 #[tokio::test]
 async fn admin_shell_defaults_to_english() {
     let app = app_with(&[]).await;
-    let (_, _, body) = get(&app, "localhost", "/admin").await;
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin", &[]).await;
     assert!(body.contains(r#"lang="en""#));
     assert!(body.contains("Overview"));
     assert!(body.contains("New post"));
@@ -254,7 +179,7 @@ async fn admin_shell_defaults_to_english() {
 #[tokio::test]
 async fn admin_more_page() {
     let app = app_with(&[]).await;
-    let (status, _, body) = get_with(&app, "localhost", "/admin/more", &[VI]).await;
+    let (status, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[VI]).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Đổi giao diện, kho theme"));
     assert!(body.contains(r#"href="/admin/themes""#));
@@ -267,7 +192,7 @@ async fn admin_pages_have_no_inline_style_or_script() {
     let app = app_with(&[]).await;
     for path in ["/admin", "/admin/more"] {
         for lang in ["en", "vi"] {
-            let (_, _, body) = get_with(
+            let (_, _, body) = get_signed_in(
                 &app,
                 "localhost",
                 path,
@@ -294,7 +219,7 @@ async fn admin_shell_survives_odd_accept_language() {
     ];
     for (value, lang) in cases {
         let (status, _, body) =
-            get_with(&app, "localhost", "/admin", &[("accept-language", value)]).await;
+            get_signed_in(&app, "localhost", "/admin", &[("accept-language", value)]).await;
         assert_eq!(status, StatusCode::OK, "header {value:?}");
         assert!(
             body.contains(&format!(r#"lang="{lang}""#)),
@@ -312,7 +237,7 @@ fn asset_href(body: &str, prefix: &str) -> String {
 #[tokio::test]
 async fn only_versioned_asset_urls_are_immutable() {
     let app = app_with(&[]).await;
-    let (_, _, page) = get(&app, "localhost", "/admin").await;
+    let (_, _, page) = get_signed_in(&app, "localhost", "/admin", &[]).await;
     let css_url = asset_href(&page, "/admin/assets/admin.css?v=");
 
     let (status, headers, css) = get(&app, "localhost", &css_url).await;
