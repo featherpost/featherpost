@@ -1,5 +1,6 @@
 // Fails when a package that can reach dist/ has a licence outside the allowlist.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
 const ALLOWED = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD"]);
 // Build tools that never reach dist/.
@@ -23,8 +24,15 @@ export function check(lock) {
   return bad;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url)));
+const isMain =
+  process.argv[1] !== undefined &&
+  fileURLToPath(import.meta.url) === realpathSync(process.argv[1]);
+
+if (isMain) {
+  // An optional argument names another lockfile (used by the tests).
+  const lockPath =
+    process.argv[2] ?? fileURLToPath(new URL("../package-lock.json", import.meta.url));
+  const lock = JSON.parse(readFileSync(lockPath, "utf8"));
   const bad = check(lock);
   if (bad.length > 0) {
     console.error("Disallowed licences:\n" + bad.join("\n"));

@@ -22,3 +22,23 @@ test("skips the root and build-only dev packages", () => {
   };
   assert.deepEqual(check(lock), ["node_modules/bad: GPL-3.0"]);
 });
+
+test("the script exits 1 on a disallowed licence, also from a path with spaces", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtempSync, mkdirSync, copyFileSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = join(mkdtempSync(join(tmpdir(), "fp lic ")), "a b");
+  mkdirSync(dir);
+  const script = join(dir, "check-licenses.mjs");
+  copyFileSync(new URL("../scripts/check-licenses.mjs", import.meta.url), script);
+  const lock = (license) => {
+    const path = join(dir, `lock-${license}.json`);
+    writeFileSync(path, JSON.stringify({ packages: { "": {}, "node_modules/x": { license } } }));
+    return path;
+  };
+  const bad = spawnSync(process.execPath, [script, lock("GPL-3.0")]);
+  assert.equal(bad.status, 1);
+  const good = spawnSync(process.execPath, [script, lock("MIT")]);
+  assert.equal(good.status, 0);
+});
