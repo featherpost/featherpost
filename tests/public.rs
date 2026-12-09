@@ -1049,3 +1049,26 @@ async fn not_found_is_not_cached() {
         assert_eq!(app.state.pages.bytes(), 0, "{path}");
     }
 }
+
+#[tokio::test]
+async fn cache_cleared_after_setup() {
+    let app = app_with(&[]).await;
+    let token = app.state.issue_setup_token();
+    assert!(home(&app).await.contains("Featherpost"));
+    assert!(app.state.pages.bytes() > 0);
+
+    let cookie = format!("{}={CSRF}", csrf_name(&app));
+    let body = serde_urlencoded::to_string([
+        ("_csrf", CSRF),
+        ("token", token.as_str()),
+        ("email", EMAIL),
+        ("display_name", "Admin"),
+        ("password", PASSWORD),
+        ("password_confirm", PASSWORD),
+        ("site_title", "Fresh blog"),
+    ])
+    .unwrap();
+    let reply = post_form_from(&app, "localhost", "/admin/setup", &cookie, &body, &[], None).await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert!(home(&app).await.contains("Fresh blog"));
+}
