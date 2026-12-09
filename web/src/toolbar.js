@@ -7,6 +7,27 @@ import { CALLOUT_KINDS } from "./nodes/callout.js";
 export const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif"];
 export const TEXT_COLORS = ["#15171c", "#5d6270", "#b4231a", "#b85c00", "#1d6b4a", "#2448a8", "#6b3fa0", "#a1306b"];
 export const HIGHLIGHTS = ["#fdf0c4", "#d9f2e4", "#dde7fb", "#fbe0e0"];
+/** The spoken name of each palette colour: catalog key `editor.color_<name>`. */
+export const COLOR_NAMES = {
+  "#15171c": "black",
+  "#5d6270": "grey",
+  "#b4231a": "red",
+  "#b85c00": "orange",
+  "#1d6b4a": "green",
+  "#2448a8": "blue",
+  "#6b3fa0": "purple",
+  "#a1306b": "pink",
+  "#fdf0c4": "yellow",
+  "#d9f2e4": "green",
+  "#dde7fb": "blue",
+  "#fbe0e0": "pink",
+};
+
+/** An `aria-describedby` value with `id` first, added only once. */
+export function withId(current, id) {
+  const ids = String(current ?? "").split(/\s+/).filter((x) => x && x !== id);
+  return [id, ...ids].join(" ");
+}
 
 /**
  * How `render::doc::link_kind` classifies an address: "external" for
@@ -150,7 +171,7 @@ export function ask(t, { title, fields, submit, validate }) {
         error.textContent = message;
         error.hidden = false;
         inputs[0].input.setAttribute("aria-invalid", "true");
-        inputs[0].input.setAttribute("aria-describedby", `${error.id} ${inputs[0].input.getAttribute("aria-describedby") ?? ""}`.trim());
+        inputs[0].input.setAttribute("aria-describedby", withId(inputs[0].input.getAttribute("aria-describedby"), error.id));
         inputs[0].input.focus();
         return;
       }
@@ -290,7 +311,7 @@ export function mountToolbar(root, editor, t) {
       items: [
         ...TEXT_COLORS.map((c) => ({
           swatch: c,
-          label: t("tb_swatch", { color: c }),
+          label: t(`color_${COLOR_NAMES[c]}`),
           run: () => chain().setColor(c).run(),
           active: () => editor.isActive("textStyle", { color: c }),
         })),
@@ -305,7 +326,7 @@ export function mountToolbar(root, editor, t) {
       items: [
         ...HIGHLIGHTS.map((c) => ({
           swatch: c,
-          label: t("tb_swatch", { color: c }),
+          label: t(`color_${COLOR_NAMES[c]}`),
           run: () => chain().setHighlight({ color: c }).run(),
           active: () => editor.isActive("highlight", { color: c }),
         })),

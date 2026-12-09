@@ -12,6 +12,8 @@ import {
   pickOffer,
   confirmsSubmit,
   moveCopies,
+  stopMessageKey,
+  createdTitle,
 } from "../src/editor_logic.js";
 
 const doc = (text) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] });
@@ -221,4 +223,52 @@ test("creating the post moves the new post's copies to its id", () => {
   assert.equal(empty.size, 0);
   // Storage that throws is ignored.
   moveCopies({ getItem() { throw new Error("blocked"); } }, 5);
+});
+
+test("a moved pre-create copy counts as made from the new post's revision", () => {
+  const store = new Map([
+    ["featherpost:draft:new", JSON.stringify({ title: "T", content: doc("typed"), saved_at: "x", base_revision: null })],
+  ]);
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  moveCopies(storage, 12, 40);
+  const moved = JSON.parse(store.get("featherpost:draft:12"));
+  assert.equal(moved.base_revision, 40);
+  // So the next open of post 12 (still at revision 40) offers it.
+  const choice = pickOffer({
+    pending: null,
+    local: moved,
+    autosave: null,
+    revisionId: 40,
+    revisionAt: "2026-12-09T00:00:00Z",
+    shown: { title: "", content: doc("") },
+  });
+  assert.equal(choice?.source, "local");
+  // A copy that is not JSON is moved as it is.
+  store.set("featherpost:draft:new", "not json");
+  moveCopies(storage, 13, 41);
+  assert.equal(store.get("featherpost:draft:13"), "not json");
+});
+
+test("each stop code has its own message", () => {
+  assert.equal(stopMessageKey({ code: "unauthenticated", kept: true }), "signed_out");
+  assert.equal(stopMessageKey({ code: "csrf", kept: true }), "signed_out");
+  assert.equal(stopMessageKey({ code: "csrf", kept: false }), "save_failed");
+  assert.equal(stopMessageKey({ code: "too_large" }), "too_large");
+  assert.equal(stopMessageKey({ code: "invalid_content" }), "invalid_content");
+  assert.equal(stopMessageKey({ code: "in_trash" }), "in_trash");
+  assert.equal(stopMessageKey({ code: "conflict" }), "stop_conflict");
+  assert.equal(stopMessageKey({ code: "invalid_input" }), "stop_invalid_input");
+  assert.equal(stopMessageKey({ code: "bad_request" }), "stop_bad_request");
+  assert.equal(stopMessageKey({ code: "something_new" }), "save_failed");
+});
+
+test("the tab title of a new post becomes the edit title once created", () => {
+  assert.equal(createdTitle("New post · Featherpost", "New post", "Edit post"), "Edit post · Featherpost");
+  assert.equal(createdTitle("Bài mới · Featherpost", "Bài mới", "Sửa bài"), "Sửa bài · Featherpost");
+  // Already changed: left alone.
+  assert.equal(createdTitle("Edit post · Featherpost", "New post", "Edit post"), "Edit post · Featherpost");
 });

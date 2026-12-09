@@ -11,15 +11,17 @@ const UNSAVED = new Set(["pending", "saving", "error"]);
  * Handle the preview form's `submit` event. With nothing unsaved, the
  * browser submits the form itself (new tab). Otherwise the tab is opened
  * now, during the click, so popup blockers allow it; the form is sent into
- * it once autosave has run. Resolves to true when it saved first.
+ * it once autosave has run. When the tab was blocked (`openWindow` returns
+ * null), the preview opens in this tab instead. Resolves to true when it
+ * saved first.
  */
 export function previewSubmit(event, { form, autosave, openWindow }) {
   if (!UNSAVED.has(autosave.state().kind)) return Promise.resolve(false);
   event.preventDefault();
-  openWindow("", PREVIEW_WINDOW);
+  const opened = openWindow("", PREVIEW_WINDOW);
   return autosave.flush().then(() => {
     const target = form.target;
-    form.target = PREVIEW_WINDOW;
+    form.target = opened ? PREVIEW_WINDOW : "_self";
     form.submit();
     form.target = target;
     return true;

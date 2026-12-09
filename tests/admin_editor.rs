@@ -836,3 +836,19 @@ async fn document_is_embedded_once() {
         doc("from the editor")
     );
 }
+
+#[tokio::test]
+async fn settings_are_an_aside_and_a_new_post_has_its_action_forms() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, "/admin/posts/new").await.2;
+    // No <dialog> in the page: settings.js adds one on phones only.
+    assert!(body.contains(r#"<aside id="post-settings" class="post-settings""#));
+    assert!(!body.contains("<dialog"));
+    assert!(!body.contains("role=\"complementary\""));
+    // editor.js points these at the post once it is created.
+    assert!(body.contains(r#"<form id="preview-form" method="post" target="_blank" hidden>"#));
+    assert!(body.contains(r#"<form id="trash-form" method="post" hidden>"#));
+    assert!(body.contains(r#"form="preview-form" aria-label="Preview" disabled>"#));
+    assert!(body.contains(r#"form="trash-form" hidden>"#));
+}

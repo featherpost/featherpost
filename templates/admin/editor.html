@@ -21,11 +21,8 @@
 <a class="back-link" href="/admin/posts" aria-label="{{ t('nav.posts') }}">{{ icon("back") }}<span class="button-label">{{ t("nav.posts") }}</span></a>
 <p id="save-status" class="save-status{% if saved %} is-saved{% endif %}" role="status">{% if saved %}{{ t(saved) }}{% else %}{{ t(status_key) }}{% endif %}</p>
 <div class="editor-actions">
-{%- if id %}
-<button class="button preview-button" type="submit" form="preview-form" aria-label="{{ t('editor.preview') }}">{{ icon("eye", 20) }}<span class="button-label">{{ t("editor.preview") }}</span></button>
-{%- else %}
-<button class="button preview-button" type="button" disabled aria-label="{{ t('editor.preview') }}">{{ icon("eye", 20) }}<span class="button-label">{{ t("editor.preview") }}</span></button>
-{%- endif %}
+{#- A new post: enabled by editor.js once the post is created. #}
+<button class="button preview-button" type="submit" form="preview-form" aria-label="{{ t('editor.preview') }}"{% if not id %} disabled{% endif %}>{{ icon("eye", 20) }}<span class="button-label">{{ t("editor.preview") }}</span></button>
 {%- if status != "published" %}
 {%- set save_label = "editor.save_draft" if status == "draft" else "editor.save_changes" %}
 <button class="button save-button" type="submit" name="action" value="save" aria-label="{{ t(save_label) }}">{{ icon("save", 20) }}<span class="button-label">{{ t(save_label) }}</span></button>
@@ -57,7 +54,9 @@
 <input type="hidden" name="content_json" value="">
 <input type="hidden" name="publish_at" value="{{ publish_at }}">
 </div>
-<dialog id="post-settings" class="post-settings" open aria-labelledby="settings-heading">
+{#- A sidebar beside the text. On phones settings.js puts it into a
+    <dialog> bottom sheet opened by the settings button. #}
+<aside id="post-settings" class="post-settings" aria-labelledby="settings-heading">
 <div class="settings-head">
 <h2 id="settings-heading">{{ t("editor.settings") }}</h2>
 <button class="icon-button dialog-close" type="button" data-close aria-label="{{ t('editor.close') }}">{{ icon("close", 20) }}</button>
@@ -117,22 +116,21 @@
 {%- endif %}
 <a href="/admin/posts/{{ id }}/revisions">{{ t("editor.view_versions") }}</a>
 </section>
+{%- endif %}
 {%- if not trashed %}
-<button class="link-button action-danger trash-button" type="submit" form="trash-form">{{ t("editor.trash") }}</button>
+<button class="link-button action-danger trash-button" type="submit" form="trash-form"{% if not id %} hidden{% endif %}>{{ t("editor.trash") }}</button>
 {%- endif %}
-{%- endif %}
-</dialog>
+</aside>
 </fieldset>
 </form>
-{%- if id %}
-<form id="preview-form" method="post" action="/admin/posts/{{ id }}/preview" target="_blank" hidden>
+{#- For a new post the actions are set by editor.js once it is created. #}
+<form id="preview-form" method="post"{% if id %} action="/admin/posts/{{ id }}/preview"{% endif %} target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
 {%- if not trashed %}
-<form id="trash-form" method="post" action="/admin/posts/{{ id }}/trash" hidden>
+<form id="trash-form" method="post"{% if id %} action="/admin/posts/{{ id }}/trash"{% endif %} hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
-{%- endif %}
 {%- endif %}
 <script type="application/json" id="post-data">{{ data|tojson }}</script>
 {% endblock %}

@@ -170,16 +170,56 @@ export function pickOffer({ pending, local, autosave, revisionId, revisionAt, sh
 
 /** Once a new post has an id, move its copies from the `new` keys to the
  * id's, so an unanswered offer comes back on this post, not on the next
- * new one. Storage errors are ignored. */
-export function moveCopies(storage, id) {
+ * new one. The local copy was made before the post existed (its
+ * `base_revision` is null): it is based on the new post's first revision
+ * `revisionId`, so the next open of the post still offers it. Storage
+ * errors are ignored. */
+export function moveCopies(storage, id, revisionId = null) {
   try {
     for (const prefix of [OFFER_PREFIX, LOCAL_PREFIX]) {
-      const value = storage.getItem(`${prefix}new`);
+      let value = storage.getItem(`${prefix}new`);
       if (value === null) continue;
+      if (prefix === LOCAL_PREFIX && typeof revisionId === "number") value = rebased(value, revisionId);
       storage.setItem(`${prefix}${id}`, value);
       storage.removeItem(`${prefix}new`);
     }
   } catch {
     // Ignore.
   }
+}
+
+/** A stored copy with a missing base revision set to `revisionId`;
+ * anything unreadable is returned as it is. */
+function rebased(value, revisionId) {
+  try {
+    const copy = JSON.parse(value);
+    if (!copy || typeof copy !== "object" || typeof copy.base_revision === "number") return value;
+    return JSON.stringify({ ...copy, base_revision: revisionId });
+  } catch {
+    return value;
+  }
+}
+
+/** Catalog keys (`editor.<key>`) of the message for an autosave stop. */
+const STOP_MESSAGES = {
+  unauthenticated: "signed_out",
+  csrf: "signed_out",
+  too_large: "too_large",
+  invalid_content: "invalid_content",
+  in_trash: "in_trash",
+  conflict: "stop_conflict",
+  invalid_input: "stop_invalid_input",
+  bad_request: "stop_bad_request",
+};
+
+/** The message key for a "stopped" autosave state. "Kept on this device"
+ * only when that copy was written. */
+export function stopMessageKey({ code, kept }) {
+  if (kept === false) return "save_failed";
+  return Object.hasOwn(STOP_MESSAGES, code) ? STOP_MESSAGES[code] : "save_failed";
+}
+
+/** The tab title once a new post exists: "New post · …" becomes "Edit post · …". */
+export function createdTitle(current, newTitle, editTitle) {
+  return current.startsWith(newTitle) ? editTitle + current.slice(newTitle.length) : current;
 }

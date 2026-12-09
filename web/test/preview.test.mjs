@@ -43,3 +43,16 @@ for (const kind of ["pending", "saving", "error"]) {
     assert.equal(s.form.target, "_blank");
   });
 }
+
+test("a blocked popup: the preview opens in this tab once saved", async () => {
+  const s = setup("pending");
+  s.openWindow = (url, name) => {
+    s.log.push(`open:${name}`);
+    return null;
+  };
+  const done = previewSubmit(s.event, s);
+  s.release();
+  assert.equal(await done, true);
+  assert.deepEqual(s.log, [`open:${PREVIEW_WINDOW}`, "flush", "submit:_self"]);
+  assert.equal(s.form.target, "_blank");
+});

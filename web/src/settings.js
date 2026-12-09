@@ -39,7 +39,7 @@ export function splitTags(value) {
 }
 
 export function mountSettings({ form, t }) {
-  const dialog = document.getElementById("post-settings");
+  const panel = document.getElementById("post-settings");
   const status = document.getElementById("post-status");
   const primary = document.getElementById("primary-action");
   const timeField = document.getElementById("publish-time-field");
@@ -72,28 +72,34 @@ export function mountSettings({ form, t }) {
   status?.addEventListener("change", syncStatus);
   syncStatus();
 
-  // Desktop: the card sits beside the text, so it is a landmark, not a
-  // dialog. Phones: a bottom sheet opened by the settings button.
+  // Desktop: the card is an <aside> beside the text. Phones: the same
+  // <aside> is moved into a <dialog> bottom sheet opened by the settings
+  // button, so no element carries a role its tag does not allow.
   const phone = window.matchMedia(PHONE);
+  let sheet = null;
   function layout() {
-    if (!dialog) return;
+    if (!panel) return;
     if (phone.matches) {
-      dialog.removeAttribute("role");
-      if (dialog.open && !dialog.matches(":modal")) dialog.close();
-    } else {
-      if (dialog.open && dialog.matches(":modal")) dialog.close();
-      if (!dialog.open) dialog.show();
-      dialog.setAttribute("role", "complementary");
+      sheet ??= el("dialog", { class: "settings-sheet", "aria-labelledby": "settings-heading" });
+      if (panel.parentElement !== sheet) {
+        panel.before(sheet);
+        sheet.append(panel);
+      }
+    } else if (sheet && panel.parentElement === sheet) {
+      if (sheet.open) sheet.close();
+      sheet.before(panel);
+      sheet.remove();
     }
   }
   phone.addEventListener("change", layout);
   layout();
-  document.querySelector(".settings-button")?.addEventListener("click", () => {
-    if (dialog && !dialog.open) dialog.showModal();
-  });
-  dialog?.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());
+  const openSheet = () => {
+    if (sheet && sheet.isConnected && !sheet.open) sheet.showModal();
+  };
+  document.querySelector(".settings-button")?.addEventListener("click", openSheet);
+  panel?.querySelector("[data-close]")?.addEventListener("click", () => sheet?.close());
   // A form that came back with an error in the settings opens them.
-  if (phone.matches && dialog?.querySelector('[aria-invalid="true"]')) dialog.showModal();
+  if (phone.matches && panel?.querySelector('[aria-invalid="true"]')) openSheet();
 
   // Tag chips under the comma-separated field.
   if (tags) {

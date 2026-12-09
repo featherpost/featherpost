@@ -257,6 +257,7 @@ test("csrf keeps a local copy and stops, like unauthenticated", async (t) => {
   assert.deepEqual(autosave.state(), { kind: "stopped", code: "csrf", kept: true });
   assert.deepEqual(kept, [{ n: 1 }]);
   autosave.change({ n: 2 });
+  await tick(2000);
   assert.deepEqual(kept, [{ n: 1 }, { n: 2 }]);
   await tick(60000);
   assert.equal(calls.length, 1);
@@ -273,9 +274,11 @@ test("a failed local copy is reported in the state", async (t) => {
   // Storage works again: the next change is kept.
   ok = true;
   autosave.change({ n: 2 });
+  await tick(2000);
   assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: true });
   ok = false;
   autosave.change({ n: 3 });
+  await tick(2000);
   assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: false });
 });
 
@@ -315,4 +318,85 @@ test("idle() waits for a running save to settle, also after cancel", async (t) =
   // Cancelled: no retry.
   await tick(60000);
   assert.equal(calls.length, 1);
+});
+
+test("conflict, invalid_input and bad_request stop, and the next edit tries once more", async (t) => {
+  for (const code of ["conflict", "invalid_input", "bad_request"]) {
+    await t.test(code, async (t) => {
+      const { autosave, calls, tick } = setup(t);
+      autosave.change({ n: 1 });
+      await tick(2000);
+      calls[0].reject(apiError(code));
+      await settle();
+      assert.deepEqual(autosave.state(), { kind: "stopped", code });
+      await tick(120000);
+      assert.equal(calls.length, 1);
+      autosave.change({ n: 2 });
+      assert.deepEqual(autosave.state(), { kind: "pending" });
+      await tick(2000);
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[1].snapshot, { n: 2 });
+    });
+  }
+});
+
+test("signed out: the local copy is written after a pause in typing, not per keystroke", async (t) => {
+  const { autosave, calls, kept, tick } = setup(t);
+  autosave.change({ n: 1 });
+  await tick(2000);
+  calls[0].reject(apiError("unauthenticated"));
+  await settle();
+  assert.deepEqual(kept, [{ n: 1 }]);
+  autosave.change({ n: 2 });
+  autosave.change({ n: 3 });
+  await tick(1000);
+  autosave.change({ n: 4 });
+  assert.deepEqual(kept, [{ n: 1 }]);
+  await tick(2000);
+  assert.deepEqual(kept, [{ n: 1 }, { n: 4 }]);
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: true });
+  // Leaving the page writes the waiting copy at once.
+  autosave.change({ n: 5 });
+  autosave.keepNow();
+  assert.deepEqual(kept, [{ n: 1 }, { n: 4 }, { n: 5 }]);
+  await tick(5000);
+  assert.equal(kept.length, 3);
+  // Nothing waiting: keepNow writes nothing.
+  autosave.keepNow();
+  assert.equal(kept.length, 3);
+});
+
+test("keepNow also writes the copy waiting during a retry", async (t) => {
+  const { autosave, calls, kept, tick } = setup(t);
+  autosave.change({ n: 1 });
+  await tick(2000);
+  calls[0].reject(apiError("network"));
+  await settle();
+  assert.deepEqual(kept, [{ n: 1 }]);
+  autosave.change({ n: 2 });
+  autosave.keepNow();
+  assert.deepEqual(kept, [{ n: 1 }, { n: 2 }]);
+});
+
+test("a save cancelled by the form that fails signed out still keeps the text", async (t) => {
+  for (const code of ["unauthenticated", "csrf", "network"]) {
+    await t.test(code, async (t) => {
+      const { autosave, calls, kept, tick } = setup(t);
+      autosave.change({ n: 1 });
+      await tick(2000);
+      autosave.cancel();
+      calls[0].reject(apiError(code));
+      await settle();
+      assert.deepEqual(kept, [{ n: 1 }]);
+    });
+  }
+  await t.test("too_large keeps nothing", async (t) => {
+    const { autosave, calls, kept, tick } = setup(t);
+    autosave.change({ n: 1 });
+    await tick(2000);
+    autosave.cancel();
+    calls[0].reject(apiError("too_large"));
+    await settle();
+    assert.deepEqual(kept, []);
+  });
 });

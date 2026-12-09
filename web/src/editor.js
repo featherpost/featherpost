@@ -20,6 +20,8 @@ import {
   pickOffer,
   confirmsSubmit,
   moveCopies,
+  stopMessageKey,
+  createdTitle,
 } from "./editor_logic.js";
 
 /** The document, or null for one with no blocks (ProseMirror needs at
@@ -168,16 +170,31 @@ function main() {
       .then(({ id, edit_url, revision_id }) => {
         data.id = id;
         data.revision_id = revision_id ?? null;
-        // Copies kept under "new" belong to this post now.
-        moveCopies(localStorage, id);
+        // Copies kept under "new" belong to this post now, made from its
+        // first revision.
+        moveCopies(localStorage, id, data.revision_id);
         history.replaceState(null, "", edit_url);
         form.action = `/admin/posts/${id}`;
         form.dataset.postId = String(id);
+        created(id);
       })
       .finally(() => {
         creating = null;
       });
     return creating;
+  }
+
+  /** The page of a post that exists now: preview, trash and the tab title. */
+  function created(id) {
+    document.title = createdTitle(document.title, t("new_title"), t("title"));
+    const previewForm = document.getElementById("preview-form");
+    if (previewForm) previewForm.action = `/admin/posts/${id}/preview`;
+    const previewButton = form.querySelector(".preview-button");
+    if (previewButton) previewButton.disabled = false;
+    const trashForm = document.getElementById("trash-form");
+    if (trashForm) trashForm.action = `/admin/posts/${id}/trash`;
+    const trashButton = form.querySelector(".trash-button");
+    if (trashButton) trashButton.hidden = false;
   }
 
   const autosave = createAutosave({
@@ -216,15 +233,8 @@ function main() {
         }, 1000);
         return;
       }
-      case "stopped": {
-        // "Kept on this device" only when the copy was written.
-        if (s.kept === false) return show(t("save_failed"), "error");
-        const key =
-          { unauthenticated: "signed_out", csrf: "signed_out", too_large: "too_large", invalid_content: "invalid_content", in_trash: "in_trash" }[
-            s.code
-          ] ?? "save_failed";
-        return show(t(key), "error");
-      }
+      case "stopped":
+        return show(t(stopMessageKey(s)), "error");
       default:
     }
   });
@@ -252,7 +262,10 @@ function main() {
   form.addEventListener("input", markSettings);
   form.addEventListener("change", markSettings);
 
+  // The local copy waits for a pause in typing; leaving writes it now.
+  window.addEventListener("pagehide", () => autosave.keepNow());
   window.addEventListener("beforeunload", (event) => {
+    autosave.keepNow();
     if (leaveWarning({ state: autosave.state(), settingsDirty, submitting })) {
       event.preventDefault();
       event.returnValue = "";

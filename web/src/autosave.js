@@ -7,8 +7,9 @@
 /** Failures worth trying again after a wait. A save that throws without a
  * `code` (fetch failed, the answer was not JSON) counts as "network". */
 const RETRY = new Set(["network", "internal"]);
-/** Stops that a new edit may clear: the next text may be small enough. */
-const RESUME_ON_CHANGE = new Set(["too_large", "invalid_content"]);
+/** Stops that a new edit may clear: the next text may be small enough or
+ * valid again, or the conflict gone. Each new edit tries once more. */
+const RESUME_ON_CHANGE = new Set(["too_large", "invalid_content", "invalid_input", "conflict", "bad_request"]);
 /** Stops that `retry()` may clear, e.g. after signing in again in another tab. */
 const RESUME_ON_RETRY = new Set(["unauthenticated", "csrf", ...RESUME_ON_CHANGE]);
 /** Stops after which the text is kept on this device (`keepLocal`). Their
@@ -42,6 +43,23 @@ export function createAutosave({
     } catch {
       return false;
     }
+  }
+
+  /** Write the waiting local copy (after an error or a signed-out stop). */
+  function writeKeep() {
+    if (current.kind === "error") keep(snapshot);
+    else if (current.kind === "stopped" && KEEP_LOCAL.has(current.code)) {
+      set({ kind: "stopped", code: current.code, kept: keep(snapshot) });
+    }
+  }
+
+  /** Write the local copy after a pause in typing, not on every keystroke. */
+  function scheduleKeep() {
+    clearKeepTimer();
+    keepTimer = setTimeout(() => {
+      keepTimer = null;
+      if (!cancelled) writeKeep();
+    }, delayMs);
   }
 
   function clearKeepTimer() {
@@ -103,7 +121,13 @@ export function createAutosave({
     const idle = idleWaiters;
     idleWaiters = [];
     for (const resolve of idle) resolve();
-    if (cancelled) return settleWaiters();
+    if (cancelled) {
+      // Cancelled by the form submit, then failed: the form may fail the
+      // same way (signed out, offline), so the text stays on this device.
+      const code = err && ((typeof err.code === "string" && err.code) || "network");
+      if (code && (RETRY.has(code) || KEEP_LOCAL.has(code))) keep(snapshot ?? snap);
+      return settleWaiters();
+    }
     if (!err) {
       attempt = 0;
       clearKeepTimer();
@@ -138,17 +162,14 @@ export function createAutosave({
       snapshot = snap;
       dirty = true;
       if (current.kind === "stopped") {
-        if (KEEP_LOCAL.has(current.code)) set({ kind: "stopped", code: current.code, kept: keep(snap) });
+        // Signed out: the local copy follows the text after a pause in typing.
+        if (KEEP_LOCAL.has(current.code)) scheduleKeep();
         if (!RESUME_ON_CHANGE.has(current.code)) return;
       }
       // While waiting to retry, the retry saves the newest text; the local
       // copy follows it after a pause in typing.
       if (current.kind === "error") {
-        clearKeepTimer();
-        keepTimer = setTimeout(() => {
-          keepTimer = null;
-          if (!cancelled && current.kind === "error") keep(snapshot);
-        }, delayMs);
+        scheduleKeep();
         return;
       }
       schedule(delayMs);
@@ -167,6 +188,14 @@ export function createAutosave({
       const done = new Promise((resolve) => waiters.push(resolve));
       run();
       return done;
+    },
+
+    /** Write a local copy still waiting for a pause in typing now, e.g.
+     * when the page is being left. */
+    keepNow() {
+      if (keepTimer === null) return;
+      clearKeepTimer();
+      if (!cancelled) writeKeep();
     },
 
     /** Try again now after an error or a stop that may have cleared. */
