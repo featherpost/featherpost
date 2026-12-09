@@ -349,7 +349,7 @@ async fn draft_scheduled_trashed_posts_are_404() {
     let body = doc(serde_json::json!([paragraph("x")]));
     draft(&app, "Just a draft", &body, &[]).await;
     let scheduled = draft(&app, "Later", &body, &[]).await;
-    let now = jiff::Timestamp::now();
+    let now: jiff::Timestamp = "2026-06-01T00:00:00Z".parse().unwrap();
     posts::schedule(
         &app.db,
         &user,

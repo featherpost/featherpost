@@ -165,11 +165,7 @@ impl Theme {
     fn from_files(files: &[ThemeFile]) -> anyhow::Result<Theme> {
         let file = |path: &str| files.iter().find(|(p, _)| *p == path).map(|(_, b)| *b);
         let text = |path: &str| -> anyhow::Result<&'static str> {
-            let bytes = files
-                .iter()
-                .find(|(p, _)| *p == path)
-                .map(|(_, b)| *b)
-                .with_context(|| format!("theme file {path} is missing"))?;
+            let bytes = file(path).with_context(|| format!("theme file {path} is missing"))?;
             std::str::from_utf8(bytes).with_context(|| format!("{path} is not UTF-8"))
         };
 
@@ -296,12 +292,7 @@ fn load_assets(theme: &str, files: &[ThemeFile]) -> anyhow::Result<Vec<ThemeAsse
         let mut css = std::str::from_utf8(bytes)
             .with_context(|| format!("{path} is not UTF-8"))?
             .to_string();
-        for asset in &assets {
-            css = css.replace(
-                &format!("url(\"{}\")", asset.path),
-                &format!("url(\"/assets/{theme}/{}/{}\")", asset.hash8, asset.path),
-            );
-        }
+        css = rewrite_css_urls(&css, theme, &assets);
         assets.push(ThemeAsset::new(
             path.to_string(),
             content_type,
@@ -309,6 +300,41 @@ fn load_assets(theme: &str, files: &[ThemeFile]) -> anyhow::Result<Vec<ThemeAsse
         ));
     }
     Ok(assets)
+}
+
+/// Point every `url(...)` in `css` that names a theme asset at the asset's
+/// hashed URL. Quoted with `"` or `'`, or not quoted at all; `data:`,
+/// `http(s):`, `//` and `#` references and unknown paths stay as written.
+fn rewrite_css_urls(css: &str, theme: &str, assets: &[ThemeAsset]) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("url(") {
+        let (before, after) = rest.split_at(start + "url(".len());
+        out.push_str(before);
+        let Some(close) = after.find(')') else {
+            rest = after;
+            break;
+        };
+        let inner = after[..close].trim();
+        let target = inner
+            .strip_prefix('"')
+            .and_then(|i| i.strip_suffix('"'))
+            .or_else(|| inner.strip_prefix('\'').and_then(|i| i.strip_suffix('\'')))
+            .unwrap_or(inner);
+        let external = ["data:", "http:", "https:", "//", "#"]
+            .iter()
+            .any(|prefix| target.to_ascii_lowercase().starts_with(prefix));
+        match assets.iter().find(|a| !external && a.path == target) {
+            Some(asset) => out.push_str(&format!(
+                "\"/assets/{theme}/{}/{}\"",
+                asset.hash8, asset.path
+            )),
+            None => out.push_str(&after[..close]),
+        }
+        rest = &after[close..];
+    }
+    out.push_str(rest);
+    out
 }
 
 impl ThemeAsset {
@@ -362,6 +388,14 @@ impl Catalogs {
         })
     }
 
+    /// `true` the first time this `(language, key)` is reported missing.
+    fn first_missing(&self, language: &'static str, key: &str) -> bool {
+        self.missing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert((language, key.to_string()))
+    }
+
     /// `t(key, name=value, ...)`: the string for `key` in the site language
     /// with `{name}` replaced; a missing key renders as the key itself.
     fn t(&self, state: &State, key: &str, args: Kwargs) -> Result<String, Error> {
@@ -371,12 +405,7 @@ impl Catalogs {
             SiteLanguage::Vi => &self.vi,
         };
         let Some(text) = catalog.get(key) else {
-            let first = self
-                .missing
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert((lang.code(), key.to_string()));
-            if first {
+            if self.first_missing(lang.code(), key) {
                 tracing::warn!(key, language = lang.code(), "missing theme string");
             }
             return Ok(key.to_string());
@@ -486,11 +515,16 @@ fn date_filter(state: &State, ts: &str) -> Result<String, Error> {
 }
 
 /// `ts|iso`: RFC 3339 in UTC, for `<time datetime>`. Unparseable input is
-/// returned unchanged.
-fn iso_filter(ts: &str) -> String {
+/// a render error, like `date`.
+fn iso_filter(ts: &str) -> Result<String, Error> {
     ts.parse::<Timestamp>()
         .map(|stamp| stamp.to_string())
-        .unwrap_or_else(|_| ts.to_string())
+        .map_err(|_| {
+            Error::new(
+                ErrorKind::InvalidOperation,
+                format!("{ts:?} is not a timestamp"),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -652,6 +686,57 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_string_is_logged_once_per_language() {
+        let catalogs = Catalogs::parse("a = \"A\"", "a = \"A\"").unwrap();
+        assert!(catalogs.first_missing("en", "x"));
+        assert!(!catalogs.first_missing("en", "x"));
+        assert!(catalogs.first_missing("vi", "x"));
+        assert!(catalogs.first_missing("en", "y"));
+    }
+
+    #[test]
+    fn iso_rejects_bad_input() {
+        assert!(render_str(r#"{{ "yesterday"|iso }}"#, "en").is_err());
+        assert!(render_str(r#"{{ ""|iso }}"#, "en").is_err());
+    }
+
+    fn asset(path: &str, hash8: &str) -> ThemeAsset {
+        ThemeAsset {
+            path: path.to_string(),
+            content_type: "font/woff2",
+            bytes: Bytes::new(),
+            hash8: hash8.to_string(),
+        }
+    }
+
+    #[test]
+    fn css_urls_are_rewritten_in_every_quoting_form() {
+        let assets = [asset("fonts/a.woff2", "11111111")];
+        let hashed = r#"url("/assets/t/11111111/fonts/a.woff2")"#;
+        for src in [
+            r#"url("fonts/a.woff2")"#,
+            "url('fonts/a.woff2')",
+            "url(fonts/a.woff2)",
+            "url( fonts/a.woff2 )",
+        ] {
+            let css = format!("a {{ src: {src} format(\"woff2\"); }}");
+            assert_eq!(
+                rewrite_css_urls(&css, "t", &assets),
+                format!("a {{ src: {hashed} format(\"woff2\"); }}"),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn css_urls_that_are_not_theme_assets_stay() {
+        let assets = [asset("fonts/a.woff2", "11111111")];
+        let css = r##"a { b: url(data:image/png;base64,AAAA) url("https://x.example/a.woff2")
+            url('//x.example/a') url(#frag) url(HTTP://x.example/a) url(fonts/missing.woff2) url(unclosed"##;
+        assert_eq!(rewrite_css_urls(css, "t", &assets), css);
+    }
+
+    #[test]
     fn t_fills_placeholders() {
         let out = render_str(r#"{{ t("post.minutes", n=4) }}"#, "vi").unwrap();
         assert_eq!(out, "4 phút đọc");
@@ -671,7 +756,10 @@ mod tests {
     #[test]
     fn t_rejects_unused_values_and_unfilled_placeholders() {
         let err = render_str(r#"{{ t("post.minutes", n=1, m=2) }}"#, "en").unwrap_err();
-        assert!(format!("{err:#}").contains('m'), "{err:#}");
+        assert!(
+            format!("{err:#}").contains("unknown keyword argument 'm'"),
+            "{err:#}"
+        );
         let err = render_str(r#"{{ t("post.minutes") }}"#, "en").unwrap_err();
         assert!(format!("{err:#}").contains("{n}"), "{err:#}");
         assert!(render_str(r#"{{ t("nav.posts", n=1) }}"#, "en").is_err());

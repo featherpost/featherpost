@@ -309,6 +309,11 @@ async fn restore_foreign_revision_is_not_found() {
 
 use jiff::{SignedDuration, Timestamp};
 
+/// A fixed "now" so no test depends on the wall clock.
+fn fixed_now() -> Timestamp {
+    "2026-06-01T00:00:00Z".parse().unwrap()
+}
+
 fn at(base: Timestamp, secs: i64) -> Timestamp {
     base.checked_add(SignedDuration::from_secs(secs)).unwrap()
 }
@@ -370,7 +375,7 @@ async fn publish_requires_title_and_gives_a_slug() {
 #[tokio::test]
 async fn transitions_follow_state_diagram() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let id = saved(&e, "T", "x").await;
     assert_eq!(
         conflict(posts::unpublish(&e.db, &e.user, id).await),
@@ -418,7 +423,7 @@ async fn transitions_follow_state_diagram() {
 #[tokio::test]
 async fn schedule_rejects_past() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let id = saved(&e, "T", "x").await;
     for when in [now, at(now, -60)] {
         match posts::schedule(&e.db, &e.user, id, when, now).await {
@@ -432,7 +437,7 @@ async fn schedule_rejects_past() {
 #[tokio::test]
 async fn publish_due_publishes_only_due() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let soon = saved(&e, "Soon", "x").await;
     let later = saved(&e, "Later", "x").await;
     posts::schedule(&e.db, &e.user, soon, at(now, 1), now)
@@ -465,7 +470,7 @@ async fn publish_due_publishes_only_due() {
 #[tokio::test]
 async fn publish_due_skips_trashed() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let id = saved(&e, "T", "x").await;
     posts::schedule(&e.db, &e.user, id, at(now, 1), now)
         .await
@@ -483,7 +488,7 @@ async fn publish_due_skips_trashed() {
 #[tokio::test]
 async fn restore_scheduled_becomes_draft() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let id = saved(&e, "T", "x").await;
     posts::schedule(&e.db, &e.user, id, at(now, 60), now)
         .await
@@ -518,7 +523,7 @@ async fn restore_published_stays_published() {
 #[tokio::test]
 async fn trashed_post_cannot_change() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let id = saved(&e, "T", "x").await;
     posts::trash(&e.db, &e.user, id).await.unwrap();
     let content = doc_with("y");
@@ -648,7 +653,7 @@ async fn published_post(e: &Env, title: &str, text: &str, tags: &[&str]) -> i64 
 #[tokio::test]
 async fn public_reads_hide_drafts_scheduled_and_trashed() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let draft_id = saved(&e, "Draft", "x").await;
     let scheduled = saved(&e, "Scheduled", "x").await;
     posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)
@@ -782,7 +787,7 @@ async fn tags_of_unpublished_posts_stay_hidden() {
 #[tokio::test]
 async fn published_or_scheduled_post_keeps_a_title() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let live = published_post(&e, "Live", "x", &[]).await;
     let scheduled = saved(&e, "Later", "x").await;
     posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)
@@ -884,7 +889,7 @@ async fn search_survives_fts_syntax() {
 #[tokio::test]
 async fn admin_filters() {
     let e = env().await;
-    let now = Timestamp::now();
+    let now = fixed_now();
     let draft_id = saved(&e, "Draft", "x").await;
     let scheduled = saved(&e, "Scheduled", "x").await;
     posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)

@@ -272,8 +272,8 @@ async fn form_schedule_needs_time() {
     ]);
     assert_eq!(submit(&app, &cookie, &path, &body).await.0, 422);
 
-    let at = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48);
-    let at = at.to_string();
+    // Far in the future so the handler's own clock never matters.
+    let at = "2099-01-01T00:00:00Z".to_string();
     let body = form(&[
         ("title", "Later"),
         ("content_json", &content),
@@ -519,11 +519,9 @@ async fn save_button_label_follows_status() {
             .contains("aria-label=\"Save draft\"")
     );
 
-    let at = (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24)).to_string();
-    let at: jiff::Timestamp = at.parse().unwrap();
-    posts::schedule(&app.db, &user, id, at, jiff::Timestamp::now())
-        .await
-        .unwrap();
+    let now: jiff::Timestamp = "2026-06-01T00:00:00Z".parse().unwrap();
+    let at = now + jiff::SignedDuration::from_hours(24);
+    posts::schedule(&app.db, &user, id, at, now).await.unwrap();
     let body = get_with(&app, HOST, &path, &en).await.2;
     let button = save_button(&body).unwrap();
     assert!(button.contains("Save changes") && !button.contains("Save draft"));

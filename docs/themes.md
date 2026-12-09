@@ -63,7 +63,7 @@ no per-reader negotiation: a blog has one language.
 | `t(key, name=value, ...)` | The string for `key` in the site language, with every `{name}` replaced by the value in one pass (a value is never searched for placeholders). A placeholder without a value, or a value no placeholder uses, is a render error. A missing key renders the key itself and is logged once. The result is escaped like any other text. |
 | `asset_url(path)` | `/assets/{theme}/{hash8}/{path}` for a file under `assets/`; an unknown path is a render error. |
 | `ts\|date` | A stored UTC timestamp as a date in the site time zone and language: `December 2, 2026`, `2 tháng 12, 2026`. |
-| `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. |
+| `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. Text that is not a timestamp is a render error. |
 
 Plus minijinja's built-in filters and tests (`length`, `upper`, `default`,
 `escape`, ...).
@@ -129,9 +129,10 @@ carry `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or an
 unknown path is a 404. Always build asset links with `asset_url()`.
 
 Allowed file types: `.css`, `.woff2`, `.svg`, `.png`, `.txt`. In a stylesheet
-a reference written exactly as `url("fonts/x.woff2")` (path relative to
-`assets/`, double quotes) is rewritten to the hashed URL when the theme loads,
-so fonts and images are cached forever too.
+a reference such as `url("fonts/x.woff2")`, `url('fonts/x.woff2')` or
+`url(fonts/x.woff2)` (path relative to `assets/`) is rewritten to the hashed
+URL when the theme loads, so fonts and images are cached forever too.
+`data:`, `http(s):`, `//` and `#` references are left alone.
 
 Fonts are self-hosted; a theme must not load anything from another origin.
 The built-in theme ships Be Vietnam Pro (interface), Literata (articles),
