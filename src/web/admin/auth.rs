@@ -12,9 +12,9 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::security::client_ip::client_ip;
 use crate::security::rate_limit::login_keys;
 use crate::services::{self, ServiceError};
+use crate::web::client_ip::client_ip;
 use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PeerAddr};
 
