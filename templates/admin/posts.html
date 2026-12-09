@@ -8,6 +8,17 @@
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
 </div>
 </div>
+{%- if notice %}
+<div class="notice list-notice" role="status">
+<span>{{ t(notice) }}</span>
+{%- if undo_id %}
+<form method="post" action="/admin/posts/{{ undo_id }}/restore">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="link-button" type="submit">{{ t("posts.undo") }}</button>
+</form>
+{%- endif %}
+</div>
+{%- endif %}
 <div class="list-bar">
 <nav class="tabs" aria-label="{{ t('nav.posts') }}">
 {%- for tab in status_tabs %}

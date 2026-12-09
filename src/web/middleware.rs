@@ -72,7 +72,7 @@ pub(crate) async fn require_session(
 }
 
 /// Path and query of a same-origin `Referer`.
-fn referer_path(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn referer_path(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
     let referer = headers.get(header::REFERER)?.to_str().ok()?;
     let authority = authority(referer)?;

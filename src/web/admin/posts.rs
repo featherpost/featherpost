@@ -17,6 +17,7 @@ use crate::web::extract::{CsrfToken, CurrentUser};
 
 mod editor;
 mod revisions;
+mod trash;
 
 const PER_PAGE: u32 = 20;
 
@@ -27,6 +28,12 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/posts/{id}", post(editor::update))
         .route("/admin/posts/{id}/edit", get(editor::edit))
         .route("/admin/posts/{id}/revisions", get(revisions::show))
+        .route("/admin/posts/{id}/trash", post(trash::trash))
+        .route("/admin/posts/{id}/restore", post(trash::restore))
+        .route(
+            "/admin/posts/{id}/purge",
+            get(trash::confirm_purge).post(trash::purge),
+        )
         .route(
             "/admin/posts/{id}/revisions/{revision_id}/restore",
             post(revisions::restore),
@@ -39,6 +46,10 @@ struct ListQuery {
     q: Option<String>,
     /// Parsed by hand: a stray `page=abc` shows page 1 instead of an error.
     page: Option<String>,
+    /// `trashed`, `restored`, `purged`, `in_trash` or `not_in_trash`.
+    notice: Option<String>,
+    /// The post the notice is about (for the Undo form); numeric or ignored.
+    post: Option<String>,
 }
 
 /// The tabs, in display order: query value, catalog key, filter.
@@ -158,6 +169,12 @@ async fn list(
         })
         .collect();
 
+    let notice = query.notice.as_deref().and_then(trash::notice_key);
+    let undo_id = match (query.notice.as_deref(), query.post.as_deref()) {
+        (Some("trashed"), Some(id)) => id.parse::<i64>().ok(),
+        _ => None,
+    };
+
     let page = super::Page {
         template: "posts.html",
         active: "posts",
@@ -165,6 +182,8 @@ async fn list(
         csrf: Some(csrf.value.as_str()),
         extra: context! {
             rows => rows,
+            notice => notice,
+            undo_id => undo_id,
             status_tabs => tabs,
             status => status,
             q => &q,

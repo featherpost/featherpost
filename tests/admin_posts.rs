@@ -174,3 +174,230 @@ async fn list_view_link_uses_public_host_in_split_mode() {
     let html = reply.2.replace("&#x2f;", "/");
     assert!(html.contains("href=\"https://blog.example.com/posts/xin-chao\""));
 }
+
+/// A urlencoded form carrying only the CSRF field.
+fn csrf_form() -> String {
+    format!("_csrf={CSRF}")
+}
+
+async fn act(app: &TestApp, cookie: &str, path: &str, extra: &[(&str, &[u8])]) -> Reply {
+    post_form_from(app, HOST, path, cookie, &csrf_form(), extra, None).await
+}
+
+#[tokio::test]
+async fn trash_and_restore_from_list() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài sẽ xóa").await;
+
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts?notice=trashed&post={id}")
+    );
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_some()
+    );
+
+    // The notice offers Undo as a POST restore form.
+    let body = list(&app, &cookie, &format!("?notice=trashed&post={id}"), &[])
+        .await
+        .2;
+    assert!(body.contains(&format!("action=\"/admin/posts/{id}/restore\"")));
+    assert!(body.contains("Hoàn tác") || body.contains("Undo"));
+    // A non-numeric post id offers no Undo form.
+    let body = list(&app, &cookie, "?notice=trashed&post=x%22%3E", &[])
+        .await
+        .2;
+    assert!(!body.contains("/restore\""));
+
+    // The Referer under /admin/posts is kept, with its query.
+    let other = draft(&app, &user, "Bài khác").await;
+    let referer = b"http://localhost/admin/posts?status=draft&page=2";
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{other}/trash"),
+        &[("referer", referer)],
+    )
+    .await;
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts?status=draft&page=2&notice=trashed&post={other}")
+    );
+
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/restore"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=trash&notice=restored"
+    );
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_none()
+    );
+    let body = list(&app, &cookie, "?status=trash&notice=restored", &[])
+        .await
+        .2;
+    assert!(body.contains("class=\"notice"));
+}
+
+#[tokio::test]
+async fn trash_redirect_ignores_foreign_referer() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    for referer in [
+        &b"https://evil.example/"[..],
+        b"https://evil.example/admin/posts",
+        b"http://localhost/admin/settings",
+        b"http://localhost/admin/postsx",
+    ] {
+        let id = draft(&app, &user, "Bài").await;
+        let reply = act(
+            &app,
+            &cookie,
+            &format!("/admin/posts/{id}/trash"),
+            &[("referer", referer)],
+        )
+        .await;
+        assert_eq!(reply.0, 303);
+        assert_eq!(
+            reply.1["location"],
+            format!("/admin/posts?notice=trashed&post={id}"),
+            "{}",
+            String::from_utf8_lossy(referer)
+        );
+    }
+}
+
+#[tokio::test]
+async fn purge_needs_confirmation_page_then_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài <b>xóa</b> hẳn").await;
+    posts::trash(&app.db, &user, id).await.unwrap();
+
+    let path = format!("/admin/posts/{id}/purge");
+    let en = get_with(
+        &app,
+        HOST,
+        &path,
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"en")],
+    )
+    .await;
+    assert_eq!(en.0, 200, "{}", en.2);
+    assert!(en.2.contains("Delete forever?"));
+    assert!(
+        en.2.contains("&lt;b&gt;xóa&lt;&#x2f;b&gt;") || en.2.contains("&lt;b&gt;xóa&lt;/b&gt;")
+    );
+    assert!(!en.2.contains("<b>xóa</b>"));
+    assert!(en.2.contains("This cannot be undone."));
+    assert!(en.2.contains("status=trash"));
+    assert!(en.2.contains("method=\"post\""));
+    let vi = get_with(
+        &app,
+        HOST,
+        &path,
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert!(vi.2.contains("Xóa vĩnh viễn?"));
+    assert!(vi.2.contains("Không thể hoàn tác."));
+
+    // Still there after the GET.
+    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+    let reply = act(&app, &cookie, &path, &[]).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=trash&notice=purged"
+    );
+    assert!(posts::get_for_edit(&app.db, id).await.is_err());
+    let body = list(&app, &cookie, "?status=trash&notice=purged", &[])
+        .await
+        .2;
+    assert!(body.contains("class=\"notice"));
+}
+
+#[tokio::test]
+async fn purge_live_post_is_404_on_get_and_redirects_on_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài còn sống").await;
+    let path = format!("/admin/posts/{id}/purge");
+
+    let reply = get_with(&app, HOST, &path, &[("cookie", cookie.as_bytes())]).await;
+    assert_eq!(reply.0, 404);
+    let reply = act(&app, &cookie, &path, &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=not_in_trash");
+    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+
+    // Restoring a live post and trashing a trashed one conflict the same way.
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/restore"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=not_in_trash");
+    posts::trash(&app.db, &user, id).await.unwrap();
+    let reply = act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(reply.1["location"], "/admin/posts?notice=in_trash");
+    let body = list(&app, &cookie, "?notice=in_trash", &[]).await.2;
+    assert!(body.contains("class=\"notice"));
+
+    // Unknown ids are 404 everywhere.
+    let reply = get_with(
+        &app,
+        HOST,
+        "/admin/posts/9999/purge",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+    for action in ["trash", "restore", "purge"] {
+        let reply = act(&app, &cookie, &format!("/admin/posts/9999/{action}"), &[]).await;
+        assert_eq!(reply.0, 404, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn trash_actions_need_csrf() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài").await;
+    for action in ["trash", "restore", "purge"] {
+        let reply = post_form_from(
+            &app,
+            HOST,
+            &format!("/admin/posts/{id}/{action}"),
+            &cookie,
+            "_csrf=wrong",
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(reply.0, 403, "{action}");
+    }
+    assert!(
+        posts::get_for_edit(&app.db, id)
+            .await
+            .unwrap()
+            .post
+            .deleted_at
+            .is_none()
+    );
+}

@@ -1236,3 +1236,25 @@ fieldset.field legend {
   .revision-side { padding: 12px; }
   .revision-head .button { min-height: 44px; }
 }
+
+/* Trash notices and the delete-forever page. */
+.list-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.list-notice form { margin: 0; }
+.list-notice .link-button { min-height: 44px; padding: 0 8px; }
+.purge-card { max-width: 560px; padding: 24px; }
+.purge-card p { margin: 0 0 20px; overflow-wrap: anywhere; }
+.purge-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.purge-actions form { margin: 0; }
+.purge-actions .button { min-height: 44px; }
+.button-danger-solid {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
