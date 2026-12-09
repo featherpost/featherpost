@@ -62,13 +62,8 @@ impl Writer {
 
     /// `<name attr="value">` (attribute values are escaped).
     pub fn open(&mut self, name: &str, attrs: &[(&str, &str)]) {
-        self.out.push('<');
-        self.out.push_str(name);
-        for (key, value) in attrs {
-            self.out
-                .push_str(&format!(" {key}=\"{}\"", escape_attr(value)));
-        }
-        self.out.push_str(">\n");
+        self.out
+            .push_str(&format!("<{name}{}>\n", attributes(attrs)));
     }
 
     pub fn close(&mut self, name: &str) {
@@ -129,6 +124,22 @@ mod tests {
         assert_eq!(escape_text(dirty), "ab\tc\nd\re");
         assert_eq!(escape_attr(dirty), "ab&#9;c&#10;d&#13;e");
         assert_eq!(cdata(dirty), "<![CDATA[ab\tc\nd\re]]>");
+    }
+
+    #[test]
+    fn writer_escapes_attributes_in_every_element_form() {
+        let mut xml = Writer::new();
+        xml.open("a", &[("k", "v\"<")]);
+        xml.empty("b", &[("k", "v\"<")]);
+        xml.text_with("c", &[("k", "v\"<")], "t");
+        let out = xml.finish();
+        for line in [
+            "<a k=\"v&quot;&lt;\">",
+            "<b k=\"v&quot;&lt;\"/>",
+            "<c k=\"v&quot;&lt;\">t</c>",
+        ] {
+            assert!(out.contains(line), "{line}: {out}");
+        }
     }
 
     #[test]

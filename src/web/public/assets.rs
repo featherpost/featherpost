@@ -3,12 +3,12 @@
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
+use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
+use super::headers;
 use crate::app::AppState;
-use crate::error::AppError;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/assets/{theme}/{hash}/{*path}", get(show))
@@ -23,10 +23,7 @@ async fn show(
         .flatten();
     let Some(asset) = asset else {
         // An old or mistyped URL: never let a cache keep the miss.
-        let mut res = AppError::NotFound.into_response();
-        res.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        return res;
+        return headers::plain_not_found();
     };
     (
         [

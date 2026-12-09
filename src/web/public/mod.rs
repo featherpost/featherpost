@@ -140,8 +140,8 @@ fn url(text: String) -> Value {
 /// Absolute base URL of the blog, without a trailing slash:
 /// `https://{PUBLIC_HOST}` in split and single mode, `http://{Host}` locally.
 /// The local Host header ends up in URLs, so it is lowercased and used only
-/// when it holds nothing but letters, digits and `. : - [ ]`; otherwise the
-/// base is `http://localhost`.
+/// when it starts with a letter, a digit or `[` and holds nothing but
+/// letters, digits and `. : - [ ]`; otherwise the base is `http://localhost`.
 pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
     match (cfg.mode, cfg.public_host.as_deref()) {
         (DeployMode::Split | DeployMode::Single, Some(public)) => format!("https://{public}"),
@@ -149,7 +149,7 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
             let host = host
                 .map(|h| h.trim().to_ascii_lowercase())
                 .filter(|h| {
-                    !h.is_empty()
+                    h.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '[')
                         && h.chars().all(|c| {
                             c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '[' | ']')
                         })
@@ -243,12 +243,7 @@ async fn fallback(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -
         .iter()
         .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")));
     if private {
-        let mut res = AppError::NotFound.into_response();
-        res.headers_mut().insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
-        return res;
+        return headers::plain_not_found();
     }
     not_found(&state, &headers, path).await
 }
@@ -286,7 +281,19 @@ mod tests {
         assert_eq!(base_url(&local, Some("Blog.Local")), "http://blog.local");
         assert_eq!(base_url(&local, Some("[::1]:3000")), "http://[::1]:3000");
         assert_eq!(base_url(&local, None), "http://localhost");
-        for bad in ["a/b", "a b", "x\"><script>", "", "a@b", "é.test"] {
+        for bad in [
+            "a/b",
+            "a b",
+            "x\"><script>",
+            "",
+            "a@b",
+            "é.test",
+            ":",
+            ":80",
+            "-",
+            ".",
+            "]",
+        ] {
             assert_eq!(base_url(&local, Some(bad)), "http://localhost", "{bad}");
         }
     }

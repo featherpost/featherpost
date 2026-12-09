@@ -39,12 +39,52 @@ fn rfc3339_date(stored: &str) -> Option<String> {
     stored.parse::<Timestamp>().ok().map(|ts| ts.to_string())
 }
 
-/// The summary, or the first characters of the plain text.
+/// The summary, or the first characters of the plain text with every run
+/// of whitespace (newlines included) collapsed to one space.
 fn description(summary: &str, body_text: &str) -> String {
-    if summary.trim().is_empty() {
-        body_text.trim().chars().take(DESCRIPTION_CHARS).collect()
-    } else {
-        summary.to_string()
+    if !summary.trim().is_empty() {
+        return summary.to_string();
+    }
+    let mut out = String::new();
+    for word in body_text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+        if out.chars().count() >= DESCRIPTION_CHARS {
+            break;
+        }
+    }
+    // Cut at the limit; the cut may leave a trailing space.
+    let cut: String = out.chars().take(DESCRIPTION_CHARS).collect();
+    cut.trim_end().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn description_prefers_the_summary() {
+        assert_eq!(description("  Mine ", "body"), "  Mine ");
+    }
+
+    #[test]
+    fn description_fallback_collapses_whitespace_and_trims() {
+        assert_eq!(
+            description("", "\n First line\n\n  second\t\tline \n"),
+            "First line second line"
+        );
+        assert_eq!(description("  ", ""), "");
+    }
+
+    #[test]
+    fn description_fallback_is_cut_at_the_limit() {
+        let text = "word ".repeat(200);
+        let out = description("", &text);
+        assert!(out.chars().count() <= DESCRIPTION_CHARS);
+        assert!(!out.ends_with(' '));
+        assert!(out.starts_with("word word"));
     }
 }
 

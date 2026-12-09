@@ -5,6 +5,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::error::AppError;
 use crate::page_cache::CachedPage;
 pub use crate::page_cache::etag;
 
@@ -100,6 +101,15 @@ pub fn uncached(status: StatusCode, html: String) -> Response {
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     with_csp(res)
+}
+
+/// The plain `404` for paths that are not pages (assets, private prefixes):
+/// no theme, `no-store` so no cache keeps the miss.
+pub fn plain_not_found() -> Response {
+    let mut res = AppError::NotFound.into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
 }
 
 fn with_csp(mut res: Response) -> Response {

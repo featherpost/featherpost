@@ -636,8 +636,10 @@ async fn search_ignores_fts_syntax() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(&"a".repeat(200)));
     assert!(!body.contains(&"a".repeat(201)));
-    let (status, _, _) = get(&app, "localhost", "/search?q=hello&page=abc").await;
-    assert_eq!(status, StatusCode::OK);
+    // A page that is not a page number is a themed 404.
+    let (status, headers, _) = get(&app, "localhost", "/search?q=hello&page=abc").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
 }
 
 #[tokio::test]
@@ -1101,4 +1103,114 @@ async fn cache_cleared_after_setup() {
     let reply = post_form_from(&app, "localhost", "/admin/setup", &cookie, &body, &[], None).await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
     assert!(home(&app).await.contains("Fresh blog"));
+}
+
+#[tokio::test]
+async fn canonical_in_local_mode_ignores_a_hostile_host() {
+    let app = app_with(&[]).await;
+    for host in ["a\"><b>x", "evil host", "x'y", ":", "a/b"] {
+        let (status, _, body) = get(&app, host, "/").await;
+        assert_eq!(status, StatusCode::OK, "{host:?}");
+        assert!(
+            body.contains(r#"<link rel="canonical" href="http://localhost/">"#),
+            "{host:?}: {body}"
+        );
+        assert!(
+            body.contains(r#"<meta property="og:url" content="http://localhost/">"#),
+            "{host:?}"
+        );
+        assert!(
+            !body.contains("evil host") && !body.contains("<b>x"),
+            "{host:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn not_found_page_has_no_canonical_or_og_url() {
+    let app = app_with(&[]).await;
+    for path in ["/posts/nope", "/nothing-here"] {
+        let (status, _, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(body.contains("noindex"), "{path}");
+        assert!(!body.contains(r#"rel="canonical""#), "{path}");
+        assert!(!body.contains("og:url"), "{path}");
+    }
+    // Real pages keep both.
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert!(home.contains(r#"rel="canonical""#) && home.contains("og:url"));
+}
+
+#[tokio::test]
+async fn search_reads_odd_queries_leniently() {
+    let app = app_with(&[]).await;
+    let user = author(&app).await;
+    let id = draft(
+        &app,
+        "Alpha story",
+        &doc(serde_json::json!([paragraph("alpha beta")])),
+        &[],
+    )
+    .await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    for path in [
+        "/search?q=alpha&q=beta",
+        "/search?q=%FF",
+        "/search?q=%FFalpha",
+        "/search?q=alpha&page=1&page=2",
+        "/search?q=alpha&page=1&page=%FF",
+    ] {
+        let (status, headers, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(headers["content-security-policy"], PUBLIC_CSP, "{path}");
+        assert_eq!(headers["cache-control"], "no-store", "{path}");
+    }
+    // The first `q` wins.
+    let (_, _, body) = get(&app, "localhost", "/search?q=alpha&q=zzz").await;
+    assert!(body.contains("Alpha story"), "{body}");
+    // A page that cannot be read is the themed 404, with the public headers.
+    let (status, headers, body) = get(&app, "localhost", "/search?q=alpha&page=%FF").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
+    assert!(body.contains("Page not found"));
+    // A page past the end is the themed 404.
+    let (status, headers, body) = get(&app, "localhost", "/search?q=alpha&page=9").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["content-security-policy"], PUBLIC_CSP);
+    assert!(body.contains("Page not found"));
+}
+
+#[tokio::test]
+async fn feed_keeps_cdata_terminator_text_and_collapses_description_whitespace() {
+    let app = app_with(&[]).await;
+    let user = author(&app).await;
+    let body = doc(serde_json::json!([
+        paragraph("code ]]> end"),
+        paragraph("second\n\n   paragraph"),
+    ]));
+    let id = draft(&app, "Terminator", &body, &[]).await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let (status, _, xml) = get(&app, "localhost", "/feed.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    // The body is escaped before it is wrapped, so the text reaches the
+    // reader whole and the only `]]>` in the element is the one closing the
+    // CDATA section.
+    let content = xml
+        .split("<content:encoded>")
+        .nth(1)
+        .and_then(|rest| rest.split("</content:encoded>").next())
+        .unwrap();
+    assert!(content.contains("code ]]&gt; end"), "{content}");
+    assert_eq!(content.matches("]]>").count(), 1, "{content}");
+    assert_eq!(content.matches("<![CDATA[").count(), 1, "{content}");
+    let description = xml
+        .split("<description>")
+        .nth(2)
+        .and_then(|rest| rest.split("</description>").next())
+        .unwrap();
+    assert!(
+        description.contains("code ]]&gt; end second paragraph"),
+        "{description:?}"
+    );
+    assert!(!description.contains('\n'));
 }

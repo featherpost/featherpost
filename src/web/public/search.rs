@@ -1,12 +1,11 @@
 //! `GET /search?q=&page=`: search published posts. Never cached.
 
 use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
 use minijinja::context;
-use serde::Deserialize;
 
 use super::home::parse_page;
 use super::{Request, finish, headers, post_item, url};
@@ -23,17 +22,38 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/search", get(search))
 }
 
-#[derive(Deserialize)]
+/// The query string, read leniently so a strange one still gets the themed
+/// page and the public headers: the first `q` and the first `page` win, and
+/// bytes that are not UTF-8 are replaced.
 struct Params {
     q: Option<String>,
     page: Option<String>,
 }
 
+impl Params {
+    fn parse(raw: Option<&str>) -> Self {
+        // Reading into pairs never fails; invalid UTF-8 becomes U+FFFD.
+        let pairs: Vec<(String, String)> =
+            serde_urlencoded::from_str(raw.unwrap_or_default()).unwrap_or_default();
+        let first = |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        Self {
+            q: first("q"),
+            page: first("page"),
+        }
+    }
+}
+
 async fn search(
     State(state): State<AppState>,
-    Query(params): Query<Params>,
+    RawQuery(raw): RawQuery,
     req_headers: HeaderMap,
 ) -> Response {
+    let params = Params::parse(raw.as_deref());
     let result = render(&state, &req_headers, params).await;
     finish(&state, &req_headers, "/search", result).await
 }
@@ -61,8 +81,11 @@ async fn render(
         .chars()
         .take(MAX_QUERY_CHARS)
         .collect();
-    // A bad page number reads as the first page.
-    let number = params.page.as_deref().and_then(parse_page).unwrap_or(1);
+    // No `page` is the first page; one that is not a page number is not found.
+    let number = match params.page.as_deref() {
+        None => 1,
+        Some(text) => parse_page(text).ok_or(AppError::NotFound)?,
+    };
     let listed = services::posts::search_published(&state.db, &query, number, PER_PAGE).await?;
     let total_pages = listed.pages();
     if number > total_pages {

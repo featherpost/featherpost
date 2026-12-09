@@ -10,9 +10,9 @@
 {% endif %}<meta property="og:title" content="{{ site.title }}">
 <meta property="og:type" content="website">
 {%- endblock %}
-<meta property="og:url" content="{{ canonical }}">
-<meta property="og:site_name" content="{{ site.title }}">
+{% block canonical %}<meta property="og:url" content="{{ canonical }}">
 <link rel="canonical" href="{{ canonical }}">
+{% endblock %}<meta property="og:site_name" content="{{ site.title }}">
 <link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ nav.feed }}">
 <link rel="icon" type="image/svg+xml" href="{{ asset_url('logo.svg') }}">
 <link rel="stylesheet" href="{{ asset_url('style.css') }}">

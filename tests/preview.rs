@@ -317,3 +317,15 @@ async fn preview_is_not_cached() {
     assert!(second.2.contains("second words"), "{}", second.2);
     assert!(!second.2.contains("first words"));
 }
+
+#[tokio::test]
+async fn preview_page_has_no_canonical_or_og_url() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "x").await;
+    let page = get(&app, HOST, &format!("/preview/{}", token(&app, id))).await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(!page.2.contains(r#"rel="canonical""#), "{}", page.2);
+    assert!(!page.2.contains("og:url"));
+}
