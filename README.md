@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: pre-alpha (milestone M0).** The server skeleton, host routing, database and Docker packaging work. Writing posts, themes and the admin UI are under active development. Do not run it in production yet.
+> ⚠️ **Status: pre-alpha (milestone M5).** The public blog works: a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, on top of the editor, admin and Docker packaging. Importing files, uploading themes and HTML posts are still under development. Do not run it in production yet.
 
 ## Why Featherpost?
 

@@ -134,12 +134,26 @@ a reference written exactly as `url("fonts/x.woff2")` (path relative to
 so fonts and images are cached forever too.
 
 Fonts are self-hosted; a theme must not load anything from another origin.
-The built-in theme ships Be Vietnam Pro, Literata, Inter and Source Serif 4
-(woff2, each with its SIL Open Font License file). Post bodies mark an author's
+The built-in theme ships Be Vietnam Pro (interface), Literata (articles),
+Inter and Source Serif 4 (the extra post-font choices); each is woff2 in the
+`latin`, `latin-ext` and `vietnamese` subsets with its SIL Open Font License
+file (`OFL-<family>.txt`). Lora and Noto Serif are fallback stacks only. Post bodies mark an author's
 font choice with a class from `render::doc::FONTS` (`font-inter`,
 `font-source-serif-4`, ...); a theme styles those classes.
 
-## 8. Limits
+## 8. Previews
+
+`/preview/{token}` renders the post's newest text (autosave included) through
+`post.html` with `preview: true`, in the site language, so a theme shows its
+banner (`preview.banner`) and the author sees the real page. There are no
+neighbours (`older` and `newer` are `none`) and `published_at` is the
+publication time, or the current time for a post not published yet. Previews
+are never cached, carry no `ETag`, and send `no-store`,
+`X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. Their
+Content Security Policy is stricter than the public one: it allows the theme's
+own styles, fonts and images but no scripts ([security](security.md#46-response-headers)).
+
+## 9. Limits
 
 - **Fuel:** a render may run at most 50 000 template instructions. A theme that
   loops past that fails the request instead of holding a worker.

@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented (M0–M2) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M5) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -21,40 +21,45 @@ src/
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
+├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
 ├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
-│                      posts (drafts, revisions, life cycle, queries), slugs, search (FTS5 query building)
+│                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post preview tokens)
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
 │   ├── sanitize.rs    second pass with ammonia
-│   └── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
+│   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
+│   ├── theme.rs       theme engine: loads themes/default/, t(), asset_url(), date and iso filters, fuel limit, hashed assets
+│   ├── dates.rs       public dates in the site time zone and language; RFC 2822 and RFC 3339
+│   └── xml.rs         escaping XML writer for the feed and sitemap
+├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown
 └── web/
-    ├── mod.rs         HTML helpers (temporary until the theme engine)
+    ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public.rs      public routes
+    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets, headers (CSP, ETag, 304); page cache layer in mod.rs
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
     ├── middleware.rs  same-origin check, session requirement, no-store
-    ├── preview.rs     GET /preview/{token} (public routes only)
+    ├── preview.rs     GET /preview/{token} (public routes only), rendered through the theme
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave); see api.md §6
     └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
                        posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs
 (planned)
 ├── repo/, services/   html_pages, media, notifications
-├── render/            markdown.rs, theme.rs, fonts.rs
+├── render/            markdown.rs, fonts.rs
 ├── storage/           atomic file writes, safe zip extraction, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
-├── jobs/              storage monitor, scheduler, maintenance
+├── jobs/              storage monitor, maintenance (the scheduler exists)
 └── import/            bundle analysis and confirmation (Markdown and HTML)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
+themes/default/       the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
-themes/                built-in themes (planned)
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 ```
@@ -86,6 +91,8 @@ request ─► Router
                  └─ Site::Unknown  → 421 Misdirected Request
 ```
 
+Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). Previews, `/search`, 404s and assets are outside the cache.
+
 Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup and assets need a session; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
 
 ## 5. State
@@ -97,9 +104,11 @@ pub struct AppState {
     pub admin: Arc<AdminTemplates>,            // embedded admin templates
     pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per email, in memory
     pub setup_token: Arc<Mutex<Option<String>>>, // one-time first-run token
+    pub preview_key: Arc<[u8; 32]>,            // signs preview links
+    pub theme: Arc<Theme>,                     // the built-in default theme (render::theme)
+    pub pages: Arc<PageCache>,                 // rendered public pages, 32 MiB cap, cleared as a whole on any change
     // planned:
-    // themes: Arc<ThemeEngine>,         ArcSwap<minijinja::Environment>, hot-swapped on activation
-    // page_cache: moka::future::Cache,  rendered public HTML, ~32 MB cap, cleared on content/theme change
+    // theme: ArcSwap, hot-swapped on activation (v0.2)
     // notifier, storage, …
 }
 ```
@@ -117,13 +126,13 @@ Browser zips folders (fflate) → `POST /admin/import` streams to `data/tmp/impo
 ### 6.3 Theme activation
 Upload → manifest check → compile → render fixtures → install under `data/themes/<name>/<version>/` → preview via signed token on the public host → activate: update `settings.active_theme`, swap the minijinja environment, clear the cache, audit.
 
-## 7. Background jobs (planned)
+## 7. Background jobs
 
 | Job | Interval | Purpose |
 |-----|----------|---------|
-| storage_monitor | 10 min (+ before uploads) | disk and quota levels, notifications with hysteresis |
-| scheduler | 1 min | publish scheduled posts |
-| maintenance | hourly / daily | WAL checkpoint, expired sessions and imports, `PRAGMA integrity_check` weekly |
+| scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
+| storage_monitor (planned) | 10 min (+ before uploads) | disk and quota levels, notifications with hysteresis |
+| maintenance (planned) | hourly / daily | WAL checkpoint, expired sessions and imports, `PRAGMA integrity_check` weekly |
 
 ## 8. Errors and logging
 

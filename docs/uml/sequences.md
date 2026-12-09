@@ -245,7 +245,7 @@ sequenceDiagram
     Note over R,C: Scripts run in the pages origin and cannot read blog or admin cookies.
 ```
 
-## 9. Scheduler publishes due posts
+## 9. Scheduler publishes due posts (impl.)
 
 ```mermaid
 sequenceDiagram
@@ -264,4 +264,41 @@ sequenceDiagram
             S->>PC: clear
         end
     end
+```
+
+## 10. Reader views a page (impl.)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor R as Reader
+    participant W as web::public (cache layer)
+    participant PC as page cache
+    participant H as page handler
+    participant S as services
+    participant T as render::theme
+    R->>W: GET /posts/my-post (If-None-Match?)
+    W->>PC: get(host + path)
+    alt cache hit
+        PC-->>W: body, ETag
+        alt If-None-Match equals ETag
+            W-->>R: 304, ETag, CSP
+        else
+            W-->>R: 200, Cache-Control: no-cache, ETag, CSP
+        end
+    else cache miss
+        W->>H: request without If-None-Match
+        H->>S: published_by_slug, neighbours, site settings
+        S-->>H: post data (published, not trashed only)
+        H->>T: render post.html
+        T-->>H: HTML
+        H-->>W: 200 page
+        W->>PC: insert if no clear happened meanwhile and room is left
+        alt If-None-Match equals ETag
+            W-->>R: 304
+        else
+            W-->>R: 200, ETag, CSP
+        end
+    end
+    Note over R,PC: Any admin or API change, setup or the scheduler clears the whole cache. 404s, /search and previews are never stored.
 ```

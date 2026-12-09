@@ -18,7 +18,7 @@ flowchart TB
         web["web/<br/>public, admin, health"]
         api["web/api/v1/ (planned)"]
     end
-    jobs["jobs/ (planned)<br/>scheduler, storage monitor, maintenance"]
+    jobs["jobs/<br/>scheduler (impl.); storage monitor, maintenance (planned)"]
     subgraph domain["Domain layer"]
         services["services/"]
         import["import/ (planned)"]
@@ -34,14 +34,14 @@ flowchart TB
     main --> app
     main --> config
     main --> db
-    main -.-> jobs
+    main --> jobs
     app --> web
     app -.-> api
     web --> services
     api -.-> services
     web --> render
     web -.-> security
-    jobs -.-> services
+    jobs --> services
     services --> repo
     import -.-> repo
     services -.-> render
@@ -67,13 +67,13 @@ flowchart LR
     dispatch -->|Site::Unknown| e421["421 Misdirected Request"]
     admin -.-> apiv1["web::api::v1::routes (planned)"]
     both -.-> apiv1
-    public --> pubmods["posts, tags, search, feeds (planned)"]
+    public --> pubmods["home, posts, tags, search, feeds, assets (impl.)"]
     admin --> admmods["posts, media, themes, storage, settings (planned)"]
 ```
 
 ## 3. Rendering pipeline (partly impl.)
 
-Components involved in turning stored content into a page. `render::doc` and `render::sanitize` exist; Markdown, themes and the page cache are planned.
+Components involved in turning stored content into a page. Everything exists except Markdown import (planned).
 
 ```mermaid
 flowchart LR
@@ -81,7 +81,7 @@ flowchart LR
     md["Markdown import"] --> markdown["render::markdown<br/>comrak"] --> doc
     doc --> sanitize["render::sanitize<br/>ammonia (impl.)"]
     sanitize --> stored["body_html, body_text"]
-    stored --> theme["render::theme<br/>minijinja, active theme"]
-    theme --> cache["page cache<br/>moka"]
+    stored --> theme["render::theme<br/>minijinja, built-in default theme (impl.)"]
+    theme --> cache["page_cache<br/>in-memory, 32 MiB (impl.)"]
     cache --> response["HTTP response"]
 ```

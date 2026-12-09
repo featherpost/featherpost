@@ -95,9 +95,10 @@ The central rule: **untrusted code never runs on the admin origin**.
 | `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin, in every mode | impl. |
 | `Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'` | editor pages and the revision preview only (`/admin/posts/new`, `/admin/posts/{id}/edit`, `/admin/posts/{id}/revisions`); in `split` mode `form-action` also lists `https://PUBLIC_HOST` so the preview redirect is allowed | impl. |
 | `X-Robots-Tag: noindex, nofollow` | admin, in every mode | impl. |
-| `Content-Security-Policy: default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` | `/preview/{token}` | impl. |
+| `Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'`, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` | `/preview/{token}` | impl. |
 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |
-| `Content-Security-Policy` with `script-src 'self'`, `frame-src` for `PAGES_HOST` and video embeds, `object-src 'none'` | public | planned |
+| `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`, `Cache-Control: no-cache` and an `ETag` (`304` on a match) | every public HTML page; `/search` and 404s send `Cache-Control: no-store` instead | impl. |
+| The public policy with `frame-src` extended by `PAGES_HOST` | public pages that embed HTML posts | planned |
 | `Content-Security-Policy: sandbox …` | HTML posts in `single` mode | planned |
 | `Cache-Control: no-store` | admin pages and anything with a session | impl. |
 
@@ -117,7 +118,9 @@ The editor CSP is the only admin policy that differs from the strict one, and it
 
 ### 4.8 Themes
 
-- Templates run in minijinja with no filesystem or network access beyond the theme's own files, and with a **fuel limit** so a template cannot loop forever.
+- Templates run in minijinja with no filesystem or network access beyond the theme's own files, and with a **fuel limit** (impl.: 50 000 instructions per render) so a template cannot loop forever. Undefined variables are errors (Strict mode), `t()` fails on a missing or unused argument, and auto-escaping is on for `.html`; the only `|safe` is `post.body_html`.
+- Public pages contain no script: the built-in theme ships no JavaScript and the public policy only allows `script-src 'self'`. Fonts are self-hosted (`font-src 'self'`), so a reader's browser contacts no third party to render a page; each family ships with its OFL-1.1 notice.
+- Previews render through the theme, so their policy adds `'self'` for styles and fonts but still allows no script.
 - Theme uploads go through the same zip checks as imports, plus manifest validation and a test render with fixture data before install.
 - Theme assets are served with `nosniff` and an explicit content type; `.html` files in a theme are never served as pages.
 - In `single` mode theme JavaScript is stripped at install because it would share an origin with the admin.
