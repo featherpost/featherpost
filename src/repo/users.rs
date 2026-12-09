@@ -25,6 +25,14 @@ pub async fn count(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
         .await?)
 }
 
+/// Email of the oldest account, if any.
+pub async fn first_email(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
+    let email = sqlx::query_scalar("SELECT email FROM users ORDER BY id LIMIT 1")
+        .fetch_optional(db)
+        .await?;
+    Ok(email)
+}
+
 /// Find a user by email, ignoring case.
 pub async fn find_by_email(
     db: impl SqliteExecutor<'_>,

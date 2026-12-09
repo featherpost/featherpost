@@ -72,7 +72,7 @@ All under `/admin`. Require a session unless noted.
 | `/admin/notifications` | GET, POST | Notifications |
 | `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
 
-Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, GET redirects to `/admin/login?next=…` and other methods get 401.
+Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, requests redirect (303) to `/admin/login?next=…`: GET returns to the same page, other methods to the same-origin `Referer` page. `next` is followed only when it is `/admin`, `/admin/…` or `/admin?…` in printable ASCII with no `.`/`..` segment.
 
 ## 6. JSON API (versioned)
 

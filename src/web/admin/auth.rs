@@ -28,17 +28,25 @@ pub(crate) fn protected_routes() -> Router<AppState> {
     Router::new().route("/admin/logout", post(logout))
 }
 
-/// `next` when it is an admin path on this host, else `/admin`.
+/// `next` when it is a plain admin path on this host, else `/admin`.
+///
+/// Accepted: `/admin`, `/admin/…` or `/admin?…`, printable ASCII only, no
+/// backslash and no `.` / `..` path segment (also percent-encoded).
 pub(crate) fn safe_next(next: Option<&str>) -> &str {
-    match next {
-        Some(next)
-            if next.starts_with("/admin")
-                && !next.starts_with("//")
-                && !next.contains(['\\', '\r', '\n']) =>
-        {
-            next
-        }
-        _ => "/admin",
+    let Some(next) = next else { return "/admin" };
+    let admin_path = next == "/admin" || next.starts_with("/admin/") || next.starts_with("/admin?");
+    let printable = next
+        .bytes()
+        .all(|b| (0x21..0x7f).contains(&b) && b != b'\\');
+    let path = next.split(['?', '#']).next().unwrap_or_default();
+    let dot_segment = path.split('/').any(|seg| {
+        let seg = seg.to_ascii_lowercase().replace("%2e", ".");
+        seg == "." || seg == ".."
+    });
+    if admin_path && printable && !dot_segment && !next.contains("//") {
+        next
+    } else {
+        "/admin"
     }
 }
 
@@ -201,5 +209,24 @@ mod tests {
             assert_eq!(safe_next(Some(bad)), "/admin", "{bad:?}");
         }
         assert_eq!(safe_next(None), "/admin");
+    }
+
+    #[test]
+    fn safe_next_rejects_odd_paths() {
+        for ok in ["/admin", "/admin/", "/admin/posts?page=2", "/admin?x=1"] {
+            assert_eq!(safe_next(Some(ok)), ok);
+        }
+        for bad in [
+            "/admin\u{1}",
+            "/admin/\u{7f}",
+            "/admin/a b",
+            "/admin\tx",
+            "/adminx",
+            "/admin/../x",
+            "/admin/..//evil",
+            "/admin/%2e%2e/x",
+        ] {
+            assert_eq!(safe_next(Some(bad)), "/admin", "{bad:?}");
+        }
     }
 }

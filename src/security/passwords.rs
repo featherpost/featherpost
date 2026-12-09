@@ -47,6 +47,12 @@ pub fn check_policy(password: &str) -> Result<(), PasswordProblem> {
 }
 
 /// Hash a password with argon2id (crate defaults), off the async threads.
+/// Build the dummy hash now, so the first sign-in with an unknown email
+/// does not take longer than the others. Call once at start-up.
+pub fn warm_up() {
+    LazyLock::force(&DUMMY_HASH);
+}
+
 /// Most argon2 computations at once. Each uses ~19 MiB, so this bounds the
 /// memory a burst of sign-in requests can take.
 const MAX_HASHING: usize = 2;
@@ -114,6 +120,12 @@ fn hash_blocking(password: &str) -> anyhow::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_up_builds_the_dummy_hash() {
+        warm_up();
+        assert!(std::sync::LazyLock::get(&DUMMY_HASH).is_some());
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn argon2_runs_at_most_two_at_a_time() {

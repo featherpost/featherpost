@@ -13,7 +13,7 @@
 </div>
 <form class="section-form" method="post" action="/admin/settings/password">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-{% if password_error %}<p class="alert" role="alert">{{ t(password_error) }}</p>{% endif %}
+{% if password_error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(password_error, minutes=locked_minutes) }}{% else %}{{ t(password_error) }}{% endif %}</p>{% endif %}
 <div class="field-grid">
 <div class="field">
 <label for="current_password">{{ t("settings.current_password") }}</label>

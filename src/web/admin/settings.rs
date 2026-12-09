@@ -1,5 +1,7 @@
 //! Account settings: password, other sessions, admin language and colour mode.
 
+use std::time::Instant;
+
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -47,6 +49,7 @@ struct Empty {}
 struct Messages {
     saved: Option<&'static str>,
     password_error: Option<&'static str>,
+    locked_minutes: Option<u64>,
     preferences_error: Option<&'static str>,
 }
 
@@ -77,6 +80,23 @@ async fn change_password(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<PasswordForm>,
 ) -> Result<Response, AppError> {
+    // Guessing the current password with a stolen session is limited like sign-in.
+    let keys = [format!("user:{}", current.user.id)];
+    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
+        let messages = Messages {
+            password_error: Some("login.locked"),
+            locked_minutes: Some(remaining.as_secs().div_ceil(60).max(1)),
+            ..Messages::default()
+        };
+        return render(
+            &state,
+            &headers,
+            &current,
+            &csrf,
+            StatusCode::TOO_MANY_REQUESTS,
+            messages,
+        );
+    }
     let result = services::users::change_password(
         &state.db,
         current.user.id,
@@ -86,6 +106,9 @@ async fn change_password(
         &current.token,
     )
     .await;
+    if !matches!(result, Err(ServiceError::InvalidCredentials)) {
+        state.limiter.succeed(&keys);
+    }
     let key = match result {
         Ok(()) => return Ok(Redirect::to("/admin/settings?saved=password#account").into_response()),
         Err(ServiceError::InvalidCredentials) => "error.current_password",
@@ -160,6 +183,7 @@ fn render(
         extra: context! {
             saved => messages.saved,
             password_error => messages.password_error,
+            locked_minutes => messages.locked_minutes,
             preferences_error => messages.preferences_error,
             current_locale => current.user.locale.as_deref().unwrap_or("auto"),
         },

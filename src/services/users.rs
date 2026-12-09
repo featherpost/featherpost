@@ -21,6 +21,14 @@ pub async fn change_password(
         .await?
         .ok_or(ServiceError::NotFound)?;
     if !passwords::verify(current.to_string(), user.password_hash).await? {
+        repo::audit::insert(
+            &db.write,
+            Some(user_id),
+            "account.password_change_failed",
+            None,
+            &json!({}),
+        )
+        .await?;
         return Err(ServiceError::InvalidCredentials);
     }
     if new != confirm {
@@ -100,6 +108,11 @@ pub async fn create_or_reset_admin(
             false
         }
         None => {
+            // v0.1 has a single administrator: a mistyped email must not
+            // quietly create a second one.
+            if let Some(existing) = repo::users::first_email(&mut *tx).await? {
+                return Err(ServiceError::OtherAdminExists(existing));
+            }
             let id = repo::users::insert(&mut *tx, email, display_name, Some(&hash)).await?;
             repo::audit::insert(
                 &mut *tx,
@@ -145,6 +158,35 @@ mod tests {
         assert!(auth::current_user(&db, &a.token).await.unwrap().is_some());
         assert!(auth::current_user(&db, &b.token).await.unwrap().is_none());
         assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn wrong_current_password_is_audited() {
+        let (_dir, db) = test_db().await;
+        let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
+            .await
+            .unwrap();
+        let _ = change_password(&db, a.user_id, "not the password", NEW, NEW, &a.token).await;
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT action, detail FROM audit_log")
+            .fetch_all(&db.read)
+            .await
+            .unwrap();
+        assert!(
+            rows.iter()
+                .any(|(a, _)| a == "account.password_change_failed")
+        );
+        assert!(rows.iter().all(|(_, d)| !d.contains("not the password")));
+    }
+
+    #[tokio::test]
+    async fn create_admin_refuses_a_second_account() {
+        let (_dir, db) = test_db().await;
+        create_or_reset_admin(&db, "a@b.test", "A", PW)
+            .await
+            .unwrap();
+        let typo = create_or_reset_admin(&db, "a@b.tset", "A", NEW).await;
+        assert!(matches!(typo, Err(ServiceError::OtherAdminExists(ref e)) if e == "a@b.test"));
+        assert_eq!(crate::repo::users::count(&db.read).await.unwrap(), 1);
     }
 
     #[tokio::test]

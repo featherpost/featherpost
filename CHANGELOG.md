@@ -22,7 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
 - Settings: change password (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
-- `featherpost create-admin` command to create the administrator or reset its password.
+- `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
 
 ### Changed
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.

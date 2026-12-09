@@ -149,7 +149,7 @@ async fn csrf_checked_on_logout() {
 }
 
 #[tokio::test]
-async fn post_without_session_is_unauthorized() {
+async fn post_without_session_redirects_to_sign_in() {
     let app = app_with(&[]).await;
     let cookie = format!("fp_csrf={CSRF}");
     let body = format!("_csrf={CSRF}");
@@ -162,7 +162,7 @@ async fn post_without_session_is_unauthorized() {
         Some("http://localhost"),
     )
     .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(status, StatusCode::SEE_OTHER);
 }
 
 const VI: (&str, &[u8]) = ("accept-language", b"vi");
@@ -765,4 +765,70 @@ async fn settings_has_sign_out_for_desktop() {
     let app = app_with(&[]).await;
     let (_, _, body) = get_signed_in(&app, "localhost", "/admin/settings", &[]).await;
     assert!(body.contains(r#"action="/admin/logout""#));
+}
+
+#[tokio::test]
+async fn wrong_current_password_is_rate_limited() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let fields = "current_password=not+the+password&new_password=a+brand+new+passphrase&password_confirm=a+brand+new+passphrase";
+    for _ in 0..5 {
+        let (status, _, _) = post_settings(&app, &a, "/admin/settings/password", fields).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, _, body) = post_settings(&app, &a, "/admin/settings/password", fields).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(body.contains("Too many attempts"));
+}
+
+#[tokio::test]
+async fn origin_check_uses_uri_authority_without_host() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let req = axum::http::Request::builder()
+        .method("POST")
+        .uri("http://localhost/admin/logout")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("cookie", &cookie)
+        .header("origin", "http://localhost")
+        .body(axum::body::Body::from(format!("_csrf={CSRF}")))
+        .unwrap();
+    let res = tower::ServiceExt::oneshot(app.router.clone(), req)
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn expired_session_post_redirects_to_sign_in() {
+    let app = app_with(&[]).await;
+    let (status, headers, _) = post_form_from(
+        &app,
+        "localhost",
+        "/admin/settings/preferences",
+        &format!("fp_csrf={CSRF}; fp_session=gone"),
+        &format!("_csrf={CSRF}&locale=en&color_mode=dark"),
+        &[("referer", b"http://localhost/admin/settings")],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/login?next=%2Fadmin%2Fsettings");
+}
+
+#[tokio::test]
+async fn csrf_cookie_outlives_the_browser_session() {
+    let app = app_with(&[]).await;
+    let (_, headers, _) = get(&app, "localhost", "/admin/login").await;
+    let cookie = set_cookie(&headers, "fp_csrf").unwrap();
+    assert!(cookie.contains("Max-Age="), "{cookie}");
+}
+
+#[tokio::test]
+async fn split_admin_root_redirect_has_admin_headers() {
+    let app = split_app().await;
+    let (status, headers, _) = get(&app, "admin.example.com", "/").await;
+    assert!(status.is_redirection());
+    assert!(headers["content-security-policy"].contains("frame-ancestors 'none'"));
+    assert_eq!(headers["cache-control"], "no-store");
 }

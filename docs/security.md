@@ -50,7 +50,7 @@ The central rule: **untrusted code never runs on the admin origin**.
 - Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser (impl.). An unknown email is checked against a dummy hash so both cases take the same time (impl.).
 - Minimum password length 12 characters, maximum 1024 bytes; no composition rules; reject the 10,000 most common passwords (impl.).
 - Login is **rate limited** per client IP and per email (impl.): failures 1–4 are free, then each failure locks for 1, 2, 4, 8 and at most 15 minutes (`429`). The limiter is in memory, so a restart clears it. Behind the proxy the client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is a loopback or private address. The shipped Caddy configuration overwrites that header; a self-managed proxy must too (see `deploy/docker-compose.no-proxy.yml`), and in `local` mode every LAN peer is trusted. IPv6 clients are counted per /64; emails are keyed by their SHA-256; the limiter keeps at most 10,000 keys. At most two argon2 computations run at once, and each attempt is counted before the password is checked, so parallel requests cannot exceed the limit. The error message is the same for an unknown email and a wrong password (impl.).
-- **First-run setup** uses a one-time token printed in the logs at start while no account exists; `/admin/setup` returns `404` without the right token and once an admin exists (impl.). `featherpost create-admin` creates the account or resets its password from the command line, reading the password from stdin (impl.).
+- **First-run setup** uses a one-time token printed in the logs at start while no account exists; `/admin/setup` returns `404` without the right token and once an admin exists (impl.). `featherpost create-admin` creates the account or resets its password from the command line, reading the password from stdin without echo on a terminal (impl.); while v0.1 has one administrator it refuses to create a second account and names the existing email.
 - **Google sign-in** (OIDC + PKCE, `state` and `nonce` checked) only links to users that already exist; it never creates accounts ([decision 10](decisions.md)). The ID token's `email_verified` must be true.
 - Disabled users (`users.disabled_at`) cannot sign in and their sessions stop working (impl.); deleting the rows comes with user management (v0.4).
 
@@ -60,13 +60,13 @@ The central rule: **untrusted code never runs on the admin origin**.
 - Session IDs are 256-bit random values; the `sessions` table stores only their SHA-256 hash (impl.).
 - A new session ID is issued at sign-in and the old one is deleted (impl.); the same applies to privilege changes once roles exist.
 - Idle timeout 7 days, absolute lifetime 30 days. Sign-out deletes the row, not only the cookie (impl.). Expired rows are deleted at each sign-in for now.
-- Changing the password signs out every other session of that user; Settings also has "Sign out all other devices" (impl.).
+- Changing the password signs out every other session of that user; Settings also has "Sign out all other devices" (impl.). Wrong current passwords are audited and rate limited per account like sign-in (impl.).
 - Preview tokens are signed (HMAC with `SESSION_SECRET`), carry the target and an expiry of at most 30 minutes, and give read-only access to one preview.
 
 ### 4.3 CSRF and request origin
 
 - `GET` and `HEAD` never change state.
-- Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time with the CSRF cookie (double submit; impl. for forms).
+- Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time with the CSRF cookie (double submit; impl. for forms). The CSRF cookie lives as long as a session (30 days), so a browser restart does not break the next form.
 - In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the request host; requests without either are rejected with `403` (impl.).
 - No CORS headers are sent by the admin or the JSON API; cross-origin reads are blocked by the browser.
 - The versioned JSON API ([api.md §6](api.md#6-json-api-versioned)) follows the same rules while it uses session cookies; bearer-token clients (planned) are exempt from CSRF because the browser never sends the token on its own.

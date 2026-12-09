@@ -44,3 +44,31 @@ fn create_admin_rejects_weak_password() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("at least 12 characters"));
 }
+
+#[test]
+fn create_admin_refuses_a_mistyped_email() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        create_admin(dir.path(), "correct horse battery staple\n")
+            .status
+            .success()
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
+        .args(["create-admin", "--email", "a@b.tset"])
+        .env("DATA_DIR", dir.path())
+        .env("DEPLOY_MODE", "local")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"another long passphrase\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a@b.test"));
+}

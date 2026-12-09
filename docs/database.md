@@ -82,7 +82,7 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_created_at ON audit_log (created_at);
 ```
 
-Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`. Details never hold passwords or tokens.
+Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`. Details never hold passwords or tokens.
 
 `_sqlx_migrations` is managed by sqlx.
 

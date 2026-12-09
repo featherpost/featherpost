@@ -24,17 +24,21 @@ mod setup;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
 /// The whole admin answers with the admin CSP and `X-Robots-Tag`, in every mode.
-pub fn routes(state: &AppState) -> Router<AppState> {
+/// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
+pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
         .merge(settings::routes())
         .merge(auth::protected_routes())
         .route_layer(from_fn_with_state(state.clone(), require_session));
-    let public = Router::new()
+    let mut public = Router::new()
         .merge(assets::routes())
         .merge(setup::routes())
         .merge(auth::public_routes());
+    if root_redirect {
+        public = public.route("/", axum::routing::get(dashboard::redirect_to_admin));
+    }
 
     Router::new()
         .merge(public)

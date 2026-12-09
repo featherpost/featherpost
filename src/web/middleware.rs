@@ -12,24 +12,25 @@ use crate::web::extract::CurrentUser;
 
 /// Reject state-changing requests whose `Origin` (or `Referer`) is not this host.
 pub(crate) async fn require_same_origin(req: Request, next: Next) -> Response {
-    if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(req.headers()) {
+    if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(&req) {
         next.run(req).await
     } else {
         (StatusCode::FORBIDDEN, "Forbidden").into_response()
     }
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(host) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+fn same_origin(req: &Request) -> bool {
+    let Some(host) = crate::app::request_host(req) else {
         return false;
     };
+    let headers = req.headers();
     let source = headers
         .get(header::ORIGIN)
         .or_else(|| headers.get(header::REFERER))
         .and_then(|v| v.to_str().ok());
     source
         .and_then(authority)
-        .is_some_and(|authority| authority.eq_ignore_ascii_case(host))
+        .is_some_and(|authority| authority.eq_ignore_ascii_case(&host))
 }
 
 /// `host[:port]` of an absolute `http(s)://` URL.
@@ -59,12 +60,28 @@ pub(crate) async fn require_session(
             Err(err) => return crate::error::AppError::from(err).into_response(),
         }
     }
-    if matches!(*req.method(), Method::GET | Method::HEAD) {
-        let target = req.uri().path_and_query().map_or("/admin", |p| p.as_str());
-        Redirect::to(&format!("/admin/login?next={}", percent_encode(target))).into_response()
+    // GET: come back to this page after signing in. Other methods (a form
+    // posted after the session expired): come back to the page the form was on.
+    let target = if matches!(*req.method(), Method::GET | Method::HEAD) {
+        req.uri().path_and_query().map(|p| p.as_str().to_string())
     } else {
-        (StatusCode::UNAUTHORIZED, "Unauthorized").into_response()
+        referer_path(req.headers())
+    };
+    let target = target.unwrap_or_else(|| "/admin".to_string());
+    Redirect::to(&format!("/admin/login?next={}", percent_encode(&target))).into_response()
+}
+
+/// Path and query of a same-origin `Referer`.
+fn referer_path(headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let referer = headers.get(header::REFERER)?.to_str().ok()?;
+    let authority = authority(referer)?;
+    if !authority.eq_ignore_ascii_case(host) {
+        return None;
     }
+    let rest = referer.split_once(authority)?.1;
+    let path = rest.split('#').next().unwrap_or_default();
+    (!path.is_empty()).then(|| path.to_string())
 }
 
 /// Admin pages must not be stored by browsers or proxies.

@@ -21,6 +21,7 @@ impl From<ServiceError> for AppError {
             // Handlers show these on their forms; reaching here means a form
             // forgot to, so answer without detail.
             ServiceError::InvalidCredentials
+            | ServiceError::OtherAdminExists(_)
             | ServiceError::Password(_)
             | ServiceError::PasswordMismatch
             | ServiceError::InvalidInput(_) => Self::BadRequest,

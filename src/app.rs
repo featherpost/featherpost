@@ -85,12 +85,10 @@ struct Sites {
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     let public = web::public::routes().with_state(state.clone());
-    let admin = web::admin::routes(&state)
-        .route("/", get(web::admin::dashboard::redirect_to_admin))
-        .with_state(state.clone());
+    let admin = web::admin::routes(&state, true).with_state(state.clone());
     let combined = web::public::routes()
         .with_state(state.clone())
-        .merge(web::admin::routes(&state).with_state(state.clone()));
+        .merge(web::admin::routes(&state, false).with_state(state.clone()));
 
     let sites = Sites {
         cfg: state.cfg.clone(),
@@ -136,7 +134,8 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
 }
 
 /// Host from the `Host` header, or from the URI authority (HTTP/2).
-fn request_host(req: &Request) -> Option<String> {
+/// The request host: the `Host` header, else the URI authority (HTTP/2).
+pub(crate) fn request_host(req: &Request) -> Option<String> {
     req.headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())

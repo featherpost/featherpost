@@ -102,6 +102,9 @@ async fn create_admin(database: &db::Db, email: &str, name: Option<&str>) -> any
         Ok(false) => println!("Password reset; all sessions of this account were signed out."),
         Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
         Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
+        Err(ServiceError::OtherAdminExists(existing)) => bail!(
+            "an administrator already exists ({existing}); run create-admin with that email to reset its password"
+        ),
         Err(err) => return Err(err.into()),
     }
     Ok(())
@@ -135,6 +138,9 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     );
 
     let state = AppState::new(cfg, database.clone())?;
+    tokio::task::spawn_blocking(featherpost::security::passwords::warm_up)
+        .await
+        .context("cannot prepare password hashing")?;
     if featherpost::services::auth::needs_setup(&database).await? {
         let token = state.issue_setup_token();
         tracing::warn!("first-run setup: open /admin/setup?token={token} on the admin host");

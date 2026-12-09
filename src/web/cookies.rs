@@ -53,7 +53,14 @@ pub(crate) fn clear_session_cookie(mode: DeployMode) -> HeaderValue {
 }
 
 pub(crate) fn csrf_cookie(mode: DeployMode, value: &str) -> HeaderValue {
-    build(mode, names(mode).csrf, value, "SameSite=Strict")
+    // Kept as long as a session, so a browser restart does not turn the
+    // next form submission into a 403.
+    build(
+        mode,
+        names(mode).csrf,
+        value,
+        &format!("SameSite=Strict; Max-Age={SESSION_MAX_AGE}"),
+    )
 }
 
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
