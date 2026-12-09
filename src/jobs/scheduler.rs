@@ -28,13 +28,21 @@ pub async fn tick(
         pages.clear();
         tracing::info!(?ids, "scheduled posts published");
     }
-    let site = services::settings::site(db).await?;
-    let year = site.timezone.to_datetime(now).year();
-    if last_year.is_some_and(|seen| seen != year) {
-        pages.clear();
-        tracing::info!(year, "new year in the site time zone, page cache cleared");
+    // The posts are already published and the cache cleared; a failed
+    // settings read only skips the year check, it does not fail the tick.
+    match services::settings::site(db).await {
+        Ok(site) => {
+            let year = site.timezone.to_datetime(now).year();
+            if last_year.is_some_and(|seen| seen != year) {
+                pages.clear();
+                tracing::info!(year, "new year in the site time zone, page cache cleared");
+            }
+            *last_year = Some(year);
+        }
+        Err(err) => {
+            tracing::warn!(%err, "could not read site settings for the year check");
+        }
     }
-    *last_year = Some(year);
     Ok(ids.len())
 }
 

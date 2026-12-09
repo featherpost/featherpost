@@ -75,6 +75,25 @@ async fn tick_publishes_due_posts() {
 }
 
 #[tokio::test]
+async fn unreadable_site_settings_do_not_fail_a_tick_that_published() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let due = scheduled(&app, &user, "Due", minutes(1)).await;
+    // A value that is not JSON makes the settings read fail.
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_title', 'not json')")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+
+    let count = tick(&app.db, &app.state.pages, minutes(2), &mut None)
+        .await
+        .unwrap();
+
+    assert_eq!(count, 1);
+    assert_eq!(status(&app, due).await, "published");
+}
+
+#[tokio::test]
 async fn scheduler_publish_clears_cache() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;
