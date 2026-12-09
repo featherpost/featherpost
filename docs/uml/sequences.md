@@ -1,0 +1,251 @@
+# Sequence diagrams
+
+One diagram per important flow. Participants use module names from the code. Only §1 is implemented today; the others are the agreed design.
+
+## 1. Request dispatch by host (impl.)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor B as Browser
+    participant C as Caddy
+    participant R as app::router
+    participant Cfg as Config
+    participant H as web::public / web::admin
+    B->>C: GET https://blog.example.com/
+    C->>R: GET / (Host: blog.example.com)
+    alt path is /healthz
+        R->>R: web::health::healthz
+        R-->>C: 200 or 503 JSON
+    else any other path
+        R->>Cfg: classify(Host)
+        Cfg-->>R: Site::Public
+        R->>H: public router
+        H-->>R: 200 HTML
+        R->>R: add security headers
+        R-->>C: response
+    end
+    C-->>B: response (TLS, compressed)
+```
+
+An unknown host gets `421` at step 5 and no handler runs.
+
+## 2. Password sign-in
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::auth
+    participant RL as security::rate_limit
+    participant S as services::auth
+    participant U as repo::users
+    participant SS as repo::sessions
+    participant AU as repo::audit
+    A->>W: POST /admin/login (email, password, _csrf)
+    W->>W: check CSRF token and Origin
+    W->>RL: check(ip, email)
+    alt too many failures
+        RL-->>W: limited
+        W-->>A: 429, retry later
+    else allowed
+        W->>S: sign_in(email, password)
+        S->>U: find_by_email
+        U-->>S: user or none
+        S->>S: argon2id verify (spawn_blocking)
+        alt wrong email or password
+            S->>AU: login_failed
+            S-->>W: InvalidCredentials
+            W-->>A: 200 form with one generic error
+        else ok
+            S->>SS: insert(sha256(new id), user, expiry)
+            S->>AU: login_succeeded
+            S-->>W: session id
+            W-->>A: 303 /admin, Set-Cookie __Host-session
+        end
+    end
+```
+
+## 3. Google sign-in (OIDC + PKCE)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::auth
+    participant G as Google
+    participant S as services::auth
+    participant I as repo::user_identities
+    A->>W: GET /admin/auth/google
+    W->>W: create state, nonce, PKCE verifier (short-lived cookie)
+    W-->>A: 303 to Google with state, nonce, code_challenge
+    A->>G: sign in, consent
+    G-->>A: 303 /admin/auth/google/callback?code&state
+    A->>W: GET callback
+    W->>W: compare state with cookie
+    W->>G: exchange code + code_verifier
+    G-->>W: ID token
+    W->>S: sign_in_google(id_token, nonce)
+    S->>S: verify signature, aud, nonce, email_verified
+    S->>I: find (provider, subject) or match pre-approved email
+    alt no matching user
+        S-->>W: NotAllowed
+        W-->>A: 403 "account not authorised"
+    else user found and not disabled
+        S-->>W: new session (as in §2)
+        W-->>A: 303 /admin, Set-Cookie
+    end
+```
+
+## 4. Autosave through the versioned API
+
+The editor calls the JSON API ([api.md §6](../api.md#6-json-api-versioned)).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Editor (TipTap, browser)
+    participant V as web::api::v1::posts
+    participant S as services::posts
+    participant RD as render::doc
+    participant P as repo::posts
+    E->>V: POST /api/v1/posts/42/autosave {content_json, title} + X-CSRF-Token
+    V->>V: check session, CSRF, Origin, then parse AutosaveRequest
+    V->>S: autosave(user, post_id, draft)
+    S->>S: check permission
+    S->>RD: validate node schema
+    alt invalid document
+        RD-->>S: error
+        S-->>V: InvalidContent
+        V-->>E: 422 {"error": {"code": "invalid_content"}}
+    else valid
+        S->>P: upsert autosave revision (is_autosave = 1)
+        P-->>S: saved_at
+        S-->>V: ok
+        V-->>E: 200 AutosaveResponse {saved_at}, API-Version: 1
+    end
+```
+
+Autosave does not create a new revision each time, does not touch the page cache and is not audited.
+
+## 5. Publish a rich-text post
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::posts
+    participant S as services::posts
+    participant RD as render::doc + sanitize
+    participant P as repo::posts
+    participant AU as repo::audit
+    participant PC as page cache
+    A->>W: POST /admin/posts/42/publish (_csrf)
+    W->>S: publish(user, 42)
+    S->>S: check permission, slug unique
+    S->>RD: render content_json
+    RD-->>S: body_html, body_text, fonts_used
+    S->>P: BEGIN
+    S->>P: insert revision, set current_revision_id
+    S->>P: status = published, published_at = now
+    S->>P: sync post_media, post_tags, posts_fts
+    S->>AU: post.published
+    S->>P: COMMIT
+    S->>PC: clear
+    S-->>W: ok
+    W-->>A: 303 /admin/posts/42/edit with "Published" message
+```
+
+## 6. Import a folder or zip
+
+Two requests: upload and analyse, then confirm ([states §2](states.md#2-import)).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant B as Browser (fflate)
+    participant W as web::admin::import
+    participant I as import
+    participant ST as storage
+    participant S as services::posts
+    A->>B: choose a folder or files
+    B->>B: zip the folder in the browser
+    B->>W: POST /admin/import (multipart, streamed)
+    W->>ST: stream to data/tmp/import-uuid/ with size limit
+    W->>I: analyse(uuid)
+    I->>ST: safe extract (no .., absolute paths or symlinks, ratio check)
+    I->>I: find entry file, parse links (comrak or lol_html)
+    I-->>W: report (entry, images found or missing, skipped files)
+    W-->>A: 303 /admin/import/uuid (report page)
+    A->>W: POST /admin/import/uuid/confirm
+    W->>I: confirm(user, uuid)
+    I->>S: create draft (media imported, links rewritten)
+    S-->>I: post id
+    I->>ST: remove temp folder
+    W-->>A: 303 /admin/posts/id/edit
+```
+
+## 7. Theme preview and activation
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant AW as admin host: web::admin::themes
+    participant TS as services::themes
+    participant PW as public host: web::public
+    participant RT as render::theme
+    A->>AW: POST /admin/themes/name@ver/preview
+    AW->>TS: issue_preview(user, name, ver)
+    TS-->>AW: signed token (30 min)
+    AW-->>A: 303 https://blog.example.com/_preview?token=
+    A->>PW: GET /_preview?token=
+    PW->>PW: verify signature and expiry
+    PW-->>A: preview cookie (public host), 303 /
+    A->>PW: GET / (preview cookie)
+    PW->>RT: render with previewed theme, no cache
+    RT-->>A: preview page
+    A->>AW: POST /admin/themes/name@ver/activate
+    AW->>TS: activate(user, name, ver)
+    TS->>TS: settings.active_theme, swap minijinja env, clear cache, audit
+    AW-->>A: 303 /admin/themes "Activated"
+```
+
+## 8. Reader opens an HTML post (`split` mode)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor R as Reader
+    participant P as blog host: featherpost
+    participant C as pages host: Caddy file_server
+    R->>P: GET /posts/my-demo
+    P-->>R: theme page with iframe sandbox src=https://pages.example.com/42/v3/index.html
+    R->>C: GET /42/v3/index.html
+    C-->>R: file, CSP frame-ancestors https://blog.example.com
+    R->>C: GET /42/v3/app.js, style.css, images
+    C-->>R: files
+    Note over R,C: Scripts run in the pages origin and cannot read blog or admin cookies.
+```
+
+## 9. Scheduler publishes due posts
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as jobs::scheduler
+    participant S as services::posts
+    participant P as repo::posts
+    participant PC as page cache
+    loop every minute
+        J->>S: publish_due(now)
+        S->>P: select status = scheduled, published_at <= now, deleted_at IS NULL
+        P-->>S: posts
+        opt at least one post
+            S->>P: status = published (one transaction)
+            S->>S: audit as system
+            S->>PC: clear
+        end
+    end
+```

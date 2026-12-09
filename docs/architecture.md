@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented in M0 unless marked *(planned)*.
+Implemented in M0 unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -30,6 +30,7 @@ src/
 ├── repo/              SQL per aggregate (posts, revisions, html_pages, media, tags, users, settings, notifications, audit)
 ├── services/          business rules and transactions; permission checks
 ├── render/            doc.rs (TipTap JSON → HTML), markdown.rs, sanitize.rs, theme.rs, fonts.rs
+├── web/api/v1/        versioned JSON API used by the admin JavaScript (see api.md §6)
 ├── storage/           atomic file writes, safe zip extraction, disk usage
 ├── security/          passwords, sessions, CSRF, rate limits, OIDC, preview tokens
 ├── notify/            email (lettre), webhooks
@@ -37,6 +38,7 @@ src/
 └── import/            bundle analysis and confirmation (Markdown and HTML)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router)
+templates/admin/       admin templates, embedded in the binary (planned)
 themes/                built-in themes (planned)
 web/                   admin JavaScript sources: TipTap editor, bundled with esbuild in CI/Docker (planned)
 ```

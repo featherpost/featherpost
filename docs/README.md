@@ -7,8 +7,10 @@ Engineering documentation for Featherpost. Start with the system design, then re
 | [System design](system-design.md) | Goals, requirements, scope, deployment modes, security model, storage and backup, theme store |
 | [Architecture](architecture.md) | Code layout, layers, request flow, rendering, import and theme pipelines, background jobs |
 | [Database](database.md) | SQLite setup, migrations policy, current and planned schema, naming rules |
-| [HTTP API & CLI](api.md) | Hosts, routes, status codes, CLI commands, configuration reference |
-| [Conventions](conventions.md) | Rust, SQL and frontend code style, testing, Git workflow, commits, releases |
+| [HTTP API & CLI](api.md) | Hosts, routes, status codes, versioned JSON API, CLI commands, configuration reference |
+| [UML diagrams](uml/README.md) | Use case, domain model, state, component, sequence, activity (development process) and deployment diagrams in Mermaid |
+| [Security](security.md) | Threat model, trust boundaries, controls (auth, sessions, CSRF, uploads, themes, secrets), review checklist |
+| [Conventions](conventions.md) | Rust style, code organization (folders and layers), SQL, frontend, testing, Git workflow, commits, releases |
 | [Benchmarks](benchmarks.md) | Performance targets, methodology, results |
 | [Decision log](decisions.md) | Key decisions with dates and reasons |
 
@@ -20,4 +22,5 @@ Pre-alpha. Milestone **M0** (server skeleton, host routing, SQLite, Docker, CI) 
 
 - A pull request that changes behaviour described here updates the document in the same PR.
 - Schema changes update [database.md](database.md); new routes update [api.md](api.md).
+- Changes to flows, states, modules or deployment update the matching [UML diagram](uml/README.md#2-which-diagrams-a-change-needs).
 - Significant decisions get an entry in [decisions.md](decisions.md).
