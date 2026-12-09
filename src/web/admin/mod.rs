@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 pub(crate) mod dashboard;
 mod more;
+mod settings;
 mod setup;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
@@ -27,6 +28,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
+        .merge(settings::routes())
         .merge(auth::protected_routes())
         .route_layer(from_fn_with_state(state.clone(), require_session));
     let public = Router::new()

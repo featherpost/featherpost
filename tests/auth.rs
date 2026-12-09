@@ -102,7 +102,6 @@ async fn unsafe_requests_need_same_origin() {
 }
 
 #[tokio::test]
-#[ignore = "enabled in Task 8, when every POST route exists"]
 async fn csrf_required_on_every_post() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
@@ -536,4 +535,173 @@ async fn local_cookies_are_not_secure() {
     let (_, headers, _) = login(&app, EMAIL, PASSWORD, "").await;
     let cookie = set_cookie(&headers, "fp_session").unwrap();
     assert!(cookie.contains("HttpOnly") && !cookie.contains("Secure"));
+}
+
+async fn post_settings(app: &TestApp, cookie: &str, path: &str, fields: &str) -> Reply {
+    post_form_from(
+        app,
+        "localhost",
+        path,
+        cookie,
+        &format!("_csrf={CSRF}&{fields}"),
+        &[],
+        None,
+    )
+    .await
+}
+
+fn with_cookie(cookie: &str) -> [(&str, &[u8]); 1] {
+    [("cookie", cookie.as_bytes())]
+}
+
+#[tokio::test]
+async fn preferences_apply_on_next_page() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, headers, _) = post_settings(
+        &app,
+        &cookie,
+        "/admin/settings/preferences",
+        "locale=vi&color_mode=dark",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "/admin/settings?saved=preferences#appearance"
+    );
+    let mut h = with_cookie(&cookie).to_vec();
+    h.push(("accept-language", b"en"));
+    let (_, _, body) = get_with(&app, "localhost", "/admin", &h).await;
+    assert!(body.contains(r#"lang="vi""#) && body.contains(r#"data-color-mode="dark""#));
+    post_settings(
+        &app,
+        &cookie,
+        "/admin/settings/preferences",
+        "locale=auto&color_mode=system",
+    )
+    .await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin", &h).await;
+    assert!(body.contains(r#"lang="en""#) && body.contains(r#"data-color-mode="system""#));
+}
+
+#[tokio::test]
+async fn settings_page_shows_saved_notice() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, _, body) = get_with(
+        &app,
+        "localhost",
+        "/admin/settings?saved=preferences",
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(r#"role="status""#) && body.contains("Đã lưu."));
+    assert!(body.contains(EMAIL));
+    assert!(body.contains(r#"id="account""#) && body.contains(r#"id="appearance""#));
+}
+
+#[tokio::test]
+async fn password_change_signs_out_other_device() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let b = another_session(&app).await;
+    let new = "a brand new passphrase";
+    let fields = format!(
+        "current_password={}&new_password={n}&password_confirm={n}",
+        PASSWORD.replace(' ', "+"),
+        n = new.replace(' ', "+")
+    );
+    let (status, headers, _) = post_settings(&app, &a, "/admin/settings/password", &fields).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "/admin/settings?saved=password#account"
+    );
+    assert_eq!(
+        get_with(&app, "localhost", "/admin", &with_cookie(&a))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get_with(&app, "localhost", "/admin", &with_cookie(&b))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+    assert!(
+        featherpost::services::auth::sign_in(&app.db, EMAIL, new, None)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn password_change_wrong_current_is_422() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let fields = "current_password=not+the+password&new_password=a+brand+new+passphrase&password_confirm=a+brand+new+passphrase";
+    let (status, _, body) = post_settings(&app, &a, "/admin/settings/password", fields).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("The current password is wrong."));
+    assert!(!body.contains("not the password"));
+}
+
+#[tokio::test]
+async fn revoke_sessions_keeps_current() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let b = another_session(&app).await;
+    let (status, headers, _) = post_settings(&app, &a, "/admin/settings/sessions", "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        headers["location"],
+        "/admin/settings?saved=sessions#account"
+    );
+    assert_eq!(
+        get_with(&app, "localhost", "/admin", &with_cookie(&a))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get_with(&app, "localhost", "/admin", &with_cookie(&b))
+            .await
+            .0,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[tokio::test]
+async fn invalid_preferences_is_422() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (status, _, body) = post_settings(
+        &app,
+        &a,
+        "/admin/settings/preferences",
+        "locale=en&color_mode=blue",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("Choose a language and a colour mode from the list."));
+}
+
+#[tokio::test]
+async fn sidebar_shows_account() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin", &[]).await;
+    assert!(body.contains("Admin") && body.contains(EMAIL));
+    assert!(body.contains(r#"href="/admin/settings#account""#));
+}
+
+#[tokio::test]
+async fn more_page_has_logout_form() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[]).await;
+    assert!(body.contains(r#"action="/admin/logout""#));
+    assert!(body.contains(&format!(r#"name="_csrf" value="{CSRF}""#)));
+    assert!(body.contains(r#"href="/admin/settings""#));
 }

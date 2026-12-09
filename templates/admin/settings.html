@@ -1,0 +1,68 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.settings") }}{% endblock %}
+{% block content %}
+<h1>{{ t("nav.settings") }}</h1>
+<div class="settings">
+{% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+<section class="card section" id="account">
+<div class="section-head"><h2>{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc") }}</span></div>
+<div class="field">
+<label for="account-email">{{ t("form.email") }}</label>
+<input id="account-email" type="email" value="{{ user.email }}" readonly>
+</div>
+<form class="section-form" method="post" action="/admin/settings/password">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if password_error %}<p class="alert" role="alert">{{ t(password_error) }}</p>{% endif %}
+<div class="field-grid">
+<div class="field">
+<label for="current_password">{{ t("settings.current_password") }}</label>
+<input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+</div>
+<div class="field">
+<label for="new_password">{{ t("settings.new_password") }}</label>
+<input id="new_password" name="new_password" type="password" autocomplete="new-password" required minlength="12" aria-describedby="new-password-hint">
+<span class="hint" id="new-password-hint">{{ t("form.password_hint") }}</span>
+</div>
+<div class="field">
+<label for="password_confirm">{{ t("form.password_confirm") }}</label>
+<input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="12">
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_password") }}</button></div>
+</form>
+<form class="section-form section-split" method="post" action="/admin/settings/sessions">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ icon("logout") }}{{ t("settings.revoke_sessions") }}</button>
+</form>
+</section>
+<section class="card section" id="appearance">
+<div class="section-head"><h2>{{ t("settings.appearance") }}</h2><span class="muted">{{ t("settings.appearance_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/preferences">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if preferences_error %}<p class="alert" role="alert">{{ t(preferences_error) }}</p>{% endif %}
+<div class="field-grid">
+<div class="field">
+<label for="locale">{{ t("settings.language") }}</label>
+<select id="locale" name="locale">
+{%- for value, label in [["auto", t("settings.locale_auto")], ["en", "English"], ["vi", "Tiếng Việt"]] %}
+<option value="{{ value }}"{% if value == current_locale %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select>
+</div>
+<fieldset class="field">
+<legend>{{ t("settings.color_mode") }}</legend>
+<div class="segmented">
+{%- for value, icon_name in [["light", "sun"], ["dark", "moon"], ["system", "monitor"]] %}
+<label class="segment"><input type="radio" name="color_mode" value="{{ value }}"{% if value == color_mode %} checked{% endif %}><span>{{ icon(icon_name, 16) }}{{ t("settings.color_" ~ value) }}</span></label>
+{%- endfor %}
+</div>
+<span class="hint">{{ t("settings.color_hint") }}</span>
+</fieldset>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+</section>
+<p class="muted">{{ t("settings.audit_note") }}</p>
+</div>
+{% endblock %}

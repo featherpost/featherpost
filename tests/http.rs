@@ -189,8 +189,26 @@ async fn admin_more_page() {
 
 #[tokio::test]
 async fn admin_pages_have_no_inline_style_or_script() {
+    // Pages before sign-in: setup (needs a fresh app and its token) and login.
+    let fresh = app_with(&[]).await;
+    let setup = format!("/admin/setup?token={}", fresh.state.issue_setup_token());
+    for path in [setup.as_str(), "/admin/login"] {
+        for lang in ["en", "vi"] {
+            let (status, _, body) = get_with(
+                &fresh,
+                "localhost",
+                path,
+                &[("accept-language", lang.as_bytes())],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            for bad in ["style=", "<style", "<script"] {
+                assert!(!body.contains(bad), "{path} ({lang}) contains {bad}");
+            }
+        }
+    }
     let app = app_with(&[]).await;
-    for path in ["/admin", "/admin/more"] {
+    for path in ["/admin", "/admin/more", "/admin/settings"] {
         for lang in ["en", "vi"] {
             let (_, _, body) = get_signed_in(
                 &app,

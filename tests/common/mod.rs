@@ -204,3 +204,16 @@ pub fn set_cookie<'a>(headers: &'a HashMap<String, String>, name: &str) -> Optio
         .lines()
         .find(|c| c.starts_with(&format!("{name}=")))
 }
+
+/// A second device: a new session for the existing administrator.
+pub async fn another_session(app: &TestApp) -> String {
+    let session = services::auth::sign_in(&app.db, EMAIL, PASSWORD, None)
+        .await
+        .unwrap();
+    format!(
+        "{}={}; {}={CSRF}",
+        session_name(app),
+        session.token,
+        csrf_name(app)
+    )
+}
