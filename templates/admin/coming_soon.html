@@ -1,0 +1,8 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("nav." ~ section) }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav." ~ section) }}</h1>
+</div>
+<p class="muted">{{ t("coming.body", section=t("nav." ~ section), version=version) }}</p>
+{% endblock %}

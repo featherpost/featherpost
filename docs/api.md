@@ -79,14 +79,16 @@ All under `/admin`. Require a session unless noted.
 | `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash) |
 | `/admin/posts/{id}/preview` (impl.) | POST | Issue a signed link; 303 to the public host's `/preview/{token}` |
 | `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
-| `/admin/import` (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
-| `/admin/media` | GET, POST | Media library, image upload |
+| `/admin/import` (impl.: placeholder page until v0.2) (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
+| `/admin/media` (impl.: placeholder page until v0.3) | GET, POST | Media library, image upload |
 | `/admin/trash` | GET, POST | Restore or permanently delete |
-| `/admin/themes` (+ `/upload`, `/{name}@{ver}/activate`, `/preview`, `/options`, `/export`, `/delete`) | GET, POST | Themes |
+| `/admin/themes` (impl.: placeholder page until v0.2) (+ `/upload`, `/{name}@{ver}/activate`, `/preview`, `/options`, `/export`, `/delete`) | GET, POST | Themes |
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
-| `/admin/storage` (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
-| `/admin/notifications` | GET, POST | Notifications |
+| `/admin/storage` (impl.: placeholder page until v0.3) (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
+| `/admin/notifications` (impl.: placeholder page until v0.3) | GET, POST | Notifications |
 | `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
+
+Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect). Forms, the JSON API and assets keep their own error bodies.
 
 Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, requests redirect (303) to `/admin/login?next=…`: GET returns to the same page, other methods to the same-origin `Referer` page. `next` is followed only when it is `/admin`, `/admin/…` or `/admin?…` in printable ASCII with no `.`/`..` segment.
 
