@@ -57,7 +57,7 @@ All under `/admin`. Require a session unless noted.
 
 | Path | Methods | Description |
 |------|---------|-------------|
-| `/admin` (impl., placeholder) | GET | Dashboard |
+| `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, five recent posts |
 | `/admin/setup?token=` (impl.) | GET, POST | First-run setup; one-time token printed in the logs while no account exists; no session; 404 otherwise |
 | `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or email gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
