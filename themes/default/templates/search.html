@@ -1,12 +1,27 @@
 {% extends "base.html" %}
-{% block title %}{{ t('search.title') }} · {{ site.title }}{% endblock %}
+{% block title %}{% if query %}{{ t('search.results', n=total, q=query) }}{% else %}{{ t('search.title') }}{% endif %} · {{ site.title }}{% endblock %}
 {% block content %}
-<h1>{{ t('search.title') }}</h1>
-<form action="{{ nav.search }}" method="get">
-<input type="search" name="q" value="{{ query }}" aria-label="{{ t('search.title') }}">
-<button type="submit">{{ t('search.button') }}</button>
+<div class="search-page">
+{#- Phones have no search box in the header: this one is theirs. Wide
+    screens use the header box, which keeps the query. -#}
+<form class="search-page-form" action="{{ nav.search }}" method="get" role="search">
+<svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+<input type="search" name="q" value="{{ query }}" enterkeyhint="search" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('nav.search') }}"{% if not query %} autofocus{% endif %}>
 </form>
-{% if query %}{% if total %}<p>{{ t('search.results', n=total, q=query) }}</p>
+<header class="search-head">
+<p class="eyebrow">{{ t('search.title') }}</p>
+{% if query and total %}<h1>{{ t('search.heading', q=query) }}</h1>
+<p class="search-count">{% if total == 1 %}{{ t('search.count_one') }}{% else %}{{ t('search.count', n=total) }}{% endif %}</p>
+{% elif query %}<h1>{{ t('search.none', q=query) }}</h1>
+{% else %}<h1 class="visually-hidden">{{ t('search.title') }}</h1>
+<p class="search-count">{{ t('search.start') }}</p>
+{% endif %}</header>
+{% if query and total %}<div class="search-results">
 {% set row_level = 2 %}{% for item in posts %}{% include "_post_item.html" %}{% endfor %}
-{% include "_paging.html" %}{% else %}<p>{{ t('search.none', q=query) }}</p>{% endif %}{% endif %}
+</div>
+{% include "_paging.html" %}{% elif query %}<div class="search-empty">
+<p>{{ t('search.none_hint') }}</p>
+<p><a href="{{ nav.posts }}">{{ t('search.all_posts') }}</a></p>
+</div>
+{% endif %}</div>
 {% endblock %}
