@@ -193,7 +193,11 @@ Every change reaches `main` through a pull request; nobody pushes to `main` dire
 - **Title** = a Conventional Commit line (`feat(admin): add tag management`). PRs are squash-merged and the title becomes the commit summary on `main`.
 - **Description** follows the PR template: what and why, the linked issue, how it was tested, and the checklists.
 - **Draft** while work is in progress; **ready** when it is done.
-- **Merge condition**: CI is green (fmt, clippy, tests, cargo-deny, Docker smoke test). A review is not required for now; the author may merge their own PR.
+- **Merge condition**: the checks that ran are green. A review is not required for now; the author may merge their own PR. To save Actions minutes the checks run only where they matter, and not again on `main` after the merge:
+  - **CI** (fmt, clippy, tests, cargo-deny): every PR except docs-only and editor-only changes (`web/src/toolbar.js` still counts); weekly on `main`.
+  - **Web** (editor bundle, JS licences and tests): PRs that touch `web/`.
+  - **Docker** (image build and smoke test): PRs that touch `Dockerfile`, `Cargo.*`, `rust-toolchain.toml`, `build.rs`, `scripts/`, `deploy/` or `web/package*.json`; weekly on `main`; by hand before a release.
+  - Dependabot opens one grouped PR per ecosystem each month.
 - **Merge method**: **squash only**. The squashed commit keeps the `Signed-off-by` line.
 
 ## 7. Versioning and releases

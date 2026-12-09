@@ -2,7 +2,7 @@
 
 Checklist for a release. Only the maintainer pushes tags and creates releases. Replace `<version>` with the number, for example `0.1.0`.
 
-1. The final chain is green on `main`: `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && npm --prefix web ci && npm --prefix web run licenses && npm --prefix web test && npm --prefix web run build`.
+1. The final chain is green on `main`, and the Docker workflow passes on `main` (Actions › Docker › Run workflow, or `gh workflow run docker.yml --ref main`): `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test && npm --prefix web ci && npm --prefix web run licenses && npm --prefix web test && npm --prefix web run build`.
 2. Generate the upgrade fixture and commit it (see [the fixtures README](../tests/fixtures/upgrade/README.md)): `cargo run --example upgrade_fixture -- tests/fixtures/upgrade/v<version>.db`. Never edit or regenerate an existing fixture: `tests/fixtures/upgrade/v0.1.0.db` is already committed, so this step applies from the next release on.
 3. In `CHANGELOG.md`, replace `UNRELEASED-DATE` with the release date and check the version links at the bottom.
 4. Bump `version` in `Cargo.toml` if needed, and check that `cargo run -- --version` prints `featherpost <version>`.
