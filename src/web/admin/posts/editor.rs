@@ -370,6 +370,9 @@ struct View {
     content_json: String,
     status: String,
     published_at: Option<String>,
+    /// When the current revision was saved: the editor offers a copy kept
+    /// in the browser only if it is newer.
+    revision_at: Option<String>,
     trashed: bool,
     /// (saved_at, title, content_json) of unsaved work.
     autosave: Option<(String, String, String)>,
@@ -396,6 +399,7 @@ impl View {
             content_json: editable.revision.content_json.clone(),
             status: post.status.clone(),
             published_at: post.published_at.clone(),
+            revision_at: Some(editable.revision.created_at.clone()),
             trashed: post.deleted_at.is_some(),
             autosave: editable.autosave.as_ref().map(|a| {
                 (
@@ -561,6 +565,7 @@ fn render(
         }),
         status => view.status(),
         published_at => &view.published_at,
+        revision_at => &view.revision_at,
         read_only => view.trashed,
         csrf => &csrf.value,
         api_base => "/api/v1",

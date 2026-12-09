@@ -110,6 +110,14 @@ async fn edit_page_embeds_post_data() {
     assert_eq!(data["api_base"], "/api/v1");
     assert_eq!(data["csrf"], CSRF);
     assert!(data["autosave"].is_null());
+    // RFC 3339, compared with the copy the browser may keep.
+    assert!(
+        data["revision_at"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .is_ok()
+    );
     assert!(
         data["i18n"]
             .as_object()
