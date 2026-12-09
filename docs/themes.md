@@ -101,10 +101,10 @@ Per template:
 | `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes }`, `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
 | `tag.html` | `tag { name, slug }`, `posts: [PostItem]`, `page: Page` |
 | `tags.html` | `tags: [TagCount]` |
-| `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]`, `page: Page`, `total` |
+| `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]` where each item also has `title_marks` and `summary_marks: [{ text, marked }]` (the text in pieces, the words matching the query marked, ignoring case and accents), `page: Page`, `total` |
 | `404.html` | nothing extra |
 
-`/search` pages are never cached. Headings: the page title is the only `h1`,
+`/search` pages are never cached. Print `title_marks`/`summary_marks` piece by piece (`<mark>` around marked ones) so every piece is escaped; never join them with `safe`. `query` is defined on the search page only: test it with `is defined` in `base.html`. Headings: the page title is the only `h1`,
 so a list of posts under it uses `h2` for each row title (the built-in
 `_post_item.html` partial reads `row_level`, default 3 for rows under an `h2`
 section such as the home page's "Latest posts").

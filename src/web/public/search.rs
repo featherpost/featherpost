@@ -5,13 +5,14 @@ use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get;
-use minijinja::context;
+use minijinja::{Value, context};
 
 use super::home::parse_page;
 use super::{Request, finish, headers, post_item, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
+use crate::services::search::highlight;
 
 /// Results per page.
 const PER_PAGE: u32 = 10;
@@ -58,6 +59,14 @@ async fn search(
     finish(&state, &req_headers, "/search", result).await
 }
 
+/// `text` in pieces for the template, matches of `query` marked.
+fn marks(text: &str, query: &str) -> Vec<Value> {
+    highlight(text, query)
+        .into_iter()
+        .map(|p| context! { text => p.text, marked => p.marked })
+        .collect()
+}
+
 /// The path of results page `number` for `query`.
 fn page_path(query: &str, number: u32) -> String {
     let mut pairs = vec![("q", query.to_string())];
@@ -96,7 +105,17 @@ async fn render(
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         query => query.as_str(),
-        posts => listed.items.iter().map(post_item).collect::<Vec<_>>(),
+        posts => listed
+            .items
+            .iter()
+            .map(|item| {
+                context! {
+                    title_marks => marks(&item.title, &query),
+                    summary_marks => marks(&item.summary, &query),
+                    ..post_item(item)
+                }
+            })
+            .collect::<Vec<_>>(),
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         total => listed.total,
         ..req.ctx(state, "/search")

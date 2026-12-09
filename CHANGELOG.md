@@ -38,7 +38,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Revision history with restore, and trash, restore and permanent delete from the post list.
 - Signed preview links (`/preview/{token}`, valid for 30 minutes) shown on the public host.
 - CI job "editor bundle": installs with `npm ci`, checks JavaScript licences, runs the tests and builds the bundle; the Docker image builds it in a Node stage.
-- Public blog: home with paging, a `/posts` list, a header that stays at the top and marks the current section, post pages with table of contents, reading time and previous/next links, tag list and tag pages, accent-insensitive search, RSS feed (`/feed.xml`), `sitemap.xml` and `robots.txt`.
+- Public blog: home with paging, a `/posts` list, a header that stays at the top (with a soft shadow and no bounce at the page ends) and marks the current section, post pages with table of contents, reading time and previous/next links, tag list and tag pages, accent-insensitive search (one search box: the header keeps the query on wide screens, the page has its own on phones; matches are highlighted), RSS feed (`/feed.xml`, linked from the footer), `sitemap.xml` and `robots.txt`.
 - Theme engine (minijinja) with the built-in `default` theme and a documented contract v1 ([docs/themes.md](docs/themes.md)): English and Vietnamese string catalogs, strict undefined variables, a render fuel limit, assets at hashed immutable URLs.
 - Self-hosted fonts in the theme: Be Vietnam Pro, Literata, Inter and Source Serif 4 (SIL OFL-1.1, licence file per family); Inter and Source Serif 4 are new post-font choices in the editor.
 - Site settings: description, language (`en` or `vi`) and time zone for public dates (Settings, Site section).

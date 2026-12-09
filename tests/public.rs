@@ -626,19 +626,26 @@ async fn search_finds_without_accents() {
     published(&app, "Unrelated", 2, &[]).await;
     let (status, _, body) = get(&app, "localhost", "/search?q=ha%20noi").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Hà Nội mùa thu"));
+    assert!(
+        body.contains("<mark>Hà</mark> <mark>Nội</mark> mùa thu"),
+        "{body}"
+    );
     assert!(!body.contains("Unrelated"));
-    assert!(body.contains("Results for “ha noi”: 1"));
+    assert!(body.contains("<h1>Results for “ha noi”</h1>"));
+    assert!(body.contains(r#"<p class="search-count">1 post</p>"#));
     assert!(body.contains(r#"<h2 class="post-row-title">"#));
     let (_, _, body) = get(&app, "localhost", "/search?q=zzzz").await;
-    assert!(body.contains("No posts match “zzzz”."));
+    assert!(body.contains("<h1>No posts match “zzzz”</h1>"));
+    assert!(body.contains(r#"<a href="/posts">See all posts →</a>"#));
     let (status, _, body) = get(&app, "localhost", "/search").await;
     assert_eq!(status, StatusCode::OK);
     assert!(!body.contains("No posts match"));
     assert!(!body.contains("Results for"));
+    assert!(body.contains("Type a word to search the posts."));
     set_setting(&app, "site_language", "vi").await;
     let (_, _, body) = get(&app, "localhost", "/search?q=ha%20noi").await;
-    assert!(body.contains("1 kết quả cho “ha noi”"));
+    assert!(body.contains("<h1>Kết quả cho «ha noi»</h1>"));
+    assert!(body.contains("<title>1 kết quả cho “ha noi”"));
 }
 
 #[tokio::test]
@@ -701,10 +708,36 @@ async fn search_pages_keep_the_query() {
 }
 
 #[tokio::test]
-async fn nav_feed_label_comes_from_catalog() {
+async fn feed_is_linked_from_the_footer_not_the_header() {
     let app = app_with(&[]).await;
     let (_, _, body) = get(&app, "localhost", "/").await;
-    assert!(body.contains(r#"aria-label="RSS""#));
+    let (_, rest) = body.split_once("<header").unwrap();
+    let (header, footer) = rest.split_once("</header>").unwrap();
+    assert!(!header.contains(r#"href="/feed.xml""#), "{header}");
+    assert!(
+        footer.contains(r#"<a href="/feed.xml">RSS</a>"#),
+        "{footer}"
+    );
+}
+
+#[tokio::test]
+async fn search_marks_matches_and_keeps_the_query_in_the_header() {
+    let app = app_with(&[]).await;
+    published(&app, "Ghi chép Rust <nhanh>", 1, &[]).await;
+    let (_, _, body) = get(&app, "localhost", "/search?q=rust").await;
+    assert!(
+        body.contains("Ghi chép <mark>Rust</mark> &lt;nhanh&gt;"),
+        "{body}"
+    );
+    let (header, _) = body.split_once("</header>").unwrap();
+    assert!(header.contains(r#"name="q" value="rust""#), "{header}");
+    assert!(header.contains(r#"href="/search" aria-current="page""#));
+    // The page's own box (for phones) keeps the query too.
+    assert!(body.contains(r#"<input type="search" name="q" value="rust" enterkeyhint="search""#));
+    // Other pages leave the header box empty and do not mark anything.
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert!(!home.contains(r#"value="rust""#));
+    assert!(!home.contains("<mark>"));
 }
 
 #[tokio::test]
@@ -1186,7 +1219,7 @@ async fn search_reads_odd_queries_leniently() {
     }
     // The first `q` wins.
     let (_, _, body) = get(&app, "localhost", "/search?q=alpha&q=zzz").await;
-    assert!(body.contains("Alpha story"), "{body}");
+    assert!(body.contains("<mark>Alpha</mark> story"), "{body}");
     // A page that cannot be read is the themed 404, with the public headers.
     let (status, headers, body) = get(&app, "localhost", "/search?q=alpha&page=%FF").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

@@ -430,12 +430,20 @@ a:hover {
 /* ---- Header ---- */
 
 /* The header stays at the top while the page scrolls. */
+/* The page does not bounce at its ends on wide screens, so the sticky
+   header never moves while scrolling with a mouse or trackpad. */
+@media (min-width: 720px) {
+  html { overscroll-behavior-y: none; }
+}
+
 .site-header {
   position: sticky;
   top: 0;
   z-index: 10;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
+  /* A soft shadow keeps the header apart from the text scrolling under it. */
+  box-shadow: 0 1px 2px rgba(21, 23, 28, 0.06), 0 6px 16px rgba(21, 23, 28, 0.07);
 }
 
 .header-inner {
@@ -510,6 +518,12 @@ a:hover {
   color: var(--meta);
 }
 
+/* A box holding a query (the search page) or being typed in stands out. */
+.search-form input:focus,
+.search-form input:not(:placeholder-shown) {
+  border-color: var(--ink);
+}
+
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -529,6 +543,68 @@ a:hover {
 
 .search-link {
   display: none;
+}
+
+.search-link[aria-current="page"] {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+/* ---- Search page ---- */
+
+.search-page {
+  max-width: var(--article);
+}
+
+/* Wide screens search from the header box; phones get this one. */
+.search-page-form {
+  display: none;
+}
+
+.search-head .eyebrow {
+  margin-bottom: 6px;
+}
+
+.search-head h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.search-count {
+  margin: 6px 0 0;
+  color: var(--meta);
+  font-size: 15px;
+}
+
+.search-results {
+  margin-top: 8px;
+}
+
+.search-empty {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.search-empty p {
+  margin: 0 0 10px;
+}
+
+.search-empty a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: #f3e7b8;
+  color: inherit;
 }
 
 /* ---- Layout ---- */
@@ -1110,6 +1186,10 @@ main.wrap {
 
 .footer-inner p {
   margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
 }
 
 .powered {
@@ -1135,27 +1215,65 @@ main.wrap {
     gap: 4px;
     min-height: 60px;
     padding-top: 8px;
+    padding-bottom: 6px;
   }
 
+  /* The title has the first line; the menu and the search icon share the
+     second. */
   .site-title {
+    flex-basis: 100%;
     font-size: 20px;
   }
 
-  .search-form,
-  .rss-link {
+  .search-form {
     display: none;
   }
 
   .search-link {
     display: inline-flex;
+    order: 2;
+    margin-right: -10px;
   }
 
-  /* The menu sits on its own line under the title. */
+  .search-page-form {
+    position: relative;
+    display: flex;
+    align-items: center;
+    margin-bottom: 20px;
+  }
+
+  .search-page-form .icon {
+    position: absolute;
+    left: 16px;
+    color: var(--meta);
+    pointer-events: none;
+  }
+
+  .search-page-form input {
+    width: 100%;
+    height: 48px;
+    padding: 0 16px 0 44px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px;
+  }
+
+  .search-page-form input:focus,
+  .search-page-form input:not(:placeholder-shown) {
+    border-color: var(--ink);
+  }
+
+  .search-head h1 {
+    font-size: 24px;
+  }
+
   .site-nav {
     order: 1;
-    width: 100%;
-    margin: 0 -14px;
-    padding-bottom: 8px;
+    flex: 1;
+    margin-left: -14px;
   }
 
   .site-nav a {
