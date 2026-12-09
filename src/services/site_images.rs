@@ -4,7 +4,13 @@
 //! never by name or by the type the browser sent, and stored as uploaded:
 //! no decoding, resizing or cropping. SVG is refused (it can carry scripts).
 
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::db::Db;
+use crate::repo;
 use crate::services::ServiceError;
+use crate::services::users::User;
 
 /// Largest accepted file, in bytes (2 MB).
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -130,6 +136,190 @@ pub fn check(kind: ImageKind, bytes: &[u8]) -> Result<Checked, ServiceError> {
         width,
         height,
     })
+}
+
+/// Longest stored original file name, in characters.
+const MAX_NAME_CHARS: usize = 200;
+
+/// A stored image, without its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteImage {
+    pub kind: ImageKind,
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    /// SHA-256 of the bytes, lowercase hex.
+    pub hash: String,
+    pub original_name: String,
+    /// Size in bytes.
+    pub size: u64,
+    pub updated_at: String,
+}
+
+impl SiteImage {
+    /// Where the image is served; changes whenever the bytes change.
+    pub fn url(&self) -> String {
+        format!(
+            "/site-image/{}-{}.{}",
+            self.kind.as_str(),
+            &self.hash[..16],
+            self.format.ext()
+        )
+    }
+}
+
+/// The blog's images. `icon` is the uploaded icon only: the logo is never
+/// used as the icon.
+#[derive(Clone, Debug, Default)]
+pub struct Branding {
+    pub logo: Option<SiteImage>,
+    pub icon: Option<SiteImage>,
+}
+
+/// The stored logo and icon (metadata only).
+pub async fn branding(db: &Db) -> Result<Branding, ServiceError> {
+    let mut out = Branding::default();
+    for meta in repo::site_images::all_meta(&db.read).await? {
+        let Some(image) = from_meta(meta) else {
+            continue;
+        };
+        match image.kind {
+            ImageKind::Logo => out.logo = Some(image),
+            ImageKind::Icon => out.icon = Some(image),
+        }
+    }
+    Ok(out)
+}
+
+fn from_meta(meta: repo::site_images::Meta) -> Option<SiteImage> {
+    let kind = ImageKind::parse(&meta.kind)?;
+    let format = ImageFormat::from_content_type(&meta.content_type)?;
+    if meta.hash.len() < 16 {
+        return None;
+    }
+    Some(SiteImage {
+        kind,
+        format,
+        width: u32::try_from(meta.width).ok()?,
+        height: u32::try_from(meta.height).ok()?,
+        hash: meta.hash,
+        original_name: meta.original_name,
+        size: u64::try_from(meta.size).ok()?,
+        updated_at: meta.updated_at,
+    })
+}
+
+/// Check and store `bytes` as the `kind` image, replacing any; recorded in
+/// the audit log.
+pub async fn save(
+    db: &Db,
+    actor: &User,
+    kind: ImageKind,
+    original_name: &str,
+    bytes: &[u8],
+) -> Result<SiteImage, ServiceError> {
+    let checked = check(kind, bytes)?;
+    let name = file_name(original_name);
+    let hash: String = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    repo::site_images::upsert(
+        &mut *tx,
+        &repo::site_images::NewImage {
+            kind: kind.as_str(),
+            content_type: checked.format.content_type(),
+            bytes,
+            width: i64::from(checked.width),
+            height: i64::from(checked.height),
+            hash: &hash,
+            original_name: &name,
+        },
+    )
+    .await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(actor.id),
+        audit_action(kind),
+        Some(&format!("site_image:{}", kind.as_str())),
+        &json!({
+            "action": "set",
+            "name": name,
+            "size": bytes.len(),
+            "width": checked.width,
+            "height": checked.height,
+        }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(SiteImage {
+        kind,
+        format: checked.format,
+        width: checked.width,
+        height: checked.height,
+        hash,
+        original_name: name,
+        size: bytes.len() as u64,
+        updated_at: String::new(),
+    })
+}
+
+/// Remove the `kind` image; recorded in the audit log when there was one.
+pub async fn remove(db: &Db, actor: &User, kind: ImageKind) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    if repo::site_images::delete(&mut *tx, kind.as_str()).await? {
+        repo::audit::insert(
+            &mut *tx,
+            Some(actor.id),
+            audit_action(kind),
+            Some(&format!("site_image:{}", kind.as_str())),
+            &json!({ "action": "remove" }),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
+/// The bytes of the `kind` image when its hash starts with `hash16`.
+pub async fn bytes(
+    db: &Db,
+    kind: ImageKind,
+    hash16: &str,
+) -> Result<Option<(ImageFormat, Vec<u8>)>, ServiceError> {
+    let Some((content_type, hash, data)) =
+        repo::site_images::get_bytes(&db.read, kind.as_str()).await?
+    else {
+        return Ok(None);
+    };
+    if hash16.len() != 16 || !hash.starts_with(hash16) {
+        return Ok(None);
+    }
+    Ok(ImageFormat::from_content_type(&content_type).map(|f| (f, data)))
+}
+
+fn audit_action(kind: ImageKind) -> &'static str {
+    match kind {
+        ImageKind::Logo => "settings.logo",
+        ImageKind::Icon => "settings.icon",
+    }
+}
+
+/// The last path part of an uploaded name, trimmed and cut to
+/// [`MAX_NAME_CHARS`]; `"image"` when nothing is left.
+fn file_name(raw: &str) -> String {
+    let last = raw.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+    let cut: String = last
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME_CHARS)
+        .collect();
+    if cut.trim().is_empty() {
+        "image".to_string()
+    } else {
+        cut
+    }
 }
 
 /// The largest square entry of an ICO directory (a side byte of 0 means
@@ -283,5 +473,188 @@ mod tests {
         assert_eq!(err(ImageKind::Logo, &big), "error.image_too_large");
         big.truncate(MAX_BYTES);
         assert!(check(ImageKind::Logo, &big).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::fixtures::*;
+    use super::*;
+    use crate::db::{self, Db};
+    use crate::repo;
+    use crate::services::users::User;
+
+    async fn admin(db: &Db) -> User {
+        crate::services::users::create_or_reset_admin(
+            db,
+            "a@example.com",
+            "A",
+            "correct horse battery staple",
+        )
+        .await
+        .unwrap();
+        repo::users::find_by_username(&db.read, "a@example.com")
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn audit_rows(db: &Db, action: &str) -> Vec<String> {
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = ? ORDER BY id")
+            .bind(action)
+            .fetch_all(&db.read)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn save_then_branding_reports_logo() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        let saved = save(&db, &user, ImageKind::Logo, "logo.png", &png(200, 50))
+            .await
+            .unwrap();
+        let b = branding(&db).await.unwrap();
+        let logo = b.logo.unwrap();
+        assert_eq!(
+            (logo.width, logo.height, logo.format),
+            (200, 50, ImageFormat::Png)
+        );
+        assert_eq!(logo.original_name, "logo.png");
+        assert_eq!(logo.size, png(200, 50).len() as u64);
+        assert_eq!(logo.url(), saved.url());
+        assert!(logo.url().starts_with("/site-image/logo-"));
+        assert!(logo.url().ends_with(".png"));
+        assert_eq!(
+            logo.url().len(),
+            "/site-image/logo-".len() + 16 + ".png".len()
+        );
+        assert!(b.icon.is_none());
+        let rows = audit_rows(&db, "settings.logo").await;
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].contains(r#""action":"set""#), "{}", rows[0]);
+    }
+
+    #[tokio::test]
+    async fn square_logo_is_not_the_icon() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        save(&db, &user, ImageKind::Logo, "l.png", &png(512, 512))
+            .await
+            .unwrap();
+        assert!(branding(&db).await.unwrap().icon.is_none());
+    }
+
+    #[tokio::test]
+    async fn own_icon_is_reported() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        save(&db, &user, ImageKind::Icon, "i.png", &png(180, 180))
+            .await
+            .unwrap();
+        let icon = branding(&db).await.unwrap().icon.unwrap();
+        assert_eq!(icon.kind, ImageKind::Icon);
+        assert!(icon.url().starts_with("/site-image/icon-"));
+    }
+
+    #[tokio::test]
+    async fn replacing_changes_the_url() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        let a = save(&db, &user, ImageKind::Logo, "a.png", &png(200, 50))
+            .await
+            .unwrap();
+        let b = save(&db, &user, ImageKind::Logo, "b.jpg", &jpeg(100, 40))
+            .await
+            .unwrap();
+        assert_ne!(a.url(), b.url());
+        assert!(b.url().ends_with(".jpg"));
+        assert_eq!(
+            branding(&db).await.unwrap().logo.unwrap().original_name,
+            "b.jpg"
+        );
+    }
+
+    #[tokio::test]
+    async fn remove_logo_clears_it_and_audits() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        save(&db, &user, ImageKind::Logo, "l.png", &png(200, 50))
+            .await
+            .unwrap();
+        remove(&db, &user, ImageKind::Logo).await.unwrap();
+        assert!(branding(&db).await.unwrap().logo.is_none());
+        let rows = audit_rows(&db, "settings.logo").await;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].contains(r#""action":"remove""#), "{}", rows[1]);
+        // Removing what is not there is fine and records nothing.
+        remove(&db, &user, ImageKind::Logo).await.unwrap();
+        assert_eq!(audit_rows(&db, "settings.logo").await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn bytes_requires_matching_hash() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        let data = png(200, 50);
+        let saved = save(&db, &user, ImageKind::Logo, "l.png", &data)
+            .await
+            .unwrap();
+        let hash16 = &saved.hash[..16];
+        let (format, got) = bytes(&db, ImageKind::Logo, hash16).await.unwrap().unwrap();
+        assert_eq!((format, got), (ImageFormat::Png, data));
+        assert!(
+            bytes(&db, ImageKind::Logo, "0000000000000000")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(bytes(&db, ImageKind::Icon, hash16).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn bad_file_stores_nothing() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        let err = save(
+            &db,
+            &user,
+            ImageKind::Logo,
+            "logo.png",
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(err, ServiceError::InvalidInput("error.image_type")),
+            "{err:?}"
+        );
+        assert!(branding(&db).await.unwrap().logo.is_none());
+        assert!(audit_rows(&db, "settings.logo").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn name_is_reduced() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        let saved = save(
+            &db,
+            &user,
+            ImageKind::Logo,
+            "../../a/b\\logo.png",
+            &png(20, 20),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved.original_name, "logo.png");
+        let saved = save(&db, &user, ImageKind::Logo, "  ", &png(20, 20))
+            .await
+            .unwrap();
+        assert_eq!(saved.original_name, "image");
+        let long = format!("{}.png", "x".repeat(300));
+        let saved = save(&db, &user, ImageKind::Logo, &long, &png(20, 20))
+            .await
+            .unwrap();
+        assert_eq!(saved.original_name.chars().count(), 200);
     }
 }
