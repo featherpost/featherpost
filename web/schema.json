@@ -1,0 +1,31 @@
+{
+  "nodes": [
+    "blockquote",
+    "bulletList",
+    "callout",
+    "codeBlock",
+    "embed",
+    "hardBreak",
+    "heading",
+    "horizontalRule",
+    "image",
+    "listItem",
+    "orderedList",
+    "paragraph",
+    "table",
+    "tableCell",
+    "tableHeader",
+    "tableRow",
+    "text"
+  ],
+  "marks": [
+    "bold",
+    "code",
+    "highlight",
+    "italic",
+    "link",
+    "strike",
+    "textStyle",
+    "underline"
+  ]
+}

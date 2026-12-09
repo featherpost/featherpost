@@ -54,6 +54,39 @@ pub const FONTS: &[(&str, &str)] = &[
     ("Noto Serif", "font-noto-serif"),
 ];
 
+/// Node names `node()` handles. `web/schema.json` must be a subset.
+pub const NODES: &[&str] = &[
+    "text",
+    "paragraph",
+    "heading",
+    "hardBreak",
+    "horizontalRule",
+    "blockquote",
+    "bulletList",
+    "orderedList",
+    "listItem",
+    "codeBlock",
+    "table",
+    "tableRow",
+    "tableHeader",
+    "tableCell",
+    "image",
+    "callout",
+    "embed",
+];
+
+/// Mark names `mark()` handles. `web/schema.json` must be a subset.
+pub const MARKS: &[&str] = &[
+    "bold",
+    "italic",
+    "underline",
+    "strike",
+    "code",
+    "link",
+    "textStyle",
+    "highlight",
+];
+
 /// The document a new post starts with.
 pub fn empty_doc() -> &'static str {
     r#"{"type":"doc","content":[]}"#
@@ -730,5 +763,52 @@ mod tests {
             "<p>c</p>"
         );
         assert_eq!(node(r#"{"type":"horizontalRule"}"#), "<hr>");
+    }
+
+    const EDITOR_SCHEMA: &str = include_str!("../../web/schema.json");
+    const EDITOR_FIXTURE: &str = include_str!("../../tests/fixtures/editor/all-nodes.json");
+
+    #[test]
+    fn editor_schema_is_supported() {
+        let schema: Value = serde_json::from_str(EDITOR_SCHEMA).unwrap();
+        for (key, supported) in [("nodes", NODES), ("marks", MARKS)] {
+            let names = schema[key].as_array().unwrap();
+            assert!(!names.is_empty());
+            for name in names {
+                let name = name.as_str().unwrap();
+                assert!(supported.contains(&name), "{key}: {name} is not rendered");
+            }
+        }
+    }
+
+    #[test]
+    fn editor_fixture_renders_every_node() {
+        let html = render(EDITOR_FIXTURE).unwrap().html;
+        for needle in [
+            "<h2",
+            "<h3",
+            "<ul>",
+            "<ol",
+            "<blockquote>",
+            "<pre><code",
+            "<table>",
+            "<img",
+            r#"class="callout"#,
+            "youtube-nocookie.com/embed/",
+            "<strong>",
+            "<em>",
+            "<u>",
+            "<s>",
+            "<code>",
+            "<a href",
+            r##"style="color:#"##,
+            r#"class="font-"#,
+            "<mark",
+            r#"class="align-center""#,
+            "<hr>",
+            "<br>",
+        ] {
+            assert!(html.contains(needle), "missing {needle} in {html}");
+        }
     }
 }
