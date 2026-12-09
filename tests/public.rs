@@ -676,3 +676,29 @@ async fn nav_feed_label_comes_from_catalog() {
     let (_, _, body) = get(&app, "localhost", "/").await;
     assert!(body.contains(r#"aria-label="RSS""#));
 }
+
+#[tokio::test]
+async fn stylesheet_serves_literata_and_post_fonts() {
+    let app = app_with(&[]).await;
+    let url = stylesheet_url(&app).await;
+    let (_, _, css) = get(&app, "localhost", &url).await;
+    for family in ["Literata", "Inter", "Source Serif 4"] {
+        assert!(
+            css.contains(&format!(r#"font-family: "{family}""#)),
+            "{family}"
+        );
+    }
+    assert!(css.contains(".font-inter {"));
+    assert!(css.contains(".font-source-serif-4 {"));
+    let slug = "-latin-400-normal.woff2";
+    for prefix in ["literata", "inter", "source-serif-4"] {
+        let needle = format!("{prefix}{slug}");
+        let at = css.find(&needle).unwrap_or_else(|| panic!("{needle}"));
+        let start = css[..at].rfind(r#"url(""#).unwrap() + r#"url(""#.len();
+        let font = &css[start..at + needle.len()];
+        assert!(font.starts_with("/assets/default/"), "{font}");
+        let (status, headers, _) = get(&app, "localhost", font).await;
+        assert_eq!(status, StatusCode::OK, "{font}");
+        assert_eq!(headers["content-type"], "font/woff2");
+    }
+}

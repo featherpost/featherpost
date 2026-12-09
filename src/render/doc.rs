@@ -69,6 +69,8 @@ pub const FONTS: &[(&str, &str)] = &[
     ("Be Vietnam Pro", "font-be-vietnam-pro"),
     ("Lora", "font-lora"),
     ("Noto Serif", "font-noto-serif"),
+    ("Inter", "font-inter"),
+    ("Source Serif 4", "font-source-serif-4"),
 ];
 
 /// Node names `node()` handles. `web/schema.json` must be a subset.
@@ -731,6 +733,26 @@ mod tests {
             hl.html,
             r#"<p><mark style="background-color:#fdf0c4">x</mark></p>"#
         );
+    }
+
+    #[test]
+    fn inter_and_source_serif_are_post_fonts() {
+        let font = |name: &str| {
+            let m = marked(
+                "x",
+                &format!(r#"{{"type":"textStyle","attrs":{{"fontFamily":"{name}"}}}}"#),
+            );
+            render(&doc(&para(&m))).unwrap()
+        };
+        let inter = font("Inter");
+        assert_eq!(inter.html, r#"<p><span class="font-inter">x</span></p>"#);
+        assert_eq!(inter.fonts, ["Inter"]);
+        let serif = font("Source Serif 4");
+        assert_eq!(
+            serif.html,
+            r#"<p><span class="font-source-serif-4">x</span></p>"#
+        );
+        assert_eq!(serif.fonts, ["Source Serif 4"]);
     }
 
     #[test]

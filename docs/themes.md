@@ -103,6 +103,11 @@ Per template:
 | `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]`, `page: Page`, `total` |
 | `404.html` | nothing extra |
 
+`/search` pages are never cached. Headings: the page title is the only `h1`,
+so a list of posts under it uses `h2` for each row title (the built-in
+`_post_item.html` partial reads `row_level`, default 3 for rows under an `h2`
+section such as the home page's "Latest posts").
+
 Timestamps (`published_at`) are UTC strings: pass them through `date` or
 `iso`, never print them raw.
 
@@ -129,6 +134,10 @@ a reference written exactly as `url("fonts/x.woff2")` (path relative to
 so fonts and images are cached forever too.
 
 Fonts are self-hosted; a theme must not load anything from another origin.
+The built-in theme ships Be Vietnam Pro, Literata, Inter and Source Serif 4
+(woff2, each with its SIL Open Font License file). Post bodies mark an author's
+font choice with a class from `render::doc::FONTS` (`font-inter`,
+`font-source-serif-4`, ...); a theme styles those classes.
 
 ## 8. Limits
 

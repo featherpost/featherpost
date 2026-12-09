@@ -13,6 +13,11 @@
   overflow-wrap: break-word;
 }
 
+/* Post fonts without a font file in the admin: fallback stacks only. The
+   published page loads the real files. */
+.font-inter { font-family: Inter, system-ui, sans-serif; }
+.font-source-serif-4 { font-family: "Source Serif 4", Georgia, serif; }
+
 .ProseMirror > * + * { margin-top: 1em; }
 .ProseMirror p { margin: 0; }
 .ProseMirror h2,
