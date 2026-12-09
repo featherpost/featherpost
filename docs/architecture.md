@@ -23,7 +23,7 @@ src/
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── repo/              SQL per aggregate: settings, users, sessions, audit
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes)
-├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, client_ip
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   └── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
@@ -31,6 +31,7 @@ src/
     ├── mod.rs         HTML helpers (temporary until the theme engine)
     ├── health.rs      GET /healthz
     ├── public.rs      public routes
+    ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
     ├── middleware.rs  same-origin check, session requirement, no-store

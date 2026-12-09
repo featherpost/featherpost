@@ -9,8 +9,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::app::AppState;
-use crate::repo::users::User;
 use crate::security::tokens;
+use crate::services::users::User;
 use crate::web::cookies;
 
 /// The signed-in user, put into the request extensions by the session layer.

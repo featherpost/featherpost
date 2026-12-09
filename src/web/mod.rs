@@ -1,4 +1,5 @@
 pub mod admin;
+pub(crate) mod client_ip;
 pub(crate) mod cookies;
 pub(crate) mod extract;
 pub mod health;

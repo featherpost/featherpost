@@ -8,6 +8,9 @@ use crate::security::{passwords, tokens};
 use crate::services::ServiceError;
 use crate::services::auth::{valid_email, valid_text};
 
+/// An account, as handlers see it.
+pub use crate::repo::users::User;
+
 /// Change the password; every other session of the user is signed out.
 pub async fn change_password(
     db: &Db,
