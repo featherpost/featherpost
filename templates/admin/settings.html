@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, logo as logo_mark %}
 {% block title %}{{ t("nav.settings") }}{% endblock %}
 {% block content %}
 <h1>{{ t("nav.settings") }}</h1>
@@ -40,6 +40,45 @@
 </div>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
 </form>
+<div class="image-rows">
+{% if image_error %}<p class="alert" role="alert">{{ t("settings." ~ image_error.kind ~ "_failed") }} {% if image_error.width is not none %}{{ t(image_error.key, name=image_error.name, width=image_error.width, height=image_error.height) }}{% elif image_error.key in ["error.image_missing", "error.upload_too_large"] %}{{ t(image_error.key) }}{% else %}{{ t(image_error.key, name=image_error.name) }}{% endif %}</p>{% endif %}
+<div class="image-row">
+<span class="image-label" id="logo-label">{{ t("settings.logo") }}</span>
+<span class="image-box{% if not site_logo %} is-empty{% endif %}">
+{%- if site_logo %}<img src="{{ site_logo.url }}" alt="">
+<form method="post" action="/admin/settings/logo/remove" class="image-remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button type="submit" aria-label="{{ t('settings.remove_logo') }}" title="{{ t('settings.remove_logo') }}">{{ icon("close", 12) }}</button>
+</form>
+{%- else %}{{ icon("media", 22) }}{% endif -%}
+</span>
+<span class="image-text">{% if site_logo %}<strong>{{ site_logo.name }}</strong><span class="muted">{{ t("settings.logo_meta", width=site_logo.width, height=site_logo.height, size=site_logo.size) }}</span>{% else %}<strong>{{ t("settings.logo_none") }}</strong><span class="muted">{{ t("settings.logo_none_hint") }}</span>{% endif %}</span>
+<form class="image-upload" method="post" action="/admin/settings/logo" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button{% if not site_logo %} button-primary{% endif %}">{{ icon("upload", 16) }}{% if site_logo %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_image") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-auto-submit aria-labelledby="logo-label"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<div class="image-row">
+<span class="image-label" id="icon-label">{{ t("settings.icon") }}</span>
+<span class="image-tab">
+<span class="image-tab-inner">{% if site_icon %}<img src="{{ site_icon.url }}" alt="" width="16" height="16">{% else %}{{ logo_mark(16) }}{% endif %}<span class="image-tab-title">{{ site.title }}</span></span>
+{%- if site_icon %}
+<form method="post" action="/admin/settings/icon/remove" class="image-remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button type="submit" aria-label="{{ t('settings.remove_icon') }}" title="{{ t('settings.remove_icon') }}">{{ icon("close", 12) }}</button>
+</form>
+{%- endif %}
+</span>
+<span class="image-text">{% if site_icon %}<strong>{{ site_icon.name }}</strong><span class="muted">{{ t("settings.icon_meta", width=site_icon.width, height=site_icon.height, size=site_icon.size) }}</span>{% else %}<strong>{{ t("settings.icon_default") }}</strong><span class="muted">{{ t("settings.icon_default_hint") }}</span>{% endif %}</span>
+<form class="image-upload" method="post" action="/admin/settings/icon" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button">{{ icon("upload", 16) }}{% if site_icon %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_icon") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/x-icon" required data-auto-submit aria-labelledby="icon-label"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<p class="hint">{{ t("settings.images_hint") }}</p>
+</div>
 </section>
 <section class="card section" id="account">
 <div class="section-head"><h2>{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc") }}</span></div>

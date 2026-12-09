@@ -322,6 +322,19 @@ fn file_name(raw: &str) -> String {
     }
 }
 
+/// Width and height of an image, for messages; `None` when the header
+/// cannot be read.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if matches!(imagesize::image_type(bytes), Ok(imagesize::ImageType::Ico)) {
+        return largest_ico_entry(bytes);
+    }
+    let size = imagesize::blob_size(bytes).ok()?;
+    Some((
+        u32::try_from(size.width).ok()?,
+        u32::try_from(size.height).ok()?,
+    ))
+}
+
 /// The largest square entry of an ICO directory (a side byte of 0 means
 /// 256). `None` when the directory is cut short or has no square entry.
 fn largest_ico_entry(bytes: &[u8]) -> Option<(u32, u32)> {

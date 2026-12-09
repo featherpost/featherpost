@@ -31,3 +31,16 @@ import { formatTime, optionText } from "./time_format.js";
     });
   });
 })();
+
+// An <input type="file" data-auto-submit> sends its form as soon as a file
+// is picked; the form's own upload button does the same without JavaScript.
+(function () {
+  var inputs = document.querySelectorAll("input[type=file][data-auto-submit]");
+  Array.prototype.forEach.call(inputs, function (input) {
+    if (!input.form) return;
+    input.form.classList.add("is-auto");
+    input.addEventListener("change", function () {
+      if (input.files && input.files.length) input.form.submit();
+    });
+  });
+})();

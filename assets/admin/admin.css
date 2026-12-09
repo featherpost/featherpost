@@ -688,6 +688,145 @@ button.button { cursor: pointer; font-family: inherit; }
 
 .section-form .button { align-self: flex-start; }
 
+/* Settings › Site: logo and page icon. */
+.image-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+}
+
+.image-row {
+  display: grid;
+  grid-template-columns: 96px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.image-label { font-size: 14px; font-weight: 600; }
+
+.image-box,
+.image-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.image-box {
+  width: 112px;
+  height: 56px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.image-box.is-empty {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.image-box img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.image-tab {
+  width: 168px;
+  height: 40px;
+  padding: 0 12px;
+  justify-content: flex-start;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--surface);
+}
+
+.image-tab-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.image-tab-inner img { flex: none; object-fit: contain; }
+
+.image-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The round × on the corner of a preview. */
+.image-remove {
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  margin: 0;
+}
+
+.image-remove button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.image-remove button:hover { color: var(--danger); border-color: var(--danger); }
+
+.image-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.image-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-text .muted { font-size: 12px; }
+
+.image-upload {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+
+.image-upload label { cursor: pointer; }
+.image-upload label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.image-upload.is-auto button[type=submit] { display: none; }
+
+@media (max-width: 640px) {
+  .image-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "label label" "box text" "upload upload";
+    gap: 10px 12px;
+  }
+  .image-label { grid-area: label; }
+  .image-box, .image-tab { grid-area: box; }
+  .image-text { grid-area: text; }
+  .image-upload { grid-area: upload; }
+  .image-upload .button { min-height: 44px; }
+  .image-box { width: 88px; height: 48px; }
+  .image-tab { width: 128px; }
+  .image-remove button { width: 28px; height: 28px; }
+}
+
 .field-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
