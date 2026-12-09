@@ -1,0 +1,678 @@
+//! Rich-text documents: TipTap (ProseMirror) JSON rendered to HTML from an
+//! allow-list of nodes, marks and attributes (docs/security.md §4.5).
+
+use serde_json::{Map, Value};
+
+/// A rendered document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    pub html: String,
+    /// Plain text for search and summaries: one line per block.
+    pub text: String,
+    /// Font names used, without duplicates, in order of first use.
+    pub fonts: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum DocError {
+    #[error("document too large")]
+    TooLarge,
+    #[error("document nested too deeply")]
+    TooDeep,
+    #[error("not a valid document")]
+    Invalid,
+}
+
+pub const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+/// Deepest bracket nesting accepted in the JSON (objects and arrays).
+/// Kept under serde_json's own limit of 128 so depth errors are ours.
+pub const MAX_DEPTH: usize = 100;
+
+/// Fonts an author may pick: (name in the JSON, CSS class).
+pub const FONTS: &[(&str, &str)] = &[
+    ("Literata", "font-literata"),
+    ("Be Vietnam Pro", "font-be-vietnam-pro"),
+    ("Lora", "font-lora"),
+    ("Noto Serif", "font-noto-serif"),
+];
+
+/// The document a new post starts with.
+pub fn empty_doc() -> &'static str {
+    r#"{"type":"doc","content":[]}"#
+}
+
+/// Render TipTap JSON to HTML. Unknown nodes render their children only;
+/// unknown marks and attributes that fail their check are dropped.
+pub fn render(json: &str) -> Result<Rendered, DocError> {
+    if json.len() > MAX_JSON_BYTES {
+        return Err(DocError::TooLarge);
+    }
+    if nesting(json) > MAX_DEPTH {
+        return Err(DocError::TooDeep);
+    }
+    let root: Value = serde_json::from_str(json).map_err(|_| DocError::Invalid)?;
+    if root.get("type").and_then(Value::as_str) != Some("doc") {
+        return Err(DocError::Invalid);
+    }
+    let mut out = Writer::default();
+    out.children(&root);
+    Ok(Rendered {
+        html: out.html,
+        text: out.text.trim().to_string(),
+        fonts: out.fonts,
+    })
+}
+
+/// Deepest nesting of `{`/`[` outside strings, without parsing.
+fn nesting(json: &str) -> usize {
+    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for b in json.bytes() {
+        if in_string {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'{' | b'[' => {
+                depth += 1;
+                max = max.max(depth);
+            }
+            b'}' | b']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+#[derive(Default)]
+struct Writer {
+    html: String,
+    text: String,
+    fonts: Vec<String>,
+}
+
+fn attrs(node: &Value) -> Option<&Map<String, Value>> {
+    node.get("attrs").and_then(Value::as_object)
+}
+
+fn attr_str<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
+    attrs(node)?.get(name)?.as_str()
+}
+
+fn attr_int(node: &Value, name: &str) -> Option<i64> {
+    attrs(node)?.get(name)?.as_i64()
+}
+
+impl Writer {
+    fn children(&mut self, node: &Value) {
+        if let Some(children) = node.get("content").and_then(Value::as_array) {
+            for child in children {
+                self.node(child);
+            }
+        }
+    }
+
+    fn block(&mut self, open: &str, node: &Value, close: &str) {
+        self.html.push_str(open);
+        self.children(node);
+        self.html.push_str(close);
+        self.text.push('\n');
+    }
+
+    fn node(&mut self, node: &Value) {
+        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "text" => self.text_node(node),
+            "paragraph" => {
+                let open = format!("<p{}>", align_class(node));
+                self.block(&open, node, "</p>");
+            }
+            "heading" => {
+                let level = attr_int(node, "level").unwrap_or(2).clamp(2, 4);
+                let open = format!("<h{level}{}>", align_class(node));
+                self.block(&open, node, &format!("</h{level}>"));
+            }
+            "hardBreak" => {
+                self.html.push_str("<br>");
+                self.text.push('\n');
+            }
+            "horizontalRule" => {
+                self.html.push_str("<hr>");
+                self.text.push('\n');
+            }
+            "blockquote" => self.block("<blockquote>", node, "</blockquote>"),
+            "bulletList" => self.block("<ul>", node, "</ul>"),
+            "orderedList" => {
+                let open = match attr_int(node, "start") {
+                    Some(n @ 2..=1_000_000) => format!(r#"<ol start="{n}">"#),
+                    _ => "<ol>".to_string(),
+                };
+                self.block(&open, node, "</ol>");
+            }
+            "listItem" => self.block("<li>", node, "</li>"),
+            "codeBlock" => {
+                let open = match attr_str(node, "language").filter(|l| valid_language(l)) {
+                    Some(lang) => format!(r#"<pre><code class="language-{lang}">"#),
+                    None => "<pre><code>".to_string(),
+                };
+                self.block(&open, node, "</code></pre>");
+            }
+            "table" => self.block("<table><tbody>", node, "</tbody></table>"),
+            "tableRow" => self.block("<tr>", node, "</tr>"),
+            "tableHeader" | "tableCell" => {
+                let tag = if kind == "tableHeader" { "th" } else { "td" };
+                let mut open = format!("<{tag}");
+                for name in ["colspan", "rowspan"] {
+                    if let Some(n @ 2..=20) = attr_int(node, name) {
+                        open.push_str(&format!(r#" {name}="{n}""#));
+                    }
+                }
+                open.push('>');
+                self.block(&open, node, &format!("</{tag}>"));
+            }
+            "image" => self.image(node),
+            "callout" => {
+                let kind = attr_str(node, "kind")
+                    .filter(|k| matches!(*k, "note" | "tip" | "warning"))
+                    .unwrap_or("note");
+                let open = format!(r#"<aside class="callout callout-{kind}">"#);
+                self.block(&open, node, "</aside>");
+            }
+            "embed" => self.embed(node),
+            _ => self.children(node),
+        }
+    }
+
+    fn text_node(&mut self, node: &Value) {
+        let Some(text) = node.get("text").and_then(Value::as_str) else {
+            return;
+        };
+        let marks: Vec<&Value> = node
+            .get("marks")
+            .and_then(Value::as_array)
+            .map(|m| m.iter().collect())
+            .unwrap_or_default();
+        let mut closes = Vec::new();
+        for mark in marks {
+            if let Some((open, close)) = self.mark(mark) {
+                self.html.push_str(&open);
+                closes.push(close);
+            }
+        }
+        self.html.push_str(&escape(text));
+        for close in closes.iter().rev() {
+            self.html.push_str(close);
+        }
+        self.text.push_str(text);
+    }
+
+    /// Opening and closing tags for a mark, or `None` to drop it.
+    fn mark(&mut self, mark: &Value) -> Option<(String, &'static str)> {
+        let kind = mark.get("type").and_then(Value::as_str)?;
+        Some(match kind {
+            "bold" => ("<strong>".into(), "</strong>"),
+            "italic" => ("<em>".into(), "</em>"),
+            "underline" => ("<u>".into(), "</u>"),
+            "strike" => ("<s>".into(), "</s>"),
+            "code" => ("<code>".into(), "</code>"),
+            "link" => {
+                let href = attr_str(mark, "href")?.trim();
+                let kind = link_kind(href)?;
+                let rel = if kind == LinkKind::External {
+                    r#" rel="noopener noreferrer""#
+                } else {
+                    ""
+                };
+                (format!(r#"<a href="{}"{rel}>"#, escape(href)), "</a>")
+            }
+            "textStyle" => {
+                let color = attr_str(mark, "color").filter(|c| valid_color(c));
+                let font = attr_str(mark, "fontFamily")
+                    .and_then(|f| FONTS.iter().find(|(name, _)| *name == f));
+                if color.is_none() && font.is_none() {
+                    return None;
+                }
+                let mut open = String::from("<span");
+                if let Some((name, class)) = font {
+                    open.push_str(&format!(r#" class="{class}""#));
+                    if !self.fonts.iter().any(|f| f == name) {
+                        self.fonts.push(name.to_string());
+                    }
+                }
+                if let Some(color) = color {
+                    open.push_str(&format!(r#" style="color:{color}""#));
+                }
+                open.push('>');
+                (open, "</span>")
+            }
+            "highlight" => match attr_str(mark, "color").filter(|c| valid_color(c)) {
+                Some(color) => (
+                    format!(r#"<mark style="background-color:{color}">"#),
+                    "</mark>",
+                ),
+                None => ("<mark>".into(), "</mark>"),
+            },
+            _ => return None,
+        })
+    }
+
+    fn image(&mut self, node: &Value) {
+        let Some(src) = attr_str(node, "src").map(str::trim) else {
+            return;
+        };
+        if link_kind(src) != Some(LinkKind::External) {
+            return;
+        }
+        self.html
+            .push_str(&format!(r#"<img src="{}""#, escape(src)));
+        if let Some(alt) = attr_str(node, "alt") {
+            self.html.push_str(&format!(r#" alt="{}""#, escape(alt)));
+        }
+        if let Some(title) = attr_str(node, "title") {
+            self.html
+                .push_str(&format!(r#" title="{}""#, escape(title)));
+        }
+        self.html.push_str(r#" loading="lazy">"#);
+        self.text.push('\n');
+    }
+
+    fn embed(&mut self, node: &Value) {
+        let id = attr_str(node, "id").unwrap_or("");
+        let src = match attr_str(node, "provider") {
+            Some("youtube")
+                if id.len() == 11
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') =>
+            {
+                format!("https://www.youtube-nocookie.com/embed/{id}")
+            }
+            Some("vimeo")
+                if (1..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                format!("https://player.vimeo.com/video/{id}")
+            }
+            _ => return,
+        };
+        self.html.push_str(&format!(
+            r#"<div class="embed"><iframe src="{src}" title="Video" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>"#
+        ));
+        self.text.push('\n');
+    }
+}
+
+fn align_class(node: &Value) -> &'static str {
+    match attr_str(node, "textAlign") {
+        Some("center") => r#" class="align-center""#,
+        Some("right") => r#" class="align-right""#,
+        Some("justify") => r#" class="align-justify""#,
+        _ => "",
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LinkKind {
+    /// `http`/`https`.
+    External,
+    /// `mailto`, `/path` or `#fragment`.
+    Other,
+}
+
+/// Classify an (already trimmed) URL, or `None` if it is not allowed.
+fn link_kind(url: &str) -> Option<LinkKind> {
+    if url.starts_with('#')
+        || (url.starts_with('/') && !url.starts_with("//") && !url.starts_with("/\\"))
+    {
+        return Some(LinkKind::Other);
+    }
+    let (scheme, _) = url.split_once(':')?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https"
+            if url[scheme.len()..].starts_with("://") && url.len() > scheme.len() + 3 =>
+        {
+            Some(LinkKind::External)
+        }
+        "mailto" => Some(LinkKind::Other),
+        _ => None,
+    }
+}
+
+fn valid_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn valid_language(l: &str) -> bool {
+    (1..=20).contains(&l.len())
+        && l.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'+' | b'#' | b'-')
+        })
+}
+
+/// Escape text for HTML content and double-quoted attributes.
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(content: &str) -> String {
+        format!(r#"{{"type":"doc","content":[{content}]}}"#)
+    }
+    fn para(inner: &str) -> String {
+        format!(r#"{{"type":"paragraph","content":[{inner}]}}"#)
+    }
+    fn text(t: &str) -> String {
+        format!(
+            r#"{{"type":"text","text":{}}}"#,
+            serde_json::to_string(t).unwrap()
+        )
+    }
+    fn marked(t: &str, marks: &str) -> String {
+        format!(
+            r#"{{"type":"text","text":{},"marks":[{marks}]}}"#,
+            serde_json::to_string(t).unwrap()
+        )
+    }
+    fn link(href: &str) -> String {
+        let href = serde_json::to_string(href).unwrap();
+        render(&doc(&para(&marked(
+            "x",
+            &format!(r#"{{"type":"link","attrs":{{"href":{href}}}}}"#),
+        ))))
+        .unwrap()
+        .html
+    }
+    fn node(json: &str) -> String {
+        render(&doc(json)).unwrap().html
+    }
+
+    #[test]
+    fn paragraph_and_marks() {
+        let r = render(&doc(&para(&marked(
+            "a<b",
+            r#"{"type":"bold"},{"type":"italic"}"#,
+        ))))
+        .unwrap();
+        assert_eq!(r.html, "<p><strong><em>a&lt;b</em></strong></p>");
+        assert_eq!(r.text, "a<b");
+    }
+
+    #[test]
+    fn heading_levels_are_clamped() {
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"heading","attrs":{{"level":1}},"content":[{}]}}"#,
+                text("t")
+            )),
+            "<h2>t</h2>"
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"heading","attrs":{{"level":6}},"content":[{}]}}"#,
+                text("t")
+            )),
+            "<h4>t</h4>"
+        );
+    }
+
+    #[test]
+    fn link_schemes() {
+        for bad in [
+            "javascript:alert(1)",
+            " JaVaScRiPt:x",
+            "data:text/html,x",
+            "//evil.example",
+            "vbscript:x",
+            "java\tscript:x",
+        ] {
+            let html = link(bad);
+            assert!(!html.contains("<a"), "{bad}: {html}");
+            assert!(html.contains('x'));
+        }
+        assert_eq!(
+            link("https://x.y/"),
+            r#"<p><a href="https://x.y/" rel="noopener noreferrer">x</a></p>"#
+        );
+        assert_eq!(link("/posts/a"), r#"<p><a href="/posts/a">x</a></p>"#);
+        assert!(link("mailto:a@b.c").contains(r#"href="mailto:a@b.c""#));
+        assert!(link("#top").contains(r##"href="#top""##));
+    }
+
+    #[test]
+    fn image_requires_http() {
+        for bad in ["javascript:x", "data:image/png;base64,AA", ""] {
+            let html = node(&format!(
+                r#"{{"type":"image","attrs":{{"src":"{bad}","alt":"a"}}}}"#
+            ));
+            assert!(!html.contains("<img"), "{bad}: {html}");
+        }
+        let html = node(r#"{"type":"image","attrs":{"src":"https://x.y/a.png","alt":"a\"b"}}"#);
+        assert_eq!(
+            html,
+            r#"<img src="https://x.y/a.png" alt="a&quot;b" loading="lazy">"#
+        );
+    }
+
+    #[test]
+    fn embeds() {
+        let yt = node(r#"{"type":"embed","attrs":{"provider":"youtube","id":"dQw4w9WgXcQ"}}"#);
+        assert!(
+            yt.contains(r#"src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ""#),
+            "{yt}"
+        );
+        let vimeo = node(r#"{"type":"embed","attrs":{"provider":"vimeo","id":"76979871"}}"#);
+        assert!(
+            vimeo.contains(r#"src="https://player.vimeo.com/video/76979871""#),
+            "{vimeo}"
+        );
+        assert!(
+            !node(r#"{"type":"embed","attrs":{"provider":"youtube","id":"x\" onload=\"y"}}"#)
+                .contains("<iframe")
+        );
+        assert!(
+            !node(r#"{"type":"embed","attrs":{"provider":"evil","id":"dQw4w9WgXcQ"}}"#)
+                .contains("<iframe")
+        );
+    }
+
+    #[test]
+    fn colors_and_fonts() {
+        let style = |attrs: &str| {
+            render(&doc(&para(&marked(
+                "x",
+                &format!(r#"{{"type":"textStyle","attrs":{attrs}}}"#),
+            ))))
+            .unwrap()
+        };
+        assert_eq!(
+            style(r##"{"color":"#ff0000"}"##).html,
+            r#"<p><span style="color:#ff0000">x</span></p>"#
+        );
+        assert!(
+            !style(r#"{"color":"red;background:url(x)"}"#)
+                .html
+                .contains("style=")
+        );
+        let lora = style(r#"{"fontFamily":"Lora"}"#);
+        assert_eq!(lora.html, r#"<p><span class="font-lora">x</span></p>"#);
+        assert_eq!(lora.fonts, ["Lora"]);
+        let comic = style(r#"{"fontFamily":"Comic Sans"}"#);
+        assert!(!comic.html.contains("class="));
+        assert!(comic.fonts.is_empty());
+        let hl = render(&doc(&para(&marked(
+            "x",
+            r##"{"type":"highlight","attrs":{"color":"#fdf0c4"}}"##,
+        ))))
+        .unwrap();
+        assert_eq!(
+            hl.html,
+            r#"<p><mark style="background-color:#fdf0c4">x</mark></p>"#
+        );
+    }
+
+    #[test]
+    fn fonts_are_listed_once_in_order() {
+        let a = marked("a", r#"{"type":"textStyle","attrs":{"fontFamily":"Lora"}}"#);
+        let b = marked(
+            "b",
+            r#"{"type":"textStyle","attrs":{"fontFamily":"Noto Serif"}}"#,
+        );
+        let r = render(&doc(&para(&format!("{a},{b},{a}")))).unwrap();
+        assert_eq!(r.fonts, ["Lora", "Noto Serif"]);
+    }
+
+    #[test]
+    fn unknown_nodes_keep_their_text() {
+        let r = render(&doc(&format!(
+            r#"{{"type":"script","content":[{}]}}"#,
+            text("hi")
+        )))
+        .unwrap();
+        assert_eq!(r.html, "hi");
+        let r = render(&doc(&para(&marked("hi", r#"{"type":"evil"}"#)))).unwrap();
+        assert_eq!(r.html, "<p>hi</p>");
+    }
+
+    #[test]
+    fn rejects_deep_nesting() {
+        let n = 10_000;
+        let json = format!(
+            "{}{}{}",
+            r#"{"type":"doc","content":["#.to_string()
+                + &r#"{"type":"blockquote","content":["#.repeat(n),
+            text("x"),
+            "]}".repeat(n) + "]}"
+        );
+        assert!(matches!(render(&json), Err(DocError::TooDeep)));
+    }
+
+    #[test]
+    fn rejects_oversized_input() {
+        assert!(matches!(
+            render(&"a".repeat(MAX_JSON_BYTES + 1)),
+            Err(DocError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_json() {
+        for bad in ["{", "[]", r#"{"type":"paragraph"}"#, "null"] {
+            assert!(matches!(render(bad), Err(DocError::Invalid)), "{bad}");
+        }
+        assert_eq!(render(empty_doc()).unwrap().html, "");
+    }
+
+    #[test]
+    fn plain_text_blocks() {
+        let r = render(&doc(&format!(
+            "{},{}",
+            para(&text("a")),
+            para(&format!(
+                r#"{},{{"type":"hardBreak"}},{}"#,
+                text("b"),
+                text("c")
+            ))
+        )))
+        .unwrap();
+        assert_eq!(r.text, "a\nb\nc");
+        assert_eq!(r.html, "<p>a</p><p>b<br>c</p>");
+    }
+
+    #[test]
+    fn tables_and_code() {
+        let cell = format!(r#"{{"type":"tableCell","content":[{}]}}"#, text("x"));
+        let table =
+            format!(r#"{{"type":"table","content":[{{"type":"tableRow","content":[{cell}]}}]}}"#);
+        assert_eq!(
+            node(&table),
+            "<table><tbody><tr><td>x</td></tr></tbody></table>"
+        );
+        let span = r#"{"type":"tableHeader","attrs":{"colspan":2,"rowspan":99},"content":[]}"#;
+        assert_eq!(node(span), r#"<th colspan="2"></th>"#);
+        let code = format!(
+            r#"{{"type":"codeBlock","attrs":{{"language":"rust"}},"content":[{}]}}"#,
+            text("fn a() {}")
+        );
+        assert_eq!(
+            node(&code),
+            r#"<pre><code class="language-rust">fn a() {}</code></pre>"#
+        );
+        let bad = format!(
+            r#"{{"type":"codeBlock","attrs":{{"language":"a\" b"}},"content":[{}]}}"#,
+            text("x")
+        );
+        assert_eq!(node(&bad), "<pre><code>x</code></pre>");
+    }
+
+    #[test]
+    fn lists_quotes_callouts_alignment() {
+        let li = format!(r#"{{"type":"listItem","content":[{}]}}"#, para(&text("i")));
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"orderedList","attrs":{{"start":3}},"content":[{li}]}}"#
+            )),
+            r#"<ol start="3"><li><p>i</p></li></ol>"#
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"orderedList","attrs":{{"start":1}},"content":[{li}]}}"#
+            )),
+            "<ol><li><p>i</p></li></ol>"
+        );
+        assert_eq!(
+            node(&format!(r#"{{"type":"bulletList","content":[{li}]}}"#)),
+            "<ul><li><p>i</p></li></ul>"
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"blockquote","content":[{}]}}"#,
+                para(&text("q"))
+            )),
+            "<blockquote><p>q</p></blockquote>"
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"callout","attrs":{{"kind":"tip"}},"content":[{}]}}"#,
+                para(&text("c"))
+            )),
+            r#"<aside class="callout callout-tip"><p>c</p></aside>"#
+        );
+        assert_eq!(
+            node(r#"{"type":"callout","attrs":{"kind":"x"},"content":[]}"#),
+            r#"<aside class="callout callout-note"></aside>"#
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"paragraph","attrs":{{"textAlign":"center"}},"content":[{}]}}"#,
+                text("c")
+            )),
+            r#"<p class="align-center">c</p>"#
+        );
+        assert_eq!(
+            node(&format!(
+                r#"{{"type":"paragraph","attrs":{{"textAlign":"left"}},"content":[{}]}}"#,
+                text("c")
+            )),
+            "<p>c</p>"
+        );
+        assert_eq!(node(r#"{"type":"horizontalRule"}"#), "<hr>");
+    }
+}
