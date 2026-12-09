@@ -552,6 +552,8 @@ mod tests {
             language => language,
             timezone_name => "Asia/Ho_Chi_Minh",
             base_url => "https://blog.example.com",
+            logo => Value::from(()),
+            icon => Value::from(()),
         }
     }
 

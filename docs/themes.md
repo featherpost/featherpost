@@ -74,7 +74,7 @@ Every template receives:
 
 | Variable | Content |
 |----------|---------|
-| `site` | `{ title, description, language, timezone_name, base_url }`. `language` is `en` or `vi` (use it for `<html lang>`); `base_url` is absolute, without a trailing slash. `description` may be empty. |
+| `site` | `{ title, description, language, timezone_name, base_url, logo, icon }`. `language` is `en` or `vi` (use it for `<html lang>`); `base_url` is absolute, without a trailing slash. `description` may be empty. `logo` is `{ url, width, height }` or none: the blog's own logo from Settings › Site, any aspect ratio (show it next to the title; the default theme draws it 32 px high). `icon` is `{ url, type }` or none: the blog's own page icon, square, at least 180 px (use it for `<link rel="icon">` and `apple-touch-icon`; with none, use the theme's own icon). The logo is never the icon. Both URLs are same-origin paths that change when the image changes. |
 | `nav` | `{ home, posts, tags, search, feed }`: the paths `/`, `/posts`, `/tags`, `/search`, `/feed.xml`. |
 | `section` | The menu section of the current page, for marking the current menu item: `home` (the front page), `posts` (`/posts`, `/page/{n}` and single posts), `tags` (`/tags` and tag pages) or `search`; any other page is `home`. The built-in theme sets `aria-current="page"` on the matching link. |
 | `canonical` | Absolute URL of the current page. The built-in theme leaves out `<link rel="canonical">` and `og:url` on the 404 page and on previews (`preview` is true); other themes should do the same. |

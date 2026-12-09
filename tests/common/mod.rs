@@ -258,10 +258,13 @@ pub async fn save_site_image(app: &TestApp, kind: &str, bytes: &[u8]) -> String 
         .unwrap()
         .unwrap();
     let kind = ImageKind::parse(kind).unwrap();
-    save(&app.db, &user, kind, "upload.png", bytes)
+    let url = save(&app.db, &user, kind, "upload.png", bytes)
         .await
         .unwrap()
-        .url()
+        .url();
+    // The admin route clears the page cache (middleware); do the same here.
+    app.state.pages.clear();
+    url
 }
 
 /// GET `path` and return the raw body bytes.

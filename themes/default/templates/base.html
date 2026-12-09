@@ -14,13 +14,16 @@
 <link rel="canonical" href="{{ canonical }}">
 {% endblock %}<meta property="og:site_name" content="{{ site.title }}">
 <link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ nav.feed }}">
-<link rel="icon" type="image/svg+xml" href="{{ asset_url('logo.svg') }}">
+{% if site.icon %}<link rel="icon" type="{{ site.icon.type }}" href="{{ site.icon.url }}">
+<link rel="apple-touch-icon" href="{{ site.icon.url }}">
+{% else %}<link rel="icon" type="image/svg+xml" href="{{ asset_url('logo.svg') }}">
+{% endif %}
 <link rel="stylesheet" href="{{ asset_url('style.css') }}">
 </head>
 <body>
 <header class="site-header">
 <div class="wrap header-inner">
-<a class="site-title" href="{{ nav.home }}">{{ site.title }}</a>
+<a class="site-title" href="{{ nav.home }}">{% if site.logo %}<img class="site-logo" src="{{ site.logo.url }}" alt="" width="{{ site.logo.width }}" height="{{ site.logo.height }}">{% endif %}<span>{{ site.title }}</span></a>
 <nav class="site-nav" aria-label="{{ t('nav.menu') }}">
 <a href="{{ nav.posts }}"{% if section == "posts" %} aria-current="page"{% endif %}>{{ t('nav.posts') }}</a>
 <a href="{{ nav.tags }}"{% if section == "tags" %} aria-current="page"{% endif %}>{{ t('nav.tags') }}</a>

@@ -24,6 +24,7 @@ use crate::page_cache::CachedPage;
 use crate::services;
 use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
+use crate::services::site_images::Branding;
 
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
@@ -147,7 +148,13 @@ pub fn section(path: &str) -> &'static str {
 /// The context every theme template receives (`site`, `nav`, `section`,
 /// `canonical`, `theme_name`, `year`); page handlers add their own variables
 /// to it.
-pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Value {
+pub fn base_ctx(
+    state: &AppState,
+    site: &Site,
+    branding: &Branding,
+    base_url: &str,
+    path: &str,
+) -> Value {
     let year = site.timezone.to_datetime(jiff::Timestamp::now()).year();
     context! {
         site => context! {
@@ -156,6 +163,16 @@ pub fn base_ctx(state: &AppState, site: &Site, base_url: &str, path: &str) -> Va
             language => site.language.code(),
             timezone_name => site.timezone_name.as_str(),
             base_url => url(base_url.to_string()),
+            logo => branding.logo.as_ref().map(|logo| context! {
+                url => url(logo.url()),
+                width => logo.width,
+                height => logo.height,
+            }),
+            icon => branding.icon.as_ref().map(|icon| context! {
+                url => url(icon.url()),
+                // A server constant (`image/png`…): safe, so `/` is not escaped.
+                type => Value::from_safe_string(icon.format.content_type().to_string()),
+            }),
         },
         nav => context! {
             home => url("/".to_string()),
@@ -215,20 +232,26 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
 /// The site settings and base URL of one request.
 struct Request {
     site: Site,
+    branding: Branding,
     base: String,
 }
 
 impl Request {
     async fn load(state: &AppState, headers: &HeaderMap) -> Result<Self, AppError> {
         let site = services::settings::site(&state.db).await?;
+        let branding = services::site_images::branding(&state.db).await?;
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
         let base = base_url(&state.cfg, host);
-        Ok(Self { site, base })
+        Ok(Self {
+            site,
+            branding,
+            base,
+        })
     }
 
     /// [`base_ctx`] for the page at `path`.
     fn ctx(&self, state: &AppState, path: &str) -> Value {
-        base_ctx(state, &self.site, &self.base, path)
+        base_ctx(state, &self.site, &self.branding, &self.base, path)
     }
 }
 
