@@ -66,6 +66,19 @@ pub(crate) async fn session_user(
         .map(|user| CurrentUser { user, token }))
 }
 
+/// Like [`session_user`] without resetting the session's idle timer.
+pub(crate) async fn peek_session_user(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<CurrentUser>, services::ServiceError> {
+    let Some(token) = cookies::read(headers, cookies::names(state.cfg.mode).session) else {
+        return Ok(None);
+    };
+    Ok(services::auth::peek_user(&state.db, &token)
+        .await?
+        .map(|user| CurrentUser { user, token }))
+}
+
 /// Require a valid session; puts [`CurrentUser`] into the request extensions.
 pub(crate) async fn require_session(
     State(state): State<AppState>,

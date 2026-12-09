@@ -66,12 +66,14 @@ pub async fn delete_for_user_except(
     Ok(done.rows_affected())
 }
 
-/// Delete expired and idle sessions; returns how many were deleted.
-pub async fn delete_expired(db: impl SqliteExecutor<'_>) -> anyhow::Result<u64> {
+/// Delete sessions expired at `now` (stored timestamp format) and those idle
+/// for 7 days; returns how many were deleted.
+pub async fn delete_expired(db: impl SqliteExecutor<'_>, now: &str) -> anyhow::Result<u64> {
     let done = sqlx::query(
-        "DELETE FROM sessions WHERE expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-         OR last_seen_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')",
+        "DELETE FROM sessions WHERE expires_at <= ?1 \
+         OR last_seen_at <= strftime('%Y-%m-%dT%H:%M:%fZ', ?1, '-7 days')",
     )
+    .bind(now)
     .execute(db)
     .await?;
     Ok(done.rows_affected())
@@ -124,7 +126,8 @@ mod tests {
         insert(&db.write, "h1", user).await.unwrap();
         shift(&db, "expires_at", "h1", "'-1 minutes'").await;
         assert_eq!(find_valid(&db.read, "h1").await.unwrap(), None);
-        assert_eq!(delete_expired(&db.write).await.unwrap(), 1);
+        let now = crate::db::timestamp(jiff::Timestamp::now());
+        assert_eq!(delete_expired(&db.write, &now).await.unwrap(), 1);
     }
 
     #[tokio::test]

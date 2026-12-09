@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: pre-alpha (mốc M5).** Blog công khai đã chạy: theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng trình soạn bài, trang quản trị và đóng gói Docker. Nhập file, tải theme lên và bài HTML vẫn đang được phát triển. Chưa nên dùng cho production.
+> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Nhập file, tải theme lên và bài HTML sẽ có ở các phiên bản sau. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -19,7 +19,7 @@
 ## Chạy thử nhanh (trên máy cá nhân)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:latest
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.1
 # mở http://localhost:3000 và http://localhost:3000/admin
 ```
 

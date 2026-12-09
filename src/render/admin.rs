@@ -124,6 +124,14 @@ const TEMPLATES: &[(&str, &str)] = &[
     ),
     ("more.html", include_str!("../../templates/admin/more.html")),
     (
+        "error.html",
+        include_str!("../../templates/admin/error.html"),
+    ),
+    (
+        "coming_soon.html",
+        include_str!("../../templates/admin/coming_soon.html"),
+    ),
+    (
         "auth_layout.html",
         include_str!("../../templates/admin/auth_layout.html"),
     ),

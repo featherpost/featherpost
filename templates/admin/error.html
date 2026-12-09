@@ -1,0 +1,9 @@
+{% extends "layout.html" if signed_in else "auth_layout.html" %}
+{% block title %}{{ t("errors." ~ status ~ ".title") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("errors." ~ status ~ ".title") }}</h1>
+</div>
+<p class="muted">{{ t("errors." ~ status ~ ".body") }}</p>
+<p><a class="button button-primary" href="{{ ('/admin' if signed_in else '/admin/login')|safe }}">{{ t("errors.back" if signed_in else "login.submit") }}</a></p>
+{% endblock %}

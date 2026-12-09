@@ -2,11 +2,53 @@
 {% from "macros.html" import icon %}
 {% block title %}{{ t("nav.dashboard") }}{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="page-head page-head-dashboard">
 <h1>{{ t("nav.dashboard") }}</h1>
 <div class="actions">
-<a class="button" href="/admin/import">{{ icon("upload") }}{{ t("dashboard.import") }}</a>
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("dashboard.new_post") }}</a>
 </div>
 </div>
+<div class="stats">
+<div class="stat">
+<span class="stat-label">{{ t("dashboard.published") }}</span>
+<span class="stat-value">{{ published }}</span>
+{%- if published_this_month %}
+<span class="stat-note">{{ t("dashboard.published_month", n=published_this_month) }}</span>
+{%- endif %}
+</div>
+<div class="stat">
+<span class="stat-label">{{ t("dashboard.drafts") }}</span>
+<span class="stat-value">{{ drafts }}</span>
+</div>
+<div class="stat">
+<span class="stat-label">{{ t("dashboard.scheduled") }}</span>
+<span class="stat-value">{{ scheduled }}</span>
+{%- if next_scheduled_at %}
+<span class="stat-note">{{ t("dashboard.scheduled_next") }} <time datetime="{{ next_scheduled_at }}" data-format="datetime">{{ next_scheduled_at[:10] }}</time></span>
+{%- endif %}
+</div>
+<a class="stat stat-link" href="/admin/posts?status=trash">
+<span class="stat-label">{{ t("dashboard.trash") }}</span>
+<span class="stat-value">{{ trash }}</span>
+</a>
+</div>
+<section class="card recent">
+<div class="recent-head">
+<h2>{{ t("dashboard.recent") }}</h2>
+<a class="recent-all" href="/admin/posts">{{ t("dashboard.all") }}{{ icon("chevron", 16) }}</a>
+</div>
+{%- if recent %}
+{%- for post in recent %}
+<a class="recent-row" href="/admin/posts/{{ post.id }}/edit">
+<span class="recent-title">{{ post.title or t("posts.untitled") }}</span>
+<span class="recent-meta">
+<span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span>
+<time datetime="{{ post.when }}" data-format="date">{{ post.when_date }}</time>
+</span>
+</a>
+{%- endfor %}
+{%- else %}
+<p class="recent-empty">{{ t("dashboard.empty") }}</p>
+{%- endif %}
+</section>
 {% endblock %}

@@ -1,0 +1,120 @@
+//! Hourly housekeeping: expired sessions, WAL checkpoint, and the daily and
+//! weekly database checks.
+
+use std::time::Duration;
+
+use tokio::time::{Instant, MissedTickBehavior, interval_at};
+
+use crate::db::Db;
+use crate::services;
+
+/// Time between runs.
+const PERIOD: Duration = Duration::from_secs(3600);
+/// Wait before the first run, so startup migrations and the backup finish first.
+const FIRST_DELAY: Duration = Duration::from_secs(60);
+
+const DAILY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
+const WEEKLY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
+
+/// When the daily and weekly steps last succeeded. A failed step stays due
+/// and is tried again on the next run.
+#[derive(Default)]
+pub struct Schedule {
+    pub last_daily: Option<jiff::Timestamp>,
+    pub last_weekly: Option<jiff::Timestamp>,
+}
+
+/// What one run did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub sessions_removed: u64,
+    pub checkpointed: bool,
+    pub optimized: bool,
+    /// `None` when the weekly check was not due.
+    pub integrity_ok: Option<bool>,
+    /// Steps that returned an error (logged, and the others still ran).
+    pub failures: u32,
+}
+
+fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedDuration) -> bool {
+    last.is_none_or(|last| now.duration_since(last) >= every)
+}
+
+/// One maintenance pass at `now`: purge sessions and checkpoint every time,
+/// optimize daily, check integrity weekly. A failing step is logged and
+/// counted; the remaining steps still run.
+pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Report {
+    let mut report = Report::default();
+
+    match services::auth::purge_expired_sessions(db, now).await {
+        Ok(n) => report.sessions_removed = n,
+        Err(err) => {
+            tracing::warn!(%err, "maintenance: purging sessions failed");
+            report.failures += 1;
+        }
+    }
+    match db.checkpoint().await {
+        Ok(()) => report.checkpointed = true,
+        Err(err) => {
+            tracing::warn!(%err, "maintenance: WAL checkpoint failed");
+            report.failures += 1;
+        }
+    }
+    if due(schedule.last_daily, now, DAILY) {
+        match db.optimize().await {
+            Ok(()) => {
+                schedule.last_daily = Some(now);
+                report.optimized = true;
+            }
+            Err(err) => {
+                tracing::warn!(%err, "maintenance: PRAGMA optimize failed");
+                report.failures += 1;
+            }
+        }
+    }
+    if due(schedule.last_weekly, now, WEEKLY) {
+        match db.integrity_check().await {
+            Ok(ok) => {
+                schedule.last_weekly = Some(now);
+                if !ok {
+                    tracing::error!("maintenance: database integrity check failed");
+                }
+                report.integrity_ok = Some(ok);
+            }
+            Err(err) => {
+                tracing::warn!(%err, "maintenance: integrity check failed to run");
+                report.failures += 1;
+            }
+        }
+    }
+    if report.sessions_removed > 0 {
+        tracing::info!(
+            removed = report.sessions_removed,
+            "expired sessions removed"
+        );
+    }
+    report
+}
+
+/// Run hourly, the first time 60 s after start, until `shutdown` turns true
+/// (or its sender is dropped).
+pub fn spawn(
+    db: Db,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut schedule = Schedule::default();
+        let mut timer = interval_at(Instant::now() + FIRST_DELAY, PERIOD);
+        timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = timer.tick() => {
+                    run(&db, jiff::Timestamp::now(), &mut schedule).await;
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() { break; }
+                }
+            }
+        }
+    })
+}

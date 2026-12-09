@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: pre-alpha (milestone M5).** The public blog works: a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, on top of the editor, admin and Docker packaging. Importing files, uploading themes and HTML posts are still under development. Do not run it in production yet.
+> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Importing files, uploading themes and HTML posts arrive in later versions. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -21,7 +21,7 @@ Goals: small memory footprint, no external database, safe defaults, no telemetry
 ## Quick start (local, for trying it out)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:latest
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.1
 # open http://localhost:3000 and http://localhost:3000/admin
 ```
 

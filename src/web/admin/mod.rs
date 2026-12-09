@@ -18,6 +18,7 @@ use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, re
 mod assets;
 mod auth;
 pub(crate) mod dashboard;
+mod errors;
 mod more;
 mod posts;
 mod settings;
@@ -35,13 +36,20 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(posts::routes())
         .merge(settings::routes())
         .merge(auth::protected_routes())
+        .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.
         .route_layer(from_fn_with_state(state.clone(), clear_page_cache))
         .route_layer(from_fn_with_state(state.clone(), require_session));
     let mut public = Router::new()
         .merge(assets::routes())
         .merge(setup::routes())
-        .merge(auth::public_routes());
+        .merge(auth::public_routes())
+        // The wildcard in `errors` needs a non-empty rest, so the bare
+        // trailing slash is handled here, with or without a session.
+        .route(
+            "/admin/",
+            axum::routing::get(|| async { axum::response::Redirect::permanent("/admin") }),
+        );
     if root_redirect {
         public = public.route("/", axum::routing::get(dashboard::redirect_to_admin));
     }
@@ -49,8 +57,11 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     Router::new()
         .merge(public)
         .merge(protected)
-        .layer(from_fn(no_store))
         .layer(from_fn(require_same_origin))
+        // Outside the origin check, so its plain-text 403 becomes a page too;
+        // inside `no_store`, so the page is not stored.
+        .layer(from_fn_with_state(state.clone(), errors::admin_error_pages))
+        .layer(from_fn(no_store))
         .layer(SetResponseHeaderLayer::overriding(
             header::HeaderName::from_static("x-robots-tag"),
             HeaderValue::from_static("noindex, nofollow"),

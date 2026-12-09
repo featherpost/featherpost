@@ -10,7 +10,11 @@ We aim to acknowledge reports within 7 days and to publish a fix and advisory as
 
 ## Supported versions
 
-Featherpost is pre-1.0. Only the latest released version receives security fixes.
+Featherpost is pre-1.0. Only the latest release series receives security fixes.
+
+| Version | Supported |
+|---------|-----------|
+| 0.1.x   | Yes (security fixes) |
 
 ## Scope notes
 

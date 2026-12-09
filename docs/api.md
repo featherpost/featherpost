@@ -49,7 +49,7 @@ Checks that the database answers.
 | GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached |
 | GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |
 
-Every public HTML page (home, post, tags, search, 404) is rendered by the active theme ([themes](themes.md)) and carries the public `Content-Security-Policy` ([security §4.6](security.md#46-response-headers)). Pages, tag lists and feeds send `Cache-Control: no-cache` with an `ETag`; a matching `If-None-Match` gets `304`. `/search` and every 404 send `Cache-Control: no-store`. Rendered pages, tag pages and feeds are also kept in the in-memory page cache (key: host and path; paths with `%` are not cached) until a write clears it: any admin or API write that does not fail with a 4xx (a 5xx clears too, since the write may have committed), first-run setup, the scheduler, and the scheduler's first run in a new year in the site time zone (the footer year). Creating a draft, autosave, preview links, logout and the password, session and preference forms change no public page and keep the cache. In `local` mode, where any `Host` is answered, only the configured hosts, `localhost`, `127.0.0.1` and `[::1]` (any port) are stored. Canonical and `og:url` are left out of 404 pages and previews. Unknown paths get the theme's 404 page; unknown `/admin`, `/api` and `/preview` paths get a plain 404.
+Every public HTML page (home, post, tags, search, 404) is rendered by the active theme ([themes](themes.md)) and carries the public `Content-Security-Policy` ([security §4.6](security.md#46-response-headers)). Pages, tag lists and feeds send `Cache-Control: no-cache` with an `ETag`; a matching `If-None-Match` gets `304`. `/search` and every 404 send `Cache-Control: no-store`. Rendered pages, tag pages and feeds are also kept in the in-memory page cache (key: host and path; paths with `%` are not cached) until a write clears it: any admin or API write that does not fail with a 4xx (a 5xx clears too, since the write may have committed), first-run setup, the scheduler, and the scheduler's first run in a new year in the site time zone (the footer year). Creating a draft, autosave, preview links, logout and the password, session and preference forms change no public page and keep the cache. In `local` mode, where any `Host` is answered, only the configured hosts, `localhost`, `127.0.0.1` and `[::1]` (any port) are stored. Canonical and `og:url` are left out of 404 pages and previews. Unknown paths get the theme's 404 page; unknown `/admin/…` paths get a 303 to the sign-in page when signed out and the localised admin 404 page when signed in (`/admin/` with a trailing slash is a 308 to `/admin`); unknown `/api` and `/preview` paths get a plain 404.
 
 ## 5. Admin routes
 
@@ -57,7 +57,7 @@ All under `/admin`. Require a session unless noted.
 
 | Path | Methods | Description |
 |------|---------|-------------|
-| `/admin` (impl., placeholder) | GET | Dashboard |
+| `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, five recent posts |
 | `/admin/setup?token=` (impl.) | GET, POST | First-run setup; one-time token printed in the logs while no account exists; no session; 404 otherwise |
 | `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or email gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
@@ -79,14 +79,16 @@ All under `/admin`. Require a session unless noted.
 | `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash) |
 | `/admin/posts/{id}/preview` (impl.) | POST | Issue a signed link; 303 to the public host's `/preview/{token}` |
 | `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
-| `/admin/import` (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
-| `/admin/media` | GET, POST | Media library, image upload |
+| `/admin/import` (impl.: placeholder page until v0.2) (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
+| `/admin/media` (impl.: placeholder page until v0.3) | GET, POST | Media library, image upload |
 | `/admin/trash` | GET, POST | Restore or permanently delete |
-| `/admin/themes` (+ `/upload`, `/{name}@{ver}/activate`, `/preview`, `/options`, `/export`, `/delete`) | GET, POST | Themes |
+| `/admin/themes` (impl.: placeholder page until v0.2) (+ `/upload`, `/{name}@{ver}/activate`, `/preview`, `/options`, `/export`, `/delete`) | GET, POST | Themes |
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
-| `/admin/storage` (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
-| `/admin/notifications` | GET, POST | Notifications |
+| `/admin/storage` (impl.: placeholder page until v0.3) (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
+| `/admin/notifications` (impl.: placeholder page until v0.3) | GET, POST | Notifications |
 | `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
+
+Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect). Forms, the JSON API and assets keep their own error bodies.
 
 Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, requests redirect (303) to `/admin/login?next=…`: GET returns to the same page, other methods to the same-origin `Referer` page. `next` is followed only when it is `/admin`, `/admin/…` or `/admin?…` in printable ASCII with no `.`/`..` segment.
 

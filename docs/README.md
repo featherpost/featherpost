@@ -13,10 +13,11 @@ Engineering documentation for Featherpost. Start with the system design, then re
 | [Conventions](conventions.md) | Rust style, code organization (folders and layers), SQL, frontend, testing, Git workflow, commits, releases |
 | [Benchmarks](benchmarks.md) | Performance targets, methodology, results |
 | [Decision log](decisions.md) | Key decisions with dates and reasons |
+| [Releasing](releasing.md) | Release checklist |
 
 ## Status
 
-Pre-alpha. Milestone **M0** (server skeleton, host routing, SQLite, Docker, CI) is implemented. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
+Alpha. Version **0.1** (milestones M0 to M6: server, admin, editor, public blog, themes engine, dashboard, maintenance, release checks) is implemented. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
 
 ## Keeping docs current
 

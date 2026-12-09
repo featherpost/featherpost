@@ -1,7 +1,7 @@
 //! The `/admin/posts` area: the post list, and the editor with its form
 //! actions (in `posts/editor.rs`).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
@@ -14,7 +14,7 @@ use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, PostListItem};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 mod editor;
 mod revisions;
@@ -63,13 +63,18 @@ const TABS: [(&str, &str, AdminFilter); 5] = [
     ("trash", "posts.tab_trash", AdminFilter::Trash),
 ];
 
-/// One table row for the template.
-fn row(item: PostListItem, public_base: &str) -> Value {
-    let status_key = match item.status.as_str() {
+/// The catalog key of a post status's label.
+pub(super) fn status_key(status: &str) -> &'static str {
+    match status {
         "published" => "posts.status_published",
         "scheduled" => "posts.status_scheduled",
         _ => "posts.status_draft",
-    };
+    }
+}
+
+/// One table row for the template.
+fn row(item: PostListItem, public_base: &str) -> Value {
+    let status_key = status_key(&item.status);
     let view_url = match (&item.slug, item.status.as_str()) {
         (Some(slug), "published") if item.deleted_at.is_none() => {
             Some(format!("{public_base}/posts/{slug}"))
@@ -105,7 +110,7 @@ pub(super) fn public_base(state: &AppState) -> String {
 /// browser to the public host. Saves nothing; the form carries only `_csrf`.
 async fn preview(
     State(state): State<AppState>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
     // Unknown and trashed posts get no link.

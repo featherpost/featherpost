@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented (M0–M5) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M6) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -34,7 +34,7 @@ src/
 │   ├── theme.rs       theme engine: loads themes/default/, t(), asset_url(), date and iso filters, fuel limit, hashed assets
 │   ├── dates.rs       public dates in the site time zone and language; RFC 2822 and RFC 3339
 │   └── xml.rs         escaping XML writer for the feed and sitemap
-├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown
+├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; maintenance.rs: hourly sessions purge, WAL checkpoint, daily optimize, weekly integrity check
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
@@ -53,7 +53,7 @@ src/
 ├── storage/           atomic file writes, safe zip extraction, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
-├── jobs/              storage monitor, maintenance (the scheduler exists)
+├── jobs/              storage monitor (the scheduler and maintenance exist)
 └── import/            bundle analysis and confirmation (Markdown and HTML)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
@@ -132,7 +132,7 @@ Upload → manifest check → compile → render fixtures → install under `dat
 |-----|----------|---------|
 | scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
 | storage_monitor (planned) | 10 min (+ before uploads) | disk and quota levels, notifications with hysteresis |
-| maintenance (planned) | hourly / daily | WAL checkpoint, expired sessions and imports, `PRAGMA integrity_check` weekly |
+| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown. Expired imports are planned for v0.2 |
 
 ## 8. Errors and logging
 

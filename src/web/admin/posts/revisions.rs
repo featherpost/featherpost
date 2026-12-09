@@ -2,7 +2,7 @@
 //! restore action.
 
 use axum::Extension;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use minijinja::{Value, context};
@@ -14,7 +14,7 @@ use crate::render::doc;
 use crate::render::i18n;
 use crate::services::{ServiceError, posts};
 use crate::web::admin::{Page, locale_for, render_page};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 #[derive(Deserialize)]
 pub(crate) struct RevisionQuery {
@@ -29,7 +29,7 @@ pub(crate) struct Empty {}
 pub(crate) async fn show(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path(id): Path<i64>,
+    PathParams(id): PathParams<i64>,
     Query(query): Query<RevisionQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
@@ -129,7 +129,7 @@ pub(crate) async fn show(
 pub(crate) async fn restore(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Path((id, revision_id)): Path<(i64, i64)>,
+    PathParams((id, revision_id)): PathParams<(i64, i64)>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
     match posts::restore_revision(&state.db, &current.user, id, revision_id).await {
