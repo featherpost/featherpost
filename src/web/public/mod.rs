@@ -60,6 +60,9 @@ async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next)
     if let Some(page) = state.pages.get(&key) {
         return headers::cached(req.headers(), &page);
     }
+    // Local mode answers any Host; only the host names the operator can mean
+    // are worth a cache slot, or distinct Host headers would fill the cap.
+    let cacheable = cacheable_host(&state.cfg, host);
 
     let generation = state.pages.generation();
     let (mut parts, body) = req.into_parts();
@@ -74,7 +77,7 @@ async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next)
         return res;
     }
     let Ok(body) = axum::body::to_bytes(res.into_body(), usize::MAX).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return headers::internal_error();
     };
     let page = CachedPage {
         status: StatusCode::OK.as_u16(),
@@ -83,8 +86,26 @@ async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next)
         etag: document.etag,
     };
     let res = headers::cached(&request_headers, &page);
-    state.pages.insert_since(generation, key, page);
+    if cacheable {
+        state.pages.insert_since(generation, key, page);
+    }
     res
+}
+
+/// Whether a page for this Host may be stored. Split and single mode key on
+/// the configured public host, so one entry per page; in local mode only the
+/// configured hosts and the loopback names (any port) are stored.
+fn cacheable_host(cfg: &Config, host: Option<&str>) -> bool {
+    if cfg.mode != DeployMode::Local {
+        return true;
+    }
+    let Some(host) = host else { return false };
+    let host = crate::config::normalize_host(host);
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
+        || [&cfg.public_host, &cfg.admin_host, &cfg.pages_host]
+            .into_iter()
+            .flatten()
+            .any(|configured| *configured == host)
 }
 
 /// `"{host}:{path}"`, with the host as [`base_url`] uses it: a Host header
@@ -316,6 +337,31 @@ mod tests {
             cache_key(&single, Some("other.test"), "/feed.xml"),
             "blog.example.com:/feed.xml"
         );
+    }
+
+    #[test]
+    fn local_mode_stores_only_known_hosts() {
+        let local = config(&[]);
+        for host in [
+            "localhost",
+            "LOCALHOST:3000",
+            "127.0.0.1:8080",
+            "[::1]:3000",
+        ] {
+            assert!(cacheable_host(&local, Some(host)), "{host}");
+        }
+        for host in ["evil.example", "192.168.1.5:80", "x.localhost"] {
+            assert!(!cacheable_host(&local, Some(host)), "{host}");
+        }
+        assert!(!cacheable_host(&local, None));
+        let configured = config(&[("PUBLIC_HOST", "blog.test")]);
+        assert!(cacheable_host(&configured, Some("blog.test:8080")));
+        let single = config(&[
+            ("DEPLOY_MODE", "single"),
+            ("PUBLIC_HOST", "blog.example.com"),
+            ("SESSION_SECRET", &"ab".repeat(32)),
+        ]);
+        assert!(cacheable_host(&single, Some("other.test")));
     }
 
     #[test]

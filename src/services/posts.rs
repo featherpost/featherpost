@@ -148,8 +148,8 @@ pub struct PreviewPost {
 
 /// The newest text of a post for its preview: the autosave if there is one,
 /// else the current revision, whatever the status. A trashed post is
-/// `NotFound`.
-pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
+/// `NotFound`. A post without a publish date shows `now` as its date.
+pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPost, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
@@ -170,9 +170,7 @@ pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
         id,
         title: revision.title,
         summary: post.summary,
-        published_at: post
-            .published_at
-            .unwrap_or_else(|| jiff::Timestamp::now().to_string()),
+        published_at: post.published_at.unwrap_or_else(|| now.to_string()),
         body_html: revision.body_html,
         tags,
         outline: parse_outline(&revision.outline_json, revision.id),

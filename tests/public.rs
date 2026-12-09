@@ -1214,3 +1214,123 @@ async fn feed_keeps_cdata_terminator_text_and_collapses_description_whitespace()
     );
     assert!(!description.contains('\n'));
 }
+
+// ---- Page cache: what clears it ----
+
+/// POST a form with only the CSRF field (plus `extra`) as the signed-in user.
+async fn post_action(app: &TestApp, cookie: &str, path: &str, extra: &str) -> Reply {
+    let body = format!("_csrf={CSRF}{extra}");
+    post_form_from(app, "localhost", path, cookie, &body, &[], None).await
+}
+
+#[tokio::test]
+async fn writes_that_change_no_public_page_keep_the_cache() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = published(&app, "Kept post", 1, &[]).await;
+    get(&app, "localhost", "/").await;
+    let bytes = app.state.pages.bytes();
+    assert!(bytes > 0);
+
+    let reply = post_action(
+        &app,
+        &cookie,
+        "/admin/settings/preferences",
+        "&locale=auto&color_mode=dark",
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes, "preferences");
+
+    let reply = post_action(&app, &cookie, "/admin/settings/sessions", "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes, "sessions");
+
+    let reply = post_action(&app, &cookie, &format!("/admin/posts/{id}/preview"), "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes, "preview");
+
+    let reply = post_action(&app, &cookie, "/admin/logout", "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes, "logout");
+}
+
+#[tokio::test]
+async fn password_change_keeps_the_cache() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    published(&app, "Kept post", 1, &[]).await;
+    get(&app, "localhost", "/").await;
+    let bytes = app.state.pages.bytes();
+    let new = "another correct horse staple";
+    let extra = format!("&current_password={PASSWORD}&new_password={new}&password_confirm={new}");
+    let reply = post_action(&app, &cookie, "/admin/settings/password", &extra).await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), bytes);
+}
+
+#[tokio::test]
+async fn restore_purge_and_revision_restore_clear_the_cache() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = published(&app, "First title", 1, &[]).await;
+    let first = posts::revisions(&app.db, id).await.unwrap()[0].id;
+
+    // Revision restore: a new title is live, then the first one comes back.
+    let content = doc(serde_json::json!([paragraph("Body text")]));
+    let d = Draft {
+        title: "Second title",
+        summary: "",
+        slug: None,
+        content_json: &content,
+        tags: &[],
+    };
+    posts::save(&app.db, &user, id, &d).await.unwrap();
+    app.state.pages.clear();
+    assert!(home(&app).await.contains("Second title"));
+    let path = format!("/admin/posts/{id}/revisions/{first}/restore");
+    let reply = post_action(&app, &cookie, &path, "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), 0, "revision restore");
+    assert!(home(&app).await.contains("First title"));
+
+    // Trash behind the cache's back, then restore through the admin.
+    posts::trash(&app.db, &user, id).await.unwrap();
+    app.state.pages.clear();
+    assert!(!home(&app).await.contains("First title"));
+    let reply = post_action(&app, &cookie, &format!("/admin/posts/{id}/restore"), "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), 0, "restore");
+    assert!(home(&app).await.contains("First title"));
+
+    // Purge.
+    posts::trash(&app.db, &user, id).await.unwrap();
+    assert!(home(&app).await.contains("First title"));
+    assert!(app.state.pages.bytes() > 0);
+    let reply = post_action(&app, &cookie, &format!("/admin/posts/{id}/purge"), "").await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert_eq!(app.state.pages.bytes(), 0, "purge");
+    assert!(!home(&app).await.contains("First title"));
+}
+
+#[tokio::test]
+async fn local_mode_does_not_cache_unknown_hosts() {
+    let app = app_with(&[]).await;
+    published(&app, "Hosted", 1, &[]).await;
+    for host in ["evil.example", "evil.example:8080", "192.168.1.5"] {
+        let (status, _, _) = get(&app, host, "/").await;
+        assert_eq!(status, StatusCode::OK, "{host}");
+        assert_eq!(app.state.pages.bytes(), 0, "{host}");
+    }
+    for host in [
+        "localhost",
+        "localhost:3000",
+        "127.0.0.1:8080",
+        "[::1]:3000",
+    ] {
+        app.state.pages.clear();
+        get(&app, host, "/").await;
+        assert!(app.state.pages.bytes() > 0, "{host}");
+    }
+}

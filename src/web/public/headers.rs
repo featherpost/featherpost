@@ -112,6 +112,16 @@ pub fn plain_not_found() -> Response {
     res
 }
 
+/// The public `500`: plain text like [`AppError::Internal`], with the public
+/// headers (`no-store`, the public CSP).
+pub fn internal_error() -> Response {
+    let mut res =
+        AppError::Internal(anyhow::anyhow!("page body could not be read")).into_response();
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    with_csp(res)
+}
+
 fn with_csp(mut res: Response) -> Response {
     res.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
@@ -123,6 +133,14 @@ fn with_csp(mut res: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_public_500_has_the_public_headers() {
+        let res = internal_error();
+        assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], PUBLIC_CSP);
+    }
 
     #[test]
     fn etag_is_quoted_sha256_prefix() {

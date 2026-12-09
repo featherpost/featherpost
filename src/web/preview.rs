@@ -54,9 +54,10 @@ async fn render(
     req_headers: &HeaderMap,
     token: &str,
 ) -> Result<Html<String>, AppError> {
-    let now = jiff::Timestamp::now().as_second();
-    let id = preview::verify(&state.preview_key, token, now).ok_or(AppError::NotFound)?;
-    let post = services::posts::preview(&state.db, id)
+    let now = jiff::Timestamp::now();
+    let id =
+        preview::verify(&state.preview_key, token, now.as_second()).ok_or(AppError::NotFound)?;
+    let post = services::posts::preview(&state.db, id, now)
         .await
         .map_err(|err| match err {
             services::ServiceError::Internal(err) => AppError::Internal(err),
