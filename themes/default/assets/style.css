@@ -1215,9 +1215,13 @@ main.wrap {
     gap: 4px;
     min-height: 60px;
     padding-top: 8px;
+    padding-bottom: 6px;
   }
 
+  /* The title has the first line; the menu and the search icon share the
+     second. */
   .site-title {
+    flex-basis: 100%;
     font-size: 20px;
   }
 
@@ -1227,6 +1231,8 @@ main.wrap {
 
   .search-link {
     display: inline-flex;
+    order: 2;
+    margin-right: -10px;
   }
 
   .search-page-form {
@@ -1264,12 +1270,10 @@ main.wrap {
     font-size: 24px;
   }
 
-  /* The menu sits on its own line under the title. */
   .site-nav {
     order: 1;
-    width: 100%;
-    margin: 0 -14px;
-    padding-bottom: 8px;
+    flex: 1;
+    margin-left: -14px;
   }
 
   .site-nav a {
