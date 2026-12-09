@@ -1,0 +1,25 @@
+{% extends "auth_layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("login.title") }}{% endblock %}
+{% block content %}
+<form class="card form" method="post" action="/admin/login">
+<div class="form-head">
+<h1>{{ t("login.title") }}</h1>
+<p class="muted">{{ host }}</p>
+</div>
+{% if error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(error, minutes=locked_minutes) }}{% else %}{{ t(error) }}{% endif %}</p>{% endif %}
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="next" value="{{ next }}">
+<div class="field">
+<label for="email">{{ t("form.email") }}</label>
+<input id="email" name="email" type="email" autocomplete="username" required value="{{ email or '' }}">
+</div>
+<div class="field">
+<label for="password">{{ t("form.password") }}</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+</div>
+<button class="button button-primary button-block" type="submit">{{ icon("login") }}{{ t("login.submit") }}</button>
+<p class="help">{{ t("login.help") }}</p>
+</form>
+{% if setup_hint %}<p class="help">{{ t("login.setup_hint") }}</p>{% endif %}
+{% endblock %}

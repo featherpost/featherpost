@@ -29,7 +29,10 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(more::routes())
         .merge(auth::protected_routes())
         .route_layer(from_fn_with_state(state.clone(), require_session));
-    let public = Router::new().merge(assets::routes()).merge(setup::routes());
+    let public = Router::new()
+        .merge(assets::routes())
+        .merge(setup::routes())
+        .merge(auth::public_routes());
 
     Router::new()
         .merge(public)

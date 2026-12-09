@@ -176,3 +176,31 @@ pub async fn get_signed_in(
     headers.push(("cookie", cookie.as_bytes()));
     get_with(app, host, path, &headers).await
 }
+
+/// POST a urlencoded form with extra headers and an optional TCP peer.
+pub async fn post_form_from(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+    cookie: &str,
+    body: &str,
+    extra: &[(&str, &[u8])],
+    peer: Option<SocketAddr>,
+) -> Reply {
+    let origin = format!("http://{host}");
+    let mut headers: Vec<(&str, &[u8])> = vec![
+        ("content-type", b"application/x-www-form-urlencoded"),
+        ("cookie", cookie.as_bytes()),
+        ("origin", origin.as_bytes()),
+    ];
+    headers.extend_from_slice(extra);
+    send(app, Method::POST, host, path, &headers, body, peer).await
+}
+
+/// The `name=value` part of the first `Set-Cookie` header for `name`.
+pub fn set_cookie<'a>(headers: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
+    headers
+        .get("set-cookie")?
+        .lines()
+        .find(|c| c.starts_with(&format!("{name}=")))
+}

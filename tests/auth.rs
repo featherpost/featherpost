@@ -301,3 +301,239 @@ async fn setup_errors_keep_fields() {
     assert!(body.contains("Mật khẩu cần ít nhất 12 ký tự."));
     assert!(!body.contains("shortpw"));
 }
+
+fn login_body(email: &str, password: &str, next: &str) -> String {
+    format!(
+        "_csrf={CSRF}&email={}&password={}&next={}",
+        email.replace('@', "%40"),
+        password.replace(' ', "+"),
+        featherpost_encode(next)
+    )
+}
+
+fn featherpost_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+async fn with_admin(app: &TestApp) {
+    featherpost::services::users::create_or_reset_admin(&app.db, EMAIL, "Admin", PASSWORD)
+        .await
+        .unwrap();
+}
+
+async fn login(app: &TestApp, email: &str, password: &str, next: &str) -> Reply {
+    post_form_from(
+        app,
+        "localhost",
+        "/admin/login",
+        &csrf_cookie(app),
+        &login_body(email, password, next),
+        &[],
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn login_success_redirects_to_next() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let (status, headers, _) = login(&app, EMAIL, PASSWORD, "/admin/more").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/more");
+    let session = set_cookie(&headers, "fp_session")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let (status, _, _) = get_with(
+        &app,
+        "localhost",
+        "/admin/more",
+        &[("cookie", session.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn login_rejects_unsafe_next() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    for next in [
+        "//evil.test",
+        "https://evil.test",
+        "/blog",
+        "/admin\\@evil",
+        "/admin\r\nx: y",
+    ] {
+        let (status, headers, _) = login(&app, EMAIL, PASSWORD, next).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{next:?}");
+        assert_eq!(headers["location"], "/admin", "{next:?}");
+    }
+}
+
+#[tokio::test]
+async fn login_wrong_password_same_message_as_unknown_email() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let (s1, _, wrong) = login(&app, EMAIL, "wrong password here", "").await;
+    let (s2, _, unknown) = login(&app, "nobody@example.com", "wrong password here", "").await;
+    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK));
+    assert!(wrong.contains("Wrong email or password."));
+    assert!(unknown.contains("Wrong email or password."));
+    assert_eq!(
+        wrong.replace(EMAIL, "X"),
+        unknown.replace("nobody@example.com", "X")
+    );
+}
+
+#[tokio::test]
+async fn login_locks_after_five_failures() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    for _ in 0..5 {
+        let (status, _, _) = login(&app, EMAIL, "wrong password here", "").await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, body) = login(&app, EMAIL, "wrong password here", "").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(body.contains("Too many attempts. Try again in 1 min."));
+    let (status, _, _) = login(&app, EMAIL, PASSWORD, "").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn login_ip_lock_across_emails() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let proxy: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
+    let attempt = |email: String, xff: &'static [u8]| {
+        let app = &app;
+        async move {
+            post_form_from(
+                app,
+                "localhost",
+                "/admin/login",
+                &csrf_cookie(app),
+                &login_body(&email, "wrong password here", ""),
+                &[("x-forwarded-for", xff)],
+                Some(proxy),
+            )
+            .await
+            .0
+        }
+    };
+    for i in 0..5 {
+        assert_eq!(
+            attempt(format!("u{i}@example.com"), b"203.0.113.7").await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        attempt("other@example.com".into(), b"203.0.113.7").await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Another client behind the same proxy is not locked.
+    assert_eq!(
+        attempt("other@example.com".into(), b"198.51.100.4").await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn logout_ends_session() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, headers, _) = post_form_from(
+        &app,
+        "localhost",
+        "/admin/logout",
+        &cookie,
+        &format!("_csrf={CSRF}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/login");
+    assert!(
+        set_cookie(&headers, "fp_session")
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let (status, _, _) = get_with(
+        &app,
+        "localhost",
+        "/admin",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+}
+
+#[tokio::test]
+async fn login_page_shows_setup_hint_only_before_setup() {
+    let app = app_with(&[]).await;
+    let (status, headers, body) = get(&app, "localhost", "/admin/login").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("First install?"));
+    assert!(body.contains("Sign in to the admin"));
+    assert!(set_cookie(&headers, "fp_csrf").is_some());
+    with_admin(&app).await;
+    let (_, _, body) = get(&app, "localhost", "/admin/login").await;
+    assert!(!body.contains("First install?"));
+}
+
+#[tokio::test]
+async fn login_page_redirects_when_signed_in() {
+    let app = app_with(&[]).await;
+    let (status, headers, _) =
+        get_signed_in(&app, "localhost", "/admin/login?next=%2Fadmin%2Fmore", &[]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/more");
+}
+
+#[tokio::test]
+async fn split_cookies_are_host_prefixed() {
+    let app = split_app().await;
+    with_admin(&app).await;
+    let (status, headers, _) = post_form_from(
+        &app,
+        "admin.example.com",
+        "/admin/login",
+        &format!("__Host-csrf={CSRF}"),
+        &login_body(EMAIL, PASSWORD, ""),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let cookie = set_cookie(&headers, "__Host-session").unwrap();
+    for part in ["Path=/", "HttpOnly", "Secure", "SameSite=Lax"] {
+        assert!(cookie.contains(part), "{cookie} lacks {part}");
+    }
+    assert!(!cookie.contains("Domain"));
+}
+
+#[tokio::test]
+async fn local_cookies_are_not_secure() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let (_, headers, _) = login(&app, EMAIL, PASSWORD, "").await;
+    let cookie = set_cookie(&headers, "fp_session").unwrap();
+    assert!(cookie.contains("HttpOnly") && !cookie.contains("Secure"));
+}

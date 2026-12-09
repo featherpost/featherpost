@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 
 use crate::render::i18n::{self, Locale};
@@ -110,6 +111,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         "setup.html",
         include_str!("../../templates/admin/setup.html"),
     ),
+    (
+        "login.html",
+        include_str!("../../templates/admin/login.html"),
+    ),
 ];
 
 impl AdminTemplates {
@@ -132,20 +137,26 @@ impl AdminTemplates {
     }
 }
 
-/// Template function `t(key)`: translate into the `locale` of the render context.
-fn t(state: &State, key: &str) -> Result<String, Error> {
+/// Template function `t(key, name=value, ...)`: translate into the `locale`
+/// of the render context, replacing `{name}` with each named argument.
+fn t(state: &State, key: &str, args: Kwargs) -> Result<String, Error> {
     let locale = state
         .lookup("locale")
         .and_then(|v| v.as_str().and_then(Locale::from_code))
         .unwrap_or(Locale::En);
-    i18n::translate(locale, key)
+    let mut text = i18n::translate(locale, key)
         .map(str::to_string)
         .ok_or_else(|| {
             Error::new(
                 ErrorKind::InvalidOperation,
                 format!("missing translation {key:?} for {}", locale.code()),
             )
-        })
+        })?;
+    for name in args.args() {
+        let value: Value = args.get(name)?;
+        text = text.replace(&format!("{{{name}}}"), &value.to_string());
+    }
+    Ok(text)
 }
 
 /// Template function `asset_url(name)`: cache-busting URL of an admin asset.
@@ -174,6 +185,15 @@ mod tests {
 
     fn render_str(src: &str, ctx: minijinja::Value) -> Result<String, minijinja::Error> {
         AdminTemplates::new().unwrap().env.render_str(src, ctx)
+    }
+
+    #[test]
+    fn t_interpolates_named_args() {
+        let src = r#"{{ t("login.locked", minutes=3) }}"#;
+        let out = render_str(src, context! { locale => "vi" }).unwrap();
+        assert_eq!(out, "Thử quá nhiều lần. Hãy thử lại sau 3 phút.");
+        let out = render_str(src, context! { locale => "en" }).unwrap();
+        assert_eq!(out, "Too many attempts. Try again in 3 min.");
     }
 
     #[test]

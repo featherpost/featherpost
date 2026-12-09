@@ -83,10 +83,13 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         let token = state.issue_setup_token();
         tracing::warn!("first-run setup: open /admin/setup?token={token} on the admin host");
     }
-    axum::serve(listener, app::router(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server error")?;
+    axum::serve(
+        listener,
+        app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
 
     database.close().await;
     tracing::info!("shut down cleanly");
