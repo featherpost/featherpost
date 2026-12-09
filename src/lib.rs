@@ -7,5 +7,6 @@ pub mod error;
 pub mod healthcheck;
 pub mod render;
 pub mod repo;
+pub mod security;
 pub mod services;
 pub mod web;
