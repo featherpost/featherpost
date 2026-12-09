@@ -4,6 +4,7 @@ import { extensions } from "./extensions.js";
 import { createAutosave } from "./autosave.js";
 import { mountToolbar, el } from "./toolbar.js";
 import { mountSettings } from "./settings.js";
+import { previewSubmit } from "./preview.js";
 
 /** The document, or null for one with no blocks (ProseMirror needs at
  * least one; TipTap then starts with an empty paragraph). */
@@ -246,6 +247,16 @@ function main() {
     } catch {
       // Ignore.
     }
+  });
+  // Preview: save unsaved typing first, then open the preview.
+  const previewForm = document.getElementById("preview-form");
+  previewForm?.addEventListener("submit", (event) => {
+    if (readOnly) return;
+    previewSubmit(event, {
+      form: previewForm,
+      autosave,
+      openWindow: (url, name) => window.open(url, name),
+    });
   });
   // "Back" after a submit restores this page from the browser's cache with
   // autosave turned off: load it again instead.

@@ -1,5 +1,6 @@
-//! Security building blocks: passwords, tokens, rate limiting.
+//! Security building blocks: passwords, tokens, preview links, rate limiting.
 
 pub mod passwords;
+pub mod preview;
 pub mod rate_limit;
 pub mod tokens;

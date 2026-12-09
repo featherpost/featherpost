@@ -113,6 +113,41 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     })
 }
 
+/// What a preview link shows.
+#[derive(Clone, Debug)]
+pub struct PreviewPost {
+    pub id: i64,
+    pub title: String,
+    /// Sanitised HTML from `render::doc`.
+    pub body_html: String,
+}
+
+/// The newest text of a post for its preview: the autosave if there is one,
+/// else the current revision, whatever the status. A trashed post is
+/// `NotFound`.
+pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
+        .await?
+        .filter(|post| post.deleted_at.is_none())
+        .ok_or(ServiceError::NotFound)?;
+    let revision = match repo::revisions::find_autosave(&db.read, id).await? {
+        Some(autosave) => autosave,
+        None => {
+            let revision_id = post
+                .current_revision_id
+                .ok_or_else(|| anyhow::anyhow!("post {id} has no current revision"))?;
+            repo::revisions::find(&db.read, revision_id)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?
+        }
+    };
+    Ok(PreviewPost {
+        id,
+        title: revision.title,
+        body_html: revision.body_html,
+    })
+}
+
 /// The post's revisions, newest first.
 pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, ServiceError> {
     repo::posts::find(&db.read, id)

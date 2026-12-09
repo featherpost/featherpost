@@ -1,9 +1,9 @@
 //! The `/admin/posts` area: the post list, and the editor with its form
 //! actions (in `posts/editor.rs`).
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
-use axum::response::Html;
+use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use minijinja::{Value, context};
@@ -12,8 +12,9 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
+use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, PostListItem};
-use crate::web::extract::{CsrfToken, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 
 mod editor;
 mod revisions;
@@ -28,6 +29,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/posts/{id}", post(editor::update))
         .route("/admin/posts/{id}/edit", get(editor::edit))
         .route("/admin/posts/{id}/revisions", get(revisions::show))
+        .route("/admin/posts/{id}/preview", post(preview))
         .route("/admin/posts/{id}/trash", post(trash::trash))
         .route("/admin/posts/{id}/restore", post(trash::restore))
         .route(
@@ -92,11 +94,28 @@ fn row(item: PostListItem, public_base: &str) -> Value {
 
 /// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
 /// links stay relative.
-fn public_base(state: &AppState) -> String {
+pub(super) fn public_base(state: &AppState) -> String {
     match (state.cfg.mode, state.cfg.public_host.as_deref()) {
         (DeployMode::Split, Some(host)) => format!("https://{host}"),
         _ => String::new(),
     }
+}
+
+/// `POST /admin/posts/{id}/preview`: sign a short-lived link and send the
+/// browser to the public host. Saves nothing; the form carries only `_csrf`.
+async fn preview(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    CsrfForm(_): CsrfForm<trash::Empty>,
+) -> Result<Redirect, AppError> {
+    // Unknown and trashed posts get no link.
+    posts::preview(&state.db, id).await?;
+    let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
+    let token = preview::sign(&state.preview_key, id, expires_at);
+    Ok(Redirect::to(&format!(
+        "{}/preview/{token}",
+        public_base(&state)
+    )))
 }
 
 /// A list URL for a tab, search text and page.

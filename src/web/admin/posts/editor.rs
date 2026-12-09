@@ -20,7 +20,19 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 
 /// The editor's own policy: TipTap sets inline styles, and embeds may load
 /// YouTube and Vimeo players. Every other admin page keeps the strict one.
+/// `form-action` comes last: `editor_csp` appends the public host to it.
 const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+
+/// The editor policy. In split mode the preview form's redirect lands on
+/// the public host, which `form-action` must allow.
+fn editor_csp(state: &AppState) -> HeaderValue {
+    let base = super::public_base(state);
+    if base.is_empty() {
+        return HeaderValue::from_static(EDITOR_CSP);
+    }
+    HeaderValue::from_str(&format!("{EDITOR_CSP} {base}"))
+        .unwrap_or_else(|_| HeaderValue::from_static(EDITOR_CSP))
+}
 
 /// The editor form carries the whole document: room for the largest one
 /// `render::doc` accepts, percent-encoded (at most 3 bytes per byte), plus
@@ -600,9 +612,7 @@ fn render(
     };
     let html = render_page(state, headers, page)?;
     let mut res = (status, html).into_response();
-    res.headers_mut().insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(EDITOR_CSP),
-    );
+    res.headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, editor_csp(state));
     Ok(csrf.attach(res))
 }
