@@ -11,9 +11,8 @@ use serde_json::json;
 
 use crate::app::AppState;
 use crate::render::i18n::{self, Locale};
-use crate::services::{self, ServiceError};
-use crate::web::cookies;
-use crate::web::extract::CurrentUser;
+use crate::services::ServiceError;
+use crate::web::middleware::session_user;
 
 mod posts;
 
@@ -81,9 +80,7 @@ impl ApiError {
 impl From<ServiceError> for ApiError {
     fn from(err: ServiceError) -> Self {
         match err {
-            ServiceError::NotFound | ServiceError::AlreadySetUp => {
-                Self::new(StatusCode::NOT_FOUND, "not_found", "Not found.")
-            }
+            ServiceError::NotFound => Self::not_found(),
             ServiceError::Conflict("in_trash") => Self::new(
                 StatusCode::CONFLICT,
                 "in_trash",
@@ -113,11 +110,18 @@ impl From<ServiceError> for ApiError {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()
             }
-            // Not reachable from v1 endpoints; answer without detail.
-            ServiceError::InvalidCredentials
+            // Setup, sign-in and password errors: no v1 endpoint calls a
+            // service that returns them, so one arriving here is a bug on
+            // the server, not a bad request. Logged, answered without detail.
+            ServiceError::AlreadySetUp
+            | ServiceError::InvalidCredentials
             | ServiceError::OtherAdminExists(_)
             | ServiceError::Password(_)
-            | ServiceError::PasswordMismatch => Self::bad_request(),
+            | ServiceError::PasswordMismatch => {
+                // No detail: `OtherAdminExists` carries an email address.
+                tracing::error!("unexpected setup or sign-in error in the api");
+                Self::internal()
+            }
         }
     }
 }
@@ -154,16 +158,34 @@ async fn require_api_session(
     mut req: Request,
     next: Next,
 ) -> Response {
-    let token = cookies::read(req.headers(), cookies::names(state.cfg.mode).session);
-    if let Some(token) = token {
-        match services::auth::current_user(&state.db, &token).await {
-            Ok(Some(user)) => {
-                req.extensions_mut().insert(CurrentUser { user, token });
-                return next.run(req).await;
-            }
-            Ok(None) => {}
-            Err(err) => return ApiError::from(err).into_response(),
+    match session_user(&state, req.headers()).await {
+        Ok(Some(current)) => {
+            req.extensions_mut().insert(current);
+            next.run(req).await
         }
+        Ok(None) => ApiError::unauthenticated().into_response(),
+        Err(err) => ApiError::from(err).into_response(),
     }
-    ApiError::unauthenticated().into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variants_no_v1_endpoint_returns_are_internal() {
+        for err in [
+            ServiceError::AlreadySetUp,
+            ServiceError::InvalidCredentials,
+            ServiceError::PasswordMismatch,
+            ServiceError::OtherAdminExists("a@b.c".to_string()),
+        ] {
+            let api = ApiError::from(err);
+            assert_eq!(
+                (api.status, api.code),
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal")
+            );
+        }
+        assert_eq!(ApiError::from(ServiceError::NotFound).code, "not_found");
+    }
 }

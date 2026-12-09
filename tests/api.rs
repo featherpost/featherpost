@@ -214,7 +214,7 @@ async fn api_works_in_every_mode() {
     let reply = api_post(&app, "admin.example.com", "/api/v1/posts", &cookie, "").await;
     assert_eq!(reply.0, 201, "{}", reply.2);
     let reply = api_post(&app, "blog.example.com", "/api/v1/posts", &cookie, "").await;
-    assert_ne!(reply.0, 201);
+    assert_eq!(reply.0, 404, "{}", reply.2);
 
     // single: the public host.
     let app = app_with(&[

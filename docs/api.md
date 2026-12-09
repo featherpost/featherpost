@@ -123,13 +123,14 @@ Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}
 |--------|--------|------|
 | 400 | `bad_request` | Body is not valid JSON or lacks a field |
 | 401 | `unauthenticated` | No valid session |
-| 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed |
+| 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed (only that check's rejection is rewritten to this code) |
 | 404 | `not_found` | Unknown post or path, including a non-numeric `{id}` |
 | 409 | `in_trash` | The post is in the trash |
+| 409 | `conflict` | Any other change that does not fit the post's current state ("reload and try again"); the editor stops autosave with its own message |
 | 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`) |
 | 422 | `invalid_content` | `content_json` is not a document the node allow-list accepts, or is nested too deeply |
 | 422 | `invalid_input` | Another field is not valid |
-| 500 | `internal` | Unexpected failure (details only in the log) |
+| 500 | `internal` | Unexpected failure (details only in the log), including a service error no v1 endpoint should return |
 
 ### 6.4 When to create a new version
 

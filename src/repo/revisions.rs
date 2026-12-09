@@ -173,11 +173,13 @@ mod tests {
         let first = upsert_autosave(&db.write, &rev(post, user, "one"))
             .await
             .unwrap();
+        // Times have millisecond precision: wait so the rewrite gets a later one.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         let second = upsert_autosave(&db.write, &rev(post, user, "two"))
             .await
             .unwrap();
         assert_eq!(first.0, second.0);
-        assert!(second.1 >= first.1);
+        assert!(second.1 > first.1, "{} then {}", first.1, second.1);
         let auto = find_autosave(&db.read, post).await.unwrap().unwrap();
         assert_eq!((auto.title.as_str(), auto.is_autosave), ("two", true));
         assert_eq!(list(&db.read, post).await.unwrap().len(), 1);
