@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/healthz` endpoint and `featherpost healthcheck` command.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose files and Caddyfiles for `split` and `single`.
 - CI (fmt, clippy, tests, cargo-deny, Docker smoke test) and multi-arch image release workflow.
-- Admin layout shell: desktop sidebar, mobile tab bar and "More" page, light and dark styles that follow the system.
+- Admin layout shell: desktop sidebar fixed at the screen height, mobile tab bar and "More" page, light and dark styles that follow the system.
 - Admin UI in English and Vietnamese, chosen from the browser language.
 - Self-hosted admin fonts (Be Vietnam Pro) and CSS, served with cache-busting URLs.
 - Typed errors: internal details are logged, never shown; settings repository and service layer.
@@ -22,7 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Sign-in rate limiting per client IP and per email: after 5 failures, locks of 1 to 15 minutes.
 - Sessions stored as SHA-256 hashes with a 7-day idle and 30-day absolute lifetime; `__Host-` cookies in `split` and `single` mode.
 - CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
-- Settings: change password (signs out other devices), sign out all other devices, admin language and colour mode per account.
+- Settings: change password behind a folding row (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
 - `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
 - Post core (no editor yet): posts, revisions, tags and an FTS5 search index.
@@ -31,14 +31,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - Publishing, scheduling, unpublishing, trash, restore and purge; every change is audited, and nothing is deleted automatically.
 - Slugs from titles with Vietnamese accents removed (`Đường về nhà` → `duong-ve-nha`), unique with `-2`, `-3` suffixes.
 - Accent-insensitive search that ignores query syntax typed by readers.
-- Post list at `/admin/posts` with status tabs, search and paging.
+- Post list at `/admin/posts` with status tabs, search, paging and icon buttons for view, edit and trash.
 - Rich-text editor (TipTap) with toolbar, images by URL, callouts and YouTube and Vimeo embeds; its own Content-Security-Policy; the JavaScript bundle is built by esbuild and embedded in the binary.
 - Autosave through `POST /api/v1/posts/{id}/autosave` (retries with back-off, local copy in the browser when the session ends) and `POST /api/v1/posts` to create drafts; every API response carries `API-Version: 1`.
 - Save, publish, schedule, unschedule and unpublish from the editor; admin times shown and entered in the browser's time zone.
 - Revision history with restore, and trash, restore and permanent delete from the post list.
 - Signed preview links (`/preview/{token}`, valid for 30 minutes) shown on the public host.
 - CI job "editor bundle": installs with `npm ci`, checks JavaScript licences, runs the tests and builds the bundle; the Docker image builds it in a Node stage.
-- Public blog: home with paging, post pages with table of contents, reading time and previous/next links, tag list and tag pages, accent-insensitive search, RSS feed (`/feed.xml`), `sitemap.xml` and `robots.txt`.
+- Public blog: home with paging, a `/posts` list, a header that stays at the top and marks the current section, post pages with table of contents, reading time and previous/next links, tag list and tag pages, accent-insensitive search, RSS feed (`/feed.xml`), `sitemap.xml` and `robots.txt`.
 - Theme engine (minijinja) with the built-in `default` theme and a documented contract v1 ([docs/themes.md](docs/themes.md)): English and Vietnamese string catalogs, strict undefined variables, a render fuel limit, assets at hashed immutable URLs.
 - Self-hosted fonts in the theme: Be Vietnam Pro, Literata, Inter and Source Serif 4 (SIL OFL-1.1, licence file per family); Inter and Source Serif 4 are new post-font choices in the editor.
 - Site settings: description, language (`en` or `vi`) and time zone for public dates (Settings, Site section).
