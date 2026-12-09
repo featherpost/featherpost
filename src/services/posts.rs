@@ -5,7 +5,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 
 use crate::db::{self, Db};
-use crate::render::doc::{self, Rendered};
+use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
@@ -48,11 +48,12 @@ pub struct Editable {
 pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     let rendered = render(doc::empty_doc())?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let id = repo::posts::insert(&mut *tx, actor.id).await?;
     let revision = repo::revisions::insert(
         &mut *tx,
-        &new_revision(id, "", doc::empty_doc(), &rendered, &fonts, actor),
+        &new_revision(id, "", doc::empty_doc(), &rendered, &fonts, &outline, actor),
     )
     .await?;
     repo::posts::set_current_revision(&mut *tx, id, revision).await?;
@@ -96,11 +97,12 @@ pub async fn autosave(
     let title = valid_title(title)?;
     let rendered = render(content_json)?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     editable_post(&mut tx, id).await?;
     let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
-        &new_revision(id, title, content_json, &rendered, &fonts, actor),
+        &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -453,7 +455,14 @@ pub struct PublicPost {
     pub body_html: String,
     pub fonts: Vec<String>,
     pub tags: Vec<Tag>,
+    /// h2 and h3 headings in document order.
+    pub outline: Vec<Heading>,
+    /// Estimated reading time, at least 1.
+    pub reading_minutes: u32,
 }
+
+/// Words read per minute for `reading_minutes`.
+const WORDS_PER_MINUTE: u32 = 200;
 
 /// Clamp paging input: page from 1, 1 to 50 per page. Returns
 /// (page, per_page, limit, offset).
@@ -512,6 +521,11 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
         body_html: revision.body_html,
         fonts,
         tags,
+        outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),
+        reading_minutes: u32::try_from(revision.word_count)
+            .unwrap_or(0)
+            .div_ceil(WORDS_PER_MINUTE)
+            .max(1),
     }))
 }
 
@@ -633,6 +647,7 @@ async fn save_in(
     let tags = tags.map(valid_tags).transpose()?;
     let rendered = render(draft.content_json)?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let slug = match draft.slug {
         Some(slug) => {
             if !valid_slug(slug) {
@@ -651,7 +666,15 @@ async fn save_in(
 
     let revision = repo::revisions::insert(
         &mut *tx,
-        &new_revision(post.id, title, draft.content_json, &rendered, &fonts, actor),
+        &new_revision(
+            post.id,
+            title,
+            draft.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
     )
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
@@ -754,6 +777,7 @@ fn new_revision<'a>(
     content_json: &'a str,
     rendered: &'a Rendered,
     fonts: &'a str,
+    outline: &'a str,
     actor: &User,
 ) -> NewRevision<'a> {
     NewRevision {
@@ -763,8 +787,15 @@ fn new_revision<'a>(
         body_html: &rendered.html,
         body_text: &rendered.text,
         fonts_used: fonts,
+        word_count: rendered.word_count,
+        outline_json: outline,
         author_id: actor.id,
     }
+}
+
+/// `outline_json` as stored: a JSON array of headings.
+fn outline_json(rendered: &Rendered) -> String {
+    serde_json::to_string(&rendered.outline).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// `fonts_used` as stored: a JSON array of font names.

@@ -4,3 +4,4 @@ pub mod admin;
 pub mod doc;
 pub mod i18n;
 pub mod sanitize;
+pub mod slug;

@@ -979,6 +979,8 @@ async fn an_unreadable_revision_says_so() {
             body_html: "",
             body_text: "",
             fonts_used: "[]",
+            word_count: 0,
+            outline_json: "[]",
             author_id: user.id,
         },
     )

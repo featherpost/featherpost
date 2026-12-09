@@ -13,6 +13,9 @@ pub struct RevisionRow {
     pub body_text: String,
     /// JSON array of font names.
     pub fonts_used: String,
+    pub word_count: i64,
+    /// JSON array of `render::doc::Heading`.
+    pub outline_json: String,
     pub is_autosave: bool,
     pub author_id: Option<i64>,
     pub created_at: String,
@@ -36,18 +39,21 @@ pub struct NewRevision<'a> {
     pub body_html: &'a str,
     pub body_text: &'a str,
     pub fonts_used: &'a str,
+    pub word_count: u32,
+    /// JSON array of `render::doc::Heading`.
+    pub outline_json: &'a str,
     pub author_id: i64,
 }
 
 const COLUMNS: &str = "id, post_id, title, content_json, body_html, body_text, fonts_used, \
-                       is_autosave, author_id, created_at";
+                       word_count, outline_json, is_autosave, author_id, created_at";
 
 /// Insert a manual revision; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, rev: &NewRevision<'_>) -> anyhow::Result<i64> {
     let done = sqlx::query(
         "INSERT INTO post_revisions \
-         (post_id, title, content_json, body_html, body_text, fonts_used, author_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+         (post_id, title, content_json, body_html, body_text, fonts_used, word_count, outline_json, author_id) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(rev.post_id)
     .bind(rev.title)
@@ -55,6 +61,8 @@ pub async fn insert(db: impl SqliteExecutor<'_>, rev: &NewRevision<'_>) -> anyho
     .bind(rev.body_html)
     .bind(rev.body_text)
     .bind(rev.fonts_used)
+    .bind(rev.word_count)
+    .bind(rev.outline_json)
     .bind(rev.author_id)
     .execute(db)
     .await?;
@@ -69,12 +77,13 @@ pub async fn upsert_autosave(
 ) -> anyhow::Result<(i64, String)> {
     Ok(sqlx::query_as(
         "INSERT INTO post_revisions \
-         (post_id, title, content_json, body_html, body_text, fonts_used, author_id, is_autosave) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1) \
+         (post_id, title, content_json, body_html, body_text, fonts_used, word_count, outline_json, author_id, is_autosave) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1) \
          ON CONFLICT (post_id) WHERE is_autosave = 1 DO UPDATE SET \
          title = excluded.title, content_json = excluded.content_json, \
          body_html = excluded.body_html, body_text = excluded.body_text, \
-         fonts_used = excluded.fonts_used, author_id = excluded.author_id, \
+         fonts_used = excluded.fonts_used, word_count = excluded.word_count, \
+         outline_json = excluded.outline_json, author_id = excluded.author_id, \
          created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
          RETURNING id, created_at",
     )
@@ -84,6 +93,8 @@ pub async fn upsert_autosave(
     .bind(rev.body_html)
     .bind(rev.body_text)
     .bind(rev.fonts_used)
+    .bind(rev.word_count)
+    .bind(rev.outline_json)
     .bind(rev.author_id)
     .fetch_one(db)
     .await?)
@@ -144,6 +155,8 @@ mod tests {
             body_html: "<p>x</p>",
             body_text: "x",
             fonts_used: "[]",
+            word_count: 1,
+            outline_json: "[]",
             author_id,
         }
     }

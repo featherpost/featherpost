@@ -955,3 +955,32 @@ async fn preview_check_needs_a_live_post() {
         Err(ServiceError::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn saved_revision_stores_outline_and_word_count() {
+    let e = env().await;
+    let heading = |t: &str| {
+        serde_json::json!({"type": "heading", "attrs": {"level": 2},
+            "content": [{"type": "text", "text": t}]})
+    };
+    let words = vec!["word"; 450].join(" ");
+    let content = serde_json::json!({"type": "doc", "content": [
+        heading("One"),
+        {"type": "paragraph", "content": [{"type": "text", "text": words}]},
+        heading("Two"),
+    ]})
+    .to_string();
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(&e.db, &e.user, id, &draft("Long", &content, &[]))
+        .await
+        .unwrap();
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    let shown = posts::published_by_slug(&e.db, "long")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.outline.len(), 2);
+    assert_eq!(shown.outline[0].id, "h-one");
+    assert_eq!(shown.reading_minutes, 3);
+    assert!(shown.body_html.contains(r#"<h2 id="h-one">"#));
+}
