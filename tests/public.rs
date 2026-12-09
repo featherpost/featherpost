@@ -309,6 +309,25 @@ async fn post_page_renders_body_toc_and_neighbours() {
 }
 
 #[tokio::test]
+async fn unparseable_published_at_degrades_instead_of_failing() {
+    let app = app_with(&[]).await;
+    let id = published(&app, "Odd date", 1, &[]).await;
+    sqlx::query("UPDATE posts SET published_at = ? WHERE id = ?")
+        .bind("not a date")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    app.state.pages.clear();
+    for path in ["/", "/posts/odd-date"] {
+        let (status, _, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(body.contains("Odd date"), "{path}");
+        assert!(body.contains("not a date"), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn post_page_escapes_title_and_tags() {
     let app = app_with(&[]).await;
     let user = author(&app).await;
@@ -1318,19 +1337,30 @@ async fn restore_purge_and_revision_restore_clear_the_cache() {
 async fn local_mode_does_not_cache_unknown_hosts() {
     let app = app_with(&[]).await;
     published(&app, "Hosted", 1, &[]).await;
-    for host in ["evil.example", "evil.example:8080", "192.168.1.5"] {
+    let port = app.state.cfg.bind_addr.port();
+    let spellings = [
+        "localhost:1".to_string(),
+        "localhost.".to_string(),
+        format!("localhost:{port:05}"),
+        format!("127.0.0.1:{}", port + 1),
+        format!("[::1]:{}", port + 1),
+    ];
+    let unknown = ["evil.example", "evil.example:8080", "192.168.1.5"].map(String::from);
+    for host in unknown.iter().chain(&spellings) {
         let (status, _, _) = get(&app, host, "/").await;
         assert_eq!(status, StatusCode::OK, "{host}");
         assert_eq!(app.state.pages.bytes(), 0, "{host}");
     }
     for host in [
-        "localhost",
-        "localhost:3000",
-        "127.0.0.1:8080",
-        "[::1]:3000",
+        "localhost".to_string(),
+        format!("localhost:{port}"),
+        format!("127.0.0.1:{port}"),
+        format!("[::1]:{port}"),
+        "127.0.0.1".to_string(),
+        "[::1]".to_string(),
     ] {
         app.state.pages.clear();
-        get(&app, host, "/").await;
+        get(&app, &host, "/").await;
         assert!(app.state.pages.bytes() > 0, "{host}");
     }
 }

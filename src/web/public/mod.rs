@@ -93,19 +93,31 @@ async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next)
 }
 
 /// Whether a page for this Host may be stored. Split and single mode key on
-/// the configured public host, so one entry per page; in local mode only the
-/// configured hosts and the loopback names (any port) are stored.
+/// the configured public host, so one entry per page. In local mode the raw
+/// Host must be exactly one canonical form (`localhost`, `127.0.0.1`, `[::1]`
+/// or a configured host), with no port or with the server's own listening
+/// port written without leading zeros; any other spelling is served but not
+/// stored, because the cache key carries the Host as sent.
 fn cacheable_host(cfg: &Config, host: Option<&str>) -> bool {
     if cfg.mode != DeployMode::Local {
         return true;
     }
     let Some(host) = host else { return false };
-    let host = crate::config::normalize_host(host);
-    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1")
+    let host = host.trim().to_ascii_lowercase();
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !host.ends_with(']') => {
+            if port != cfg.bind_addr.port().to_string() {
+                return false;
+            }
+            name
+        }
+        _ => host.as_str(),
+    };
+    matches!(name, "localhost" | "127.0.0.1" | "[::1]")
         || [&cfg.public_host, &cfg.admin_host, &cfg.pages_host]
             .into_iter()
             .flatten()
-            .any(|configured| *configured == host)
+            .any(|configured| configured == name)
 }
 
 /// `"{host}:{path}"`, with the host as [`base_url`] uses it: a Host header
@@ -341,21 +353,38 @@ mod tests {
 
     #[test]
     fn local_mode_stores_only_known_hosts() {
-        let local = config(&[]);
+        let local = config(&[("BIND_ADDR", "0.0.0.0:8080")]);
         for host in [
             "localhost",
-            "LOCALHOST:3000",
+            "LOCALHOST:8080",
             "127.0.0.1:8080",
-            "[::1]:3000",
+            "127.0.0.1",
+            "[::1]:8080",
+            "[::1]",
         ] {
             assert!(cacheable_host(&local, Some(host)), "{host}");
         }
-        for host in ["evil.example", "192.168.1.5:80", "x.localhost"] {
+        for host in [
+            "evil.example",
+            "192.168.1.5:80",
+            "x.localhost",
+            "localhost:1",
+            "localhost:00080",
+            "localhost:3000",
+            "localhost.",
+            "localhost.:8080",
+            "127.0.0.1:1",
+            "[::1]:1",
+            "localhost:",
+        ] {
             assert!(!cacheable_host(&local, Some(host)), "{host}");
         }
         assert!(!cacheable_host(&local, None));
         let configured = config(&[("PUBLIC_HOST", "blog.test")]);
-        assert!(cacheable_host(&configured, Some("blog.test:8080")));
+        assert!(cacheable_host(&configured, Some("blog.test")));
+        assert!(cacheable_host(&configured, Some("blog.test:3000")));
+        assert!(!cacheable_host(&configured, Some("blog.test:9")));
+        assert!(!cacheable_host(&configured, Some("blog.test.")));
         let single = config(&[
             ("DEPLOY_MODE", "single"),
             ("PUBLIC_HOST", "blog.example.com"),

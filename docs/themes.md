@@ -63,7 +63,7 @@ no per-reader negotiation: a blog has one language.
 | `t(key, name=value, ...)` | The string for `key` in the site language, with every `{name}` replaced by the value in one pass (a value is never searched for placeholders). A placeholder without a value, or a value no placeholder uses, is a render error. A missing key renders the key itself and is logged once. The result is escaped like any other text. |
 | `asset_url(path)` | `/assets/{theme}/{hash8}/{path}` for a file under `assets/`; an unknown path is a render error. |
 | `ts\|date` | A stored UTC timestamp as a date in the site time zone and language: `December 2, 2026`, `2 tháng 12, 2026`. |
-| `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. Text that is not a timestamp is a render error. |
+| `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. Text that is not a timestamp is returned unchanged (as `date` does) and logged once per render; it is never a render error. |
 
 Plus minijinja's built-in filters and tests (`length`, `upper`, `default`,
 `escape`, ...).

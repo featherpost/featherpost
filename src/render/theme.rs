@@ -502,7 +502,8 @@ fn site_language(state: &State) -> Result<SiteLanguage, Error> {
 }
 
 /// `ts|date`: a stored UTC timestamp as a date in the site zone and language.
-fn date_filter(state: &State, ts: &str) -> Result<String, Error> {
+/// Unparseable input is returned unchanged and logged once per render.
+fn date_filter(state: &mut State, ts: &str) -> Result<String, Error> {
     let lang = site_language(state)?;
     let zone = site_field(state, "timezone_name")?;
     let tz = TimeZone::get(&zone).map_err(|_| {
@@ -511,20 +512,32 @@ fn date_filter(state: &State, ts: &str) -> Result<String, Error> {
             format!("unknown time zone {zone:?}"),
         )
     })?;
+    if ts.parse::<Timestamp>().is_err() {
+        warn_bad_timestamp(state, ts);
+    }
     Ok(public_date(ts, &tz, lang))
 }
 
 /// `ts|iso`: RFC 3339 in UTC, for `<time datetime>`. Unparseable input is
-/// a render error, like `date`.
-fn iso_filter(ts: &str) -> Result<String, Error> {
-    ts.parse::<Timestamp>()
-        .map(|stamp| stamp.to_string())
-        .map_err(|_| {
-            Error::new(
-                ErrorKind::InvalidOperation,
-                format!("{ts:?} is not a timestamp"),
-            )
-        })
+/// returned unchanged and logged once per render, like `date`: one bad
+/// stored timestamp must not turn every page that lists the post into an
+/// error.
+fn iso_filter(state: &mut State, ts: &str) -> String {
+    match ts.parse::<Timestamp>() {
+        Ok(stamp) => stamp.to_string(),
+        Err(_) => {
+            warn_bad_timestamp(state, ts);
+            ts.to_string()
+        }
+    }
+}
+
+/// Log an unparseable timestamp the first time a render meets one.
+fn warn_bad_timestamp(state: &mut State, ts: &str) {
+    if state.get_temp("bad_timestamp_logged").is_none() {
+        state.set_temp("bad_timestamp_logged", Value::from(true));
+        tracing::warn!(value = ts, "unparseable timestamp passed through unchanged");
+    }
 }
 
 #[cfg(test)]
@@ -695,9 +708,20 @@ mod tests {
     }
 
     #[test]
-    fn iso_rejects_bad_input() {
-        assert!(render_str(r#"{{ "yesterday"|iso }}"#, "en").is_err());
-        assert!(render_str(r#"{{ ""|iso }}"#, "en").is_err());
+    fn date_and_iso_pass_bad_input_through() {
+        for src in [
+            r#"{{ "yesterday"|iso }}"#,
+            r#"{{ "yesterday"|date }}"#,
+            r#"{{ ""|iso }}{{ ""|date }}"#,
+        ] {
+            let out = render_str(src, "en").unwrap();
+            assert!(!out.contains("tháng"), "{src}");
+        }
+        assert_eq!(
+            render_str(r#"{{ "yesterday"|iso }}|{{ "yesterday"|date }}"#, "en").unwrap(),
+            "yesterday|yesterday"
+        );
+        assert_eq!(render_str(r#"{{ ""|iso }}"#, "en").unwrap(), "");
     }
 
     fn asset(path: &str, hash8: &str) -> ThemeAsset {
