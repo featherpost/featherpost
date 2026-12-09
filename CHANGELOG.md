@@ -41,7 +41,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Self-hosted fonts in the theme: Be Vietnam Pro, Literata, Inter and Source Serif 4 (SIL OFL-1.1, licence file per family); Inter and Source Serif 4 are new post-font choices in the editor.
 - Site settings: description, language (`en` or `vi`) and time zone for public dates (Settings, Site section).
 - Public headers: Content-Security-Policy without inline scripts, `ETag` with `304`, `no-store` for search and 404 pages.
-- In-memory page cache (32 MiB) cleared on any change, and a scheduler that publishes scheduled posts every minute.
+- In-memory page cache (32 MiB) cleared on any content change (writes that fail with a 4xx, draft creation, autosave, preview links, logout and account forms keep it; a new year clears it; in `local` mode only configured and loopback hosts are stored), and a scheduler that publishes scheduled posts every minute.
 - Heading anchors, an outline and a word count are stored with each revision (migration 0004).
 
 ### Changed

@@ -300,5 +300,5 @@ sequenceDiagram
             W-->>R: 200, ETag, CSP
         end
     end
-    Note over R,PC: Any admin or API change, setup or the scheduler clears the whole cache. 404s, /search and previews are never stored.
+    Note over R,PC: Any admin or API write that does not fail with a 4xx (5xx included), setup, the scheduler and a new year in the site time zone clear the whole cache; draft creation, autosave, preview links, logout and password, session and preference changes do not. In local mode only configured and loopback hosts are stored. 404s, /search and previews are never stored.
 ```

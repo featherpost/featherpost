@@ -91,7 +91,7 @@ request ─► Router
                  └─ Site::Unknown  → 421 Misdirected Request
 ```
 
-Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). Previews, `/search`, 404s and assets are outside the cache.
+Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). A write clears unless it failed with a 4xx; draft creation, autosave, preview links, logout and the password, session and preference forms keep the cache; the scheduler also clears it when the year changes in the site time zone. In `local` mode only configured and loopback hosts get cache entries, so arbitrary `Host` headers cannot fill it. If the cache layer cannot read a rendered body it answers the public 500 with `no-store` and the public CSP. Previews, `/search`, 404s and assets are outside the cache.
 
 Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup and assets need a session; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
 
