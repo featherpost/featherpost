@@ -136,8 +136,14 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
 pub struct PreviewPost {
     pub id: i64,
     pub title: String,
+    pub summary: String,
+    /// The publication time, or now for a post that is not published yet.
+    pub published_at: String,
     /// Sanitised HTML from `render::doc`.
     pub body_html: String,
+    pub tags: Vec<Tag>,
+    pub outline: Vec<Heading>,
+    pub reading_minutes: u32,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
@@ -159,10 +165,18 @@ pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
                 .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?
         }
     };
+    let tags = repo::tags::for_post(&db.read, id).await?;
     Ok(PreviewPost {
         id,
         title: revision.title,
+        summary: post.summary,
+        published_at: post
+            .published_at
+            .unwrap_or_else(|| jiff::Timestamp::now().to_string()),
         body_html: revision.body_html,
+        tags,
+        outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),
+        reading_minutes: reading_minutes(revision.word_count),
     })
 }
 
@@ -532,11 +546,16 @@ async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, 
         fonts,
         tags,
         outline: serde_json::from_str(&revision.outline_json).unwrap_or_default(),
-        reading_minutes: u32::try_from(revision.word_count)
-            .unwrap_or(0)
-            .div_ceil(WORDS_PER_MINUTE)
-            .max(1),
+        reading_minutes: reading_minutes(revision.word_count),
     })
+}
+
+/// Estimated reading time for `word_count` words, at least 1.
+fn reading_minutes(word_count: i64) -> u32 {
+    u32::try_from(word_count)
+        .unwrap_or(0)
+        .div_ceil(WORDS_PER_MINUTE)
+        .max(1)
 }
 
 /// A link to another post.

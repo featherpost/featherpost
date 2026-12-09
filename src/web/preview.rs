@@ -4,7 +4,7 @@
 
 use axum::Router;
 use axum::extract::{Path, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 
@@ -12,17 +12,22 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services;
-use crate::web::{escape, page};
+use crate::web::public;
 
-/// Nothing runs and nothing is sent anywhere; images and embeds may load.
-const PREVIEW_CSP: &str = "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'";
+/// Nothing runs and nothing is sent anywhere; the theme's styles and fonts,
+/// images and embeds may load.
+const PREVIEW_CSP: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'";
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/preview/{token}", get(show))
 }
 
-async fn show(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    let mut res = match render(&state, &token).await {
+async fn show(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    req_headers: HeaderMap,
+) -> Response {
+    let mut res = match render(&state, &req_headers, &token).await {
         Ok(html) => html.into_response(),
         // Expired, tampered, unknown or trashed: the same plain 404.
         Err(err) => err.into_response(),
@@ -44,7 +49,11 @@ async fn show(State(state): State<AppState>, Path(token): Path<String>) -> Respo
     res
 }
 
-async fn render(state: &AppState, token: &str) -> Result<Html<String>, AppError> {
+async fn render(
+    state: &AppState,
+    req_headers: &HeaderMap,
+    token: &str,
+) -> Result<Html<String>, AppError> {
     let now = jiff::Timestamp::now().as_second();
     let id = preview::verify(&state.preview_key, token, now).ok_or(AppError::NotFound)?;
     let post = services::posts::preview(&state.db, id)
@@ -53,12 +62,7 @@ async fn render(state: &AppState, token: &str) -> Result<Html<String>, AppError>
             services::ServiceError::Internal(err) => AppError::Internal(err),
             _ => AppError::NotFound,
         })?;
-    let title = escape(&post.title);
-    // `body_html` is sanitised by `render::doc`: the only raw HTML allowed.
-    let body = format!(
-        "<p role=\"note\" style=\"padding:.5em 1em;background:#15171c;color:#fff\">\
-         Preview — not published</p>\n<h1>{title}</h1>\n<article>\n{}\n</article>",
-        post.body_html
-    );
-    Ok(Html(page(&title, &body)))
+    Ok(Html(
+        public::render_preview(state, req_headers, post).await?,
+    ))
 }

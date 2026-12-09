@@ -64,6 +64,40 @@ async fn render(
     Ok(headers::page(req_headers, html))
 }
 
+/// A preview of `post` through `post.html`: the post's newest text with the
+/// theme's preview banner, no neighbours. Not cached, not run through the
+/// page cache; the caller sets the preview headers.
+pub(crate) async fn render_preview(
+    state: &AppState,
+    req_headers: &HeaderMap,
+    post: services::posts::PreviewPost,
+) -> Result<String, AppError> {
+    let path = format!("/preview/{}", post.id);
+    let req = Request::load(state, req_headers).await?;
+    let ctx = context! {
+        post => context! {
+            title => post.title,
+            summary => post.summary,
+            url => url(path.clone()),
+            slug => "",
+            published_at => post.published_at,
+            body_html => post.body_html,
+            tags => post.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
+            outline => post
+                .outline
+                .iter()
+                .map(|h| context! { level => h.level, id => h.id.as_str(), text => h.text.as_str() })
+                .collect::<Vec<_>>(),
+            reading_minutes => post.reading_minutes,
+        },
+        older => Value::from(()),
+        newer => Value::from(()),
+        preview => true,
+        ..req.ctx(state, &path)
+    };
+    Ok(state.theme.render("post.html", ctx)?)
+}
+
 /// `PostLink` of the contract.
 fn link(post: PostLink) -> Value {
     context! { title => post.title, url => url(format!("/posts/{}", post.slug)), slug => post.slug }

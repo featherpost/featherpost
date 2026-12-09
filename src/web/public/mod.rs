@@ -8,6 +8,8 @@ mod posts;
 mod search;
 mod tags;
 
+pub(crate) use posts::render_preview;
+
 use axum::Router;
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
