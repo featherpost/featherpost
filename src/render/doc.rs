@@ -169,6 +169,9 @@ struct Writer {
     text: String,
     fonts: Vec<String>,
     outline: Vec<Heading>,
+    /// Inside another heading: such a heading gets no id because it never
+    /// enters the outline.
+    nested: bool,
 }
 
 fn attrs(node: &Value) -> Option<&Map<String, Value>> {
@@ -261,7 +264,10 @@ impl Writer {
 
     fn heading(&mut self, node: &Value) {
         let level = attr_int(node, "level").unwrap_or(2).clamp(2, 4) as u8;
-        let mut inner = Writer::default();
+        let mut inner = Writer {
+            nested: true,
+            ..Writer::default()
+        };
         inner.children(node);
         self.text.push_str(&inner.text);
         for font in inner.fonts {
@@ -269,7 +275,7 @@ impl Writer {
                 self.fonts.push(font);
             }
         }
-        let id = if level <= 3 {
+        let id = if level <= 3 && !self.nested {
             let text = inner.text.split_whitespace().collect::<Vec<_>>().join(" ");
             let id = self.heading_id(&text);
             self.outline.push(Heading {
@@ -289,23 +295,29 @@ impl Writer {
     }
 
     /// A unique `h-…` id for a heading: the slug of its text, `section-N`
-    /// when the text has none, and `-2`, `-3`… on repeats. At most 80
-    /// characters after `h-`, as the sanitizer requires.
+    /// when the text has none, and `-2`, `-3`… on repeats. The part after
+    /// `h-` never exceeds `MAX_ID_SLUG` characters, as the sanitizer
+    /// requires: the base is cut to leave room for whatever suffix it needs.
     fn heading_id(&self, text: &str) -> String {
         let mut base = slugify(text);
         if base.is_empty() {
             base = format!("section-{}", self.outline.len() + 1);
         }
-        // Leave room for a repeat suffix.
-        base.truncate(MAX_ID_SLUG - 4);
-        let base = base.trim_end_matches('-');
-        let mut id = format!("h-{base}");
         let mut n = 1;
-        while self.outline.iter().any(|h| h.id == id) {
+        loop {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            let keep = MAX_ID_SLUG - suffix.len();
+            let cut = &base[..base.len().min(keep)];
+            let id = format!("h-{}{suffix}", cut.trim_end_matches('-'));
+            if !self.outline.iter().any(|h| h.id == id) {
+                return id;
+            }
             n += 1;
-            id = format!("h-{base}-{n}");
         }
-        id
     }
 
     fn text_node(&mut self, node: &Value) {
@@ -586,6 +598,36 @@ mod tests {
         }
         assert_ne!(r.outline[0].id, r.outline[1].id);
         assert!(r.html.contains(&format!(r#"id="{}""#, r.outline[1].id)));
+    }
+
+    #[test]
+    fn nested_heading_ids_match_the_outline() {
+        let nested = format!(
+            r#"{{"type":"heading","attrs":{{"level":2}},"content":[{},{}]}}"#,
+            text("outer "),
+            heading(3, "inner")
+        );
+        let r = render(&doc(&format!("{nested},{}", heading(2, "inner")))).unwrap();
+        let ids: Vec<&str> = r.outline.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "{ids:?} {}", r.html);
+        for part in r.html.split(r#" id=""#).skip(1) {
+            let id = part.split('"').next().unwrap();
+            assert!(ids.contains(&id), "{id} not in outline {ids:?}: {}", r.html);
+        }
+        assert_eq!(r.html.matches(" id=\"").count(), ids.len(), "{}", r.html);
+    }
+
+    #[test]
+    fn heading_ids_stay_bounded_with_many_duplicates() {
+        let long = "a".repeat(200);
+        let items: Vec<(u8, &str)> = (0..1_100).map(|_| (2, long.as_str())).collect();
+        let r = headings(&items);
+        let mut seen = std::collections::HashSet::new();
+        for h in &r.outline {
+            assert!(h.id.len() <= 82, "{} ({})", h.id, h.id.len());
+            assert!(seen.insert(h.id.clone()), "duplicate {}", h.id);
+        }
+        assert_eq!(seen.len(), 1_100);
     }
 
     #[test]
