@@ -11,3 +11,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - `/healthz` endpoint and `featherpost healthcheck` command.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose files and Caddyfiles for `split` and `single`.
 - CI (fmt, clippy, tests, cargo-deny, Docker smoke test) and multi-arch image release workflow.
+
+### Fixed
+- Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.
