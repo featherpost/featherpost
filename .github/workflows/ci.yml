@@ -68,13 +68,14 @@ jobs:
           tags: featherpost:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Run container and wait for healthy
+      - name: Deployment modes (split, single, local)
+        run: sh scripts/smoke-modes.sh --image featherpost:ci
+      - name: Container healthcheck
         run: |
           docker run -d --name fp -p 3000:3000 featherpost:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/healthz; then echo; break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:3000/ > /dev/null
           docker exec fp /usr/local/bin/featherpost healthcheck
           docker stop fp

@@ -15,3 +15,6 @@ CLAUDE.local.md
 # Editor bundle
 /web/node_modules
 /web/dist
+
+# Release upgrade fixtures are committed
+!/tests/fixtures/upgrade/*.db
