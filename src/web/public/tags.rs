@@ -55,6 +55,8 @@ async fn numbered(
     req_headers: HeaderMap,
 ) -> Response {
     let result = match parse_page(&n) {
+        // The redirect target is built from the slug: check it first.
+        _ if !valid_slug(&slug) => Err(AppError::NotFound),
         // Page 1 lives at `/tags/{slug}` only.
         Some(1) => Ok((
             StatusCode::MOVED_PERMANENTLY,

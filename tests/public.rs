@@ -550,6 +550,10 @@ async fn tag_slug_edges() {
     assert!(body.contains(r#"href="/tags/ha-noi/page/2""#));
     let (status, _, _) = get(&app, "localhost", "/tags/H%C3%A0-N%E1%BB%99i").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    for path in ["/tags/H%C3%A0-N%E1%BB%99i/page/1", "/tags/%0A/page/1"] {
+        let (status, _, _) = get(&app, "localhost", path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
     let (status, headers, _) = get(&app, "localhost", "/tags/ha-noi/page/1").await;
     assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
     assert_eq!(headers["location"], "/tags/ha-noi");
