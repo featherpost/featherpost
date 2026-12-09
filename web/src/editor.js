@@ -61,14 +61,16 @@ function main() {
   // next open, removed once the server has the text.
   const localKey = () => `${LOCAL_PREFIX}${data.id ?? "new"}`;
   const snapshot = () => ({ title: title?.value ?? "", content: editor.getJSON() });
+  /** Write the local copy; false if storage is full or blocked. */
   function keepLocal(snap) {
     try {
       localStorage.setItem(
         localKey(),
         JSON.stringify({ title: snap.title, content: snap.content, saved_at: new Date().toISOString() }),
       );
+      return true;
     } catch {
-      // Storage full or blocked: nothing more to do.
+      return false;
     }
   }
   function readLocal(key) {
@@ -167,8 +169,7 @@ function main() {
         clearLocal();
         return show(t("saved_at", { time: time(new Date(s.at)) }), "saved");
       case "error": {
-        // Keep the text on this device until the server has it.
-        keepLocal(snapshot());
+        // Autosave keeps the text on this device until the server has it.
         let left = Math.ceil(s.retryIn / 1000);
         show(t("retrying", { seconds: left }), "error");
         countdown = setInterval(() => {
@@ -178,6 +179,8 @@ function main() {
         return;
       }
       case "stopped": {
+        // "Kept on this device" only when the copy was written.
+        if (s.kept === false) return show(t("save_failed"), "error");
         const key =
           { unauthenticated: "signed_out", csrf: "signed_out", too_large: "too_large", invalid_content: "invalid_content", in_trash: "in_trash" }[
             s.code
@@ -191,7 +194,7 @@ function main() {
   let submitting = false;
   function changed() {
     if (readOnly || submitting) return;
-    if (data.id == null) ensurePost().catch(() => {});
+    // A new post is created by the first save, so stops and retries apply.
     autosave.change(snapshot());
   }
   editor.on("update", changed);
@@ -206,21 +209,30 @@ function main() {
   window.addEventListener("beforeunload", (event) => {
     if (submitting) return;
     const s = autosave.state();
+    // Only a stop whose text was written to this device is safe to leave.
     const unsaved =
-      s.kind === "pending" || s.kind === "saving" || s.kind === "error" || (s.kind === "stopped" && s.code !== "unauthenticated");
+      s.kind === "pending" || s.kind === "saving" || s.kind === "error" || (s.kind === "stopped" && s.kept !== true);
     if (unsaved) {
       event.preventDefault();
       event.returnValue = "";
     }
   });
 
+  let saveSettled = false;
   form.addEventListener("submit", (event) => {
-    // Wait for a post being created, or the form would create a second one.
-    if (creating) {
+    // A save in flight (perhaps creating the post) must finish first: a
+    // late autosave would land after the form's save and come back as
+    // "unsaved changes", and a post still being created would be created
+    // twice. Stop autosave, wait, then send the form.
+    if (!saveSettled && autosave.state().kind === "saving") {
       event.preventDefault();
+      submitting = true;
+      autosave.cancel();
       const submitter = event.submitter;
-      const again = () => form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
-      creating.then(again, again);
+      autosave.idle().then(() => {
+        saveSettled = true;
+        form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+      });
       return;
     }
     contentField.value = JSON.stringify(editor.getJSON());

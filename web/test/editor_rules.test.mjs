@@ -15,7 +15,9 @@ test("links follow render::doc: http(s), mailto, /path, #fragment", () => {
 test("images need an absolute http(s) address", () => {
   assert.ok(imageAllowed("https://example.com/a.png"));
   assert.ok(imageAllowed("http://example.com/a.png"));
-  for (const bad of ["/media/a.png", "data:image/png;base64,AA", "javascript:x", "a.png", ""]) {
+  assert.ok(imageAllowed("HTTPS://example.com/a.png"));
+  assert.ok(imageAllowed("  https://example.com/a.png "));
+  for (const bad of ["/media/a.png", "data:image/png;base64,AA", "javascript:x", "a.png", "", "http:example.com/a.png", "https:/x.y/a.png", "https://", "https://x.y/\ta.png", "mailto:a@b.c"]) {
     assert.ok(!imageAllowed(bad), bad);
   }
 });

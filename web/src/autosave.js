@@ -11,24 +11,45 @@ const RETRY = new Set(["network", "internal"]);
 const RESUME_ON_CHANGE = new Set(["too_large", "invalid_content"]);
 /** Stops that `retry()` may clear, e.g. after signing in again in another tab. */
 const RESUME_ON_RETRY = new Set(["unauthenticated", "csrf", ...RESUME_ON_CHANGE]);
+/** Stops after which the text is kept on this device (`keepLocal`). Their
+ * state carries `kept`: whether that copy was written. */
+const KEEP_LOCAL = new Set(["unauthenticated", "csrf"]);
 
 export function createAutosave({
   save,
   now = () => Date.now(),
   delayMs = 2000,
   retryMs = [2000, 5000, 15000, 30000],
-  keepLocal = () => {},
+  keepLocal = () => false,
 }) {
   let current = { kind: "idle" };
   let snapshot = null;
   let dirty = false;
   let timer = null;
+  let keepTimer = null;
   let running = false;
   let attempt = 0;
   let cancelled = false;
   let flushWanted = false;
   let waiters = [];
+  let idleWaiters = [];
   const listeners = [];
+
+  /** Write the local copy; true if it was written. */
+  function keep(snap) {
+    try {
+      return keepLocal(snap) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearKeepTimer() {
+    if (keepTimer !== null) {
+      clearTimeout(keepTimer);
+      keepTimer = null;
+    }
+  }
 
   function set(next) {
     if (JSON.stringify(next) === JSON.stringify(current)) return;
@@ -79,9 +100,13 @@ export function createAutosave({
 
   function finish(err, snap) {
     running = false;
+    const idle = idleWaiters;
+    idleWaiters = [];
+    for (const resolve of idle) resolve();
     if (cancelled) return settleWaiters();
     if (!err) {
       attempt = 0;
+      clearKeepTimer();
       if (dirty && (flushWanted || timer === null)) return run();
       if (dirty) return set({ kind: "pending" });
       set({ kind: "saved", at: now() });
@@ -94,11 +119,14 @@ export function createAutosave({
     if (RETRY.has(code)) {
       const retryIn = retryMs[Math.min(attempt, retryMs.length - 1)];
       attempt += 1;
+      // Keep the text on this device until the server has it.
+      keep(snapshot ?? snap);
       set({ kind: "error", code, retryIn });
       schedule(retryIn);
+    } else if (KEEP_LOCAL.has(code)) {
+      set({ kind: "stopped", code, kept: keep(snapshot ?? snap) });
     } else {
       set({ kind: "stopped", code });
-      if (code === "unauthenticated") keepLocal(snapshot ?? snap);
     }
     settleWaiters();
   }
@@ -110,11 +138,19 @@ export function createAutosave({
       snapshot = snap;
       dirty = true;
       if (current.kind === "stopped") {
-        if (current.code === "unauthenticated") keepLocal(snap);
+        if (KEEP_LOCAL.has(current.code)) set({ kind: "stopped", code: current.code, kept: keep(snap) });
         if (!RESUME_ON_CHANGE.has(current.code)) return;
       }
-      // While waiting to retry, the retry saves the newest text.
-      if (current.kind === "error") return;
+      // While waiting to retry, the retry saves the newest text; the local
+      // copy follows it after a pause in typing.
+      if (current.kind === "error") {
+        clearKeepTimer();
+        keepTimer = setTimeout(() => {
+          keepTimer = null;
+          if (!cancelled && current.kind === "error") keep(snapshot);
+        }, delayMs);
+        return;
+      }
       schedule(delayMs);
       if (!running) set({ kind: "pending" });
     },
@@ -144,7 +180,14 @@ export function createAutosave({
     cancel() {
       cancelled = true;
       clearTimer();
+      clearKeepTimer();
       settleWaiters();
+    },
+
+    /** Resolves once no save is running (whatever its result). */
+    idle() {
+      if (!running) return Promise.resolve();
+      return new Promise((resolve) => idleWaiters.push(resolve));
     },
 
     state() {

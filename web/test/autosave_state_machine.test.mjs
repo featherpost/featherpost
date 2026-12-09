@@ -28,7 +28,8 @@ function setup(t, options = {}) {
   const autosave = createAutosave({
     save,
     now: () => clock,
-    keepLocal: (snapshot) => kept.push(snapshot),
+    // Reports success, like the editor's localStorage write.
+    keepLocal: (snapshot) => kept.push(snapshot) > 0,
     ...options,
   });
   autosave.onState((s) => states.push(s));
@@ -137,7 +138,7 @@ test("unauthenticated keeps a local copy and stops", async (t) => {
   await tick(2000);
   calls[0].reject(apiError("unauthenticated"));
   await settle();
-  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated" });
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: true });
   assert.deepEqual(kept, [{ n: 1 }]);
   await tick(60000);
   assert.equal(calls.length, 1);
@@ -146,7 +147,7 @@ test("unauthenticated keeps a local copy and stops", async (t) => {
   await tick(60000);
   assert.equal(calls.length, 1);
   assert.deepEqual(kept, [{ n: 1 }, { n: 2 }]);
-  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated" });
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: true });
   // After signing in again, retry() tries once more.
   autosave.retry();
   await settle();
@@ -158,7 +159,7 @@ test("unauthenticated keeps a local copy and stops", async (t) => {
 });
 
 test("too_large stops retrying", async (t) => {
-  for (const code of ["too_large", "invalid_content", "csrf", "in_trash", "not_found"]) {
+  for (const code of ["too_large", "invalid_content", "in_trash", "not_found"]) {
     await t.test(code, async (t) => {
       const { autosave, calls, kept, tick } = setup(t);
       autosave.change({ n: 1 });
@@ -245,4 +246,73 @@ test("onState reports each new state", async (t) => {
     states.map((s) => s.kind),
     ["pending", "saving", "saved"],
   );
+});
+
+test("csrf keeps a local copy and stops, like unauthenticated", async (t) => {
+  const { autosave, calls, kept, tick } = setup(t);
+  autosave.change({ n: 1 });
+  await tick(2000);
+  calls[0].reject(apiError("csrf"));
+  await settle();
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "csrf", kept: true });
+  assert.deepEqual(kept, [{ n: 1 }]);
+  autosave.change({ n: 2 });
+  assert.deepEqual(kept, [{ n: 1 }, { n: 2 }]);
+  await tick(60000);
+  assert.equal(calls.length, 1);
+});
+
+test("a failed local copy is reported in the state", async (t) => {
+  let ok = false;
+  const { autosave, calls, tick } = setup(t, { keepLocal: () => ok });
+  autosave.change({ n: 1 });
+  await tick(2000);
+  calls[0].reject(apiError("unauthenticated"));
+  await settle();
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: false });
+  // Storage works again: the next change is kept.
+  ok = true;
+  autosave.change({ n: 2 });
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: true });
+  ok = false;
+  autosave.change({ n: 3 });
+  assert.deepEqual(autosave.state(), { kind: "stopped", code: "unauthenticated", kept: false });
+});
+
+test("while waiting to retry, the local copy follows the text", async (t) => {
+  const { autosave, calls, kept, tick } = setup(t, { retryMs: [30000] });
+  autosave.change({ n: 1 });
+  await tick(2000);
+  calls[0].reject(apiError("network"));
+  await settle();
+  assert.deepEqual(kept, [{ n: 1 }]);
+  autosave.change({ n: 2 });
+  autosave.change({ n: 3 });
+  // Debounced like saves.
+  assert.deepEqual(kept, [{ n: 1 }]);
+  await tick(2000);
+  assert.deepEqual(kept, [{ n: 1 }, { n: 3 }]);
+  // Still only the retry timer talks to the server.
+  assert.equal(calls.length, 1);
+  await tick(28000);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].snapshot, { n: 3 });
+});
+
+test("idle() waits for a running save to settle, also after cancel", async (t) => {
+  const { autosave, calls, tick } = setup(t);
+  let done = false;
+  await autosave.idle();
+  autosave.change({ n: 1 });
+  await tick(2000);
+  const waiting = autosave.idle().then(() => (done = true));
+  autosave.cancel();
+  await settle();
+  assert.equal(done, false);
+  calls[0].reject(apiError("network"));
+  await waiting;
+  assert.equal(done, true);
+  // Cancelled: no retry.
+  await tick(60000);
+  assert.equal(calls.length, 1);
 });

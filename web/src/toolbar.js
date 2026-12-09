@@ -8,24 +8,34 @@ export const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif"];
 export const TEXT_COLORS = ["#15171c", "#5d6270", "#b4231a", "#b85c00", "#1d6b4a", "#2448a8", "#6b3fa0", "#a1306b"];
 export const HIGHLIGHTS = ["#fdf0c4", "#d9f2e4", "#dde7fb", "#fbe0e0"];
 
-/** Link addresses `render::doc` keeps: http(s), mailto, `/path` (not `//`), `#fragment`. */
-export function linkAllowed(href) {
-  const h = String(href).trim();
+/**
+ * How `render::doc::link_kind` classifies an address: "external" for
+ * http(s)://…, "other" for mailto:, `/path` (not `//` or `/\`) and
+ * `#fragment`, null for anything it drops.
+ */
+export function linkKind(href) {
+  const url = String(href).trim();
   // Browsers drop tabs and newlines inside URLs, so none is allowed.
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(h)) return false;
-  if (h.startsWith("#")) return true;
-  if (h.startsWith("/")) return !h.startsWith("//") && !h.startsWith("/\\");
-  return /^https?:\/\/./i.test(h) || /^mailto:/i.test(h);
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(url)) return null;
+  if (url.startsWith("#")) return "other";
+  if (url.startsWith("/")) return url.startsWith("//") || url.startsWith("/\\") ? null : "other";
+  const colon = url.indexOf(":");
+  if (colon < 0) return null;
+  const scheme = url.slice(0, colon).toLowerCase();
+  if (scheme === "http" || scheme === "https") {
+    return url.slice(colon).startsWith("://") && url.length > colon + 3 ? "external" : null;
+  }
+  return scheme === "mailto" ? "other" : null;
 }
 
-/** Image addresses `render::doc` keeps: absolute http(s) only. */
+/** Link addresses `render::doc` keeps. */
+export function linkAllowed(href) {
+  return linkKind(href) !== null;
+}
+
+/** Image addresses `render::doc` keeps: http:// or https:// only. */
 export function imageAllowed(src) {
-  try {
-    const url = new URL(String(src).trim());
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
+  return linkKind(src) === "external";
 }
 
 const ICONS = {
