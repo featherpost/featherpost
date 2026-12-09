@@ -62,12 +62,12 @@ pub async fn insert(db: impl SqliteExecutor<'_>, rev: &NewRevision<'_>) -> anyho
 }
 
 /// Write the post's single autosave revision, replacing the previous one;
-/// returns its ID.
+/// returns its ID and the time it was written (RFC 3339, UTC).
 pub async fn upsert_autosave(
     db: impl SqliteExecutor<'_>,
     rev: &NewRevision<'_>,
-) -> anyhow::Result<i64> {
-    Ok(sqlx::query_scalar(
+) -> anyhow::Result<(i64, String)> {
+    Ok(sqlx::query_as(
         "INSERT INTO post_revisions \
          (post_id, title, content_json, body_html, body_text, fonts_used, author_id, is_autosave) \
          VALUES (?, ?, ?, ?, ?, ?, ?, 1) \
@@ -76,7 +76,7 @@ pub async fn upsert_autosave(
          body_html = excluded.body_html, body_text = excluded.body_text, \
          fonts_used = excluded.fonts_used, author_id = excluded.author_id, \
          created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-         RETURNING id",
+         RETURNING id, created_at",
     )
     .bind(rev.post_id)
     .bind(rev.title)
@@ -176,7 +176,8 @@ mod tests {
         let second = upsert_autosave(&db.write, &rev(post, user, "two"))
             .await
             .unwrap();
-        assert_eq!(first, second);
+        assert_eq!(first.0, second.0);
+        assert!(second.1 >= first.1);
         let auto = find_autosave(&db.read, post).await.unwrap().unwrap();
         assert_eq!((auto.title.as_str(), auto.is_autosave), ("two", true));
         assert_eq!(list(&db.read, post).await.unwrap().len(), 1);

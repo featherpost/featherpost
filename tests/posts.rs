@@ -229,9 +229,14 @@ async fn autosave_keeps_current_revision() {
     posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
         .await
         .unwrap();
-    posts::autosave(&e.db, &e.user, id, "T3", &doc_with("more"))
+    let first = posts::autosave(&e.db, &e.user, id, "T2", &doc_with("draft text"))
         .await
         .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second = posts::autosave(&e.db, &e.user, id, "T3", &doc_with("more"))
+        .await
+        .unwrap();
+    assert!(second > first, "overwritten autosave returns the new time");
     let p = post(&e, id).await;
     assert_eq!(p.current_revision_id, before);
     assert_eq!(p.title, "T");
@@ -316,7 +321,7 @@ async fn audit_count(e: &Env, action: &str) -> i64 {
         .unwrap()
 }
 
-fn conflict(r: Result<(), ServiceError>) -> &'static str {
+fn conflict<T: std::fmt::Debug>(r: Result<T, ServiceError>) -> &'static str {
     match r {
         Err(ServiceError::Conflict(code)) => code,
         other => panic!("expected a conflict, got {other:?}"),

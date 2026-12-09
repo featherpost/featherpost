@@ -104,6 +104,28 @@ impl<T: DeserializeOwned> FromRequest<AppState> for CsrfForm<T> {
     }
 }
 
+/// Marker that the `X-CSRF-Token` header equals the CSRF cookie (JSON API).
+pub(crate) struct CsrfHeader;
+
+impl FromRequestParts<AppState> for CsrfHeader {
+    type Rejection = crate::web::api::v1::ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let cookie = cookies::read(&parts.headers, cookies::names(state.cfg.mode).csrf);
+        let sent = parts
+            .headers
+            .get("x-csrf-token")
+            .and_then(|v| v.to_str().ok());
+        match (cookie, sent) {
+            (Some(cookie), Some(sent)) if tokens::constant_time_eq(&cookie, sent) => Ok(Self),
+            _ => Err(crate::web::api::v1::ApiError::csrf()),
+        }
+    }
+}
+
 /// The TCP peer address, when the server was started with connect info.
 pub(crate) struct PeerAddr(pub Option<std::net::SocketAddr>);
 

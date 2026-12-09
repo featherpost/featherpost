@@ -85,10 +85,14 @@ struct Sites {
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     let public = web::public::routes().with_state(state.clone());
-    let admin = web::admin::routes(&state, true).with_state(state.clone());
-    let combined = web::public::routes()
-        .with_state(state.clone())
-        .merge(web::admin::routes(&state, false).with_state(state.clone()));
+    let admin = web::admin::routes(&state, true)
+        .merge(web::api::routes(&state))
+        .with_state(state.clone());
+    let combined = web::public::routes().with_state(state.clone()).merge(
+        web::admin::routes(&state, false)
+            .merge(web::api::routes(&state))
+            .with_state(state.clone()),
+    );
 
     let sites = Sites {
         cfg: state.cfg.clone(),

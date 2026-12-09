@@ -70,25 +70,26 @@ pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(
 }
 
 /// Store unsaved work. Readers keep seeing the last manual save.
+/// Returns when it was stored (RFC 3339, UTC).
 pub async fn autosave(
     db: &Db,
     actor: &User,
     id: i64,
     title: &str,
     content_json: &str,
-) -> Result<(), ServiceError> {
+) -> Result<String, ServiceError> {
     let title = valid_title(title)?;
     let rendered = render(content_json)?;
     let fonts = fonts_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     editable_post(&mut tx, id).await?;
-    repo::revisions::upsert_autosave(
+    let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
         &new_revision(id, title, content_json, &rendered, &fonts, actor),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    Ok(())
+    Ok(saved_at)
 }
 
 pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
