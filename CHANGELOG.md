@@ -54,7 +54,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Preview links render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is required in `split` and `single` mode.
 - The admin `Content-Security-Policy` and `X-Robots-Tag` headers apply in every deployment mode.
-- Heading ids are cut to at most 76 characters of text after the `h-` prefix, with a `-2`, `-3` suffix on repeats.
+- Heading ids are cut to at most 80 characters after the `h-` prefix, counting the `-2`, `-3` suffix added on repeats.
 - Caddyfiles allow admin request bodies of up to 110 MB, so zip uploads up to the default 100 MB limit pass the proxy.
 
 [Unreleased]: https://github.com/featherpost/featherpost/compare/v0.1.0...HEAD
