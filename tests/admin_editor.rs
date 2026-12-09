@@ -8,6 +8,7 @@ use featherpost::services::users::User;
 use serde_json::{Value, json};
 
 const HOST: &str = "localhost";
+const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 async fn author(app: &TestApp) -> User {
     repo::users::find_by_email(&app.db.read, EMAIL)
@@ -149,15 +150,7 @@ async fn editor_csp_allows_inline_styles_only_here() {
         format!("/admin/posts/{id}/edit"),
     ] {
         let csp = page(&app, &cookie, &path).await.1["content-security-policy"].clone();
-        assert!(
-            csp.contains("style-src 'self' 'unsafe-inline'"),
-            "{path}: {csp}"
-        );
-        assert!(
-            csp.contains("frame-src https://www.youtube-nocookie.com"),
-            "{path}: {csp}"
-        );
-        assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
+        assert_eq!(csp, EDITOR_CSP, "{path}");
         assert!(!csp.contains('\n'), "one CSP header only: {csp}");
     }
     for path in ["/admin/posts", "/admin", "/admin/settings"] {
@@ -473,4 +466,59 @@ async fn long_posts_fit_in_the_form() {
     assert_eq!(reply.0, 303, "{}", &reply.2[..reply.2.len().min(200)]);
     let ed = posts::get_for_edit(&app.db, id).await.unwrap();
     assert_eq!(ed.revision.body_text, text.trim_end());
+}
+
+/// The header buttons and the label of the button that saves without
+/// changing the status.
+fn save_button(body: &str) -> Option<&str> {
+    let at = body.find("class=\"button save-button\"")?;
+    let tag = &body[at..];
+    Some(&tag[..tag.find("</button>").unwrap()])
+}
+
+#[tokio::test]
+async fn save_button_label_follows_status() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let en = [
+        ("cookie", cookie.as_bytes()),
+        ("accept-language", b"en".as_slice()),
+    ];
+
+    let new = get_with(&app, HOST, "/admin/posts/new", &en).await.2;
+    assert!(save_button(&new).unwrap().contains("Save draft"));
+
+    let id = draft(&app, &user, "S", "x").await;
+    let path = format!("/admin/posts/{id}/edit");
+    let body = get_with(&app, HOST, &path, &en).await.2;
+    assert!(save_button(&body).unwrap().contains("Save draft"));
+    // Every header button has an accessible name for its icon-only form.
+    assert!(body.contains("class=\"button preview-button\" type=\"submit\" form=\"preview-form\" aria-label=\"Preview\""));
+    assert!(
+        save_button(&body)
+            .unwrap()
+            .contains("aria-label=\"Save draft\"")
+    );
+
+    let at = (jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24)).to_string();
+    let at: jiff::Timestamp = at.parse().unwrap();
+    posts::schedule(&app.db, &user, id, at, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let body = get_with(&app, HOST, &path, &en).await.2;
+    let button = save_button(&body).unwrap();
+    assert!(button.contains("Save changes") && !button.contains("Save draft"));
+
+    let vi = [
+        ("cookie", cookie.as_bytes()),
+        ("accept-language", b"vi".as_slice()),
+    ];
+    let body = get_with(&app, HOST, &path, &vi).await.2;
+    assert!(save_button(&body).unwrap().contains("Lưu thay đổi"));
+
+    // A published post saves with its primary "Update" button.
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let body = get_with(&app, HOST, &path, &en).await.2;
+    assert!(save_button(&body).is_none());
 }

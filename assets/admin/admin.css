@@ -957,7 +957,9 @@ fieldset.field legend {
 }
 
 .editor-actions .button[disabled] { opacity: 0.5; cursor: not-allowed; }
-.primary-button .icon { display: none; }
+.primary-button .icon,
+.preview-button .icon,
+.save-button .icon { display: none; }
 .settings-button { display: none; }
 
 .icon-button {
@@ -1113,10 +1115,10 @@ fieldset.field legend {
     padding: 6px 8px;
     min-height: 56px;
   }
-  .editor-head .button-label,
-  .preview-button,
-  .save-button { display: none; }
+  .editor-head .button-label { display: none; }
   .back-link,
+  .preview-button,
+  .save-button,
   .settings-button,
   .primary-button {
     display: inline-flex;
@@ -1126,8 +1128,12 @@ fieldset.field legend {
     padding: 0;
     justify-content: center;
   }
+  .preview-button,
+  .save-button,
   .settings-button { border: 0; background: none; }
-  .primary-button .icon { display: block; }
+  .primary-button .icon,
+  .preview-button .icon,
+  .save-button .icon { display: block; }
   .primary-button { border-radius: 999px; }
   .title-input { font-size: 26px; }
   .editor-toolbar {

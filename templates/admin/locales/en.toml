@@ -107,6 +107,7 @@
 "editor.content_label" = "Post text"
 "editor.preview" = "Preview"
 "editor.save_draft" = "Save draft"
+"editor.save_changes" = "Save changes"
 "editor.publish" = "Publish"
 "editor.schedule" = "Schedule"
 "editor.update" = "Update"

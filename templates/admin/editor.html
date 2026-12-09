@@ -22,12 +22,13 @@
 <p id="save-status" class="save-status{% if saved %} is-saved{% endif %}" role="status">{% if saved %}{{ t(saved) }}{% else %}{{ t(status_key) }}{% endif %}</p>
 <div class="editor-actions">
 {%- if id %}
-<button class="button preview-button" type="submit" form="preview-form">{{ t("editor.preview") }}</button>
+<button class="button preview-button" type="submit" form="preview-form" aria-label="{{ t('editor.preview') }}">{{ icon("eye", 20) }}<span class="button-label">{{ t("editor.preview") }}</span></button>
 {%- else %}
-<button class="button preview-button" type="button" disabled>{{ t("editor.preview") }}</button>
+<button class="button preview-button" type="button" disabled aria-label="{{ t('editor.preview') }}">{{ icon("eye", 20) }}<span class="button-label">{{ t("editor.preview") }}</span></button>
 {%- endif %}
 {%- if status != "published" %}
-<button class="button save-button" type="submit" name="action" value="save">{{ t("editor.save_draft") }}</button>
+{%- set save_label = "editor.save_draft" if status == "draft" else "editor.save_changes" %}
+<button class="button save-button" type="submit" name="action" value="save" aria-label="{{ t(save_label) }}">{{ icon("save", 20) }}<span class="button-label">{{ t(save_label) }}</span></button>
 {%- endif %}
 <button class="button icon-button settings-button" type="button" aria-label="{{ t('editor.settings') }}" aria-controls="post-settings" aria-haspopup="dialog">{{ icon("settings", 20) }}</button>
 <button id="primary-action" class="button button-primary primary-button" type="submit" name="action" value="{{ primary_action }}" aria-label="{{ t(primary_label) }}">{{ icon("send", 20) }}<span class="button-label">{{ t(primary_label) }}</span></button>

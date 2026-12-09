@@ -23,8 +23,9 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /// The editor form carries the whole document: room for the largest one
-/// `render::doc` accepts, percent-encoded.
-const EDITOR_FORM_BYTES: usize = 3 * doc::MAX_JSON_BYTES;
+/// `render::doc` accepts, percent-encoded (at most 3 bytes per byte), plus
+/// 64 KiB for the other fields.
+const EDITOR_FORM_BYTES: usize = 3 * doc::MAX_JSON_BYTES + 64 * 1024;
 
 /// Revisions listed in the sidebar.
 const SIDEBAR_REVISIONS: usize = 3;
