@@ -7,3 +7,4 @@ pub mod health;
 pub(crate) mod middleware;
 pub mod preview;
 pub mod public;
+pub(crate) mod site_images;

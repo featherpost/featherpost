@@ -39,6 +39,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(cached)
         .merge(search::routes())
         .merge(assets::routes())
+        .merge(crate::web::site_images::routes())
         .fallback(fallback)
 }
 

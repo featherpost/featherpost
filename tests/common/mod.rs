@@ -237,3 +237,56 @@ pub async fn api_post(app: &TestApp, host: &str, path: &str, cookie: &str, body:
     )
     .await
 }
+
+/// The header of a PNG image of `w` × `h`: enough for the format checks.
+pub fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    b.extend_from_slice(&w.to_be_bytes());
+    b.extend_from_slice(&h.to_be_bytes());
+    b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
+}
+
+/// Store `bytes` as the site's `kind` image through the service, as the admin.
+pub async fn save_site_image(app: &TestApp, kind: &str, bytes: &[u8]) -> String {
+    use featherpost::services::site_images::{ImageKind, save};
+    services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
+        .await
+        .unwrap();
+    let user = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    let kind = ImageKind::parse(kind).unwrap();
+    save(&app.db, &user, kind, "upload.png", bytes)
+        .await
+        .unwrap()
+        .url()
+}
+
+/// GET `path` and return the raw body bytes.
+pub async fn get_raw(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+) -> (StatusCode, HashMap<String, String>, Vec<u8>) {
+    let req = Request::builder()
+        .uri(path)
+        .header(header::HOST, host)
+        .body(Body::empty())
+        .unwrap();
+    let res = app.router.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let headers = res
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                v.to_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, bytes)
+}
