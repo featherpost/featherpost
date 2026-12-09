@@ -41,15 +41,7 @@ pub async fn set<T: Serialize + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{self, Db};
-
-    async fn test_db() -> (tempfile::TempDir, Db) {
-        let dir = tempfile::tempdir().unwrap();
-        let db = db::open(&dir.path().join("t.db"), &dir.path().join("backups"))
-            .await
-            .unwrap();
-        (dir, db)
-    }
+    use crate::db::test_db;
 
     #[tokio::test]
     async fn reads_seeded_site_title() {
