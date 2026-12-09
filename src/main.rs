@@ -1,11 +1,13 @@
 use std::process::ExitCode;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use featherpost::app::{self, AppState};
 use featherpost::config::Config;
+use featherpost::security::passwords::PasswordProblem;
+use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
 
 /// Featherpost: a lightweight, self-hosted blog engine.
@@ -24,6 +26,16 @@ enum Command {
     Migrate,
     /// Exit 0 if the local server answers `GET /healthz` with 200 (for Docker HEALTHCHECK).
     Healthcheck,
+    /// Create the administrator, or reset its password. Reads the password
+    /// from the first line of stdin.
+    CreateAdmin {
+        /// Sign-in email of the account.
+        #[arg(long)]
+        email: String,
+        /// Display name; defaults to the part of the email before `@`.
+        #[arg(long)]
+        name: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -62,9 +74,56 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 Ok(())
             }
             Command::Serve => serve(cfg, database).await,
+            Command::CreateAdmin { email, name } => {
+                let result = create_admin(&database, &email, name.as_deref()).await;
+                database.close().await;
+                result
+            }
             Command::Healthcheck => unreachable!(),
         }
     })
+}
+
+async fn create_admin(database: &db::Db, email: &str, name: Option<&str>) -> anyhow::Result<()> {
+    // Typed at a terminal: do not echo. Piped (scripts, `docker exec -T`): first line.
+    let password = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        rpassword::prompt_password("Password: ").context("cannot read the password")?
+    } else {
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .context("cannot read the password from stdin")?;
+        line
+    };
+    let password = password.trim_end_matches(['\r', '\n']);
+    let name = name.unwrap_or_else(|| email.trim().split('@').next().unwrap_or_default());
+    match services::users::create_or_reset_admin(database, email, name, password).await {
+        Ok(true) => println!("Administrator created."),
+        Ok(false) => println!("Password reset; all sessions of this account were signed out."),
+        Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
+        Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
+        Err(ServiceError::OtherAdminExists(existing)) => bail!(
+            "an administrator already exists ({existing}); run create-admin with that email to reset its password"
+        ),
+        Err(err) => return Err(err.into()),
+    }
+    Ok(())
+}
+
+fn password_message(problem: PasswordProblem) -> &'static str {
+    match problem {
+        PasswordProblem::TooShort => "the password needs at least 12 characters",
+        PasswordProblem::TooLong => "the password is too long",
+        PasswordProblem::TooCommon => "this password is too common; choose another",
+    }
+}
+
+fn input_message(key: &str) -> &'static str {
+    match key {
+        "error.email" => "enter a valid email address",
+        "error.display_name" => "enter a name of up to 80 characters",
+        _ => "invalid input",
+    }
 }
 
 async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
@@ -79,10 +138,20 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     );
 
     let state = AppState::new(cfg, database.clone())?;
-    axum::serve(listener, app::router(state))
-        .with_graceful_shutdown(shutdown_signal())
+    tokio::task::spawn_blocking(featherpost::security::passwords::warm_up)
         .await
-        .context("server error")?;
+        .context("cannot prepare password hashing")?;
+    if featherpost::services::auth::needs_setup(&database).await? {
+        let token = state.issue_setup_token();
+        tracing::warn!("first-run setup: open /admin/setup?token={token} on the admin host");
+    }
+    axum::serve(
+        listener,
+        app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server error")?;
 
     database.close().await;
     tracing::info!("shut down cleanly");

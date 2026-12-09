@@ -3,6 +3,9 @@
 #
 # Your proxy must:
 #   - forward PUBLIC_HOST and ADMIN_HOST to 127.0.0.1:3000 and keep the original Host header;
+#   - set X-Forwarded-For to the real client address, replacing any value the client sent
+#     (Nginx: proxy_set_header X-Forwarded-For $remote_addr;). Sign-in rate limiting
+#     trusts the last X-Forwarded-For entry; a client-supplied one would bypass the IP lock;
 #   - serve PAGES_HOST (split) or /p/ (single) as static files from $DATA_PATH/pages,
 #     and /media/ from $DATA_PATH/media.
 

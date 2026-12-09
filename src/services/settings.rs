@@ -18,10 +18,7 @@ mod tests {
 
     #[tokio::test]
     async fn site_title_defaults_when_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = db::open(&dir.path().join("t.db"), &dir.path().join("b"))
-            .await
-            .unwrap();
+        let (_dir, db) = db::test_db().await;
         sqlx::query("DELETE FROM settings WHERE key = 'site_title'")
             .execute(&db.write)
             .await

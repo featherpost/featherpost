@@ -118,3 +118,13 @@ impl Db {
         self.write.close().await;
     }
 }
+
+/// A fresh, migrated database in a temporary directory (tests only).
+#[cfg(test)]
+pub(crate) async fn test_db() -> (tempfile::TempDir, Db) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let db = open(&dir.path().join("t.db"), &dir.path().join("backups"))
+        .await
+        .expect("open test database");
+    (dir, db)
+}

@@ -1,0 +1,18 @@
+{% from "macros.html" import logo %}
+<!doctype html>
+<html lang="{{ locale }}" data-color-mode="{{ color_mode }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Featherpost</title>
+<link rel="stylesheet" href="{{ asset_url('admin.css') }}">
+</head>
+<body>
+<main class="auth-page">
+<div class="auth-box">
+<div class="auth-brand">{{ logo(34) }}<span>Featherpost</span></div>
+{% block content %}{% endblock %}
+</div>
+</main>
+</body>
+</html>

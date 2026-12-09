@@ -21,9 +21,13 @@ erDiagram
 
     users {
         int id PK
-        text email UK
+        text email UK "COLLATE NOCASE"
+        text display_name
         text password_hash "NULL = Google only"
         text role "admin, editor, author"
+        text locale "en, vi, NULL = browser"
+        text color_mode "light, dark, system"
+        text password_changed_at
         text disabled_at
     }
     user_identities {
@@ -35,7 +39,8 @@ erDiagram
     sessions {
         text id PK "SHA-256 of the cookie value"
         int user_id FK
-        text expires_at
+        text last_seen_at "idle timeout 7 days"
+        text expires_at "absolute, 30 days"
     }
     posts {
         int id PK
@@ -89,6 +94,7 @@ erDiagram
         int user_id FK
         text action
         text target
+        text detail "JSON"
     }
 ```
 

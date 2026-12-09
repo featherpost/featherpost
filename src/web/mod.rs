@@ -1,5 +1,8 @@
 pub mod admin;
+pub(crate) mod cookies;
+pub(crate) mod extract;
 pub mod health;
+pub(crate) mod middleware;
 pub mod public;
 
 /// Minimal HTML shell used until the theme engine lands (milestone M3).

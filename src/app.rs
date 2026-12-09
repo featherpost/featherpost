@@ -1,6 +1,6 @@
 //! Application state and the host-aware router.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use axum::Router;
@@ -15,6 +15,7 @@ use tower_http::trace::TraceLayer;
 use crate::config::{Config, Site};
 use crate::db::Db;
 use crate::render::admin::AdminTemplates;
+use crate::security::rate_limit::RateLimiter;
 use crate::web;
 
 #[derive(Clone)]
@@ -22,6 +23,9 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
     pub admin: Arc<AdminTemplates>,
+    pub limiter: Arc<RateLimiter>,
+    /// One-time first-run setup token, while no account exists.
+    pub setup_token: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
@@ -32,7 +36,35 @@ impl AppState {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
+            limiter: Arc::new(RateLimiter::default()),
+            setup_token: Arc::new(Mutex::new(None)),
         })
+    }
+}
+
+impl AppState {
+    /// Make a new one-time setup token and remember it (first run only).
+    pub fn issue_setup_token(&self) -> String {
+        let token = crate::security::tokens::random_hex();
+        *self.setup_token_slot() = Some(token.clone());
+        token
+    }
+
+    /// True when `token` is the current setup token.
+    pub fn setup_token_matches(&self, token: &str) -> bool {
+        self.setup_token_slot()
+            .as_deref()
+            .is_some_and(|t| crate::security::tokens::constant_time_eq(t, token))
+    }
+
+    /// Forget the setup token once setup is done.
+    pub fn clear_setup_token(&self) {
+        *self.setup_token_slot() = None;
+    }
+
+    fn setup_token_slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        // The slot holds a plain string; a poisoned lock still holds a usable value.
+        self.setup_token.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
 
@@ -53,20 +85,10 @@ struct Sites {
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     let public = web::public::routes().with_state(state.clone());
-    let admin = web::admin::routes()
-        .route("/", get(web::admin::dashboard::redirect_to_admin))
-        .with_state(state.clone())
-        .layer(SetResponseHeaderLayer::overriding(
-            header::HeaderName::from_static("x-robots-tag"),
-            HeaderValue::from_static("noindex, nofollow"),
-        ))
-        .layer(SetResponseHeaderLayer::overriding(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
-        ));
+    let admin = web::admin::routes(&state, true).with_state(state.clone());
     let combined = web::public::routes()
         .with_state(state.clone())
-        .merge(web::admin::routes().with_state(state.clone()));
+        .merge(web::admin::routes(&state, false).with_state(state.clone()));
 
     let sites = Sites {
         cfg: state.cfg.clone(),
@@ -112,7 +134,8 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
 }
 
 /// Host from the `Host` header, or from the URI authority (HTTP/2).
-fn request_host(req: &Request) -> Option<String> {
+/// The request host: the `Host` header, else the URI authority (HTTP/2).
+pub(crate) fn request_host(req: &Request) -> Option<String> {
     req.headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok())

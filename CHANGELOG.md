@@ -15,6 +15,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - Admin UI in English and Vietnamese, chosen from the browser language.
 - Self-hosted admin fonts (Be Vietnam Pro) and CSS, served with cache-busting URLs.
 - Typed errors: internal details are logged, never shown; settings repository and service layer.
+- First-run setup at `/admin/setup` with a one-time token printed in the log.
+- Password sign-in and sign-out; passwords hashed with argon2id, at least 12 characters, common passwords refused.
+- Sign-in rate limiting per client IP and per email: after 5 failures, locks of 1 to 15 minutes.
+- Sessions stored as SHA-256 hashes with a 7-day idle and 30-day absolute lifetime; `__Host-` cookies in `split` and `single` mode.
+- CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
+- Settings: change password (signs out other devices), sign out all other devices, admin language and colour mode per account.
+- Audit log of setup, sign-in, sign-out and account changes.
+- `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
+
+### Changed
+- `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.
+- The admin `Content-Security-Policy` and `X-Robots-Tag` headers now apply in `single` and `local` mode too.
 
 ### Fixed
 - Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.

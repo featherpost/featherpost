@@ -43,6 +43,25 @@ pub enum Site {
     Unknown,
 }
 
+/// A secret value whose `Debug` output never shows it.
+#[derive(Clone)]
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    /// The secret bytes. Never log them.
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(**redacted**)")
+    }
+}
+
+const MIN_SECRET_BYTES: usize = 32;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub mode: DeployMode,
@@ -53,6 +72,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub database_path: PathBuf,
     pub worker_threads: usize,
+    /// Signing key (preview links from M4). Required in split and single mode.
+    pub session_secret: Option<Secret>,
 }
 
 impl Config {
@@ -96,6 +117,16 @@ impl Config {
             .unwrap_or(2)
             .max(1);
 
+        let session_secret = match non_empty("SESSION_SECRET_FILE") {
+            Some(path) => {
+                let text = std::fs::read_to_string(&path)
+                    .with_context(|| format!("cannot read SESSION_SECRET_FILE {path}"))?;
+                Some(text.trim().to_string()).filter(|v| !v.is_empty())
+            }
+            None => non_empty("SESSION_SECRET"),
+        }
+        .map(|v| Secret(v.into_bytes()));
+
         let cfg = Self {
             mode,
             public_host,
@@ -105,6 +136,7 @@ impl Config {
             data_dir,
             database_path,
             worker_threads,
+            session_secret,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -128,6 +160,16 @@ impl Config {
                 }
             }
             DeployMode::Local => {}
+        }
+        let secret_ok = self
+            .session_secret
+            .as_ref()
+            .is_some_and(|s| s.expose().len() >= MIN_SECRET_BYTES);
+        if self.mode != DeployMode::Local && !secret_ok {
+            bail!(
+                "SESSION_SECRET must be at least 32 bytes in split and single mode \
+                 (generate one with: openssl rand -hex 32)"
+            );
         }
         Ok(())
     }
@@ -181,14 +223,19 @@ mod tests {
         Config::from_lookup(|k| map.get(k).cloned())
     }
 
+    const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    const SPLIT: [(&str, &str); 4] = [
+        ("DEPLOY_MODE", "split"),
+        ("PUBLIC_HOST", "blog.example.com"),
+        ("ADMIN_HOST", "admin.example.com"),
+        ("PAGES_HOST", "pages.example.com"),
+    ];
+
     fn split() -> Config {
-        cfg(&[
-            ("DEPLOY_MODE", "split"),
-            ("PUBLIC_HOST", "blog.example.com"),
-            ("ADMIN_HOST", "admin.example.com"),
-            ("PAGES_HOST", "pages.example.com"),
-        ])
-        .unwrap()
+        let mut vars = SPLIT.to_vec();
+        vars.push(("SESSION_SECRET", SECRET));
+        cfg(&vars).unwrap()
     }
 
     #[test]
@@ -227,10 +274,53 @@ mod tests {
 
     #[test]
     fn single_mode_serves_one_host() {
-        let c = cfg(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "Example.com")]).unwrap();
+        let c = cfg(&[
+            ("DEPLOY_MODE", "single"),
+            ("PUBLIC_HOST", "Example.com"),
+            ("SESSION_SECRET", SECRET),
+        ])
+        .unwrap();
         assert_eq!(c.classify(Some("example.com")), Site::Combined);
         assert_eq!(c.classify(Some("other.com")), Site::Unknown);
         assert!(cfg(&[("DEPLOY_MODE", "single")]).is_err());
+    }
+
+    #[test]
+    fn split_requires_session_secret() {
+        let err = cfg(&SPLIT).unwrap_err().to_string();
+        assert!(
+            err.contains("SESSION_SECRET must be at least 32 bytes"),
+            "{err}"
+        );
+        assert!(cfg(&[]).unwrap().session_secret.is_none());
+    }
+
+    #[test]
+    fn short_secret_rejected() {
+        let mut vars = SPLIT.to_vec();
+        vars.push(("SESSION_SECRET", "too-short"));
+        assert!(cfg(&vars).is_err());
+    }
+
+    #[test]
+    fn secret_file_read() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, format!("{SECRET}\n").as_bytes()).unwrap();
+        let path = file.path().to_string_lossy().into_owned();
+        let mut vars = SPLIT.to_vec();
+        vars.push(("SESSION_SECRET_FILE", &path));
+        let c = cfg(&vars).unwrap();
+        assert_eq!(c.session_secret.unwrap().expose(), SECRET.as_bytes());
+        let mut vars = SPLIT.to_vec();
+        vars.push(("SESSION_SECRET_FILE", "/nonexistent/secret"));
+        assert!(cfg(&vars).is_err());
+    }
+
+    #[test]
+    fn debug_redacts_secret() {
+        let text = format!("{:?}", split());
+        assert!(!text.contains(SECRET));
+        assert!(text.contains("Secret(**redacted**)"));
     }
 
     #[test]

@@ -46,7 +46,43 @@ CREATE TABLE settings (
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
 -- seeded: site_title = "Featherpost"
+
+-- 0002_auth.sql
+CREATE TABLE users (
+    id            INTEGER PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name  TEXT NOT NULL,
+    password_hash TEXT,
+    role          TEXT NOT NULL DEFAULT 'admin' CHECK (role IN ('admin', 'editor', 'author')),
+    locale        TEXT CHECK (locale IN ('en', 'vi')),
+    color_mode    TEXT NOT NULL DEFAULT 'system' CHECK (color_mode IN ('light', 'dark', 'system')),
+    password_changed_at TEXT,
+    disabled_at   TEXT,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+
+CREATE TABLE sessions (
+    id           TEXT PRIMARY KEY NOT NULL,          -- SHA-256 hex of the cookie value
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    expires_at   TEXT NOT NULL                       -- absolute: created_at + 30 days
+) STRICT;
+CREATE INDEX sessions_user_id ON sessions (user_id);
+
+CREATE TABLE audit_log (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    action     TEXT NOT NULL,
+    target     TEXT,
+    detail     TEXT NOT NULL DEFAULT '{}',          -- JSON
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+CREATE INDEX audit_log_created_at ON audit_log (created_at);
 ```
+
+Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`. Details never hold passwords or tokens.
 
 `_sqlx_migrations` is managed by sqlx.
 
@@ -67,9 +103,9 @@ settings · fonts · notifications · posts_fts (FTS5)
 
 | Table | Key columns | Notes |
 |-------|-------------|-------|
-| `users` | `email` UNIQUE, `display_name`, `password_hash` NULL, `role` (`admin`/`editor`/`author`), `disabled_at` | `password_hash` NULL = Google sign-in only |
+| `users` (impl. in 0002) | see §4 | `password_hash` NULL = Google sign-in only |
 | `user_identities` | `user_id`, `provider`, `subject`, `email`, `last_login_at`; UNIQUE(`provider`,`subject`) | `subject` is the stable OIDC `sub` |
-| `sessions` | id, `user_id`, `expires_at`, data | host-only cookie on the admin host |
+| `sessions` (impl. in 0002) | see §4 | host-only cookie on the admin host |
 | `posts` | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL` |
 | `post_revisions` | `post_id`, `title`, `content_json`, `body_html`, `body_text`, `fonts_used` (JSON), `is_autosave`, `import_source`, `author_id` | `content_json` is the source of truth |
 | `html_page_versions` | `post_id`, `version`, `dir_path`, `entry_file`, `file_count`, `size_bytes`, `sha256`, `deleted_at`; UNIQUE(`post_id`,`version`) | files under `pages/<post_id>/v<version>/` |

@@ -3,10 +3,13 @@
 use anyhow::Context;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use sqlx::SqlitePool;
+use sqlx::SqliteExecutor;
 
 /// Read a setting and decode its JSON value; `None` when the key is missing.
-pub async fn get<T: DeserializeOwned>(pool: &SqlitePool, key: &str) -> anyhow::Result<Option<T>> {
+pub async fn get<T: DeserializeOwned>(
+    pool: impl SqliteExecutor<'_>,
+    key: &str,
+) -> anyhow::Result<Option<T>> {
     let raw: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
         .bind(key)
         .fetch_optional(pool)
@@ -19,7 +22,7 @@ pub async fn get<T: DeserializeOwned>(pool: &SqlitePool, key: &str) -> anyhow::R
 
 /// Insert or replace a setting, stored as JSON.
 pub async fn set<T: Serialize + ?Sized>(
-    pool: &SqlitePool,
+    pool: impl SqliteExecutor<'_>,
     key: &str,
     value: &T,
 ) -> anyhow::Result<()> {
@@ -41,15 +44,7 @@ pub async fn set<T: Serialize + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{self, Db};
-
-    async fn test_db() -> (tempfile::TempDir, Db) {
-        let dir = tempfile::tempdir().unwrap();
-        let db = db::open(&dir.path().join("t.db"), &dir.path().join("backups"))
-            .await
-            .unwrap();
-        (dir, db)
-    }
+    use crate::db::test_db;
 
     #[tokio::test]
     async fn reads_seeded_site_title() {
