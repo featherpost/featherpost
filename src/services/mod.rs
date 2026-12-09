@@ -1,6 +1,7 @@
 //! Business rules, transactions and permission checks.
 
 pub mod auth;
+pub mod posts;
 pub mod search;
 pub mod settings;
 pub mod slugs;
@@ -25,6 +26,10 @@ pub enum ServiceError {
     /// Invalid input; the value is the catalog key of the message to show.
     #[error("invalid input: {0}")]
     InvalidInput(&'static str),
+    /// The change does not fit the current state; the value is a stable
+    /// code (`slug_taken`, `in_trash`, `not_in_trash`, `wrong_status`).
+    #[error("conflict: {0}")]
+    Conflict(&'static str),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
