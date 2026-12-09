@@ -430,6 +430,12 @@ a:hover {
 /* ---- Header ---- */
 
 /* The header stays at the top while the page scrolls. */
+/* The page does not bounce at its ends on wide screens, so the sticky
+   header never moves while scrolling with a mouse or trackpad. */
+@media (min-width: 720px) {
+  html { overscroll-behavior-y: none; }
+}
+
 .site-header {
   position: sticky;
   top: 0;
