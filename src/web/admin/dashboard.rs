@@ -33,18 +33,14 @@ async fn show_dashboard(
         .recent
         .iter()
         .map(|post| {
-            // A scheduled post shows when it goes out, the rest when they changed.
-            let when = match (post.status.as_str(), &post.published_at) {
-                ("scheduled", Some(at)) => at,
-                _ => &post.updated_at,
-            };
             context! {
                 id => post.id,
                 title => &post.title,
                 status => &post.status,
                 status_key => super::posts::status_key(&post.status),
-                when => when,
-                when_date => when.chars().take(10).collect::<String>(),
+                // Always `updated_at`: it is what the list is sorted by.
+                when => &post.updated_at,
+                when_date => post.updated_at.chars().take(10).collect::<String>(),
             }
         })
         .collect();

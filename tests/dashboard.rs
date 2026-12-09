@@ -118,6 +118,43 @@ async fn published_this_month_uses_site_time_zone() {
 }
 
 #[tokio::test]
+async fn published_this_month_ignores_trashed_posts() {
+    let e = env().await;
+    published(&e, "kept").await;
+    let gone = published(&e, "gone").await;
+    posts::trash(&e.db, &e.user, gone).await.unwrap();
+    let now = ts("2026-12-05T00:00:00Z");
+    // Both were published "now"; pin them inside December 2026.
+    sqlx::query("UPDATE posts SET published_at = '2026-12-02T00:00:00.000Z'")
+        .execute(&e.db.write)
+        .await
+        .unwrap();
+
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, now)
+        .await
+        .unwrap();
+    assert_eq!((o.published, o.published_this_month, o.trash), (1, 1, 1));
+}
+
+/// Asuncion started daylight saving on 2023-10-01 at 00:00 (clocks went to
+/// 01:00), so midnight on the first of that month does not exist. The month
+/// still starts at the instant of the gap, 04:00 UTC.
+#[tokio::test]
+async fn month_start_in_a_zone_whose_midnight_is_skipped() {
+    let e = env().await;
+    let before = published(&e, "before").await;
+    set(&e, "published_at", before, "2023-10-01T03:59:59.000Z").await;
+    let after = published(&e, "after").await;
+    set(&e, "published_at", after, "2023-10-01T04:00:00.000Z").await;
+
+    let tz = TimeZone::get("America/Asuncion").unwrap();
+    let o = dashboard::overview(&e.db, &tz, ts("2023-10-15T12:00:00Z"))
+        .await
+        .unwrap();
+    assert_eq!(o.published_this_month, 1);
+}
+
+#[tokio::test]
 async fn next_scheduled_is_the_earliest() {
     let e = env().await;
     scheduled(&e, "later", "2027-03-01T00:00:00Z").await;
@@ -153,7 +190,8 @@ async fn recent_is_five_newest_without_trash() {
     let trashed = draft(&e, "trashed").await;
     set(&e, "updated_at", trashed, "2026-12-09T00:00:00.000Z").await;
     posts::trash(&e.db, &e.user, trashed).await.unwrap();
-    // Trashing touches `updated_at` in some paths; pin it again.
+    // Trashing may change `updated_at`; pin it again so the trashed post would
+    // be the newest if it were not excluded.
     set(&e, "updated_at", trashed, "2026-12-09T00:00:00.000Z").await;
 
     let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-10T00:00:00Z"))

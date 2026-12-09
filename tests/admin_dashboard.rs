@@ -108,3 +108,31 @@ async fn dashboard_has_no_import_link() {
     let (_, _, body) = get_signed_in(&app, HOST, "/admin", &[]).await;
     assert!(!body.contains("href=\"/admin/import\""));
 }
+
+#[tokio::test]
+async fn recent_rows_show_updated_at_even_when_scheduled() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let now = jiff::Timestamp::now();
+    let id = draft(&app, &user, "Hẹn giờ").await;
+    let at = now + jiff::SignedDuration::from_hours(48);
+    posts::schedule(&app.db, &user, id, at, now).await.unwrap();
+    sqlx::query("UPDATE posts SET updated_at = '2026-12-01T08:00:00.000Z' WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+
+    let (_, _, body) = get_with(&app, HOST, "/admin", &[("cookie", cookie.as_bytes())]).await;
+    let recent = body.split("class=\"card recent\"").nth(1).unwrap();
+    assert!(recent.contains("chip-scheduled"));
+    assert!(
+        recent.contains("datetime=\"2026-12-01T08:00:00.000Z\""),
+        "{recent}"
+    );
+    let scheduled_at = featherpost::db::timestamp(at);
+    assert!(!recent.contains(&scheduled_at));
+    // The next scheduled time stays in the Scheduled card.
+    assert!(body.contains(&format!("datetime=\"{scheduled_at}\"")));
+}
