@@ -52,10 +52,15 @@ All under `/admin`. Require a session unless noted.
 | Path | Methods | Description |
 |------|---------|-------------|
 | `/admin` (impl., placeholder) | GET | Dashboard |
-| `/setup?token=` | GET, POST | First-run wizard; one-time token printed in the logs; no session |
-| `/admin/login`, `/admin/logout` | GET, POST | Password sign-in (rate limited), sign-out |
+| `/admin/setup?token=` (impl.) | GET, POST | First-run setup; one-time token printed in the logs while no account exists; no session; 404 otherwise |
+| `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or email gets 429 |
+| `/admin/logout` (impl.) | POST | Sign-out |
+| `/admin/more` (impl.) | GET | Mobile "More" menu: account, other sections, sign-out |
+| `/admin/settings` (impl.: account and appearance sections) | GET | Settings; `?saved=password\|sessions\|preferences` shows a notice |
+| `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences` (impl.) | POST | Change password (other sessions end), sign out other devices, admin language and colour mode |
+| `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
-| `/admin/account` | GET, POST | Password, linked Google account |
+| `/admin/account` | GET, POST | Linked Google account (v0.4) |
 | `/admin/posts` (+ `/new`, `/{id}/edit`, `/{id}/revisions`, `/{id}/publish`, `/{id}/delete`) | GET, POST | Rich-text posts |
 | `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
 | `/admin/import` (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
@@ -65,7 +70,9 @@ All under `/admin`. Require a session unless noted.
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
 | `/admin/storage` (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
 | `/admin/notifications` | GET, POST | Notifications |
-| `/admin/settings`, `/admin/users`, `/admin/audit` | GET, POST | Settings, users, audit log |
+| `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
+
+Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, GET redirects to `/admin/login?next=…` and other methods get 401.
 
 ## 6. JSON API (versioned)
 
@@ -115,7 +122,9 @@ A change is **breaking** and needs `v{N+1}` when it removes or renames an endpoi
 featherpost [serve]                 run the server (default)
 featherpost migrate                 apply migrations and exit                       (impl.)
 featherpost healthcheck             exit 0 if GET /healthz on BIND_ADDR returns 200 (impl.)
-featherpost create-admin --email …  create an administrator                          (planned)
+featherpost create-admin --email E [--name N]
+                                    create the administrator, or reset its password  (impl.)
+                                    and end its sessions; password on stdin
 featherpost restore-check           verify the latest backup                         (planned)
 featherpost theme check|dev|pack    theme author tools                               (planned)
 featherpost --version | --help
@@ -133,5 +142,6 @@ featherpost --version | --help
 | `WORKER_THREADS` | `2` | tokio worker threads (min 1) |
 | `LOG_FORMAT` | text (`json` in Docker) | log output format |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter |
+| `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | signing key, at least 32 bytes; required in `split` and `single` (`openssl rand -hex 32`). The `_FILE` form reads it from a file and wins when both are set |
 
-Planned: `SESSION_SECRET(_FILE)`, `GOOGLE_CLIENT_ID/SECRET`, alert senders (`SMTP_URL`, `SMTP_FROM`, `TELEGRAM_BOT_TOKEN`; recipients are set in admin Settings), backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.
+Planned: `GOOGLE_CLIENT_ID/SECRET`, alert senders (`SMTP_URL`, `SMTP_FROM`, `TELEGRAM_BOT_TOKEN`; recipients are set in admin Settings), backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.

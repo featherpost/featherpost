@@ -83,10 +83,12 @@ Rules:
 web/
 ├── mod.rs          shared HTML helpers, re-exports
 ├── health.rs       GET /healthz
-├── extract.rs      custom extractors (current user, CSRF-checked form)
-├── middleware.rs   tower layers (session, CSRF, rate limit)
+├── cookies.rs      session and CSRF cookie names and attributes per deploy mode
+├── extract.rs      custom extractors (CurrentUser, CsrfToken, CsrfForm, PeerAddr)
+├── middleware.rs   tower layers (same-origin check, session requirement, no-store)
 ├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, …
-├── admin/          mod.rs (routes), posts.rs, media.rs, themes.rs, storage.rs, settings.rs, …
+├── admin/          mod.rs (routes), auth.rs (sign-in, sign-out), setup.rs (first run), settings.rs,
+│                   dashboard.rs, more.rs, assets.rs, posts.rs, media.rs, themes.rs, storage.rs, …
 └── api/            mod.rs (merges every served version)
     ├── v1/         mod.rs (routes), posts.rs, media.rs, notifications.rs, …
     └── v2/         only when a breaking change is needed

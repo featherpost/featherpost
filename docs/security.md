@@ -47,27 +47,27 @@ The central rule: **untrusted code never runs on the admin origin**.
 
 ### 4.1 Authentication
 
-- Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser.
-- Minimum password length 12; no composition rules; reject the 10,000 most common passwords.
-- Login is **rate limited** per IP and per account (5 failures → exponential back-off, max 15 minutes). The error message is the same for an unknown email and a wrong password.
-- **First-run setup** uses a one-time token printed in the logs; the `/setup` route returns `404` once an admin exists.
+- Passwords are hashed with **argon2id** (`argon2` crate defaults or stronger); hashes are never logged or sent to the browser (impl.). An unknown email is checked against a dummy hash so both cases take the same time (impl.).
+- Minimum password length 12 characters, maximum 1024 bytes; no composition rules; reject the 10,000 most common passwords (impl.).
+- Login is **rate limited** per client IP and per email (impl.): failures 1–4 are free, then each failure locks for 1, 2, 4, 8 and at most 15 minutes (`429`). The limiter is in memory, so a restart clears it. Behind the proxy the client IP is the last `X-Forwarded-For` entry, trusted only when the TCP peer is a loopback or private address. The error message is the same for an unknown email and a wrong password (impl.).
+- **First-run setup** uses a one-time token printed in the logs at start while no account exists; `/admin/setup` returns `404` without the right token and once an admin exists (impl.). `featherpost create-admin` creates the account or resets its password from the command line, reading the password from stdin (impl.).
 - **Google sign-in** (OIDC + PKCE, `state` and `nonce` checked) only links to users that already exist; it never creates accounts ([decision 10](decisions.md)). The ID token's `email_verified` must be true.
-- Disabled users (`users.disabled_at`) cannot sign in and their sessions are deleted.
+- Disabled users (`users.disabled_at`) cannot sign in and their sessions stop working (impl.); deleting the rows comes with user management (v0.4).
 
 ### 4.2 Sessions and cookies
 
-- Session cookie `__Host-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, so it is bound to the admin host.
-- Session IDs are 256-bit random values; the `sessions` table stores only their SHA-256 hash.
-- A new session ID is issued at sign-in and on any privilege change; the old one is deleted.
-- Idle timeout 7 days, absolute lifetime 30 days. Sign-out deletes the row, not only the cookie.
-- Changing the password signs out every other session of that user.
+- Session cookie `__Host-session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, so it is bound to the admin host (impl.). In `local` mode (plain HTTP) the cookies are `fp_session` and `fp_csrf` without `Secure` and without the `__Host-` prefix, which browsers only accept over HTTPS.
+- Session IDs are 256-bit random values; the `sessions` table stores only their SHA-256 hash (impl.).
+- A new session ID is issued at sign-in and the old one is deleted (impl.); the same applies to privilege changes once roles exist.
+- Idle timeout 7 days, absolute lifetime 30 days. Sign-out deletes the row, not only the cookie (impl.). Expired rows are deleted at each sign-in for now.
+- Changing the password signs out every other session of that user; Settings also has "Sign out all other devices" (impl.).
 - Preview tokens are signed (HMAC with `SESSION_SECRET`), carry the target and an expiry of at most 30 minutes, and give read-only access to one preview.
 
 ### 4.3 CSRF and request origin
 
 - `GET` and `HEAD` never change state.
-- Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time.
-- In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the admin host; requests without either are rejected.
+- Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time with the CSRF cookie (double submit; impl. for forms).
+- In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the request host; requests without either are rejected with `403` (impl.).
 - No CORS headers are sent by the admin or the JSON API; cross-origin reads are blocked by the browser.
 - The versioned JSON API ([api.md §6](api.md#6-json-api-versioned)) follows the same rules while it uses session cookies; bearer-token clients (planned) are exempt from CSRF because the browser never sends the token on its own.
 
@@ -91,12 +91,12 @@ The central rule: **untrusted code never runs on the admin origin**.
 |--------|-------|--------|
 | `X-Content-Type-Options: nosniff` | all responses | impl. |
 | `Referrer-Policy: strict-origin-when-cross-origin` | all responses | impl. |
-| `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin | impl. |
-| `X-Robots-Tag: noindex, nofollow` | admin | impl. |
+| `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` | admin, in every mode | impl. |
+| `X-Robots-Tag: noindex, nofollow` | admin, in every mode | impl. |
 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |
 | `Content-Security-Policy` with `script-src 'self'`, `frame-src` for `PAGES_HOST` and video embeds, `object-src 'none'` | public | planned |
 | `Content-Security-Policy: sandbox …` | HTML posts in `single` mode | planned |
-| `Cache-Control: no-store` | admin pages and anything with a session | planned |
+| `Cache-Control: no-store` | admin pages and anything with a session | impl. |
 
 Public pages have no inline `<script>`; admin pages load scripts only from `/admin/assets/`.
 
@@ -129,14 +129,14 @@ The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backup
 ### 4.10 Secrets and configuration
 
 - Secrets come from environment variables or `*_FILE` variables (Docker secrets); they are never stored in the database or editable in the admin ([decision 26](decisions.md)).
-- `SESSION_SECRET` must be at least 32 random bytes; startup fails in `split` and `single` mode if it is missing or too short.
-- `Config`'s `Debug` output redacts secrets; secrets are never included in error contexts.
+- `SESSION_SECRET` (or `SESSION_SECRET_FILE`) must be at least 32 random bytes; startup fails in `split` and `single` mode if it is missing or too short (impl.).
+- `Config`'s `Debug` output redacts secrets (impl.); secrets are never included in error contexts.
 - `.env` files, databases and `data/` are git-ignored and must never be committed ([conventions §6](conventions.md#6-git-workflow)).
 
 ### 4.11 Logging and audit
 
 - `tracing` logs never contain passwords, tokens, cookies, session IDs, `Authorization` headers or full request bodies. Log the user ID, not the email.
-- Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change.
+- Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change (impl. for setup, sign-in, sign-out and account changes).
 - Sign-in successes and failures, password changes, theme installs and permanent deletes are always audited.
 
 ### 4.12 Data at rest and backups
@@ -181,9 +181,9 @@ Security behaviour is tested like any other behaviour ([conventions §5](convent
 - host routing: admin routes are unreachable from the public and pages hosts; unknown hosts get `421` (impl.);
 - security headers on public and admin responses (impl.);
 - `escape` and rendering of malicious input (impl. for `escape`);
-- CSRF rejection, missing or foreign `Origin`, expired and tampered sessions and preview tokens;
+- CSRF rejection, missing or foreign `Origin`, invalid sessions (impl.); expired sessions and preview tokens;
 - zip fixtures with traversal paths, symlinks, absolute paths and high compression ratios in `tests/fixtures/import/`;
-- rate limiting of login;
+- rate limiting of login (impl.);
 - the forbidden case of every permission check (from v0.4).
 
 Fuzzing targets for the Markdown, zip and rich-text JSON parsers are planned with `cargo-fuzz`.

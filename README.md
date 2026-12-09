@@ -32,6 +32,16 @@ cargo run
 # DATA_DIR defaults to ./data, BIND_ADDR to 0.0.0.0:3000, DEPLOY_MODE to local
 ```
 
+### First run
+
+While no account exists, Featherpost prints a one-time link in its log:
+
+```
+first-run setup: open /admin/setup?token=… on the admin host
+```
+
+Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `featherpost create-admin --email you@example.com` and type the password (see [CLI](#cli)).
+
 ## Deploying on a server
 
 Featherpost supports three deployment modes (`DEPLOY_MODE`):
@@ -45,9 +55,10 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 ```bash
 mkdir featherpost && cd featherpost
 # copy deploy/docker-compose.yml, deploy/Caddyfile.split (or .single) and deploy/.env.example here
-cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, ACME_EMAIL, DATA_PATH
+cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, SESSION_SECRET, ACME_EMAIL, DATA_PATH
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
+docker compose logs featherpost | grep setup   # the one-time /admin/setup?token=… link
 ```
 
 Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`.
@@ -64,6 +75,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `WORKER_THREADS` | `2` | Async worker threads |
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
 | `RUST_LOG` | `info` | Log filter |
+| `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | Signing key of at least 32 bytes, required in `split` and `single` (`openssl rand -hex 32`) |
 
 ## CLI
 
@@ -71,7 +83,12 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 featherpost serve         # run the server (default)
 featherpost migrate       # apply database migrations and exit
 featherpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
+featherpost create-admin --email you@example.com [--name "Your name"]
+                          # create the administrator, or reset its password and sign out
+                          # its sessions; reads the password from stdin
 ```
+
+In Docker: `docker compose exec -T featherpost featherpost create-admin --email you@example.com`, then type the password and press Enter.
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 

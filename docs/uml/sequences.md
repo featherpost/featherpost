@@ -30,7 +30,7 @@ sequenceDiagram
 
 An unknown host gets `421` at step 5 and no handler runs.
 
-## 2. Password sign-in
+## 2. Password sign-in (impl.)
 
 ```mermaid
 sequenceDiagram
@@ -43,11 +43,11 @@ sequenceDiagram
     participant SS as repo::sessions
     participant AU as repo::audit
     A->>W: POST /admin/login (email, password, _csrf)
-    W->>W: check CSRF token and Origin
-    W->>RL: check(ip, email)
+    W->>W: check Origin and CSRF token (403 if wrong)
+    W->>RL: check(client ip, email)
     alt too many failures
         RL-->>W: limited
-        W-->>A: 429, retry later
+        W-->>A: 429 form, try again in N min
     else allowed
         W->>S: sign_in(email, password)
         S->>U: find_by_email
@@ -56,12 +56,14 @@ sequenceDiagram
         alt wrong email or password
             S->>AU: login_failed
             S-->>W: InvalidCredentials
+            W->>RL: fail(ip, email)
             W-->>A: 200 form with one generic error
         else ok
-            S->>SS: insert(sha256(new id), user, expiry)
-            S->>AU: login_succeeded
+            S->>SS: delete old session, insert sha256(new id)
+            S->>AU: login_succeeded (same transaction)
             S-->>W: session id
-            W-->>A: 303 /admin, Set-Cookie __Host-session
+            W->>RL: succeed(ip, email)
+            W-->>A: 303 to safe next (default /admin), Set-Cookie __Host-session
         end
     end
 ```

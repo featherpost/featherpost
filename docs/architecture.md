@@ -10,19 +10,20 @@
 
 ## 2. Code layout
 
-Implemented (M0, M1) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M2) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
-├── main.rs            CLI (serve | migrate | healthcheck), tokio runtime, graceful shutdown, logging
+├── main.rs            CLI (serve | migrate | healthcheck | create-admin), tokio runtime, graceful shutdown, logging
 ├── lib.rs             module exports (integration tests use the library)
-├── config.rs          Config from environment; DeployMode; host classification (Site)
+├── config.rs          Config from environment; DeployMode; host classification (Site); redacted Secret
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
-├── repo/              SQL per aggregate; settings.rs today
-├── services/          business rules and transactions; ServiceError; settings.rs today
+├── repo/              SQL per aggregate: settings, users, sessions, audit
+├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes)
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, client_ip
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   └── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
@@ -30,13 +31,16 @@ src/
     ├── mod.rs         HTML helpers (temporary until the theme engine)
     ├── health.rs      GET /healthz
     ├── public.rs      public routes
-    └── admin/         mod.rs (routes, page rendering), dashboard.rs, more.rs, assets.rs
+    ├── cookies.rs     session and CSRF cookies per deploy mode
+    ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
+    ├── middleware.rs  same-origin check, session requirement, no-store
+    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs
 (planned)
-├── repo/, services/   posts, revisions, html_pages, media, tags, users, notifications, audit
+├── repo/, services/   posts, revisions, html_pages, media, tags, notifications
 ├── render/            doc.rs (TipTap JSON → HTML), markdown.rs, sanitize.rs, theme.rs, fonts.rs
 ├── web/api/v1/        versioned JSON API used by the admin JavaScript (see api.md §6)
 ├── storage/           atomic file writes, safe zip extraction, disk usage
-├── security/          passwords, sessions, CSRF, rate limits, OIDC, preview tokens
+├── security/          OIDC, preview tokens
 ├── notify/            email (lettre), webhooks
 ├── jobs/              storage monitor, scheduler, maintenance
 └── import/            bundle analysis and confirmation (Markdown and HTML)
@@ -51,7 +55,8 @@ web/                   admin JavaScript sources: TipTap editor, bundled with esb
 ## 3. Layers
 
 ```
-HTTP → tower middleware (trace, security headers, [session, CSRF, rate limit, body limit])
+HTTP → tower middleware (trace, security headers, admin: same-origin, session, no-store, [body limit])
+     → extractors (CsrfForm checks `_csrf` against the CSRF cookie)
      → handlers (web::public / web::admin): parse input, call a service, render
      → services: rules, transactions, permission checks, audit
      → repo (sqlx) · storage (fs) · render
@@ -74,7 +79,7 @@ request ─► Router
                  └─ Site::Unknown  → 421 Misdirected Request
 ```
 
-Admin responses carry `X-Robots-Tag: noindex, nofollow` and `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'`. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
+Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup and assets need a session; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
 
 ## 5. State
 
@@ -82,6 +87,9 @@ Admin responses carry `X-Robots-Tag: noindex, nofollow` and `Content-Security-Po
 pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,                 // read pool (4, read-only) + write pool (1)
+    pub admin: Arc<AdminTemplates>,            // embedded admin templates
+    pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per email, in memory
+    pub setup_token: Arc<Mutex<Option<String>>>, // one-time first-run token
     // planned:
     // themes: Arc<ThemeEngine>,         ArcSwap<minijinja::Environment>, hot-swapped on activation
     // page_cache: moka::future::Cache,  rendered public HTML, ~32 MB cap, cleared on content/theme change

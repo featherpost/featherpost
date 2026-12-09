@@ -25,6 +25,16 @@ docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/feath
 
 Hoặc chạy từ mã nguồn (Rust 1.100+): `cargo run`
 
+### Lần chạy đầu tiên
+
+Khi chưa có tài khoản nào, Featherpost in ra log một link dùng một lần:
+
+```
+first-run setup: open /admin/setup?token=… on the admin host
+```
+
+Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/admin/setup?token=…`) để tạo tài khoản quản trị và đặt tên site. Link hết hiệu lực khi đã có tài khoản. Muốn dùng dòng lệnh: `featherpost create-admin --email you@example.com` rồi nhập mật khẩu; lệnh này cũng dùng để đặt lại mật khẩu khi quên.
+
 ## Triển khai lên server
 
 Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
@@ -36,10 +46,13 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 | `local` | bất kỳ (HTTP) | không có, chỉ để thử | localhost hoặc mạng LAN |
 
 ```bash
-cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, ACME_EMAIL, DATA_PATH
+cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, SESSION_SECRET, ACME_EMAIL, DATA_PATH
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
+docker compose logs featherpost | grep setup   # link /admin/setup?token=… dùng một lần
 ```
+
+`SESSION_SECRET` bắt buộc ở chế độ `split` và `single`, dài ít nhất 32 byte; tạo bằng `openssl rand -hex 32`.
 
 Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml`.
 
