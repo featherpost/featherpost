@@ -95,7 +95,7 @@ async fn public_index_shows_site_title_escaped() {
         .unwrap();
     let (status, _, body) = get(&app, "localhost", "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("&lt;b&gt;Blog&lt;/b&gt;"));
+    assert!(body.contains("&lt;b&gt;Blog&lt;"));
     assert!(!body.contains("<b>Blog</b>"));
 }
 

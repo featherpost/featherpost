@@ -304,7 +304,8 @@ async fn purge_needs_confirmation_page_then_post() {
     assert_eq!(en.0, 200, "{}", en.2);
     assert!(en.2.contains("Delete forever?"));
     assert!(
-        en.2.contains("&lt;b&gt;xóa&lt;&#x2f;b&gt;") || en.2.contains("&lt;b&gt;xóa&lt;/b&gt;")
+        en.2.replace("&#x2f;", "/")
+            .contains("&lt;b&gt;xóa&lt;/b&gt;")
     );
     assert!(!en.2.contains("<b>xóa</b>"));
     assert!(en.2.contains("This cannot be undone."));
@@ -491,7 +492,8 @@ async fn list_shows_each_tag_even_with_a_comma_in_its_name() {
     let page = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
         .await
         .unwrap();
-    assert_eq!(page.items[0].tags, ["Go", "Rust, the language"]);
+    let names: Vec<_> = page.items[0].tags.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Go", "Rust, the language"]);
     let body = list(&app, &cookie, "", &[]).await.2;
     assert!(
         body.contains(r#"<li class="tag">Go</li><li class="tag">Rust, the language</li>"#),

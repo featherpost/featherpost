@@ -1,0 +1,165 @@
+# Themes: contract v1
+
+A theme decides how the public blog looks. Featherpost hands it data; the
+theme turns that data into HTML with [minijinja](https://docs.rs/minijinja)
+templates (Jinja2 syntax). This page is the contract between the two: what a
+theme must contain, what each template receives and which helpers it may use.
+
+In M5 the only theme is the built-in `default` theme (`themes/default/`),
+embedded in the binary. Uploaded themes arrive later and follow the same
+contract.
+
+## 1. Layout
+
+```
+themes/{name}/
+├── theme.toml          manifest
+├── locales/
+│   ├── en.toml         every public string, English
+│   └── vi.toml         the same keys, Vietnamese
+├── templates/
+│   ├── base.html       shared page frame (other templates extend it)
+│   ├── index.html      home and /page/{n}
+│   ├── post.html       one post (also used by previews)
+│   ├── tag.html        posts with one tag
+│   ├── tags.html       all tags
+│   ├── search.html     search form and results
+│   ├── 404.html        page not found
+│   └── _*.html         optional partials, included by the templates above
+└── assets/             CSS, fonts, images (served with hashed URLs)
+```
+
+## 2. Manifest
+
+```toml
+name = "default"          # lowercase letters, digits, '-'; used in asset URLs
+version = "1.0.0"
+featherpost = "1"         # theme contract version
+license = "MIT OR Apache-2.0"
+```
+
+All four fields are required. A theme whose `featherpost` is not `"1"` is
+refused. Loading also checks that both catalogs parse and have the same keys,
+that every template in §1 exists and that every template compiles. For the
+built-in theme any failure stops the server at startup.
+
+## 3. Strings
+
+Every piece of text a theme shows comes from `locales/{en,vi}.toml`: flat
+keys, quoted when they contain dots.
+
+```toml
+"home.latest" = "Latest posts"
+"post.minutes" = "{n} min read"
+```
+
+The site language (Settings › Site, `en` or `vi`) picks the catalog. There is
+no per-reader negotiation: a blog has one language.
+
+## 4. Functions and filters
+
+| Helper | Result |
+|--------|--------|
+| `t(key, name=value, ...)` | The string for `key` in the site language, with every `{name}` replaced by the value in one pass (a value is never searched for placeholders). A placeholder without a value, or a value no placeholder uses, is a render error. A missing key renders the key itself and is logged once. The result is escaped like any other text. |
+| `asset_url(path)` | `/assets/{theme}/{hash8}/{path}` for a file under `assets/`; an unknown path is a render error. |
+| `ts\|date` | A stored UTC timestamp as a date in the site time zone and language: `December 2, 2026`, `2 tháng 12, 2026`. |
+| `ts\|iso` | The timestamp as RFC 3339 in UTC, for `<time datetime="...">`. Text that is not a timestamp is returned unchanged (as `date` does) and logged once per render; it is never a render error. |
+
+Plus minijinja's built-in filters and tests (`length`, `upper`, `default`,
+`escape`, ...).
+
+## 5. Context variables
+
+Every template receives:
+
+| Variable | Content |
+|----------|---------|
+| `site` | `{ title, description, language, timezone_name, base_url }`. `language` is `en` or `vi` (use it for `<html lang>`); `base_url` is absolute, without a trailing slash. `description` may be empty. |
+| `nav` | `{ home, tags, search, feed }`: the paths `/`, `/tags`, `/search`, `/feed.xml`. |
+| `canonical` | Absolute URL of the current page. The built-in theme leaves out `<link rel="canonical">` and `og:url` on the 404 page and on previews (`preview` is true); other themes should do the same. |
+| `theme_name` | The theme's `name`. |
+| `year` | The current year in the site time zone (for the footer). |
+
+Optional values (marked `?`) are always present and are `none` when absent,
+so test them with `{% if x %}`.
+
+Shared shapes:
+
+- `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef] }`
+- `TagRef { name, slug, url }`
+- `TagCount { name, slug, url, count }`
+- `PostLink { title, slug, url }`
+- `Heading { level, id, text }` (`level` is 2 or 3; `id` matches the heading's `id` in `body_html`)
+- `Page { number, total_pages, newer_url?, older_url? }`
+
+Per template:
+
+| Template | Variables |
+|----------|-----------|
+| `index.html` | `posts: [PostItem]`, `lead: PostItem?` (page 1 only: the newest post, not repeated in `posts`), `page: Page`, `tags: [TagCount]` |
+| `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes }`, `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
+| `tag.html` | `tag { name, slug }`, `posts: [PostItem]`, `page: Page` |
+| `tags.html` | `tags: [TagCount]` |
+| `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]`, `page: Page`, `total` |
+| `404.html` | nothing extra |
+
+`/search` pages are never cached. Headings: the page title is the only `h1`,
+so a list of posts under it uses `h2` for each row title (the built-in
+`_post_item.html` partial reads `row_level`, default 3 for rows under an `h2`
+section such as the home page's "Latest posts").
+
+Timestamps (`published_at`) are UTC strings: pass them through `date` or
+`iso`, never print them raw.
+
+## 6. Escaping
+
+Auto-escaping is on for every `.html` template. `post.body_html` is the only
+value already sanitised (by the renderer and ammonia) and the only one a theme
+may print with `|safe`. Never mark site titles, post titles, summaries, tag
+names or the search query safe.
+
+Using a variable the context does not have is an error (strict undefined
+mode), not an empty string. This catches typos in the built-in theme.
+
+## 7. Assets
+
+Files under `assets/` are served at `/assets/{theme}/{hash8}/{path}`, where
+`hash8` is the first 8 hex characters of the SHA-256 of the file. Responses
+carry `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or an
+unknown path is a 404. Always build asset links with `asset_url()`.
+
+Allowed file types: `.css`, `.woff2`, `.svg`, `.png`, `.txt`. In a stylesheet
+a reference such as `url("fonts/x.woff2")`, `url('fonts/x.woff2')` or
+`url(fonts/x.woff2)` (path relative to `assets/`) is rewritten to the hashed
+URL when the theme loads, so fonts and images are cached forever too.
+`data:`, `http(s):`, `//` and `#` references are left alone.
+
+Fonts are self-hosted; a theme must not load anything from another origin.
+The built-in theme ships Be Vietnam Pro (interface), Literata (articles),
+Inter and Source Serif 4 (the extra post-font choices); each is woff2 in the
+`latin`, `latin-ext` and `vietnamese` subsets with its SIL Open Font License
+file (`OFL-<family>.txt`). Lora and Noto Serif are fallback stacks only. Post bodies mark an author's
+font choice with a class from `render::doc::FONTS` (`font-inter`,
+`font-source-serif-4`, ...); a theme styles those classes.
+
+## 8. Previews
+
+`/preview/{token}` renders the post's newest text (autosave included) through
+`post.html` with `preview: true`, in the site language, so a theme shows its
+banner (`preview.banner`) and the author sees the real page. There are no
+neighbours (`older` and `newer` are `none`) and `published_at` is the
+publication time, or the current time for a post not published yet. Previews
+are never cached, carry no `ETag`, and send `no-store`,
+`X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. Their
+Content Security Policy is stricter than the public one: it allows the theme's
+own styles, fonts and images but no scripts ([security](security.md#46-response-headers)).
+
+## 9. Limits
+
+- **Fuel:** a render may run at most 2 000 000 template instructions (enough for a
+  tag list of 10 000 tags or a table of contents of 2 000 headings). A theme
+  that loops past that fails the request instead of holding a worker.
+- **No scripts (M5):** themes ship no JavaScript. Templates contain no
+  `<script>` element and no `on*` attribute; the public Content Security
+  Policy would block them anyway. Interactive bits (the mobile menu) use HTML
+  such as `<details>`/`<summary>`.

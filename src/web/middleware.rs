@@ -1,6 +1,7 @@
-//! Tower middleware for the admin: same-origin check, sessions, no-store.
+//! Tower middleware for the admin: same-origin check, sessions, no-store,
+//! page cache clearing.
 
-use axum::extract::{Request, State};
+use axum::extract::{OriginalUri, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
@@ -134,6 +135,62 @@ pub(crate) async fn no_store(req: Request, next: Next) -> Response {
     res
 }
 
+/// Drop the public page cache after a write: any non-GET request that did
+/// not fail with a 4xx (2xx, 3xx and 5xx all clear, because a write may have
+/// committed before the answer went wrong). Routes that change no public
+/// content keep it, see [`keeps_page_cache`].
+pub(crate) async fn clear_page_cache(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let method = req.method().clone();
+    // Nested routers see a shortened path; the original one is the full path.
+    let path = req
+        .extensions()
+        .get::<OriginalUri>()
+        .map_or_else(|| req.uri().path().to_string(), |o| o.path().to_string());
+    let res = next.run(req).await;
+    if clears_page_cache(&method, &path, res.status()) {
+        state.pages.clear();
+    }
+    res
+}
+
+/// Whether a request answered with `status` drops the page cache.
+fn clears_page_cache(method: &Method, path: &str, status: StatusCode) -> bool {
+    !matches!(*method, Method::GET | Method::HEAD)
+        && !status.is_client_error()
+        && !keeps_page_cache(method, path)
+}
+
+/// Writes that change nothing the public blog shows: creating an empty
+/// draft, autosave, preview links, logout, and the password, session and
+/// preference forms.
+fn keeps_page_cache(method: &Method, path: &str) -> bool {
+    if *method != Method::POST {
+        return false;
+    }
+    if matches!(
+        path,
+        "/api/v1/posts"
+            | "/admin/logout"
+            | "/admin/settings/password"
+            | "/admin/settings/sessions"
+            | "/admin/settings/preferences"
+    ) {
+        return true;
+    }
+    let one_id = |rest: &str| !rest.is_empty() && !rest.contains('/');
+    path.strip_prefix("/api/v1/posts/")
+        .and_then(|rest| rest.strip_suffix("/autosave"))
+        .or_else(|| {
+            path.strip_prefix("/admin/posts/")
+                .and_then(|rest| rest.strip_suffix("/preview"))
+        })
+        .is_some_and(one_id)
+}
+
 /// Percent-encode everything except RFC 3986 unreserved characters.
 pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -158,6 +215,68 @@ mod tests {
         assert_eq!(authority("null"), None);
         assert_eq!(authority("https://user@evil.test"), None);
         assert_eq!(authority("ftp://a.test"), None);
+    }
+
+    #[test]
+    fn draft_creation_and_autosave_keep_the_cache() {
+        assert!(keeps_page_cache(&Method::POST, "/api/v1/posts"));
+        assert!(keeps_page_cache(&Method::POST, "/api/v1/posts/7/autosave"));
+        assert!(!keeps_page_cache(&Method::PUT, "/api/v1/posts/7/autosave"));
+        assert!(!keeps_page_cache(&Method::POST, "/api/v1/posts/7"));
+        assert!(!keeps_page_cache(&Method::POST, "/api/v1/posts//autosave"));
+        assert!(!keeps_page_cache(
+            &Method::POST,
+            "/api/v1/posts/1/2/autosave"
+        ));
+        assert!(!keeps_page_cache(&Method::POST, "/admin/posts"));
+    }
+
+    #[test]
+    fn account_writes_keep_the_cache_but_content_writes_do_not() {
+        for path in [
+            "/admin/logout",
+            "/admin/settings/password",
+            "/admin/settings/sessions",
+            "/admin/settings/preferences",
+            "/admin/posts/7/preview",
+        ] {
+            assert!(keeps_page_cache(&Method::POST, path), "{path}");
+        }
+        for path in [
+            "/admin/settings/site",
+            "/admin/posts/7",
+            "/admin/posts/7/trash",
+            "/admin/posts/7/restore",
+            "/admin/posts/7/purge",
+            "/admin/posts/7/revisions/3/restore",
+            "/admin/posts/7/x/preview",
+            "/admin/posts//preview",
+        ] {
+            assert!(!keeps_page_cache(&Method::POST, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_write_clears_unless_it_failed_with_a_4xx() {
+        let post = Method::POST;
+        let site = "/admin/settings/site";
+        for status in [200, 201, 204, 303, 304, 500, 502, 503] {
+            let status = StatusCode::from_u16(status).unwrap();
+            assert!(clears_page_cache(&post, site, status), "{status}");
+        }
+        for status in [400, 403, 404, 409, 422] {
+            let status = StatusCode::from_u16(status).unwrap();
+            assert!(!clears_page_cache(&post, site, status), "{status}");
+        }
+        assert!(!clears_page_cache(&Method::GET, site, StatusCode::OK));
+        assert!(!clears_page_cache(&Method::HEAD, site, StatusCode::OK));
+        assert!(clears_page_cache(&Method::DELETE, site, StatusCode::OK));
+        // An exempt route stays exempt even when it answers 5xx.
+        assert!(!clears_page_cache(
+            &post,
+            "/admin/logout",
+            StatusCode::INTERNAL_SERVER_ERROR
+        ));
     }
 
     #[test]

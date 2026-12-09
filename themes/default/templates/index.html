@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="visually-hidden">{{ site.title }}</h1>
+<div class="layout">
+<div class="main-column">
+{% if lead %}<article class="lead">
+<p class="eyebrow">{{ t('home.lead') }}{% if lead.tags %} · <a href="{{ lead.tags[0].url }}">{{ lead.tags[0].name }}</a>{% endif %}</p>
+<h2 class="lead-title"><a href="{{ lead.url }}">{{ lead.title }}</a></h2>
+{% if lead.summary %}<p class="lead-summary">{{ lead.summary }}</p>
+{% endif %}<p class="meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time> · {{ t('post.minutes', n=lead.reading_minutes) }}</p>
+</article>
+{% endif %}{% if posts or not lead %}<section class="latest">
+<h2 class="section-title">{{ t('home.latest') }}</h2>
+{% for item in posts %}{% include "_post_item.html" %}
+{% else %}<p class="empty">{{ t('home.empty') }}</p>
+{% endfor %}</section>
+{% endif %}{% include "_paging.html" %}
+</div>
+{% if site.description or tags %}<aside class="sidebar">
+{% if site.description %}<section class="sidebar-box">
+<h2 class="sidebar-title">{{ t('sidebar.about') }}</h2>
+<p>{{ site.description }}</p>
+</section>
+{% endif %}{% if tags %}<section class="sidebar-box">
+<h2 class="sidebar-title">{{ t('sidebar.tags') }}</h2>
+<p class="chips">{% for tag in tags %}<a class="chip" href="{{ tag.url }}">{{ tag.name }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>
+</section>
+{% endif %}</aside>
+{% endif %}</div>
+{% endblock %}

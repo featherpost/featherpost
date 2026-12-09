@@ -36,10 +36,19 @@ All notable changes to this project are documented here. The format follows [Kee
 - Revision history with restore, and trash, restore and permanent delete from the post list.
 - Signed preview links (`/preview/{token}`, valid for 30 minutes) shown on the public host.
 - CI job "editor bundle": installs with `npm ci`, checks JavaScript licences, runs the tests and builds the bundle; the Docker image builds it in a Node stage.
+- Public blog: home with paging, post pages with table of contents, reading time and previous/next links, tag list and tag pages, accent-insensitive search, RSS feed (`/feed.xml`), `sitemap.xml` and `robots.txt`.
+- Theme engine (minijinja) with the built-in `default` theme and a documented contract v1 ([docs/themes.md](docs/themes.md)): English and Vietnamese string catalogs, strict undefined variables, a render fuel limit, assets at hashed immutable URLs.
+- Self-hosted fonts in the theme: Be Vietnam Pro, Literata, Inter and Source Serif 4 (SIL OFL-1.1, licence file per family); Inter and Source Serif 4 are new post-font choices in the editor.
+- Site settings: description, language (`en` or `vi`) and time zone for public dates (Settings, Site section).
+- Public headers: Content-Security-Policy without inline scripts, `ETag` with `304`, `no-store` for search and 404 pages.
+- In-memory page cache (32 MiB) cleared on any content change (writes that fail with a 4xx, draft creation, autosave, preview links, logout and account forms keep it; a new year clears it; in `local` mode only configured and loopback hosts are stored), and a scheduler that publishes scheduled posts every minute.
+- Heading anchors, an outline and a word count are stored with each revision (migration 0004).
 
 ### Changed
+- Preview links now render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.
 - The admin `Content-Security-Policy` and `X-Robots-Tag` headers now apply in `single` and `local` mode too.
+- Heading ids of headings longer than 76 characters may change when the post is saved again.
 
 ### Fixed
 - Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.

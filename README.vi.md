@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: pre-alpha (mốc M0).** Đã có khung server, định tuyến theo domain, database và đóng gói Docker. Phần soạn bài, theme và giao diện admin đang được phát triển. Chưa nên dùng cho production.
+> ⚠️ **Trạng thái: pre-alpha (mốc M5).** Blog công khai đã chạy: theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng trình soạn bài, trang quản trị và đóng gói Docker. Nhập file, tải theme lên và bài HTML vẫn đang được phát triển. Chưa nên dùng cho production.
 
 ## Vì sao chọn Featherpost?
 

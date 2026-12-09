@@ -5,7 +5,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 
 use crate::db::{self, Db};
-use crate::render::doc::{self, Rendered};
+use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
@@ -14,6 +14,7 @@ use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
 
 pub use crate::repo::posts::PostRow as Post;
+pub use crate::repo::posts::TagRef;
 pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
 pub use crate::repo::tags::Tag;
 
@@ -48,11 +49,12 @@ pub struct Editable {
 pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     let rendered = render(doc::empty_doc())?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let id = repo::posts::insert(&mut *tx, actor.id).await?;
     let revision = repo::revisions::insert(
         &mut *tx,
-        &new_revision(id, "", doc::empty_doc(), &rendered, &fonts, actor),
+        &new_revision(id, "", doc::empty_doc(), &rendered, &fonts, &outline, actor),
     )
     .await?;
     repo::posts::set_current_revision(&mut *tx, id, revision).await?;
@@ -96,11 +98,12 @@ pub async fn autosave(
     let title = valid_title(title)?;
     let rendered = render(content_json)?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     editable_post(&mut tx, id).await?;
     let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
-        &new_revision(id, title, content_json, &rendered, &fonts, actor),
+        &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -133,14 +136,20 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
 pub struct PreviewPost {
     pub id: i64,
     pub title: String,
+    pub summary: String,
+    /// The publication time, or now for a post that is not published yet.
+    pub published_at: String,
     /// Sanitised HTML from `render::doc`.
     pub body_html: String,
+    pub tags: Vec<Tag>,
+    pub outline: Vec<Heading>,
+    pub reading_minutes: u32,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
 /// else the current revision, whatever the status. A trashed post is
-/// `NotFound`.
-pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
+/// `NotFound`. A post without a publish date shows `now` as its date.
+pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPost, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
@@ -156,10 +165,16 @@ pub async fn preview(db: &Db, id: i64) -> Result<PreviewPost, ServiceError> {
                 .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?
         }
     };
+    let tags = repo::tags::for_post(&db.read, id).await?;
     Ok(PreviewPost {
         id,
         title: revision.title,
+        summary: post.summary,
+        published_at: post.published_at.unwrap_or_else(|| now.to_string()),
         body_html: revision.body_html,
+        tags,
+        outline: parse_outline(&revision.outline_json, revision.id),
+        reading_minutes: reading_minutes(revision.word_count),
     })
 }
 
@@ -451,9 +466,19 @@ pub struct PublicPost {
     pub published_at: String,
     /// Sanitised HTML from `render::doc`.
     pub body_html: String,
+    /// Plain text of the body, for the feed's description fallback.
+    #[serde(skip)]
+    pub body_text: String,
     pub fonts: Vec<String>,
     pub tags: Vec<Tag>,
+    /// h2 and h3 headings in document order.
+    pub outline: Vec<Heading>,
+    /// Estimated reading time, at least 1.
+    pub reading_minutes: u32,
 }
+
+/// Words read per minute for `reading_minutes`.
+const WORDS_PER_MINUTE: u32 = 200;
 
 /// Clamp paging input: page from 1, 1 to 50 per page. Returns
 /// (page, per_page, limit, offset).
@@ -495,24 +520,163 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
     if post.status != "published" || post.deleted_at.is_some() {
         return Ok(None);
     }
+    Ok(Some(public_post(db, post).await?))
+}
+
+/// The theme's view of a published post.
+async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, ServiceError> {
     let revision_id = post
         .current_revision_id
         .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
     let revision = repo::revisions::find(&db.read, revision_id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
-    let fonts = serde_json::from_str(&revision.fonts_used).unwrap_or_default();
     let tags = repo::tags::for_post(&db.read, post.id).await?;
-    Ok(Some(PublicPost {
+    Ok(build_public_post(
+        PostFields {
+            id: post.id,
+            slug: post.slug,
+            title: post.title,
+            summary: post.summary,
+            published_at: post.published_at,
+        },
+        RevisionFields {
+            id: revision.id,
+            body_html: revision.body_html,
+            body_text: revision.body_text,
+            fonts_used: &revision.fonts_used,
+            outline_json: &revision.outline_json,
+            word_count: revision.word_count,
+        },
+        tags,
+    ))
+}
+
+/// The post columns a [`PublicPost`] is built from.
+struct PostFields {
+    id: i64,
+    slug: Option<String>,
+    title: String,
+    summary: String,
+    published_at: Option<String>,
+}
+
+/// The revision columns a [`PublicPost`] is built from.
+struct RevisionFields<'a> {
+    id: i64,
+    body_html: String,
+    body_text: String,
+    fonts_used: &'a str,
+    outline_json: &'a str,
+    word_count: i64,
+}
+
+/// The one place a [`PublicPost`] is assembled, so a post page and the feed
+/// cannot drift apart.
+fn build_public_post(post: PostFields, revision: RevisionFields<'_>, tags: Vec<Tag>) -> PublicPost {
+    PublicPost {
         id: post.id,
         slug: post.slug.unwrap_or_default(),
         title: post.title,
         summary: post.summary,
         published_at: post.published_at.unwrap_or_default(),
         body_html: revision.body_html,
-        fonts,
+        body_text: revision.body_text,
+        fonts: serde_json::from_str(revision.fonts_used).unwrap_or_default(),
         tags,
-    }))
+        outline: parse_outline(revision.outline_json, revision.id),
+        reading_minutes: reading_minutes(revision.word_count),
+    }
+}
+
+/// Estimated reading time for `word_count` words, at least 1.
+fn reading_minutes(word_count: i64) -> u32 {
+    u32::try_from(word_count)
+        .unwrap_or(0)
+        .div_ceil(WORDS_PER_MINUTE)
+        .max(1)
+}
+
+/// A link to another post.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PostLink {
+    pub slug: String,
+    pub title: String,
+}
+
+/// The published posts just before and after this one, by
+/// `(published_at, id)`: `(older, newer)`. Drafts, scheduled and trashed
+/// posts are skipped; a post that is not public has no neighbours.
+pub async fn neighbours(
+    db: &Db,
+    id: i64,
+) -> Result<(Option<PostLink>, Option<PostLink>), ServiceError> {
+    let link =
+        |found: Option<(String, String)>| found.map(|(slug, title)| PostLink { slug, title });
+    let older = repo::posts::neighbour(&db.read, id, true).await?;
+    let newer = repo::posts::neighbour(&db.read, id, false).await?;
+    Ok((link(older), link(newer)))
+}
+
+/// The newest published posts for the feed, newest first; `limit` is
+/// clamped to 1..=50.
+pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, ServiceError> {
+    let limit = i64::from(limit.clamp(1, MAX_PER_PAGE));
+    let rows = repo::posts::latest_published(&db.read, limit).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            build_public_post(
+                PostFields {
+                    id: row.id,
+                    slug: row.slug,
+                    title: row.title,
+                    summary: row.summary,
+                    published_at: row.published_at,
+                },
+                RevisionFields {
+                    id: row.revision_id,
+                    body_html: row.body_html,
+                    body_text: row.body_text,
+                    fonts_used: &row.fonts_used,
+                    outline_json: &row.outline_json,
+                    word_count: row.word_count,
+                },
+                row.tags,
+            )
+        })
+        .collect())
+}
+
+/// The outline stored with a revision. Corrupt JSON gives an empty outline
+/// (the page still renders) and a warning naming the revision.
+fn parse_outline(json: &str, revision_id: i64) -> Vec<Heading> {
+    serde_json::from_str(json).unwrap_or_else(|error| {
+        tracing::warn!(revision_id, %error, "stored outline is not valid JSON");
+        Vec::new()
+    })
+}
+
+/// One URL of the sitemap.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SitemapEntry {
+    pub slug: String,
+    pub updated_at: String,
+}
+
+/// Every published post, newest first.
+pub async fn sitemap_entries(db: &Db) -> Result<Vec<SitemapEntry>, ServiceError> {
+    Ok(repo::posts::sitemap(&db.read)
+        .await?
+        .into_iter()
+        .map(|(slug, updated_at)| SitemapEntry { slug, updated_at })
+        .collect())
+}
+
+/// The newest `updated_at` among published posts, for the feed's
+/// `lastBuildDate`.
+pub async fn last_change(db: &Db) -> Result<Option<String>, ServiceError> {
+    Ok(repo::posts::last_change(&db.read).await?)
 }
 
 /// Published posts, newest first.
@@ -633,6 +797,7 @@ async fn save_in(
     let tags = tags.map(valid_tags).transpose()?;
     let rendered = render(draft.content_json)?;
     let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
     let slug = match draft.slug {
         Some(slug) => {
             if !valid_slug(slug) {
@@ -651,7 +816,15 @@ async fn save_in(
 
     let revision = repo::revisions::insert(
         &mut *tx,
-        &new_revision(post.id, title, draft.content_json, &rendered, &fonts, actor),
+        &new_revision(
+            post.id,
+            title,
+            draft.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
     )
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
@@ -754,6 +927,7 @@ fn new_revision<'a>(
     content_json: &'a str,
     rendered: &'a Rendered,
     fonts: &'a str,
+    outline: &'a str,
     actor: &User,
 ) -> NewRevision<'a> {
     NewRevision {
@@ -763,8 +937,15 @@ fn new_revision<'a>(
         body_html: &rendered.html,
         body_text: &rendered.text,
         fonts_used: fonts,
+        word_count: rendered.word_count,
+        outline_json: outline,
         author_id: actor.id,
     }
+}
+
+/// `outline_json` as stored: a JSON array of headings.
+fn outline_json(rendered: &Rendered) -> String {
+    serde_json::to_string(&rendered.outline).unwrap_or_else(|_| "[]".to_string())
 }
 
 /// `fonts_used` as stored: a JSON array of font names.

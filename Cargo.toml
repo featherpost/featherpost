@@ -16,11 +16,12 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = "0.8.9"
 base64 = "0.22.1"
+bytes = "1.12.2"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 getrandom = "0.4.4"
 hmac = "0.13.0"
-jiff = "1.1.1"
-minijinja = { version = "3.1.0", features = ["json", "serde"] }
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+minijinja = { version = "3.1.0", features = ["fuel", "json", "serde"] }
 rpassword = "7.5.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }

@@ -14,7 +14,9 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::{Config, Site};
 use crate::db::Db;
+use crate::page_cache::{PAGE_CACHE_BYTES, PageCache};
 use crate::render::admin::AdminTemplates;
+use crate::render::theme::Theme;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::web;
@@ -24,18 +26,23 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
     pub admin: Arc<AdminTemplates>,
+    /// The public theme (the built-in default theme in M5).
+    pub theme: Arc<Theme>,
     pub limiter: Arc<RateLimiter>,
     /// One-time first-run setup token, while no account exists.
     pub setup_token: Arc<Mutex<Option<String>>>,
     /// Signs preview links: derived from `SESSION_SECRET`, else random per
     /// process (local mode), so links die with a restart.
     pub preview_key: Arc<[u8; 32]>,
+    /// Rendered public pages; cleared after every write.
+    pub pages: Arc<PageCache>,
 }
 
 impl AppState {
     /// Build the shared state, compiling the embedded admin templates.
     pub fn new(cfg: Config, db: Db) -> anyhow::Result<Self> {
         let admin = AdminTemplates::new().context("cannot compile admin templates")?;
+        let theme = Theme::load_builtin().context("cannot load the built-in theme")?;
         let preview_key = match &cfg.session_secret {
             Some(secret) => preview::derive_key(secret.expose()),
             None => preview::random_key(),
@@ -44,9 +51,11 @@ impl AppState {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
+            theme: Arc::new(theme),
             limiter: Arc::new(RateLimiter::default()),
             setup_token: Arc::new(Mutex::new(None)),
             preview_key: Arc::new(preview_key),
+            pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
         })
     }
 }
@@ -94,7 +103,7 @@ struct Sites {
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
-    let public_routes = || web::public::routes().merge(web::preview::routes());
+    let public_routes = || web::public::routes(&state).merge(web::preview::routes());
     let public = public_routes().with_state(state.clone());
     let admin = web::admin::routes(&state, true)
         .merge(web::api::routes(&state))

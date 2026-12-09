@@ -13,6 +13,23 @@
   overflow-wrap: break-word;
 }
 
+/* Post fonts. TipTap writes the pick as an inline style (`font-family: Inter`,
+   the name unquoted, which is invalid CSS for names with a digit), so these
+   rules match that style text and add fallback stacks. The published page
+   loads the real files. */
+.ProseMirror [style*="font-family: Literata"],
+.ProseMirror [style*="font-family: \"Literata\""] { font-family: Literata, Georgia, serif !important; }
+.ProseMirror [style*="font-family: Be Vietnam Pro"],
+.ProseMirror [style*="font-family: \"Be Vietnam Pro\""] { font-family: "Be Vietnam Pro", system-ui, sans-serif !important; }
+.ProseMirror [style*="font-family: Lora"],
+.ProseMirror [style*="font-family: \"Lora\""] { font-family: Lora, Georgia, serif !important; }
+.ProseMirror [style*="font-family: Noto Serif"],
+.ProseMirror [style*="font-family: \"Noto Serif\""] { font-family: "Noto Serif", Georgia, serif !important; }
+.ProseMirror [style*="font-family: Inter"],
+.ProseMirror [style*="font-family: \"Inter\""] { font-family: Inter, system-ui, sans-serif !important; }
+.ProseMirror [style*="font-family: Source Serif 4"],
+.ProseMirror [style*="font-family: \"Source Serif 4\""] { font-family: "Source Serif 4", Georgia, serif !important; }
+
 .ProseMirror > * + * { margin-top: 1em; }
 .ProseMirror p { margin: 0; }
 .ProseMirror h2,

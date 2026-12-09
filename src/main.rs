@@ -145,13 +145,25 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         let token = state.issue_setup_token();
         tracing::warn!("first-run setup: open /admin/setup?token={token} on the admin host");
     }
-    axum::serve(
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let scheduler =
+        featherpost::jobs::scheduler::spawn(database.clone(), state.pages.clone(), stop_rx);
+    let served = axum::serve(
         listener,
         app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown_signal())
     .await
-    .context("server error")?;
+    .context("server error");
+
+    let _ = stop_tx.send(true);
+    if tokio::time::timeout(std::time::Duration::from_secs(5), scheduler)
+        .await
+        .is_err()
+    {
+        tracing::warn!("scheduler did not stop within 5 s");
+    }
+    served?;
 
     database.close().await;
     tracing::info!("shut down cleanly");

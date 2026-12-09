@@ -23,7 +23,7 @@ test("images need an absolute http(s) address", () => {
 });
 
 test("fonts match render::doc FONTS", () => {
-  assert.deepEqual(FONTS, ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif"]);
+  assert.deepEqual(FONTS, ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4"]);
 });
 
 test("word count and reading time at 200 words a minute, rounded up, at least 1", () => {
@@ -38,4 +38,13 @@ test("word count and reading time at 200 words a minute, rounded up, at least 1"
 test("tags split on commas without blanks or repeats", () => {
   assert.deepEqual(splitTags(" rust, Web ,, rust , web, Việt "), ["rust", "Web", "Việt"]);
   assert.deepEqual(splitTags(""), []);
+});
+
+test("editor.css styles every post font through the inline style TipTap writes", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/editor.css", import.meta.url), "utf8");
+  for (const font of FONTS) {
+    assert.ok(css.includes(`[style*="font-family: ${font}"]`), font);
+  }
+  assert.ok(!/^\.font-[a-z0-9-]+ \{/m.test(css), "class rules never match the editor's markup");
 });

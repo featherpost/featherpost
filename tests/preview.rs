@@ -10,7 +10,7 @@ use featherpost::services::users::User;
 const HOST: &str = "localhost";
 const ADMIN: &str = "admin.example.com";
 const PUBLIC: &str = "blog.example.com";
-const PREVIEW_CSP: &str = "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'";
+const PREVIEW_CSP: &str = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'";
 
 async fn author(app: &TestApp) -> User {
     repo::users::find_by_email(&app.db.read, EMAIL)
@@ -91,11 +91,12 @@ async fn preview_shows_unsaved_autosave() {
     let page = get(&app, HOST, &location).await;
     assert_eq!(page.0, 200, "{}", page.2);
     assert!(
-        page.2.contains("<h1>Tiêu đề &lt;mới&gt;</h1>"),
+        page.2
+            .contains("<h1 class=\"post-title\">Tiêu đề &lt;mới&gt;</h1>"),
         "{}",
         page.2
     );
-    assert!(page.2.contains("Preview — not published"));
+    assert!(page.2.contains("Preview, not published."), "{}", page.2);
     assert!(page.2.contains("<p>unsaved words</p>"), "{}", page.2);
     assert!(!page.2.contains("saved text"));
 
@@ -114,7 +115,7 @@ async fn preview_without_autosave_shows_current_revision() {
     let id = draft(&app, &user, "Bản nháp", "draft words").await;
     let page = get(&app, HOST, &format!("/preview/{}", token(&app, id))).await;
     assert_eq!(page.0, 200, "{}", page.2);
-    assert!(page.2.contains("<h1>Bản nháp</h1>"));
+    assert!(page.2.contains("<h1 class=\"post-title\">Bản nháp</h1>"));
     assert!(page.2.contains("<p>draft words</p>"));
 }
 
@@ -257,4 +258,74 @@ async fn preview_needs_session_and_csrf() {
 
     let no_csrf = post_form_from(&app, HOST, &path, &cookie, "", &[], None).await;
     assert_eq!(no_csrf.0, 403);
+}
+
+#[tokio::test]
+async fn preview_uses_theme_and_localised_banner() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bản nháp", "draft words").await;
+    let path = format!("/preview/{}", token(&app, id));
+
+    let en = get(&app, HOST, &path).await;
+    assert_eq!(en.0, 200, "{}", en.2);
+    assert!(en.2.contains("Preview, not published."), "{}", en.2);
+
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_language', '\"vi\"')")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let vi = get(&app, HOST, &path).await;
+    assert_eq!(vi.0, 200, "{}", vi.2);
+    assert!(vi.2.contains("Bản xem trước, chưa đăng."), "{}", vi.2);
+    assert!(vi.2.contains("<html lang=\"vi\">"), "{}", vi.2);
+    assert!(vi.2.contains("/assets/default/"), "{}", vi.2);
+    assert!(vi.2.contains("rel=\"stylesheet\""), "{}", vi.2);
+    assert!(!vi.2.contains("<script"), "{}", vi.2);
+}
+
+#[tokio::test]
+async fn preview_csp_allows_theme_assets() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "x").await;
+    let reply = get(&app, HOST, &format!("/preview/{}", token(&app, id))).await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    assert_eq!(
+        reply.1["content-security-policy"],
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; base-uri 'none'; form-action 'none'"
+    );
+}
+
+#[tokio::test]
+async fn preview_is_not_cached() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "first words").await;
+    let path = format!("/preview/{}", token(&app, id));
+    let first = get(&app, HOST, &path).await;
+    assert!(first.2.contains("first words"), "{}", first.2);
+    assert!(!first.1.contains_key("etag"));
+
+    posts::autosave(&app.db, &user, id, "T", &doc("second words"))
+        .await
+        .unwrap();
+    let second = get(&app, HOST, &path).await;
+    assert!(second.2.contains("second words"), "{}", second.2);
+    assert!(!second.2.contains("first words"));
+}
+
+#[tokio::test]
+async fn preview_page_has_no_canonical_or_og_url() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "x").await;
+    let page = get(&app, HOST, &format!("/preview/{}", token(&app, id))).await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(!page.2.contains(r#"rel="canonical""#), "{}", page.2);
+    assert!(!page.2.contains("og:url"));
 }

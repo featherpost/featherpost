@@ -27,8 +27,8 @@ static CLEANER: LazyLock<Builder<'static>> = LazyLock::new(|| {
         ("span", &["class", "style"]),
         ("mark", &["style"]),
         ("p", &["class"]),
-        ("h2", &["class"]),
-        ("h3", &["class"]),
+        ("h2", &["class", "id"]),
+        ("h3", &["class", "id"]),
         ("h4", &["class"]),
         ("code", &["class"]),
         ("aside", &["class"]),
@@ -94,6 +94,7 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
         {
             None
         }
+        "id" if !valid_heading_id(value) => None,
         "src" if element == "iframe" => {
             let embed = value.starts_with("https://www.youtube-nocookie.com/embed/")
                 || value.starts_with("https://player.vimeo.com/video/");
@@ -101,6 +102,17 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
         }
         _ => Some(Cow::Borrowed(value)),
     }
+}
+
+/// `^h-[a-z0-9-]{1,80}$`: the ids the renderer gives headings, which cannot
+/// collide with ids the theme uses.
+fn valid_heading_id(id: &str) -> bool {
+    id.strip_prefix("h-").is_some_and(|rest| {
+        (1..=80).contains(&rest.len())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
 }
 
 fn allowed_class(element: &str, class: &str) -> bool {
@@ -198,5 +210,17 @@ mod tests {
             .unwrap()
             .html;
         assert_eq!(html, "<p>it's</p>");
+    }
+
+    #[test]
+    fn sanitizer_drops_foreign_heading_ids() {
+        assert_eq!(clean(r#"<h2 id="search">a</h2>"#), "<h2>a</h2>");
+        assert_eq!(clean(r#"<h4 id="h-a">a</h4>"#), "<h4>a</h4>");
+        assert_eq!(clean(r#"<h2 id="h-A">a</h2>"#), "<h2>a</h2>");
+        assert_eq!(clean(r#"<h3 id="h-">a</h3>"#), "<h3>a</h3>");
+        assert_eq!(
+            clean(r#"<h2 id="h-ok-1">a</h2><h3 id="h-b">b</h3>"#),
+            r#"<h2 id="h-ok-1">a</h2><h3 id="h-b">b</h3>"#
+        );
     }
 }

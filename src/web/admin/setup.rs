@@ -76,6 +76,8 @@ async fn create_admin(
     match result {
         Ok(session) => {
             state.clear_setup_token();
+            // Setup writes the site title, shown on every public page.
+            state.pages.clear();
             tracing::info!(user_id = session.user_id, "first-run setup completed");
             Ok((
                 [(

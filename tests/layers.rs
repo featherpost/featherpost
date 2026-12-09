@@ -6,12 +6,20 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Layer directory → the top-level `crate::` modules it may use.
+/// Layer directory (or root module file) → the top-level `crate::` modules
+/// it may use.
 const ALLOWED: &[(&str, &[&str])] = &[
     (
         "web",
         &[
-            "web", "services", "render", "security", "app", "config", "error",
+            "web",
+            "services",
+            "render",
+            "security",
+            "app",
+            "config",
+            "error",
+            "page_cache",
         ],
     ),
     (
@@ -21,6 +29,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("repo", &["repo", "db"]),
     ("render", &["render"]),
     ("security", &["security"]),
+    // Root modules: no `web`, no `repo`.
+    ("jobs", &["jobs", "services", "db", "page_cache"]),
+    ("page_cache", &["page_cache"]),
 ];
 
 /// Only these may name axum, tower or HTTP types.
@@ -110,10 +121,9 @@ fn layers_import_only_what_they_may() {
     let mut errors = Vec::new();
     for path in all_files() {
         let rel = relative(&path);
-        let Some((_, allowed)) = ALLOWED
-            .iter()
-            .find(|(layer, _)| rel.starts_with(&format!("{layer}/")))
-        else {
+        let Some((_, allowed)) = ALLOWED.iter().find(|(layer, _)| {
+            rel.starts_with(&format!("{layer}/")) || rel == format!("{layer}.rs")
+        }) else {
             continue;
         };
         for module in crate_modules(&production_code(&path)) {

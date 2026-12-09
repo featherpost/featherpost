@@ -35,16 +35,21 @@ Checks that the database answers.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/` (impl., placeholder page) | Post list, newest first |
-| GET | `/page/{n}` | Pagination |
-| GET | `/posts/{slug}` | Post page (text post rendered, HTML post framed in an iframe) |
-| GET | `/tags/{slug}` | Posts by tag |
-| GET | `/search?q=` | Full-text search (not cached) |
-| GET | `/feed.xml`, `/sitemap.xml`, `/robots.txt` | Feeds and crawling |
-| GET | `/assets/{theme}/{path}` | Theme assets, `Cache-Control: immutable` with hashed names |
+| GET | `/` (impl.) | Home: the newest post as lead, then the list, 10 per page; the theme's `index.html` |
+| GET | `/page/{n}` (impl.) | Next pages of the list. `/page/1` is a `301` to `/`; a page past the end or a non-numeric `n` is a 404 |
+| GET | `/posts/{slug}` (impl.) | A published post (rich text, through `post.html`). A draft, scheduled, trashed or unknown slug is a 404. HTML posts: planned |
+| GET | `/tags` (impl.) | All tags that have a published post, with counts |
+| GET | `/tags/{slug}`, `/tags/{slug}/page/{n}` (impl.) | Published posts with a tag; `/tags/{slug}/page/1` is a `301` to `/tags/{slug}`; a tag with no published post is a 404 |
+| GET | `/search?q=&page=` (impl.) | Full-text search over published posts; an empty query shows the form only; the first `q` wins when repeated, bytes that are not UTF-8 are replaced, and a `page` that is not a number is a themed 404; `Cache-Control: no-store`, never cached in memory |
+| GET | `/feed.xml` (impl.) | RSS 2.0, the 20 newest published posts, dates in RFC 2822 UTC |
+| GET | `/sitemap.xml` (impl.) | Home, tags and published posts, `lastmod` in RFC 3339 UTC |
+| GET | `/robots.txt` (impl.) | Allows everything except `/search` and `/preview/`, and points to the sitemap |
+| GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or unknown file is a 404 |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
-| GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and a strict CSP (the banner text is English only until the theme engine) |
+| GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached |
 | GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |
+
+Every public HTML page (home, post, tags, search, 404) is rendered by the active theme ([themes](themes.md)) and carries the public `Content-Security-Policy` ([security §4.6](security.md#46-response-headers)). Pages, tag lists and feeds send `Cache-Control: no-cache` with an `ETag`; a matching `If-None-Match` gets `304`. `/search` and every 404 send `Cache-Control: no-store`. Rendered pages, tag pages and feeds are also kept in the in-memory page cache (key: host and path; paths with `%` are not cached) until a write clears it: any admin or API write that does not fail with a 4xx (a 5xx clears too, since the write may have committed), first-run setup, the scheduler, and the scheduler's first run in a new year in the site time zone (the footer year). Creating a draft, autosave, preview links, logout and the password, session and preference forms change no public page and keep the cache. In `local` mode, where any `Host` is answered, only the configured hosts, `localhost`, `127.0.0.1` and `[::1]` (any port) are stored. Canonical and `og:url` are left out of 404 pages and previews. Unknown paths get the theme's 404 page; unknown `/admin`, `/api` and `/preview` paths get a plain 404.
 
 ## 5. Admin routes
 
@@ -57,8 +62,8 @@ All under `/admin`. Require a session unless noted.
 | `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or email gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
 | `/admin/more` (impl.) | GET | Mobile "More" menu: account, other sections, sign-out |
-| `/admin/settings` (impl.: account and appearance sections) | GET | Settings; `?saved=password\|sessions\|preferences` shows a notice |
-| `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences` (impl.) | POST | Change password (other sessions end), sign out other devices, admin language and colour mode |
+| `/admin/settings` (impl.: account, appearance and site sections) | GET | Settings; `?saved=password\|sessions\|preferences\|site` shows a notice |
+| `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences`, `/admin/settings/site` (impl.) | POST | Change password (other sessions end), sign out other devices, admin language and colour mode, site title, description, language (`en` or `vi`) and time zone (IANA name) |
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |

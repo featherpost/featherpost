@@ -1,5 +1,7 @@
 //! Site-wide key/value settings (values stored as JSON).
 
+use std::collections::HashMap;
+
 use anyhow::Context;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +20,29 @@ pub async fn get<T: DeserializeOwned>(
     raw.map(|v| serde_json::from_str(&v))
         .transpose()
         .with_context(|| format!("setting {key} has an unexpected value"))
+}
+
+/// Read several settings at once (one statement) and decode their JSON
+/// values; missing keys are absent from the map.
+pub async fn get_many<T: DeserializeOwned>(
+    pool: impl SqliteExecutor<'_>,
+    keys: &[&str],
+) -> anyhow::Result<HashMap<String, T>> {
+    let wanted = serde_json::to_string(keys).context("cannot encode setting keys")?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT key, value FROM settings WHERE key IN (SELECT value FROM json_each(?))",
+    )
+    .bind(wanted)
+    .fetch_all(pool)
+    .await
+    .context("cannot read settings")?;
+    rows.into_iter()
+        .map(|(key, raw)| {
+            let value = serde_json::from_str(&raw)
+                .with_context(|| format!("setting {key} has an unexpected value"))?;
+            Ok((key, value))
+        })
+        .collect()
 }
 
 /// Insert or replace a setting, stored as JSON.
@@ -66,6 +91,18 @@ mod tests {
         set(&db.write, "site_title", "Nhật ký 2").await.unwrap();
         let title: Option<String> = get(&db.read, "site_title").await.unwrap();
         assert_eq!(title.as_deref(), Some("Nhật ký 2"));
+    }
+
+    #[tokio::test]
+    async fn get_many_reads_present_keys_only() {
+        let (_dir, db) = test_db().await;
+        set(&db.write, "a", "one").await.unwrap();
+        let found: HashMap<String, String> = get_many(&db.read, &["a", "site_title", "nope"])
+            .await
+            .unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found["a"], "one");
+        assert_eq!(found["site_title"], "Featherpost");
     }
 
     #[tokio::test]

@@ -6,7 +6,7 @@
 //!
 //! | JSON | HTML | Attribute rules |
 //! |---|---|---|
-//! | `paragraph`, `heading` | `<p>`, `<h2>`–`<h4>` | `level` clamped to 2..=4; `textAlign` center/right/justify → `align-*` class |
+//! | `paragraph`, `heading` | `<p>`, `<h2>`–`<h4>` | `level` clamped to 2..=4; `textAlign` center/right/justify → `align-*` class; h2 and h3 get `id="h-…"` |
 //! | `text`, `hardBreak`, `horizontalRule` | escaped text, `<br>`, `<hr>` | |
 //! | `blockquote`, `bulletList`, `orderedList`, `listItem` | `<blockquote>`, `<ul>`, `<ol>`, `<li>` | `start` 2..=1000000 |
 //! | `codeBlock` | `<pre><code>` | `language` `[a-z0-9+#-]{1,20}` → `language-*` class |
@@ -21,6 +21,11 @@
 
 use serde_json::{Map, Value};
 
+use crate::render::slug::slugify;
+
+/// Longest part of a heading id after `h-`.
+const MAX_ID_SLUG: usize = 80;
+
 /// A rendered document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
@@ -29,6 +34,18 @@ pub struct Rendered {
     pub text: String,
     /// Font names used, without duplicates, in order of first use.
     pub fonts: Vec<String>,
+    /// h2 and h3 headings in document order.
+    pub outline: Vec<Heading>,
+    /// Whitespace-separated words in `text`.
+    pub word_count: u32,
+}
+
+/// An h2 or h3 heading with the `id` it carries in the HTML.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Heading {
+    pub level: u8,
+    pub id: String,
+    pub text: String,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -52,6 +69,8 @@ pub const FONTS: &[(&str, &str)] = &[
     ("Be Vietnam Pro", "font-be-vietnam-pro"),
     ("Lora", "font-lora"),
     ("Noto Serif", "font-noto-serif"),
+    ("Inter", "font-inter"),
+    ("Source Serif 4", "font-source-serif-4"),
 ];
 
 /// Node names `node()` handles. `web/schema.json` must be a subset.
@@ -107,10 +126,14 @@ pub fn render(json: &str) -> Result<Rendered, DocError> {
     }
     let mut out = Writer::default();
     out.children(&root);
+    let text = out.text.trim().to_string();
+    let word_count = u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX);
     Ok(Rendered {
         html: crate::render::sanitize::clean(&out.html),
-        text: out.text.trim().to_string(),
+        text,
         fonts: out.fonts,
+        outline: out.outline,
+        word_count,
     })
 }
 
@@ -145,6 +168,10 @@ struct Writer {
     html: String,
     text: String,
     fonts: Vec<String>,
+    outline: Vec<Heading>,
+    /// Inside another heading: such a heading gets no id because it never
+    /// enters the outline.
+    nested: bool,
 }
 
 fn attrs(node: &Value) -> Option<&Map<String, Value>> {
@@ -183,11 +210,7 @@ impl Writer {
                 let open = format!("<p{}>", align_class(node));
                 self.block(&open, node, "</p>");
             }
-            "heading" => {
-                let level = attr_int(node, "level").unwrap_or(2).clamp(2, 4);
-                let open = format!("<h{level}{}>", align_class(node));
-                self.block(&open, node, &format!("</h{level}>"));
-            }
+            "heading" => self.heading(node),
             "hardBreak" => {
                 self.html.push_str("<br>");
                 self.text.push('\n');
@@ -236,6 +259,64 @@ impl Writer {
             }
             "embed" => self.embed(node),
             _ => self.children(node),
+        }
+    }
+
+    fn heading(&mut self, node: &Value) {
+        let level = attr_int(node, "level").unwrap_or(2).clamp(2, 4) as u8;
+        let mut inner = Writer {
+            nested: true,
+            ..Writer::default()
+        };
+        inner.children(node);
+        self.text.push_str(&inner.text);
+        for font in inner.fonts {
+            if !self.fonts.contains(&font) {
+                self.fonts.push(font);
+            }
+        }
+        let id = if level <= 3 && !self.nested {
+            let text = inner.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let id = self.heading_id(&text);
+            self.outline.push(Heading {
+                level,
+                id: id.clone(),
+                text,
+            });
+            format!(r#" id="{id}""#)
+        } else {
+            String::new()
+        };
+        self.html
+            .push_str(&format!("<h{level}{id}{}>", align_class(node)));
+        self.html.push_str(&inner.html);
+        self.html.push_str(&format!("</h{level}>"));
+        self.text.push('\n');
+    }
+
+    /// A unique `h-…` id for a heading: the slug of its text, `section-N`
+    /// when the text has none, and `-2`, `-3`… on repeats. The part after
+    /// `h-` never exceeds `MAX_ID_SLUG` characters, as the sanitizer
+    /// requires: the base is cut to leave room for whatever suffix it needs.
+    fn heading_id(&self, text: &str) -> String {
+        let mut base = slugify(text);
+        if base.is_empty() {
+            base = format!("section-{}", self.outline.len() + 1);
+        }
+        let mut n = 1;
+        loop {
+            let suffix = if n == 1 {
+                String::new()
+            } else {
+                format!("-{n}")
+            };
+            let keep = MAX_ID_SLUG - suffix.len();
+            let cut = &base[..base.len().min(keep)];
+            let id = format!("h-{}{suffix}", cut.trim_end_matches('-'));
+            if !self.outline.iter().any(|h| h.id == id) {
+                return id;
+            }
+            n += 1;
         }
     }
 
@@ -467,6 +548,113 @@ mod tests {
         render(&doc(json)).unwrap().html
     }
 
+    fn heading(level: u8, t: &str) -> String {
+        format!(
+            r#"{{"type":"heading","attrs":{{"level":{level}}},"content":[{}]}}"#,
+            text(t)
+        )
+    }
+
+    fn headings(items: &[(u8, &str)]) -> Rendered {
+        let nodes: Vec<String> = items.iter().map(|(l, t)| heading(*l, t)).collect();
+        render(&doc(&nodes.join(","))).unwrap()
+    }
+
+    #[test]
+    fn headings_get_ids_and_outline() {
+        let r = headings(&[
+            (2, "Giới thiệu"),
+            (3, "WAL"),
+            (2, "Giới thiệu"),
+            (4, "Deep"),
+        ]);
+        assert!(r.html.contains(r#"<h2 id="h-gioi-thieu">"#), "{}", r.html);
+        assert!(r.html.contains(r#"<h3 id="h-wal">"#));
+        assert!(r.html.contains(r#"<h2 id="h-gioi-thieu-2">"#));
+        assert!(r.html.contains("<h4>Deep</h4>"));
+        assert_eq!(
+            r.outline.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            ["h-gioi-thieu", "h-wal", "h-gioi-thieu-2"]
+        );
+        assert_eq!((r.outline[1].level, r.outline[1].text.as_str()), (3, "WAL"));
+    }
+
+    #[test]
+    fn heading_without_slug_text_gets_numbered_id() {
+        let r = headings(&[(2, "!!!"), (2, "???")]);
+        assert_eq!(
+            r.outline.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(),
+            ["h-section-1", "h-section-2"]
+        );
+        assert!(r.html.contains(r#"<h2 id="h-section-1">"#));
+    }
+
+    #[test]
+    fn long_heading_ids_stay_valid() {
+        let long = "a".repeat(200);
+        let r = headings(&[(2, &long), (2, &long)]);
+        for h in &r.outline {
+            assert!(h.id.len() <= 82, "{}", h.id);
+        }
+        assert_ne!(r.outline[0].id, r.outline[1].id);
+        assert!(r.html.contains(&format!(r#"id="{}""#, r.outline[1].id)));
+    }
+
+    #[test]
+    fn editor_font_list_matches_the_renderer() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/toolbar.js");
+        let js = std::fs::read_to_string(path).unwrap();
+        let list = js
+            .lines()
+            .find_map(|line| line.strip_prefix("export const FONTS = ["))
+            .and_then(|rest| rest.split_once("];"))
+            .map(|(items, _)| items)
+            .expect("toolbar.js exports FONTS on one line");
+        let editor: Vec<&str> = list
+            .split(',')
+            .map(|item| item.trim().trim_matches('"'))
+            .collect();
+        let renderer: Vec<&str> = FONTS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(editor, renderer);
+    }
+
+    #[test]
+    fn nested_heading_ids_match_the_outline() {
+        let nested = format!(
+            r#"{{"type":"heading","attrs":{{"level":2}},"content":[{},{}]}}"#,
+            text("outer "),
+            heading(3, "inner")
+        );
+        let r = render(&doc(&format!("{nested},{}", heading(2, "inner")))).unwrap();
+        let ids: Vec<&str> = r.outline.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids.len(), 2, "{ids:?} {}", r.html);
+        for part in r.html.split(r#" id=""#).skip(1) {
+            let id = part.split('"').next().unwrap();
+            assert!(ids.contains(&id), "{id} not in outline {ids:?}: {}", r.html);
+        }
+        assert_eq!(r.html.matches(" id=\"").count(), ids.len(), "{}", r.html);
+    }
+
+    #[test]
+    fn heading_ids_stay_bounded_with_many_duplicates() {
+        let long = "a".repeat(200);
+        let items: Vec<(u8, &str)> = (0..1_100).map(|_| (2, long.as_str())).collect();
+        let r = headings(&items);
+        let mut seen = std::collections::HashSet::new();
+        for h in &r.outline {
+            assert!(h.id.len() <= 82, "{} ({})", h.id, h.id.len());
+            assert!(seen.insert(h.id.clone()), "duplicate {}", h.id);
+        }
+        assert_eq!(seen.len(), 1_100);
+    }
+
+    #[test]
+    fn word_count_counts_whitespace_tokens() {
+        let r = render(&doc(&para(&text("Một hai  ba\nbốn")))).unwrap();
+        assert_eq!(r.word_count, 4);
+        assert_eq!(render(&doc("")).unwrap().word_count, 0);
+    }
+
     #[test]
     fn paragraph_and_marks() {
         let r = render(&doc(&para(&marked(
@@ -485,7 +673,7 @@ mod tests {
                 r#"{{"type":"heading","attrs":{{"level":1}},"content":[{}]}}"#,
                 text("t")
             )),
-            "<h2>t</h2>"
+            r#"<h2 id="h-t">t</h2>"#
         );
         assert_eq!(
             node(&format!(
@@ -605,6 +793,26 @@ mod tests {
             hl.html,
             r#"<p><mark style="background-color:#fdf0c4">x</mark></p>"#
         );
+    }
+
+    #[test]
+    fn inter_and_source_serif_are_post_fonts() {
+        let font = |name: &str| {
+            let m = marked(
+                "x",
+                &format!(r#"{{"type":"textStyle","attrs":{{"fontFamily":"{name}"}}}}"#),
+            );
+            render(&doc(&para(&m))).unwrap()
+        };
+        let inter = font("Inter");
+        assert_eq!(inter.html, r#"<p><span class="font-inter">x</span></p>"#);
+        assert_eq!(inter.fonts, ["Inter"]);
+        let serif = font("Source Serif 4");
+        assert_eq!(
+            serif.html,
+            r#"<p><span class="font-source-serif-4">x</span></p>"#
+        );
+        assert_eq!(serif.fonts, ["Source Serif 4"]);
     }
 
     #[test]
@@ -835,8 +1043,8 @@ mod tests {
         }
         let html = render(EDITOR_FIXTURE).unwrap().html;
         for needle in [
-            "<h2",
-            "<h3",
+            r#"<h2 id="h-heading-two""#,
+            r#"<h3 id="h-heading-three">"#,
             "<ul>",
             "<ol",
             "<blockquote>",

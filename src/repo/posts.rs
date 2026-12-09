@@ -2,6 +2,8 @@
 
 use sqlx::SqliteExecutor;
 
+use super::tags::Tag;
+
 /// A post as stored.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct PostRow {
@@ -169,30 +171,41 @@ pub struct PostListRow {
     pub published_at: Option<String>,
     pub updated_at: String,
     pub deleted_at: Option<String>,
-    /// Tag names in alphabetical order. A name may contain a comma, so
-    /// they are read from a JSON array, never split from a joined string.
-    #[sqlx(try_from = "TagNamesJson")]
-    pub tags: Vec<String>,
+    /// Tags in alphabetical order. A name may contain a comma, so they are
+    /// read from a JSON array, never split from a joined string.
+    #[sqlx(try_from = "TagsJson")]
+    pub tags: Vec<TagRef>,
+    /// Estimated reading time from the current revision, at least 1.
+    pub reading_minutes: i64,
 }
 
-/// The `tags` column of [`PostListRow`]: a JSON array of names.
+/// A tag as shown next to a post.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TagRef {
+    pub name: String,
+    pub slug: String,
+}
+
+/// The `tags` column of [`PostListRow`]: a JSON array of objects.
 #[derive(sqlx::Type)]
 #[sqlx(transparent)]
-pub struct TagNamesJson(String);
+pub struct TagsJson(String);
 
-impl TryFrom<TagNamesJson> for Vec<String> {
+impl TryFrom<TagsJson> for Vec<TagRef> {
     type Error = serde_json::Error;
 
-    fn try_from(json: TagNamesJson) -> Result<Self, Self::Error> {
+    fn try_from(json: TagsJson) -> Result<Self, Self::Error> {
         serde_json::from_str(&json.0)
     }
 }
 
 const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
      posts.updated_at, posts.deleted_at, \
-     COALESCE((SELECT json_group_array(name) FROM \
-     (SELECT tags.name FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
-     WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '[]') AS tags";
+     COALESCE((SELECT json_group_array(json_object('name', name, 'slug', slug)) FROM \
+     (SELECT tags.name, tags.slug FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
+     WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '[]') AS tags, \
+     MAX(1, (COALESCE((SELECT word_count FROM post_revisions \
+     WHERE post_revisions.id = posts.current_revision_id), 0) + 199) / 200) AS reading_minutes";
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status.
@@ -278,6 +291,105 @@ pub async fn list_by_ids(
         }
     }
     Ok(ordered)
+}
+
+/// The published, live post just older than this one by `(published_at, id)`
+/// (`older`) or just newer: `(id, slug, title)`.
+pub async fn neighbour(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    older: bool,
+) -> anyhow::Result<Option<(String, String)>> {
+    let (cmp, order) = if older { ("<", "DESC") } else { (">", "ASC") };
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT slug, title FROM posts \
+         WHERE status = 'published' AND deleted_at IS NULL AND slug IS NOT NULL \
+         AND (published_at, id) {cmp} \
+         (SELECT published_at, id FROM posts WHERE id = ?1 \
+          AND status = 'published' AND deleted_at IS NULL) \
+         ORDER BY published_at {order}, id {order} LIMIT 1"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// A published post with its current revision and tags, for the feed.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct FeedRow {
+    pub id: i64,
+    pub revision_id: i64,
+    pub slug: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub published_at: Option<String>,
+    pub body_html: String,
+    pub body_text: String,
+    pub fonts_used: String,
+    pub word_count: i64,
+    pub outline_json: String,
+    /// Tags by name, read from a JSON array (names may contain commas).
+    #[sqlx(try_from = "TagsJson")]
+    pub tags: Vec<Tag>,
+}
+
+impl TryFrom<TagsJson> for Vec<Tag> {
+    type Error = serde_json::Error;
+
+    fn try_from(json: TagsJson) -> Result<Self, Self::Error> {
+        let mut tags: Vec<Tag> = serde_json::from_str(&json.0)?;
+        // The statement orders them too, but the order of an aggregate over
+        // a subquery is not guaranteed; this is the order `tags::for_post`
+        // gives (SQLite NOCASE folds ASCII only), ties broken by id.
+        tags.sort_by_cached_key(|tag| (tag.name.to_ascii_lowercase(), tag.id));
+        Ok(tags)
+    }
+}
+
+/// The newest published posts with their current revision and tags,
+/// newest first, in one statement (so one consistent snapshot).
+pub async fn latest_published(
+    db: impl SqliteExecutor<'_>,
+    limit: i64,
+) -> anyhow::Result<Vec<FeedRow>> {
+    Ok(sqlx::query_as(
+        "SELECT posts.id, post_revisions.id AS revision_id, posts.slug, posts.title, \
+         posts.summary, posts.published_at, post_revisions.body_html, \
+         post_revisions.body_text, post_revisions.fonts_used, post_revisions.word_count, \
+         post_revisions.outline_json, \
+         COALESCE((SELECT json_group_array(json_object('id', id, 'slug', slug, 'name', name)) \
+         FROM (SELECT tags.id, tags.slug, tags.name FROM post_tags \
+         JOIN tags ON tags.id = post_tags.tag_id WHERE post_tags.post_id = posts.id \
+         ORDER BY tags.name COLLATE NOCASE)), '[]') AS tags \
+         FROM posts JOIN post_revisions ON post_revisions.id = posts.current_revision_id \
+         WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
+         AND posts.slug IS NOT NULL \
+         ORDER BY posts.published_at DESC, posts.id DESC LIMIT ?",
+    )
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// `(slug, updated_at)` of every published post, newest first.
+pub async fn sitemap(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT slug, updated_at FROM posts WHERE status = 'published' \
+         AND deleted_at IS NULL AND slug IS NOT NULL \
+         ORDER BY published_at DESC, id DESC",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// The newest `updated_at` among published posts.
+pub async fn last_change(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT max(updated_at) FROM posts WHERE status = 'published' \
+         AND deleted_at IS NULL AND slug IS NOT NULL",
+    )
+    .fetch_one(db)
+    .await?)
 }
 
 /// Put a post into the search index, replacing its previous entry. Callers
