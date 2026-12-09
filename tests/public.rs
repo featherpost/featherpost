@@ -590,8 +590,8 @@ async fn tags_index_counts() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("All tags"));
     assert!(body.contains(r#"href="/tags/rust""#));
-    assert!(body.contains("2 posts"));
-    assert!(body.contains("1 posts"));
+    assert!(body.contains("Posts: 2"));
+    assert!(body.contains("Posts: 1"));
     assert!(!body.contains("draftonly"));
     set_setting(&app, "site_language", "vi").await;
     let (_, _, body) = get(&app, "localhost", "/tags").await;
@@ -608,14 +608,14 @@ async fn search_finds_without_accents() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Hà Nội mùa thu"));
     assert!(!body.contains("Unrelated"));
-    assert!(body.contains("1 results for “ha noi”"));
+    assert!(body.contains("Results for “ha noi”: 1"));
     assert!(body.contains(r#"<h2 class="post-row-title">"#));
     let (_, _, body) = get(&app, "localhost", "/search?q=zzzz").await;
     assert!(body.contains("No posts match “zzzz”."));
     let (status, _, body) = get(&app, "localhost", "/search").await;
     assert_eq!(status, StatusCode::OK);
     assert!(!body.contains("No posts match"));
-    assert!(!body.contains("results for"));
+    assert!(!body.contains("Results for"));
     set_setting(&app, "site_language", "vi").await;
     let (_, _, body) = get(&app, "localhost", "/search?q=ha%20noi").await;
     assert!(body.contains("1 kết quả cho “ha noi”"));
@@ -719,6 +719,35 @@ async fn titled(app: &TestApp, title: &str, text: &str, minute: i64, tags: &[&st
     posts::publish(&app.db, &user, id).await.unwrap();
     set_date(app, id, minute).await;
     id
+}
+
+#[tokio::test]
+async fn feed_content_has_absolute_links() {
+    let app = split_app().await;
+    let link = |text: &str, href: &str| {
+        serde_json::json!({"type": "text", "text": text,
+            "marks": [{"type": "link", "attrs": {"href": href}}]})
+    };
+    let body = doc(serde_json::json!([
+        {"type": "paragraph", "content": [link("home", "/tags/rust"), link("up", "#top")]},
+        {"type": "paragraph", "content": [link("ext", "https://example.com/x")]},
+    ]));
+    let id = draft(&app, "Links", &body, &[]).await;
+    let user = author(&app).await;
+    posts::publish(&app.db, &user, id).await.unwrap();
+    set_date(&app, id, 1).await;
+    let (_, _, xml) = get(&app, "blog.example.com", "/feed.xml").await;
+    assert!(
+        xml.contains(r#"href="https://blog.example.com/tags/rust""#),
+        "{xml}"
+    );
+    assert!(
+        xml.contains(r##"href="https://blog.example.com/posts/links#top""##),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"href="https://example.com/x""#), "{xml}");
+    assert!(!xml.contains(r#"href="/"#), "{xml}");
+    assert!(!xml.contains(r##"href="#"##), "{xml}");
 }
 
 #[tokio::test]

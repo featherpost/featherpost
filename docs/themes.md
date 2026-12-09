@@ -155,8 +155,9 @@ own styles, fonts and images but no scripts ([security](security.md#46-response-
 
 ## 9. Limits
 
-- **Fuel:** a render may run at most 50 000 template instructions. A theme that
-  loops past that fails the request instead of holding a worker.
+- **Fuel:** a render may run at most 2 000 000 template instructions (enough for a
+  tag list of 10 000 tags or a table of contents of 2 000 headings). A theme
+  that loops past that fails the request instead of holding a worker.
 - **No scripts (M5):** themes ship no JavaScript. Templates contain no
   `<script>` element and no `on*` attribute; the public Content Security
   Policy would block them anyway. Interactive bits (the mobile menu) use HTML

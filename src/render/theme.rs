@@ -36,7 +36,7 @@ pub const CONTRACT_TEMPLATES: &[&str] = &[
 
 /// Template instructions allowed per render, so a runaway loop in a theme
 /// cannot hold a worker.
-const FUEL_PER_RENDER: u64 = 50_000;
+const FUEL_PER_RENDER: u64 = 2_000_000;
 
 /// A theme file: its path inside the theme directory and its bytes.
 type ThemeFile = (&'static str, &'static [u8]);
@@ -656,16 +656,16 @@ mod tests {
         let out = render_str(r#"{{ t("post.minutes", n=4) }}"#, "vi").unwrap();
         assert_eq!(out, "4 phút đọc");
         let out = render_str(r#"{{ t("search.results", n=2, q="<x>") }}"#, "en").unwrap();
-        assert_eq!(out, "2 results for “&lt;x&gt;”");
+        assert_eq!(out, "Results for “&lt;x&gt;”: 2");
     }
 
     #[test]
     fn t_fills_placeholders_in_one_pass() {
         // A value that looks like a placeholder is printed as is.
         let out = render_str(r#"{{ t("search.results", n=2, q="{n}") }}"#, "en").unwrap();
-        assert_eq!(out, "2 results for “{n}”");
+        assert_eq!(out, "Results for “{n}”: 2");
         let out = render_str(r#"{{ t("search.results", q="{n}", n="{q}") }}"#, "en").unwrap();
-        assert_eq!(out, "{q} results for “{n}”");
+        assert_eq!(out, "Results for “{n}”: {q}");
     }
 
     #[test]
@@ -747,11 +747,66 @@ mod tests {
         let err = theme
             .env
             .render_str(
-                "{% for i in range(100000) %}{{ i }}{% endfor %}",
+                "{% for i in range(100000) %}{% for j in range(100) %}{{ j }}{% endfor %}{% endfor %}",
                 context! {},
             )
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::OutOfFuel);
+    }
+
+    #[test]
+    fn large_blogs_render_within_the_fuel_limit() {
+        let theme = Theme::load_builtin().unwrap();
+        let tags: Vec<Value> = (0..10_000)
+            .map(|i| {
+                context! { name => format!("tag {i}"), slug => format!("t{i}"), url => format!("/tags/t{i}"), count => 1 }
+            })
+            .collect();
+        let out = theme
+            .render("tags.html", context! { tags => tags, ..base("en") })
+            .unwrap();
+        assert!(out.contains("t9999\">tag 9999"));
+
+        let outline: Vec<Value> = (0..2_000)
+            .map(
+                |i| context! { level => 2, id => format!("h-{i}"), text => format!("Heading {i}") },
+            )
+            .collect();
+        let out = theme
+            .render(
+                "post.html",
+                context! {
+                    post => context! {
+                        title => "Long", summary => "", slug => "long", url => "/posts/long",
+                        published_at => "2026-12-01T23:30:00Z", body_html => "<p>Body</p>",
+                        tags => Vec::<Value>::new(), outline => outline, reading_minutes => 1,
+                    },
+                    older => (), newer => (), preview => false,
+                    ..base("en")
+                },
+            )
+            .unwrap();
+        assert!(out.contains("h-1999"));
+    }
+
+    #[test]
+    fn every_post_font_has_a_rule_in_the_stylesheet() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
+        let css = std::fs::read_to_string(root.join("assets/style.css")).unwrap();
+        // Families with files in the theme; the rest are fallback stacks only.
+        let shipped = ["Literata", "Be Vietnam Pro", "Inter", "Source Serif 4"];
+        for (name, class) in crate::render::doc::FONTS {
+            assert!(
+                css.contains(&format!(".{class} {{")),
+                "no rule for .{class}"
+            );
+            if shipped.contains(name) {
+                assert!(
+                    css.contains(&format!("font-family: \"{name}\";")),
+                    "no @font-face for {name}"
+                );
+            }
+        }
     }
 
     #[test]

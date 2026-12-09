@@ -48,6 +48,38 @@ fn description(summary: &str, body_text: &str) -> String {
     }
 }
 
+/// `html` with `href`/`src` values that start with `/` or `#` made absolute
+/// (feed readers have no base URL): `/x` becomes `{base}/x`, `#x` becomes
+/// `{post_url}#x`. `render::doc` emits these attributes double-quoted only.
+fn absolutize(html: &str, base: &str, post_url: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 64);
+    let mut rest = html;
+    while let Some(at) = rest.find('=') {
+        let (head, tail) = rest.split_at(at);
+        out.push_str(head);
+        let is_url_attr = head.ends_with(" href") || head.ends_with(" src");
+        let value = tail.strip_prefix("=\"");
+        match value {
+            Some(v) if is_url_attr && v.starts_with('/') && !v.starts_with("//") => {
+                out.push_str("=\"");
+                out.push_str(base);
+                rest = v;
+            }
+            Some(v) if is_url_attr && v.starts_with('#') => {
+                out.push_str("=\"");
+                out.push_str(post_url);
+                rest = v;
+            }
+            _ => {
+                out.push('=');
+                rest = &tail[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 async fn feed(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
     match render_feed(&state, &req_headers).await {
         Ok(res) => res,
@@ -104,7 +136,7 @@ async fn render_feed(state: &AppState, req_headers: &HeaderMap) -> Result<Respon
             xml.text("category", &tag.name);
         }
         xml.text("description", &description(&post.summary, &post.body_text));
-        xml.cdata("content:encoded", &post.body_html);
+        xml.cdata("content:encoded", &absolutize(&post.body_html, base, &link));
         xml.close("item");
     }
     xml.close("channel");

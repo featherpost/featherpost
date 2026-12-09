@@ -987,7 +987,8 @@ main.wrap {
 }
 
 /* Fonts an author may pick (render::doc::FONTS). Lora and Noto Serif are
-   fallback stacks only; the other three ship with the theme. */
+   fallback stacks only; the other four (Literata, Be Vietnam Pro, Inter and
+   Source Serif 4) ship with the theme. */
 .font-literata {
   font-family: Literata, Georgia, serif;
 }
