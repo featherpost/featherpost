@@ -5,15 +5,26 @@ import { createAutosave } from "./autosave.js";
 import { mountToolbar, el } from "./toolbar.js";
 import { mountSettings } from "./settings.js";
 import { previewSubmit } from "./preview.js";
+import {
+  LOCAL_PREFIX,
+  OFFER_PREFIX,
+  CLEAR_KEY,
+  takeStatusParams,
+  clearMarker,
+  keysToClear,
+  errorCode,
+  leaveWarning,
+  isSettingsField,
+  submitStep,
+  sameText,
+  pickOffer,
+} from "./editor_logic.js";
 
 /** The document, or null for one with no blocks (ProseMirror needs at
  * least one; TipTap then starts with an empty paragraph). */
 function usable(doc) {
   return doc && Array.isArray(doc.content) && doc.content.length > 0 ? doc : null;
 }
-
-const LOCAL_PREFIX = "featherpost:draft:";
-const CLEAR_KEY = "featherpost:clear";
 
 function main() {
   const dataNode = document.getElementById("post-data");
@@ -91,12 +102,22 @@ function main() {
     }
   }
 
-  // After a successful form save the page comes back with ?saved=.
+  // The server has shown `saved`/`notice` already: take them out of the
+  // address so a reload, or a form sent after the session ended (whose
+  // sign-in comes back to this address), does not repeat them.
+  const params = takeStatusParams(location.search);
+  if (params.saved !== null || params.notice !== null) {
+    history.replaceState(history.state, "", `${location.pathname}${params.search}${location.hash}`);
+  }
+  // After a form save: remove the local copy only if the server confirms a
+  // save made after the submit (a newer revision of the same post).
   try {
-    const pending = sessionStorage.getItem(CLEAR_KEY);
-    if (pending && new URLSearchParams(location.search).has("saved")) {
-      for (const key of JSON.parse(pending)) localStorage.removeItem(key);
-    }
+    const keys = keysToClear(sessionStorage.getItem(CLEAR_KEY), {
+      postId: data.id ?? null,
+      revisionId: data.revision_id ?? null,
+      confirmed: params.saved !== null || params.notice !== null,
+    });
+    for (const key of keys) localStorage.removeItem(key);
     sessionStorage.removeItem(CLEAR_KEY);
   } catch {
     // Ignore.
@@ -119,8 +140,8 @@ function main() {
       json = null;
     }
     if (!res.ok || json === null) {
-      // No JSON error code: treat it like a network failure and retry.
-      const code = json?.error?.code ?? "network";
+      // Not JSON (e.g. a reverse proxy's page): read the HTTP status.
+      const code = errorCode(res.status, json);
       throw Object.assign(new Error(code), { code });
     }
     return json;
@@ -131,8 +152,9 @@ function main() {
   function ensurePost() {
     if (data.id != null) return Promise.resolve();
     creating ??= api("/posts")
-      .then(({ id, edit_url }) => {
+      .then(({ id, edit_url, revision_id }) => {
         data.id = id;
+        data.revision_id = revision_id ?? null;
         history.replaceState(null, "", edit_url);
         form.action = `/admin/posts/${id}`;
         form.dataset.postId = String(id);
@@ -207,43 +229,62 @@ function main() {
     if (document.visibilityState === "visible") autosave.retry();
   });
 
+  // Summary, slug, tags and the schedule time are saved only by the form.
+  let settingsDirty = false;
+  const markSettings = (event) => {
+    if (isSettingsField(event.target)) settingsDirty = true;
+  };
+  form.addEventListener("input", markSettings);
+  form.addEventListener("change", markSettings);
+
   window.addEventListener("beforeunload", (event) => {
-    if (submitting) return;
-    const s = autosave.state();
-    // Only a stop whose text was written to this device is safe to leave.
-    const unsaved =
-      s.kind === "pending" || s.kind === "saving" || s.kind === "error" || (s.kind === "stopped" && s.kept !== true);
-    if (unsaved) {
+    if (leaveWarning({ state: autosave.state(), settingsDirty, submitting })) {
       event.preventDefault();
       event.returnValue = "";
     }
   });
 
-  let saveSettled = false;
+  // "editing", "waiting" (for an autosave in flight), "resuming", "sent".
+  let phase = "editing";
   form.addEventListener("submit", (event) => {
+    const step = submitStep(phase, autosave.state().kind);
+    // A second click while the form is on its way: a new post would be
+    // created twice.
+    if (step === "ignore") {
+      event.preventDefault();
+      return;
+    }
     // A save in flight (perhaps creating the post) must finish first: a
     // late autosave would land after the form's save and come back as
     // "unsaved changes", and a post still being created would be created
     // twice. Stop autosave, wait, then send the form.
-    if (!saveSettled && autosave.state().kind === "saving") {
+    if (step === "wait") {
       event.preventDefault();
+      phase = "waiting";
       submitting = true;
       autosave.cancel();
       const submitter = event.submitter;
       autosave.idle().then(() => {
-        saveSettled = true;
+        phase = "resuming";
         form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
       });
       return;
     }
+    phase = "sent";
     contentField.value = JSON.stringify(editor.getJSON());
     settings.beforeSubmit(event.submitter);
     submitting = true;
     autosave.cancel();
+    // Keep the text on this device until the server confirms the save: an
+    // expired session, a network or proxy error must not lose it.
+    if (!readOnly) keepLocal(snapshot());
     try {
       const keys = [localKey()];
       if (startedNew) keys.push(`${LOCAL_PREFIX}new`);
-      sessionStorage.setItem(CLEAR_KEY, JSON.stringify(keys));
+      sessionStorage.setItem(
+        CLEAR_KEY,
+        clearMarker({ keys, postId: data.id ?? null, revisionId: data.revision_id ?? null }),
+      );
     } catch {
       // Ignore.
     }
@@ -265,19 +306,51 @@ function main() {
   });
 
   // Offer unsaved work: a copy on this device newer than everything on the
-  // server, else the server's autosave.
+  // server, else the server's autosave. The offered copy is kept under its
+  // own key until Restore or Discard, so typing while the banner shows
+  // (which autosaves over the server copy and clears the local one) does
+  // not lose it; an unanswered offer comes back on the next open.
   if (!readOnly) {
-    const stamp = (s) => {
-      const n = Date.parse(s ?? "");
-      return Number.isNaN(n) ? 0 : n;
-    };
-    const local = readLocal(localKey());
-    const newest = Math.max(stamp(data.autosave?.saved_at), stamp(data.revision_at));
-    if (local && stamp(local.saved_at) > newest) offer(local, true);
-    else if (data.autosave) offer(data.autosave, false);
+    const offerKey = `${OFFER_PREFIX}${data.id ?? "new"}`;
+    const pending = readLocal(offerKey);
+    const shown = snapshot();
+    const choice = pickOffer({
+      pending,
+      local: readLocal(localKey()),
+      autosave: data.autosave,
+      revisionAt: data.revision_at,
+      shown,
+    });
+    if (choice) {
+      try {
+        localStorage.setItem(
+          offerKey,
+          JSON.stringify({
+            title: choice.copy.title ?? "",
+            content: choice.copy.content,
+            saved_at: choice.copy.saved_at,
+            source: choice.source,
+          }),
+        );
+      } catch {
+        // Storage full or blocked: offered for this visit only.
+      }
+      offer(choice.copy, choice.source === "local", offerKey);
+    } else if (pending && sameText(pending, shown)) {
+      // The page already shows it: nothing left to offer.
+      forget(offerKey);
+    }
   }
 
-  function offer(copy, isLocal) {
+  function forget(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // Ignore.
+    }
+  }
+
+  function offer(copy, isLocal, offerKey) {
     const when = new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "short" }).format(new Date(copy.saved_at));
     const banner = el(
       "div",
@@ -295,6 +368,7 @@ function main() {
               if (title) title.value = copy.title ?? "";
               editor.commands.setContent(usable(copy.content) ?? "");
               banner.remove();
+              forget(offerKey);
               changed();
               editor.commands.focus();
             },
@@ -308,13 +382,10 @@ function main() {
             class: "button",
             onclick: () => {
               banner.remove();
-              if (isLocal) {
-                try {
-                  localStorage.removeItem(localKey());
-                } catch {
-                  // Ignore.
-                }
-              }
+              forget(offerKey);
+              // Remove this device's copy only if it is still the one
+              // offered, not newer text kept since.
+              if (isLocal && readLocal(localKey())?.saved_at === copy.saved_at) forget(localKey());
               title?.focus();
             },
           },

@@ -116,7 +116,8 @@ export function mountSettings({ form, t }) {
                   tags.value = splitTags(tags.value)
                     .filter((x) => x !== tag)
                     .join(", ");
-                  render();
+                  // As if typed: redraws the chips and marks the form changed.
+                  tags.dispatchEvent(new Event("input", { bubbles: true }));
                   tags.focus();
                 },
               },
