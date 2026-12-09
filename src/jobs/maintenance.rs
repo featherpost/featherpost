@@ -16,7 +16,8 @@ const FIRST_DELAY: Duration = Duration::from_secs(60);
 const DAILY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 const WEEKLY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
 
-/// When the daily and weekly steps last ran.
+/// When the daily and weekly steps last succeeded. A failed step stays due
+/// and is tried again on the next run.
 #[derive(Default)]
 pub struct Schedule {
     pub last_daily: Option<jiff::Timestamp>,
@@ -60,9 +61,11 @@ pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Repo
         }
     }
     if due(schedule.last_daily, now, DAILY) {
-        schedule.last_daily = Some(now);
         match db.optimize().await {
-            Ok(()) => report.optimized = true,
+            Ok(()) => {
+                schedule.last_daily = Some(now);
+                report.optimized = true;
+            }
             Err(err) => {
                 tracing::warn!(%err, "maintenance: PRAGMA optimize failed");
                 report.failures += 1;
@@ -70,9 +73,9 @@ pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Repo
         }
     }
     if due(schedule.last_weekly, now, WEEKLY) {
-        schedule.last_weekly = Some(now);
         match db.integrity_check().await {
             Ok(ok) => {
+                schedule.last_weekly = Some(now);
                 if !ok {
                     tracing::error!("maintenance: database integrity check failed");
                 }

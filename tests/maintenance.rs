@@ -95,8 +95,22 @@ async fn maintenance_step_failure_does_not_stop_the_run() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
     let report = run(&app.db, base(), &mut Schedule::default()).await;
-    assert!(report.failures >= 2, "{report:?}");
+    // Purge, checkpoint and optimize need the write pool; the integrity check
+    // reads, so it still ran.
+    assert_eq!(report.failures, 3, "{report:?}");
     assert!(report.integrity_ok.is_some());
+}
+
+#[tokio::test]
+async fn failed_steps_are_not_marked_done() {
+    let app = app_with(&[]).await;
+    app.db.write.close().await;
+    let mut schedule = Schedule::default();
+    run(&app.db, base(), &mut schedule).await;
+    // The failed optimize is retried next hour; the integrity check that ran
+    // is not.
+    assert_eq!(schedule.last_daily, None);
+    assert_eq!(schedule.last_weekly, Some(base()));
 }
 
 async fn finishes(handle: tokio::task::JoinHandle<()>) -> bool {
