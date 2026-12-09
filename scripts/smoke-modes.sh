@@ -87,15 +87,36 @@ start_server() {
     fi
     i=0
     until curl -fsS -o /dev/null "http://127.0.0.1:$PORT/healthz" 2>/dev/null; do
+        # Stop waiting as soon as the server is gone: its log says why.
+        if ! server_running; then
+            fail_with_logs "$mode" "server exited during startup"
+        fi
         i=$((i + 1))
         if [ "$i" -gt 60 ]; then
-            echo "FAIL [$mode] server did not become healthy" >&2
-            [ -f "$WORK/$mode.log" ] && cat "$WORK/$mode.log" >&2
-            [ -n "$CONTAINER" ] && docker logs "$CONTAINER" >&2
-            exit 1
+            fail_with_logs "$mode" "server did not become healthy"
         fi
         sleep 1
     done
+}
+
+# server_running: true while the started binary or container is alive.
+server_running() {
+    if [ -n "$PID" ]; then
+        kill -0 "$PID" 2>/dev/null
+    else
+        [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = "true" ]
+    fi
+}
+
+# fail_with_logs MODE MESSAGE: print the server's log and stop the script.
+fail_with_logs() {
+    echo "FAIL [$1] $2" >&2
+    if [ -n "$CONTAINER" ]; then
+        docker logs "$CONTAINER" >&2 || true
+    elif [ -f "$WORK/$1.log" ]; then
+        cat "$WORK/$1.log" >&2
+    fi
+    exit 1
 }
 
 # check MODE HOST PATH STATUS [LOCATION_PATH]

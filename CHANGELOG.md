@@ -51,15 +51,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - Hourly database maintenance job: removes expired and idle sessions, checkpoints the WAL, runs `PRAGMA optimize` daily and `PRAGMA integrity_check` weekly.
 - Release upgrade test: every released database fixture in `tests/fixtures/upgrade/` must migrate and render with the current code.
 - `scripts/smoke-modes.sh`, a smoke test of the `local`, `split` and `single` modes against a Docker image or a binary, run in CI.
-
-### Changed
-- Preview links now render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
-- `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is now required in `split` and `single` mode.
-- The admin `Content-Security-Policy` and `X-Robots-Tag` headers now apply in `single` and `local` mode too.
-- Heading ids of headings longer than 76 characters may change when the post is saved again.
-
-### Fixed
-- Caddyfiles: raise the admin request body limit from 60 MB to 110 MB so zip uploads up to the default 100 MB limit are not rejected by the proxy.
+- Preview links render through the theme, with the banner in the site language and a policy that allows the theme's styles and fonts.
+- `SESSION_SECRET` (or `SESSION_SECRET_FILE`) of at least 32 bytes is required in `split` and `single` mode.
+- The admin `Content-Security-Policy` and `X-Robots-Tag` headers apply in every deployment mode.
+- Heading ids are cut to at most 76 characters of text after the `h-` prefix, with a `-2`, `-3` suffix on repeats.
+- Caddyfiles allow admin request bodies of up to 110 MB, so zip uploads up to the default 100 MB limit pass the proxy.
 
 [Unreleased]: https://github.com/featherpost/featherpost/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/featherpost/featherpost/releases/tag/v0.1.0
