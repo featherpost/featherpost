@@ -158,6 +158,108 @@ pub async fn due_scheduled(db: impl SqliteExecutor<'_>, now: &str) -> anyhow::Re
     .await?)
 }
 
+/// A post as shown in lists.
+#[derive(Clone, Debug, sqlx::FromRow, serde::Serialize)]
+pub struct PostListRow {
+    pub id: i64,
+    pub slug: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub status: String,
+    pub published_at: Option<String>,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+}
+
+const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
+     posts.updated_at, posts.deleted_at";
+
+/// One page of posts for the admin, most recently changed first: trashed
+/// posts only (`trashed`), or live posts, optionally with one status.
+pub async fn list_admin<'c, E>(
+    db: E,
+    status: Option<&str>,
+    trashed: bool,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<PostListRow>, i64)>
+where
+    E: SqliteExecutor<'c> + Copy,
+{
+    let trash = if trashed { "IS NOT NULL" } else { "IS NULL" };
+    let filter = format!("WHERE deleted_at {trash} AND (?1 IS NULL OR status = ?1)");
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+    )))
+    .bind(status)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(db)
+    .await?;
+    let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM posts {filter}"
+    )))
+    .bind(status)
+    .fetch_one(db)
+    .await?;
+    Ok((rows, total))
+}
+
+/// One page of published posts, newest first, optionally with one tag.
+pub async fn list_published<'c, E>(
+    db: E,
+    tag_id: Option<i64>,
+    limit: i64,
+    offset: i64,
+) -> anyhow::Result<(Vec<PostListRow>, i64)>
+where
+    E: SqliteExecutor<'c> + Copy,
+{
+    let filter = "WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
+                  AND (?1 IS NULL OR EXISTS (SELECT 1 FROM post_tags \
+                  WHERE post_tags.post_id = posts.id AND post_tags.tag_id = ?1))";
+    let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM posts {filter} \
+         ORDER BY posts.published_at DESC, posts.id DESC LIMIT ?2 OFFSET ?3"
+    )))
+    .bind(tag_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(db)
+    .await?;
+    let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM posts {filter}"
+    )))
+    .bind(tag_id)
+    .fetch_one(db)
+    .await?;
+    Ok((rows, total))
+}
+
+/// List rows for these IDs, in the order given.
+pub async fn list_by_ids(
+    db: impl SqliteExecutor<'_>,
+    ids: &[i64],
+) -> anyhow::Result<Vec<PostListRow>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let json = serde_json::to_string(ids)?;
+    let rows: Vec<PostListRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {LIST_COLUMNS} FROM posts WHERE posts.id IN (SELECT value FROM json_each(?))"
+    )))
+    .bind(json)
+    .fetch_all(db)
+    .await?;
+    let mut ordered = Vec::with_capacity(rows.len());
+    for id in ids {
+        if let Some(row) = rows.iter().find(|row| row.id == *id) {
+            ordered.push(row.clone());
+        }
+    }
+    Ok(ordered)
+}
+
 /// Put a post into the search index, replacing its previous entry. Callers
 /// pass text already folded with `services::search::fold_d`.
 pub async fn index(

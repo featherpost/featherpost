@@ -624,3 +624,213 @@ async fn editing_published_post_keeps_published_at() {
         ("published", published_at)
     );
 }
+
+// ---- Queries for the admin list and the public site ----
+
+use featherpost::services::posts::AdminFilter;
+
+async fn published_post(e: &Env, title: &str, text: &str, tags: &[&str]) -> i64 {
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    let content = doc_with(text);
+    posts::save(&e.db, &e.user, id, &draft(title, &content, tags))
+        .await
+        .unwrap();
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn public_reads_hide_drafts_scheduled_and_trashed() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let draft_id = saved(&e, "Draft", "x").await;
+    let scheduled = saved(&e, "Scheduled", "x").await;
+    posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)
+        .await
+        .unwrap();
+    let live = published_post(&e, "Live", "x", &[]).await;
+    let trashed = published_post(&e, "Trashed", "x", &[]).await;
+    posts::trash(&e.db, &e.user, trashed).await.unwrap();
+
+    let page = posts::list_published(&e.db, 1, 10).await.unwrap();
+    assert_eq!(page.items.iter().map(|p| p.id).collect::<Vec<_>>(), [live]);
+    assert_eq!(page.total, 1);
+    for id in [draft_id, scheduled, trashed] {
+        let slug = post(&e, id).await.slug.unwrap();
+        assert!(
+            posts::published_by_slug(&e.db, &slug)
+                .await
+                .unwrap()
+                .is_none(),
+            "{slug}"
+        );
+    }
+    let shown = posts::published_by_slug(&e.db, "live")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((shown.id, shown.title.as_str()), (live, "Live"));
+}
+
+#[tokio::test]
+async fn published_by_slug_serves_saved_content_not_autosave() {
+    let e = env().await;
+    let id = published_post(&e, "Live", "saved text", &["Rust"]).await;
+    posts::autosave(&e.db, &e.user, id, "Live", &doc_with("unsaved"))
+        .await
+        .unwrap();
+    let shown = posts::published_by_slug(&e.db, "live")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(shown.body_html, "<p>saved text</p>");
+    assert_eq!(
+        shown
+            .tags
+            .iter()
+            .map(|t| t.slug.as_str())
+            .collect::<Vec<_>>(),
+        ["rust"]
+    );
+    assert!(shown.fonts.is_empty());
+}
+
+#[tokio::test]
+async fn list_published_orders_and_pages() {
+    let e = env().await;
+    let a = published_post(&e, "A", "x", &[]).await;
+    let b = published_post(&e, "B", "x", &[]).await;
+    let c = published_post(&e, "C", "x", &[]).await;
+    let first = posts::list_published(&e.db, 1, 2).await.unwrap();
+    assert_eq!(first.items.iter().map(|p| p.id).collect::<Vec<_>>(), [c, b]);
+    assert_eq!(
+        (first.total, first.pages(), first.page, first.per_page),
+        (3, 2, 1, 2)
+    );
+    let second = posts::list_published(&e.db, 2, 2).await.unwrap();
+    assert_eq!(second.items.iter().map(|p| p.id).collect::<Vec<_>>(), [a]);
+    let zero = posts::list_published(&e.db, 0, 2).await.unwrap();
+    assert_eq!(zero.page, 1);
+    assert_eq!(zero.items.len(), 2);
+    let clamped = posts::list_published(&e.db, 1, 1000).await.unwrap();
+    assert_eq!(clamped.per_page, 50);
+    let none = posts::list_published(&e.db, 1, 0).await.unwrap();
+    assert_eq!(none.per_page, 1);
+    let past_end = posts::list_published(&e.db, 9, 2).await.unwrap();
+    assert!(past_end.items.is_empty());
+    assert_eq!(past_end.total, 3);
+}
+
+#[tokio::test]
+async fn by_tag() {
+    let e = env().await;
+    let tagged = published_post(&e, "Tagged", "x", &["Rust"]).await;
+    published_post(&e, "Other", "x", &["Go"]).await;
+    let hidden = saved(&e, "Hidden", "x").await;
+    posts::save(
+        &e.db,
+        &e.user,
+        hidden,
+        &draft("Hidden", &doc_with("x"), &["Rust"]),
+    )
+    .await
+    .unwrap();
+    let (tag, page) = posts::list_published_by_tag(&e.db, "rust", 1, 10)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(tag.name, "Rust");
+    assert_eq!(
+        page.items.iter().map(|p| p.id).collect::<Vec<_>>(),
+        [tagged]
+    );
+    assert_eq!(page.total, 1);
+    assert!(
+        posts::list_published_by_tag(&e.db, "nope", 1, 10)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn search_ignores_accents_and_d() {
+    let e = env().await;
+    let id = published_post(&e, "Đường về nhà", "Sao lưu dữ liệu", &[]).await;
+    saved(&e, "Đường nháp", "draft").await;
+    for q in ["duong", "ve nha", "sao luu", "DỮ", "đường", "Duong Ve"] {
+        let page = posts::search_published(&e.db, q, 1, 10).await.unwrap();
+        assert_eq!(
+            page.items.iter().map(|p| p.id).collect::<Vec<_>>(),
+            [id],
+            "{q}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn search_survives_fts_syntax() {
+    let e = env().await;
+    published_post(&e, "C++ and Rust", "x", &[]).await;
+    for q in [
+        "c++",
+        "\"unbalanced",
+        "-foo",
+        "NEAR(",
+        "title:x",
+        "*",
+        "\"\"",
+        "AND OR NOT",
+        "",
+        "   ",
+        "a\"b\"c",
+        "^",
+        "(x",
+    ] {
+        let page = posts::search_published(&e.db, q, 1, 10).await;
+        assert!(page.is_ok(), "{q:?}: {page:?}");
+    }
+    let hits = posts::search_published(&e.db, "c++", 1, 10).await.unwrap();
+    assert_eq!(hits.total, 1);
+    assert_eq!(
+        posts::search_published(&e.db, "", 1, 10)
+            .await
+            .unwrap()
+            .total,
+        0
+    );
+}
+
+#[tokio::test]
+async fn admin_filters() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let draft_id = saved(&e, "Draft", "x").await;
+    let scheduled = saved(&e, "Scheduled", "x").await;
+    posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)
+        .await
+        .unwrap();
+    let live = published_post(&e, "Live", "x", &[]).await;
+    let trashed = saved(&e, "Trashed", "x").await;
+    posts::trash(&e.db, &e.user, trashed).await.unwrap();
+    let ids = async |f: AdminFilter| {
+        let mut ids: Vec<i64> = posts::list_admin(&e.db, f, 1, 50)
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(AdminFilter::All).await, [draft_id, scheduled, live]);
+    assert_eq!(ids(AdminFilter::Drafts).await, [draft_id]);
+    assert_eq!(ids(AdminFilter::Scheduled).await, [scheduled]);
+    assert_eq!(ids(AdminFilter::Published).await, [live]);
+    assert_eq!(ids(AdminFilter::Trash).await, [trashed]);
+    let trash = posts::list_admin(&e.db, AdminFilter::Trash, 1, 50)
+        .await
+        .unwrap();
+    assert!(trash.items[0].deleted_at.is_some());
+}

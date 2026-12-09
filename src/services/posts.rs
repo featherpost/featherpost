@@ -9,7 +9,7 @@ use crate::render::doc::{self, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
-use crate::services::search::fold_d;
+use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
 
@@ -320,6 +320,180 @@ async fn trashed_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, Servic
         return Err(ServiceError::Conflict("not_in_trash"));
     }
     Ok(post)
+}
+
+pub use crate::repo::posts::PostListRow as PostListItem;
+
+const MAX_PER_PAGE: u32 = 50;
+
+/// One page of results. `page` starts at 1.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    pub total: i64,
+    pub page: u32,
+    pub per_page: u32,
+}
+
+impl<T> Page<T> {
+    /// Number of pages (at least 1).
+    pub fn pages(&self) -> u32 {
+        let per_page = i64::from(self.per_page.max(1));
+        u32::try_from((self.total + per_page - 1) / per_page)
+            .unwrap_or(u32::MAX)
+            .max(1)
+    }
+}
+
+/// Which posts the admin list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminFilter {
+    /// Every post not in the trash.
+    All,
+    Drafts,
+    Scheduled,
+    Published,
+    Trash,
+}
+
+/// A published post, ready for the theme.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PublicPost {
+    pub id: i64,
+    pub slug: String,
+    pub title: String,
+    pub summary: String,
+    pub published_at: String,
+    /// Sanitised HTML from `render::doc`.
+    pub body_html: String,
+    pub fonts: Vec<String>,
+    pub tags: Vec<Tag>,
+}
+
+/// Clamp paging input: page from 1, 1 to 50 per page. Returns
+/// (page, per_page, limit, offset).
+fn paging(page: u32, per_page: u32) -> (u32, u32, i64, i64) {
+    let page = page.max(1);
+    let per_page = per_page.clamp(1, MAX_PER_PAGE);
+    let offset = (i64::from(page) - 1) * i64::from(per_page);
+    (page, per_page, i64::from(per_page), offset)
+}
+
+pub async fn list_admin(
+    db: &Db,
+    filter: AdminFilter,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (status, trashed) = match filter {
+        AdminFilter::All => (None, false),
+        AdminFilter::Drafts => (Some("draft"), false),
+        AdminFilter::Scheduled => (Some("scheduled"), false),
+        AdminFilter::Published => (Some("published"), false),
+        AdminFilter::Trash => (None, true),
+    };
+    let (items, total) = repo::posts::list_admin(&db.read, status, trashed, limit, offset).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// A published post by slug; `None` for drafts, scheduled and trashed posts.
+pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>, ServiceError> {
+    let Some(post) = repo::posts::find_by_slug(&db.read, slug).await? else {
+        return Ok(None);
+    };
+    if post.status != "published" || post.deleted_at.is_some() {
+        return Ok(None);
+    }
+    let revision_id = post
+        .current_revision_id
+        .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
+    let revision = repo::revisions::find(&db.read, revision_id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("revision {revision_id} missing"))?;
+    let fonts = serde_json::from_str(&revision.fonts_used).unwrap_or_default();
+    let tags = repo::tags::for_post(&db.read, post.id).await?;
+    Ok(Some(PublicPost {
+        id: post.id,
+        slug: post.slug.unwrap_or_default(),
+        title: post.title,
+        summary: post.summary,
+        published_at: post.published_at.unwrap_or_default(),
+        body_html: revision.body_html,
+        fonts,
+        tags,
+    }))
+}
+
+/// Published posts, newest first.
+pub async fn list_published(
+    db: &Db,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (items, total) = repo::posts::list_published(&db.read, None, limit, offset).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
+}
+
+/// Published posts with a tag; `None` when the tag does not exist.
+pub async fn list_published_by_tag(
+    db: &Db,
+    tag_slug: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Option<(Tag, Page<PostListItem>)>, ServiceError> {
+    let Some(tag) = repo::tags::find_by_slug(&db.read, tag_slug).await? else {
+        return Ok(None);
+    };
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let (items, total) = repo::posts::list_published(&db.read, Some(tag.id), limit, offset).await?;
+    Ok(Some((
+        tag,
+        Page {
+            items,
+            total,
+            page,
+            per_page,
+        },
+    )))
+}
+
+/// Search published posts, ignoring accents. Anything a reader types is
+/// safe: it never reaches FTS5 as query syntax.
+pub async fn search_published(
+    db: &Db,
+    query: &str,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
+    let (page, per_page, limit, offset) = paging(page, per_page);
+    let Some(fts) = fts_query(query) else {
+        return Ok(Page {
+            items: Vec::new(),
+            total: 0,
+            page,
+            per_page,
+        });
+    };
+    let (ids, total) = repo::posts::search(&db.read, &fts, true, limit, offset).await?;
+    let items = repo::posts::list_by_ids(&db.read, &ids).await?;
+    Ok(Page {
+        items,
+        total,
+        page,
+        per_page,
+    })
 }
 
 /// The shared body of `save` and `restore_revision`; `tags: None` keeps the
