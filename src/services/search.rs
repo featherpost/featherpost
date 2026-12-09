@@ -15,7 +15,8 @@ pub fn fold_d(s: &str) -> String {
 pub fn fts_query(input: &str) -> Option<String> {
     let folded = fold_d(input);
     let terms: Vec<String> = folded
-        .split_whitespace()
+        // Control characters (NUL ends an FTS5 string) separate terms too.
+        .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|term| term.chars().any(char::is_alphanumeric))
         .take(MAX_TERMS)
         .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
@@ -46,6 +47,8 @@ mod tests {
         assert_eq!(fts_query(" - * "), None);
         assert_eq!(fts_query(""), None);
         assert_eq!(fts_query("Đường").as_deref(), Some(r#""Dường"*"#));
+        assert_eq!(fts_query("a\u{0}b").as_deref(), Some(r#""a" "b"*"#));
+        assert_eq!(fts_query("\u{0}\u{1f}"), None);
     }
 
     #[test]

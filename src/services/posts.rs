@@ -446,7 +446,8 @@ pub async fn list_published(
     })
 }
 
-/// Published posts with a tag; `None` when the tag does not exist.
+/// Published posts with a tag; `None` when the tag does not exist or no
+/// published post uses it (so drafts do not reveal their tags).
 pub async fn list_published_by_tag(
     db: &Db,
     tag_slug: &str,
@@ -458,6 +459,9 @@ pub async fn list_published_by_tag(
     };
     let (page, per_page, limit, offset) = paging(page, per_page);
     let (items, total) = repo::posts::list_published(&db.read, Some(tag.id), limit, offset).await?;
+    if total == 0 {
+        return Ok(None);
+    }
     Ok(Some((
         tag,
         Page {
@@ -506,6 +510,10 @@ async fn save_in(
     tags: Option<&[&str]>,
 ) -> Result<(), ServiceError> {
     let title = valid_title(draft.title)?;
+    // Readers see published posts and will see scheduled ones: keep a title.
+    if title.is_empty() && post.status != "draft" {
+        return Err(ServiceError::InvalidInput("error.post_title_required"));
+    }
     let summary = draft.summary.trim();
     if summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(ServiceError::InvalidInput("error.post_summary"));

@@ -754,6 +754,77 @@ async fn by_tag() {
 }
 
 #[tokio::test]
+async fn tags_of_unpublished_posts_stay_hidden() {
+    let e = env().await;
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft("Secret", &doc_with("x"), &["Acquisition of Foo"]),
+    )
+    .await
+    .unwrap();
+    assert!(
+        posts::list_published_by_tag(&e.db, "acquisition-of-foo", 1, 10)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn published_or_scheduled_post_keeps_a_title() {
+    let e = env().await;
+    let now = Timestamp::now();
+    let live = published_post(&e, "Live", "x", &[]).await;
+    let scheduled = saved(&e, "Later", "x").await;
+    posts::schedule(&e.db, &e.user, scheduled, at(now, 3600), now)
+        .await
+        .unwrap();
+    for id in [live, scheduled] {
+        match posts::save(&e.db, &e.user, id, &draft("   ", &doc_with("y"), &[])).await {
+            Err(ServiceError::InvalidInput(k)) => assert_eq!(k, "error.post_title_required"),
+            other => panic!("{other:?}"),
+        }
+    }
+    // Restoring an untitled revision of a published post is refused too.
+    let id = saved(&e, "", "x").await;
+    let untitled = post(&e, id).await.current_revision_id.unwrap();
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft("Now titled", &doc_with("x"), &[]),
+    )
+    .await
+    .unwrap();
+    posts::publish(&e.db, &e.user, id).await.unwrap();
+    assert!(matches!(
+        posts::restore_revision(&e.db, &e.user, id, untitled).await,
+        Err(ServiceError::InvalidInput("error.post_title_required"))
+    ));
+    assert_eq!(
+        posts::published_by_slug(&e.db, "now-titled")
+            .await
+            .unwrap()
+            .unwrap()
+            .title,
+        "Now titled"
+    );
+}
+
+#[tokio::test]
+async fn purged_post_ids_are_not_reused() {
+    let e = env().await;
+    let id = saved(&e, "T", "x").await;
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    posts::purge(&e.db, &e.user, id).await.unwrap();
+    let next = posts::create(&e.db, &e.user).await.unwrap();
+    assert!(next > id, "{next} reuses {id}");
+}
+
+#[tokio::test]
 async fn search_ignores_accents_and_d() {
     let e = env().await;
     let id = published_post(&e, "Đường về nhà", "Sao lưu dữ liệu", &[]).await;
@@ -773,6 +844,9 @@ async fn search_survives_fts_syntax() {
     let e = env().await;
     published_post(&e, "C++ and Rust", "x", &[]).await;
     for q in [
+        "a\u{0}b",
+        "\u{0}",
+        "x\u{1}y\u{7f}",
         "c++",
         "\"unbalanced",
         "-foo",

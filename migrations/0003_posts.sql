@@ -3,7 +3,7 @@
 -- milestones.
 
 CREATE TABLE posts (
-    id                  INTEGER PRIMARY KEY,
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT, -- never reused: audit rows name posts by ID
     kind                TEXT NOT NULL DEFAULT 'text' CHECK (kind IN ('text', 'html')),
     slug                TEXT UNIQUE,                 -- NULL while an untitled draft
     title               TEXT NOT NULL DEFAULT '',
