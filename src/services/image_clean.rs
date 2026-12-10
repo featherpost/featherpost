@@ -44,13 +44,6 @@ pub(crate) fn clean(format: ImageFormat, bytes: &[u8]) -> Result<Vec<u8>, CleanE
 
 /// The orientation (Exif tag 0x0112) of a JPEG, from its first Exif block;
 /// `None` when there is none or the file cannot be read.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the variants worker reads it to turn pictures upright"
-    )
-)]
 pub(crate) fn jpeg_orientation(bytes: &[u8]) -> Option<u16> {
     let (segments, _) = jpeg_segments(bytes).ok()?;
     segments
@@ -202,7 +195,7 @@ fn jpeg_segments(bytes: &[u8]) -> Result<(Vec<Segment>, usize), CleanError> {
 }
 
 /// An APP1 Exif segment with only IFD0 tag 0x0112 (big-endian).
-fn orientation_segment(orientation: u16) -> Vec<u8> {
+pub(crate) fn orientation_segment(orientation: u16) -> Vec<u8> {
     let mut s = vec![0xFF, 0xE1, 0x00, 0x22];
     s.extend_from_slice(b"Exif\0\0MM\x00\x2a\x00\x00\x00\x08\x00\x01");
     s.extend_from_slice(&[0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01]);
@@ -355,7 +348,7 @@ fn clean_webp(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
 
 /// The end of the GIF data sub-blocks starting at `i` (after the empty
 /// block that closes them).
-fn gif_sub_blocks_end(bytes: &[u8], mut i: usize) -> Result<usize, CleanError> {
+pub(crate) fn gif_sub_blocks_end(bytes: &[u8], mut i: usize) -> Result<usize, CleanError> {
     loop {
         let n = usize::from(*bytes.get(i).ok_or(CleanError::Malformed)?);
         i += 1 + n;
@@ -369,7 +362,7 @@ fn gif_sub_blocks_end(bytes: &[u8], mut i: usize) -> Result<usize, CleanError> {
 }
 
 /// Bytes of a GIF colour table given a packed field with its flag in bit 7.
-fn gif_colour_table(packed: u8) -> usize {
+pub(crate) fn gif_colour_table(packed: u8) -> usize {
     if packed & 0x80 == 0 {
         0
     } else {

@@ -18,6 +18,11 @@ pub mod staging;
 pub mod tags;
 pub mod themes;
 pub mod users;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the media variants worker calls it")
+)]
+pub mod variants;
 
 /// Error returned by every service; handlers map it to a response.
 #[derive(Debug, thiserror::Error)]
