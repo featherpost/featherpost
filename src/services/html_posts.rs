@@ -1,0 +1,1034 @@
+//! Static HTML posts: an uploaded `.html` file or `.zip` bundle shown as a
+//! post. Each upload is an immutable version stored in
+//! `DATA_DIR/pages/<post_id>/v<n>/`; the post names its live version. The
+//! rest of the life cycle (publish, schedule, trash, restore, purge, tags,
+//! slug) is the one of `services::posts`.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use bytes::Bytes;
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use sqlx::SqliteConnection;
+
+use crate::db::Db;
+use crate::repo;
+use crate::repo::html_pages::{NewVersion, VersionRow};
+use crate::services::archive::{self, Entry, Limits};
+use crate::services::posts::{self, MAX_TITLE_CHARS, Post};
+use crate::services::search::fold_d;
+use crate::services::users::User;
+use crate::services::{ClearPages, ServiceError, staging};
+
+/// Largest `.zip` upload, in bytes (100 MiB).
+pub const HTML_ZIP_MAX: usize = 100 * 1024 * 1024;
+
+/// Largest single `.html` / `.htm` upload, in bytes (10 MiB).
+pub const HTML_FILE_MAX: usize = 10 * 1024 * 1024;
+
+/// Caps on what a bundle zip may unpack to.
+pub const HTML_ZIP_LIMITS: Limits = Limits {
+    max_entries: 2000,
+    max_total_bytes: 200 * 1024 * 1024,
+    max_ratio: 100,
+};
+
+/// File extensions stored from a bundle (compared in lower case). Other
+/// files are skipped and listed back to the admin.
+pub const ALLOWED_EXTENSIONS: &[&str] = &[
+    "html", "htm", "css", "js", "mjs", "json", "map", "txt", "xml", "csv", "svg", "png", "jpg",
+    "jpeg", "gif", "webp", "avif", "ico", "bmp", "woff", "woff2", "ttf", "otf", "eot", "wasm",
+    "mp3", "wav", "ogg",
+];
+
+/// The name a single uploaded page is stored under.
+const SINGLE_ENTRY: &str = "index.html";
+
+/// Most characters of entry text kept for search.
+const MAX_TEXT_CHARS: usize = 100_000;
+
+/// The parts of the application state the HTML post services work on (see
+/// `AppState::html_parts`).
+pub struct HtmlParts<'a> {
+    pub db: &'a Db,
+    /// `DATA_DIR/pages`.
+    pub pages_dir: PathBuf,
+    pub pages: &'a dyn ClearPages,
+}
+
+/// How an HTML post is shown on the public site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayMode {
+    /// In a frame inside the theme's post page.
+    Embedded,
+    /// A bare page with the frame filling the window.
+    Fullscreen,
+}
+
+impl DisplayMode {
+    /// The stored value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Embedded => "embedded",
+            Self::Fullscreen => "fullscreen",
+        }
+    }
+
+    /// Parse a stored or submitted value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "embedded" => Some(Self::Embedded),
+            "fullscreen" => Some(Self::Fullscreen),
+            _ => None,
+        }
+    }
+}
+
+/// A checked upload, before anything is written.
+#[derive(Debug)]
+pub struct Bundle {
+    /// Path of the entry page among `files`.
+    pub entry: String,
+    /// The files to store (allowed extensions only).
+    pub files: Vec<Entry>,
+    /// Paths not stored because of their type, sorted.
+    pub skipped: Vec<String>,
+    /// The first `<title>` of the entry page, decoded and trimmed.
+    pub title: Option<String>,
+    /// Visible text of the entry page, for search.
+    pub text: String,
+}
+
+/// One stored version of an HTML post.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct HtmlVersion {
+    pub id: i64,
+    pub post_id: i64,
+    pub version: i64,
+    /// Path of the entry page inside the version folder.
+    pub entry: String,
+    pub file_count: i64,
+    pub size_bytes: i64,
+    /// SHA-256 of the upload, lowercase hex.
+    pub sha256: String,
+    /// Paths of the upload that were not stored.
+    pub skipped: Vec<String>,
+    pub created_at: String,
+    pub created_by: Option<i64>,
+    /// Whether it is the post's live version.
+    pub current: bool,
+}
+
+impl HtmlVersion {
+    fn from_row(row: VersionRow, current_id: Option<i64>) -> Self {
+        let skipped = serde_json::from_str(&row.skipped).unwrap_or_else(|error| {
+            tracing::warn!(version_id = row.id, %error, "stored skipped list is not valid JSON");
+            Vec::new()
+        });
+        Self {
+            current: current_id == Some(row.id),
+            id: row.id,
+            post_id: row.post_id,
+            version: row.version,
+            entry: row.entry_file,
+            file_count: row.file_count,
+            size_bytes: row.size_bytes,
+            sha256: row.sha256,
+            skipped,
+            created_at: row.created_at,
+            created_by: row.created_by,
+        }
+    }
+}
+
+/// The folder of version `version` of post `post_id`.
+pub fn version_dir(pages_dir: &Path, post_id: i64, version: i64) -> PathBuf {
+    post_dir(pages_dir, post_id).join(format!("v{version}"))
+}
+
+/// The folder holding every version of post `post_id`.
+pub(crate) fn post_dir(pages_dir: &Path, post_id: i64) -> PathBuf {
+    pages_dir.join(post_id.to_string())
+}
+
+fn refused(key: &'static str) -> ServiceError {
+    ServiceError::Refused { key, detail: None }
+}
+
+fn internal(err: impl std::fmt::Display) -> ServiceError {
+    ServiceError::Internal(anyhow::anyhow!("{err}"))
+}
+
+/// The file name of an upload, without any folder a browser may send.
+fn base_name(upload_name: &str) -> &str {
+    upload_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(upload_name)
+        .trim()
+}
+
+/// The lower-case extension of a path (`""` when it has none).
+fn extension(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => ext.to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
+fn is_html(path: &str) -> bool {
+    matches!(extension(path).as_str(), "html" | "htm")
+}
+
+/// Check an upload: a single `.html`/`.htm` file (stored as `index.html`)
+/// or a `.zip` bundle (unpacked safely; files of other types skipped). The
+/// entry page is `index.html` (or `index.htm`) at the root, else the only
+/// `.html`/`.htm` file at the root. Refusals are `ServiceError::Refused`
+/// with an admin catalog key (`error.html_*`, `error.zip_*`).
+pub fn check_bundle(upload_name: &str, bytes: &[u8]) -> Result<Bundle, ServiceError> {
+    let name = base_name(upload_name);
+    let (entry, files, skipped) = match extension(name).as_str() {
+        "html" | "htm" => {
+            if bytes.len() > HTML_FILE_MAX {
+                return Err(refused("error.html_file_too_large"));
+            }
+            let file = Entry {
+                path: SINGLE_ENTRY.to_string(),
+                bytes: Bytes::copy_from_slice(bytes),
+            };
+            (SINGLE_ENTRY.to_string(), vec![file], Vec::new())
+        }
+        "zip" => {
+            if bytes.len() > HTML_ZIP_MAX {
+                return Err(refused("error.html_too_large"));
+            }
+            let entries = archive::read_zip(bytes, &HTML_ZIP_LIMITS).map_err(|err| {
+                ServiceError::Refused {
+                    key: err.key(),
+                    detail: err.path().map(str::to_string),
+                }
+            })?;
+            let (files, skipped): (Vec<Entry>, Vec<Entry>) = entries
+                .into_iter()
+                .partition(|e| ALLOWED_EXTENSIONS.contains(&extension(&e.path).as_str()));
+            let mut skipped: Vec<String> = skipped.into_iter().map(|e| e.path).collect();
+            skipped.sort();
+            let entry = find_entry(&files).ok_or_else(|| refused("error.html_no_entry"))?;
+            (entry, files, skipped)
+        }
+        _ => return Err(refused("error.html_type")),
+    };
+    let page = files
+        .iter()
+        .find(|f| f.path == entry)
+        .map(|f| f.bytes.clone())
+        .unwrap_or_default();
+    let PageText { title, text } = page_text(&page);
+    Ok(Bundle {
+        entry,
+        files,
+        skipped,
+        title,
+        text,
+    })
+}
+
+/// The entry page among the stored files of a bundle.
+fn find_entry(files: &[Entry]) -> Option<String> {
+    let root: Vec<&str> = files
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|p| !p.contains('/'))
+        .collect();
+    for index in ["index.html", "index.htm"] {
+        if let Some(found) = root.iter().find(|p| **p == index) {
+            return Some(found.to_string());
+        }
+    }
+    for index in ["index.html", "index.htm"] {
+        if let Some(found) = root.iter().find(|p| p.eq_ignore_ascii_case(index)) {
+            return Some(found.to_string());
+        }
+    }
+    let mut pages = root.iter().filter(|p| is_html(p));
+    match (pages.next(), pages.next()) {
+        (Some(only), None) => Some(only.to_string()),
+        _ => None,
+    }
+}
+
+/// What search and the default title take from a page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageText {
+    /// The first `<title>`: entities decoded, white space collapsed, at
+    /// most 200 characters; `None` when missing or blank.
+    pub title: Option<String>,
+    /// The visible text: no tags, comments, scripts, styles, `<noscript>`
+    /// or `<template>`; entities decoded; white space collapsed; at most
+    /// 100 000 characters.
+    pub text: String,
+}
+
+/// Elements whose content is not visible text (or, for `title`, is read
+/// on its own). Their content is skipped up to the matching end tag.
+const RAW_TEXT: &[&str] = &["script", "style", "noscript", "template", "title"];
+
+/// Elements that sit inside a word's flow; others separate words.
+const INLINE: &[&str] = &[
+    "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i", "kbd",
+    "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var", "wbr",
+];
+
+/// Read the title and the visible text of an HTML page. A small scanner,
+/// not a full HTML parser: it only has to find text for search and a
+/// default title, never to decide what is safe.
+pub fn page_text(html: &[u8]) -> PageText {
+    let html = String::from_utf8_lossy(html);
+    let html = html.as_ref();
+    let bytes = html.as_bytes();
+    // Same byte offsets as `html`: ASCII lower-casing keeps lengths.
+    let lower = html.to_ascii_lowercase();
+    let mut title = None;
+    let mut raw = String::new();
+    let mut text_start = 0;
+    let mut i = 0;
+    // Raw text grows by at most the page; stop well past the limit.
+    let budget = MAX_TEXT_CHARS * 8;
+    while i < bytes.len() && raw.len() < budget {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if lower[i..].starts_with("<!--") {
+            raw.push_str(&html[text_start..i]);
+            i = lower[i + 4..]
+                .find("-->")
+                .map_or(bytes.len(), |p| i + 4 + p + 3);
+            text_start = i;
+            continue;
+        }
+        let closing = bytes.get(i + 1) == Some(&b'/');
+        let name_at = i + 1 + usize::from(closing);
+        if !bytes
+            .get(name_at)
+            .is_some_and(|c| c.is_ascii_alphabetic() || (!closing && matches!(c, b'!' | b'?')))
+        {
+            // A `<` that starts no tag is text.
+            i += 1;
+            continue;
+        }
+        raw.push_str(&html[text_start..i]);
+        let end = tag_end(bytes, i);
+        let name = tag_name(&lower[name_at..end]);
+        i = end;
+        if !closing && RAW_TEXT.contains(&name) {
+            let close = format!("</{name}");
+            let content_end = lower[i..].find(&close).map_or(bytes.len(), |p| i + p);
+            if name == "title" && title.is_none() {
+                title =
+                    Some(clean(&html[i..content_end], MAX_TITLE_CHARS)).filter(|t| !t.is_empty());
+            }
+            i = if content_end < bytes.len() {
+                tag_end(bytes, content_end)
+            } else {
+                content_end
+            };
+            raw.push(' ');
+        } else if !INLINE.contains(&name) {
+            raw.push(' ');
+        }
+        text_start = i;
+    }
+    if raw.len() < budget {
+        raw.push_str(&html[text_start.min(bytes.len())..]);
+    }
+    PageText {
+        title,
+        text: clean(&raw, MAX_TEXT_CHARS),
+    }
+}
+
+/// The offset just past the `>` closing the tag that starts at `start`
+/// (the end of the input when there is none). Quotes count only around
+/// attribute values (after `=`), so a stray apostrophe ends nothing.
+fn tag_end(bytes: &[u8], start: usize) -> usize {
+    let mut quote: Option<u8> = None;
+    let mut after_equals = false;
+    for (j, &b) in bytes.iter().enumerate().skip(start + 1) {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'>' => return j + 1,
+                b'"' | b'\'' if after_equals => quote = Some(b),
+                b'=' => after_equals = true,
+                b if b.is_ascii_whitespace() => {}
+                _ => after_equals = false,
+            },
+        }
+    }
+    bytes.len()
+}
+
+/// The (lower-case) name at the start of a tag's text.
+fn tag_name(tag: &str) -> &str {
+    let end = tag
+        .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .unwrap_or(tag.len());
+    &tag[..end]
+}
+
+/// Decode entities, collapse white space, trim, keep at most `max` chars.
+fn clean(raw: &str, max: usize) -> String {
+    let decoded = decode_entities(raw);
+    let mut out = String::new();
+    let mut chars = 0;
+    for word in decoded.split_whitespace() {
+        if chars > 0 {
+            out.push(' ');
+            chars += 1;
+        }
+        out.push_str(word);
+        chars += word.chars().count();
+        if chars >= max {
+            break;
+        }
+    }
+    match out.char_indices().nth(max) {
+        Some((cut, _)) => out[..cut].trim_end().to_string(),
+        None => out,
+    }
+}
+
+/// Decode `&amp; &lt; &gt; &quot; &apos; &nbsp;` and numeric references;
+/// anything else is left as written.
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        match entity(rest) {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The character of the reference at the start of `s` (which starts with
+/// `&`) and its length including the `;`.
+fn entity(s: &str) -> Option<(char, usize)> {
+    let semi = s.bytes().take(12).position(|b| b == b';')?;
+    let name = &s[1..semi];
+    let c = match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code).filter(|c| *c != '\0')?
+        }
+    };
+    Some((c, semi + 1))
+}
+
+/// A bundle written to a temporary folder in `pages/`, ready to be moved.
+struct Staged {
+    tmp: PathBuf,
+    entry: String,
+    size_bytes: u64,
+    file_count: u64,
+    sha256: String,
+    skipped: Vec<String>,
+    title: Option<String>,
+    text: String,
+}
+
+/// Check the upload and write its files to `pages/.tmp-<random>/`, off
+/// the async threads. Nothing is written when the check fails.
+async fn stage(pages_dir: &Path, upload_name: &str, bytes: &[u8]) -> Result<Staged, ServiceError> {
+    let (pages_dir, name) = (pages_dir.to_path_buf(), upload_name.to_string());
+    let bytes = Bytes::copy_from_slice(bytes);
+    tokio::task::spawn_blocking(move || {
+        let bundle = check_bundle(&name, &bytes)?;
+        let sha256 = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let tmp = staging::temp_dir_in(&pages_dir);
+        let size_bytes = staging::write_files(
+            &tmp,
+            bundle.files.iter().map(|f| (f.path.as_str(), &f.bytes[..])),
+        )?;
+        Ok(Staged {
+            tmp,
+            entry: bundle.entry,
+            size_bytes,
+            file_count: bundle.files.len() as u64,
+            sha256,
+            skipped: bundle.skipped,
+            title: bundle.title,
+            text: bundle.text,
+        })
+    })
+    .await
+    .map_err(internal)?
+}
+
+/// Record the staged files as the next version of `post` and make it
+/// current, moving the files into place, inside `tx` (not committed).
+/// Returns the version number and the folder it was moved to.
+async fn add_staged(
+    tx: &mut SqliteConnection,
+    pages_dir: &Path,
+    actor: &User,
+    post_id: i64,
+    staged: &Staged,
+) -> Result<(i64, PathBuf), ServiceError> {
+    let version = repo::html_pages::next_version(&mut *tx, post_id).await?;
+    let skipped = serde_json::to_string(&staged.skipped).map_err(anyhow::Error::from)?;
+    let version_id = repo::html_pages::insert(
+        &mut *tx,
+        &NewVersion {
+            post_id,
+            version,
+            entry_file: &staged.entry,
+            file_count: i64::try_from(staged.file_count).unwrap_or(i64::MAX),
+            size_bytes: i64::try_from(staged.size_bytes).unwrap_or(i64::MAX),
+            sha256: &staged.sha256,
+            skipped: &skipped,
+            created_by: Some(actor.id),
+        },
+    )
+    .await?;
+    repo::posts::set_current_html_version(&mut *tx, post_id, version_id).await?;
+    // The row did not exist, so a folder already there is left over from an
+    // interrupted upload: it is replaced.
+    let target = version_dir(pages_dir, post_id, version);
+    staging::move_into_place(&staged.tmp, &target)?;
+    Ok((version, target))
+}
+
+/// Commit `tx`; on failure the files moved to `written` are removed.
+async fn commit(
+    tx: sqlx::Transaction<'_, sqlx::Sqlite>,
+    written: &Path,
+) -> Result<(), ServiceError> {
+    if let Err(err) = tx.commit().await {
+        staging::remove_dir(written);
+        return Err(anyhow::Error::from(err).into());
+    }
+    Ok(())
+}
+
+/// Put the post into the search index with the text of its live page.
+async fn index(tx: &mut SqliteConnection, post: &Post, text: &str) -> Result<(), ServiceError> {
+    repo::posts::index(
+        &mut *tx,
+        post.id,
+        &fold_d(&post.title),
+        &fold_d(&post.summary),
+        &fold_d(text),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The default title of an upload without a `<title>`: its file name
+/// without the extension, at most 200 characters.
+fn title_from_name(upload_name: &str) -> String {
+    let name = base_name(upload_name);
+    let stem = match name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => name,
+    };
+    stem.trim().chars().take(MAX_TITLE_CHARS).collect()
+}
+
+/// Create a draft HTML post from an upload, with the upload as version 1.
+/// The title is the page's `<title>`, else the file name; the slug comes
+/// from the title like a text post's. Returns the post ID.
+pub async fn create(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    upload_name: &str,
+    bytes: &[u8],
+) -> Result<i64, ServiceError> {
+    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
+    let result = create_staged(parts, actor, upload_name, &staged).await;
+    if result.is_err() {
+        staging::remove_dir(&staged.tmp);
+    }
+    result
+}
+
+async fn create_staged(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    upload_name: &str,
+    staged: &Staged,
+) -> Result<i64, ServiceError> {
+    let title = staged
+        .title
+        .clone()
+        .unwrap_or_else(|| title_from_name(upload_name));
+    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = repo::posts::insert_html(&mut *tx, actor.id).await?;
+    let slug = posts::derive_slug(&mut tx, &title, id).await?;
+    repo::posts::set_meta(&mut *tx, id, &title, "", slug.as_deref()).await?;
+    let post = editable_html_post(&mut tx, id).await?;
+    index(&mut tx, &post, &staged.text).await?;
+    let (version, _) = add_staged(&mut tx, &parts.pages_dir, actor, id, staged).await?;
+    // From here a failure leaves no post, so its whole folder goes.
+    let dir = post_dir(&parts.pages_dir, id);
+    let audit = posts::audit(
+        &mut tx,
+        Some(actor.id),
+        "post.created",
+        id,
+        json!({ "kind": "html", "version": version, "sha256": staged.sha256 }),
+    )
+    .await;
+    if let Err(err) = audit {
+        staging::remove_dir(&dir);
+        return Err(err);
+    }
+    commit(tx, &dir).await?;
+    Ok(id)
+}
+
+/// Add an upload as the next version of an HTML post and make it current.
+/// The post's title, slug and summary stay; its search text is the new
+/// page's. A trashed post is `Conflict("in_trash")`.
+pub async fn add_version(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    upload_name: &str,
+    bytes: &[u8],
+) -> Result<(), ServiceError> {
+    // Checked first so a refused post costs no unpacking; checked again
+    // inside the transaction.
+    editable(repo::posts::find(&parts.db.read, post_id).await?)?;
+    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
+    let result = add_version_staged(parts, actor, post_id, &staged).await;
+    if result.is_err() {
+        staging::remove_dir(&staged.tmp);
+    }
+    result?;
+    parts.pages.clear_pages();
+    Ok(())
+}
+
+async fn add_version_staged(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    staged: &Staged,
+) -> Result<(), ServiceError> {
+    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_html_post(&mut tx, post_id).await?;
+    index(&mut tx, &post, &staged.text).await?;
+    let (version, target) = add_staged(&mut tx, &parts.pages_dir, actor, post_id, staged).await?;
+    let audit = posts::audit(
+        &mut tx,
+        Some(actor.id),
+        "post.html_version_added",
+        post_id,
+        json!({ "version": version, "sha256": staged.sha256 }),
+    )
+    .await;
+    if let Err(err) = audit {
+        staging::remove_dir(&target);
+        return Err(err);
+    }
+    commit(tx, &target).await
+}
+
+/// Make an older version current again. No version is deleted; the search
+/// text becomes that version's page text. The current version itself is
+/// `Conflict("already_current")`; an unknown one `NotFound`.
+pub async fn rollback(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    version: i64,
+) -> Result<(), ServiceError> {
+    let row = repo::html_pages::find(&parts.db.read, post_id, version)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    let entry = version_dir(&parts.pages_dir, post_id, version).join(&row.entry_file);
+    let page = tokio::fs::read(&entry)
+        .await
+        .with_context(|| format!("cannot read {}", entry.display()))?;
+    let text = tokio::task::spawn_blocking(move || page_text(&page).text)
+        .await
+        .map_err(internal)?;
+
+    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_html_post(&mut tx, post_id).await?;
+    let row = repo::html_pages::find(&mut *tx, post_id, version)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if post.current_html_version_id == Some(row.id) {
+        return Err(ServiceError::Conflict("already_current"));
+    }
+    let previous = match post.current_html_version_id {
+        Some(id) => repo::html_pages::find_by_id(&mut *tx, id)
+            .await?
+            .map(|v| v.version),
+        None => None,
+    };
+    repo::posts::set_current_html_version(&mut *tx, post_id, row.id).await?;
+    index(&mut tx, &post, &text).await?;
+    posts::audit(
+        &mut tx,
+        Some(actor.id),
+        "post.html_rolled_back",
+        post_id,
+        json!({ "version": version, "previous": previous }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    parts.pages.clear_pages();
+    Ok(())
+}
+
+/// Every version of an HTML post, newest first. `NotFound` for a text
+/// post or a missing one; a trashed post still lists its versions.
+pub async fn versions(db: &Db, post_id: i64) -> Result<Vec<HtmlVersion>, ServiceError> {
+    let post = repo::posts::find(&db.read, post_id)
+        .await?
+        .filter(|p| p.kind == "html")
+        .ok_or(ServiceError::NotFound)?;
+    Ok(repo::html_pages::list(&db.read, post_id)
+        .await?
+        .into_iter()
+        .map(|row| HtmlVersion::from_row(row, post.current_html_version_id))
+        .collect())
+}
+
+/// Version `version` of HTML post `post_id`, whatever the post's status
+/// (for signed previews). `None` when either does not exist.
+pub async fn find_version(
+    db: &Db,
+    post_id: i64,
+    version: i64,
+) -> Result<Option<HtmlVersion>, ServiceError> {
+    let Some(post) = repo::posts::find(&db.read, post_id)
+        .await?
+        .filter(|p| p.kind == "html")
+    else {
+        return Ok(None);
+    };
+    Ok(repo::html_pages::find(&db.read, post_id, version)
+        .await?
+        .map(|row| HtmlVersion::from_row(row, post.current_html_version_id)))
+}
+
+/// Version `version` of post `post_id` when the public may read it: the
+/// post is a published HTML post, not in the trash, and this is its
+/// current version. `None` otherwise.
+pub async fn public_version(
+    db: &Db,
+    post_id: i64,
+    version: i64,
+) -> Result<Option<HtmlVersion>, ServiceError> {
+    let Some(post) = repo::posts::find(&db.read, post_id).await? else {
+        return Ok(None);
+    };
+    if post.kind != "html" || post.status != "published" || post.deleted_at.is_some() {
+        return Ok(None);
+    }
+    Ok(repo::html_pages::find(&db.read, post_id, version)
+        .await?
+        .filter(|row| post.current_html_version_id == Some(row.id))
+        .map(|row| HtmlVersion::from_row(row, post.current_html_version_id)))
+}
+
+/// Choose how an HTML post is shown.
+pub async fn set_display_mode(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    mode: DisplayMode,
+) -> Result<(), ServiceError> {
+    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_html_post(&mut tx, post_id).await?;
+    if post.display_mode == mode.as_str() {
+        return Ok(());
+    }
+    repo::posts::set_display_mode(&mut *tx, post_id, mode.as_str()).await?;
+    posts::audit(
+        &mut tx,
+        Some(actor.id),
+        "post.display_mode_changed",
+        post_id,
+        json!({ "mode": mode.as_str() }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    parts.pages.clear_pages();
+    Ok(())
+}
+
+/// `post` if it is an HTML post not in the trash: `NotFound` for a text
+/// post or a missing one, `Conflict("in_trash")` for a trashed one.
+fn editable(post: Option<Post>) -> Result<Post, ServiceError> {
+    let post = post
+        .filter(|p| p.kind == "html")
+        .ok_or(ServiceError::NotFound)?;
+    if post.deleted_at.is_some() {
+        return Err(ServiceError::Conflict("in_trash"));
+    }
+    Ok(post)
+}
+
+/// The HTML post `id` if it is not in the trash, see [`editable`].
+async fn editable_html_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    editable(repo::posts::find(&mut *tx, id).await?)
+}
+
+/// Remove the files of a purged HTML post (after its rows are gone).
+pub(crate) fn remove_files(pages_dir: &Path, post_id: i64) {
+    staging::remove_dir(&post_dir(pages_dir, post_id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            w.start_file(*name, opts).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
+    fn key(result: Result<Bundle, ServiceError>) -> &'static str {
+        match result {
+            Err(ServiceError::Refused { key, .. }) => key,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    fn paths(bundle: &Bundle) -> Vec<&str> {
+        let mut p: Vec<&str> = bundle.files.iter().map(|f| f.path.as_str()).collect();
+        p.sort();
+        p
+    }
+
+    #[test]
+    fn a_single_page_is_stored_as_index_html() {
+        for name in ["Page.HTML", "dir/page.htm", r"C:\x\page.html"] {
+            let bundle = check_bundle(name, b"<title>Hi</title><p>body</p>").unwrap();
+            assert_eq!(bundle.entry, "index.html", "{name}");
+            assert_eq!(paths(&bundle), ["index.html"]);
+            assert_eq!(bundle.title.as_deref(), Some("Hi"));
+            assert_eq!(bundle.text, "body");
+            assert!(bundle.skipped.is_empty());
+        }
+    }
+
+    #[test]
+    fn other_types_are_refused() {
+        for name in ["a.pdf", "a", "html", ".html", "a.html.txt", "a.zip.exe"] {
+            assert_eq!(key(check_bundle(name, b"x")), "error.html_type", "{name}");
+        }
+    }
+
+    #[test]
+    fn index_html_at_the_root_is_the_entry() {
+        let zip = zip_of(&[
+            ("index.html", b"<p>i</p>"),
+            ("other.html", b"<p>o</p>"),
+            ("css/site.css", b"p{}"),
+        ]);
+        let bundle = check_bundle("b.zip", &zip).unwrap();
+        assert_eq!(bundle.entry, "index.html");
+        assert_eq!(paths(&bundle), ["css/site.css", "index.html", "other.html"]);
+        assert_eq!(bundle.text, "i");
+
+        let zip = zip_of(&[("index.htm", b"x"), ("a.html", b"y")]);
+        assert_eq!(check_bundle("b.ZIP", &zip).unwrap().entry, "index.htm");
+        let zip = zip_of(&[("Index.HTML", b"x"), ("a.html", b"y")]);
+        assert_eq!(check_bundle("b.zip", &zip).unwrap().entry, "Index.HTML");
+    }
+
+    #[test]
+    fn the_only_root_page_is_the_entry() {
+        let zip = zip_of(&[("demo.html", b"x"), ("pages/b.html", b"y")]);
+        assert_eq!(check_bundle("b.zip", &zip).unwrap().entry, "demo.html");
+    }
+
+    #[test]
+    fn a_shared_top_folder_is_stripped() {
+        let zip = zip_of(&[("site/index.html", b"x"), ("site/img/a.png", b"p")]);
+        let bundle = check_bundle("b.zip", &zip).unwrap();
+        assert_eq!(bundle.entry, "index.html");
+        assert_eq!(paths(&bundle), ["img/a.png", "index.html"]);
+    }
+
+    #[test]
+    fn no_entry_is_refused() {
+        for files in [
+            &[("a.html", &b"a"[..]), ("b.html", &b"b"[..])][..],
+            &[("pages/a.html", &b"a"[..]), ("css/x.css", &b"b"[..])][..],
+            &[("readme.md", &b"a"[..]), ("x.css", &b"b"[..])][..],
+        ] {
+            assert_eq!(
+                key(check_bundle("b.zip", &zip_of(files))),
+                "error.html_no_entry"
+            );
+        }
+    }
+
+    #[test]
+    fn other_file_types_are_skipped_and_listed() {
+        let zip = zip_of(&[
+            ("index.html", b"x"),
+            ("z/tool.EXE", b"MZ"),
+            ("a.php", b"<?php"),
+            ("Makefile", b"all:"),
+            ("font.WOFF2", b"w"),
+            ("app.mjs", b"m"),
+        ]);
+        let bundle = check_bundle("b.zip", &zip).unwrap();
+        assert_eq!(bundle.skipped, ["Makefile", "a.php", "z/tool.EXE"]);
+        assert_eq!(paths(&bundle), ["app.mjs", "font.WOFF2", "index.html"]);
+    }
+
+    #[test]
+    fn archive_errors_keep_their_keys() {
+        assert_eq!(
+            key(check_bundle("b.zip", b"not a zip")),
+            "error.zip_not_zip"
+        );
+    }
+
+    #[test]
+    fn too_large_uploads_are_refused() {
+        let page = vec![b' '; HTML_FILE_MAX + 1];
+        assert_eq!(
+            key(check_bundle("a.html", &page)),
+            "error.html_file_too_large"
+        );
+        assert!(check_bundle("a.html", &page[..HTML_FILE_MAX]).is_ok());
+        let zip = vec![0_u8; HTML_ZIP_MAX + 1];
+        assert_eq!(key(check_bundle("a.zip", &zip)), "error.html_too_large");
+    }
+
+    #[test]
+    fn title_and_text_skip_code_and_decode_entities() {
+        let page = br#"<!DOCTYPE html><html><head>
+            <TITLE> Fish &amp; Chips &#8212; &#x41;&lt;b&gt; </TITLE>
+            <style>body { content: "stylish" }</style>
+            <script type="module">if (a < b) { document.write("<p>scripted</p>") }</script>
+            </head><body>
+            <!-- a hidden <p>comment</p> -->
+            <noscript>enable js</noscript>
+            <template><p>templated</p></template>
+            <h1 class='x' data-a="1>2">Hello&nbsp;world</h1>
+            <p>Tom &quot;Cat&quot; &amp; Jerry&apos;s <b>bo</b>ld 3 < 4 &unknown; &#0; &#xZZ;</p>
+            <p>line<br>break</p><div>one</div><div>two</div>
+            </body></html>"#;
+        let PageText { title, text } = page_text(page);
+        assert_eq!(title.as_deref(), Some("Fish & Chips — A<b>"));
+        assert_eq!(
+            text,
+            "Hello world Tom \"Cat\" & Jerry's bold 3 < 4 &unknown; &#0; &#xZZ; line break one two"
+        );
+    }
+
+    #[test]
+    fn missing_blank_and_long_titles() {
+        assert_eq!(page_text(b"<p>x</p>").title, None);
+        assert_eq!(page_text(b"<title>  </title>").title, None);
+        let long = format!("<title>{}</title>", "é".repeat(300));
+        assert_eq!(
+            page_text(long.as_bytes()).title.unwrap().chars().count(),
+            200
+        );
+        // The first title wins; an unclosed one runs to the end.
+        assert_eq!(
+            page_text(b"<title>A</title><title>B</title>")
+                .title
+                .as_deref(),
+            Some("A")
+        );
+        assert_eq!(page_text(b"<title>open").title.as_deref(), Some("open"));
+    }
+
+    #[test]
+    fn text_is_capped_and_unterminated_markup_is_safe() {
+        let long = "word ".repeat(30_000);
+        let text = page_text(long.as_bytes()).text;
+        assert_eq!(text.chars().count(), MAX_TEXT_CHARS - 1);
+        assert!(text.ends_with("word"));
+        for page in [
+            &b"<p"[..],
+            b"<",
+            b"<!--",
+            b"<script>",
+            b"a<b",
+            b"<a href=\"x>",
+            b"\xff\xfe<p>bad utf8</p>",
+            b"&",
+            b"&#x110000;",
+        ] {
+            let _ = page_text(page);
+        }
+        assert_eq!(page_text(b"\xff<p>ok</p>").text, "\u{fffd} ok");
+    }
+
+    #[test]
+    fn display_modes_round_trip() {
+        for mode in [DisplayMode::Embedded, DisplayMode::Fullscreen] {
+            assert_eq!(DisplayMode::parse(mode.as_str()), Some(mode));
+        }
+    }
+
+    #[test]
+    fn every_error_key_has_a_message() {
+        use crate::render::i18n::{Locale, translate};
+        for key in [
+            "error.html_type",
+            "error.html_no_entry",
+            "error.html_too_large",
+            "error.html_file_too_large",
+        ] {
+            for locale in [Locale::En, Locale::Vi] {
+                assert!(translate(locale, key).is_some(), "{key} {locale:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn default_titles_come_from_the_file_name() {
+        assert_eq!(title_from_name("My Page.html"), "My Page");
+        assert_eq!(title_from_name("x/y/site.v2.zip"), "site.v2");
+        assert_eq!(title_from_name(".zip"), ".zip");
+    }
+}

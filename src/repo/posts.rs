@@ -19,10 +19,15 @@ pub struct PostRow {
     pub deleted_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    /// `embedded` or `fullscreen`; used by HTML posts only.
+    pub display_mode: String,
+    /// `html_page_versions.id` of the live version of an HTML post.
+    pub current_html_version_id: Option<i64>,
 }
 
 const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
-                       current_revision_id, deleted_at, created_at, updated_at";
+                       current_revision_id, deleted_at, created_at, updated_at, display_mode, \
+                       current_html_version_id";
 
 /// Create an empty draft; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Result<i64> {
@@ -31,6 +36,49 @@ pub async fn insert(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Resu
         .execute(db)
         .await?;
     Ok(done.last_insert_rowid())
+}
+
+/// Create an empty HTML post (a draft); returns its ID.
+pub async fn insert_html(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Result<i64> {
+    let done = sqlx::query("INSERT INTO posts (kind, author_id) VALUES ('html', ?)")
+        .bind(author_id)
+        .execute(db)
+        .await?;
+    Ok(done.last_insert_rowid())
+}
+
+/// Make `version_id` the live version of an HTML post.
+pub async fn set_current_html_version(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    version_id: i64,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE posts SET current_html_version_id = ?, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(version_id)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Set how an HTML post is shown (`embedded` or `fullscreen`).
+pub async fn set_display_mode(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    mode: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE posts SET display_mode = ?, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(mode)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn find(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<Option<PostRow>> {
@@ -525,10 +573,29 @@ pub(crate) mod tests {
         let post = find(&db.read, id).await.unwrap().unwrap();
         assert_eq!(post.status, "draft");
         assert_eq!(post.kind, "text");
+        assert_eq!(post.display_mode, "embedded");
+        assert!(post.current_html_version_id.is_none());
         assert_eq!(post.title, "");
         assert!(post.slug.is_none());
         assert!(post.current_revision_id.is_none());
         assert!(find(&db.read, id + 1).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn html_posts_and_display_mode() {
+        let (_dir, db) = test_db().await;
+        let id = insert_html(&db.write, author(&db).await).await.unwrap();
+        let post = find(&db.read, id).await.unwrap().unwrap();
+        assert_eq!(
+            (post.kind.as_str(), post.status.as_str()),
+            ("html", "draft")
+        );
+        set_display_mode(&db.write, id, "fullscreen").await.unwrap();
+        assert!(set_display_mode(&db.write, id, "other").await.is_err());
+        set_current_html_version(&db.write, id, 7).await.unwrap();
+        let post = find(&db.read, id).await.unwrap().unwrap();
+        assert_eq!(post.display_mode, "fullscreen");
+        assert_eq!(post.current_html_version_id, Some(7));
     }
 
     #[tokio::test]

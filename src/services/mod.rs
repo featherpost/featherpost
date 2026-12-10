@@ -3,11 +3,13 @@
 pub mod archive;
 pub mod auth;
 pub mod dashboard;
+pub mod html_posts;
 pub mod posts;
 pub mod search;
 pub mod settings;
 pub mod site_images;
 pub mod slugs;
+mod staging;
 pub mod tags;
 pub mod themes;
 pub mod users;
@@ -35,15 +37,22 @@ pub enum ServiceError {
     /// code (`slug_taken`, `in_trash`, `not_in_trash`, `wrong_status`).
     #[error("conflict: {0}")]
     Conflict(&'static str),
-    /// A theme upload, activation, deletion or options form was refused.
-    /// `key` is the admin catalog key of the message; `detail`, when
-    /// present, fills its `{detail}` placeholder (a file path and reason
-    /// such as `templates/post.html: …`, a theme name, an option key).
-    #[error("theme refused: {key} {detail:?}")]
-    Theme {
+    /// An upload or a theme operation was refused: a theme upload,
+    /// activation, deletion or options form, an HTML post upload. `key` is
+    /// the admin catalog key of the message; `detail`, when present, fills
+    /// its `{detail}` placeholder (a file path and reason such as
+    /// `templates/post.html: …`, a theme name, an option key).
+    #[error("refused: {key} {detail:?}")]
+    Refused {
         key: &'static str,
         detail: Option<String>,
     },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+}
+
+/// Clears the public page cache after a change to what the site renders.
+/// Implemented by the page cache in `app.rs` (services may not use it).
+pub trait ClearPages: Send + Sync {
+    fn clear_pages(&self);
 }

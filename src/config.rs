@@ -180,6 +180,12 @@ impl Config {
         self.data_dir.join("themes")
     }
 
+    /// Where the files of HTML posts live: `DATA_DIR/pages`, one folder per
+    /// post, one sub-folder per version (`<post_id>/v<n>/`).
+    pub fn pages_dir(&self) -> PathBuf {
+        self.data_dir.join("pages")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);

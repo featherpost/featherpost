@@ -333,6 +333,10 @@
 "error.theme_exists" = "{detail} is already installed. Raise the version in theme.toml to upload a new one."
 "error.theme_in_use" = "This version is the active theme. Activate another one first."
 "error.theme_builtin" = "The built-in theme cannot be deleted."
+"error.html_type" = "Choose a .html, .htm or .zip file."
+"error.html_no_entry" = "The zip has no index.html at its top level, and no single .html file there to use instead."
+"error.html_too_large" = "The zip file is larger than 100 MB."
+"error.html_file_too_large" = "The HTML file is larger than 10 MB."
 
 # Themes
 "themes.upload" = "Upload theme .zip"

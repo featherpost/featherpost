@@ -1,6 +1,8 @@
 //! Rich-text posts: drafts, revisions, tags, the life cycle and queries
 //! (docs/uml/states.md §1).
 
+use std::path::Path;
+
 use serde_json::json;
 use sqlx::SqliteConnection;
 
@@ -8,17 +10,18 @@ use crate::db::{self, Db};
 use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
-use crate::services::ServiceError;
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
+use crate::services::{ServiceError, html_posts};
 
 pub use crate::repo::posts::PostRow as Post;
 pub use crate::repo::posts::TagRef;
 pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
 pub use crate::repo::tags::Tag;
 
-const MAX_TITLE_CHARS: usize = 200;
+/// Most characters in a post title.
+pub(crate) const MAX_TITLE_CHARS: usize = 200;
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_TAGS: usize = 20;
 const MAX_TAG_CHARS: usize = 50;
@@ -353,8 +356,10 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
     Ok(())
 }
 
-/// Delete a trashed post for good, with its revisions and tag links.
-pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+/// Delete a trashed post for good, with its revisions and tag links. An
+/// HTML post also loses its versions and, once the rows are gone, its
+/// files in `pages_dir` (`DATA_DIR/pages`).
+pub async fn purge(db: &Db, pages_dir: &Path, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
@@ -364,10 +369,13 @@ pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
         Some(actor.id),
         "post.purged",
         id,
-        json!({ "title": post.title, "slug": post.slug }),
+        json!({ "title": post.title, "slug": post.slug, "kind": post.kind }),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    if post.kind == "html" {
+        html_posts::remove_files(pages_dir, id);
+    }
     Ok(())
 }
 
@@ -850,7 +858,7 @@ async fn save_in(
 
 /// A free slug derived from the title: `base`, `base-2` … `base-99`, then
 /// `base-{id}`. `None` when the title gives no slug.
-async fn derive_slug(
+pub(crate) async fn derive_slug(
     tx: &mut SqliteConnection,
     title: &str,
     id: i64,
@@ -964,7 +972,8 @@ async fn editable_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, Servi
     Ok(post)
 }
 
-async fn audit(
+/// Record `action` on post `id` in the audit log.
+pub(crate) async fn audit(
     tx: &mut SqliteConnection,
     user_id: Option<i64>,
     action: &str,

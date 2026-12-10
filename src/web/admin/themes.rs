@@ -104,7 +104,7 @@ async fn upload(
         Err(key) => message(locale, key, None),
         Ok(zip) => match themes::install(&state.theme_parts(), &current.user, zip).await {
             Ok(installed) => return Ok(saved("installed", &installed.key)),
-            Err(ServiceError::Theme { key, detail }) => message(locale, key, detail.as_deref()),
+            Err(ServiceError::Refused { key, detail }) => message(locale, key, detail.as_deref()),
             Err(err) => return Err(err.into()),
         },
     };
@@ -121,7 +121,7 @@ async fn activate(
 ) -> Result<Response, AppError> {
     match themes::activate(&state.theme_parts(), &current.user, &key).await {
         Ok(()) => Ok(saved("activated", &key)),
-        Err(ServiceError::Theme { key, detail }) => {
+        Err(ServiceError::Refused { key, detail }) => {
             let locale = super::locale_for(&headers, Some(&current));
             let error = message(locale, key, detail.as_deref());
             refused(&state, &headers, &current, &csrf, error).await
@@ -140,7 +140,7 @@ async fn delete(
 ) -> Result<Response, AppError> {
     match themes::delete(&state.theme_parts(), &current.user, &key).await {
         Ok(()) => Ok(saved("deleted", &key)),
-        Err(ServiceError::Theme { key, detail }) => {
+        Err(ServiceError::Refused { key, detail }) => {
             let locale = super::locale_for(&headers, Some(&current));
             let error = message(locale, key, detail.as_deref());
             refused(&state, &headers, &current, &csrf, error).await
@@ -173,7 +173,7 @@ async fn save_options(
 ) -> Result<Response, AppError> {
     match themes::save_options(&state.theme_parts(), &current.user, &form).await {
         Ok(()) => Ok(Redirect::to("/admin/themes?saved=options#options").into_response()),
-        Err(ServiceError::Theme { key, detail }) => {
+        Err(ServiceError::Refused { key, detail }) => {
             let locale = super::locale_for(&headers, Some(&current));
             let messages = Messages {
                 option_error: Some((detail.unwrap_or_default(), message(locale, key, None))),

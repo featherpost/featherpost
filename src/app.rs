@@ -20,7 +20,9 @@ use crate::render::admin::AdminTemplates;
 use crate::render::theme::Theme;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
-use crate::services::themes::{self, ClearPages, ThemeParts};
+use crate::services::ClearPages;
+use crate::services::html_posts::HtmlParts;
+use crate::services::themes::{self, ThemeParts};
 use crate::web;
 
 #[derive(Clone)]
@@ -96,6 +98,15 @@ impl AppState {
             active: &self.theme,
             builtin: &self.builtin_theme,
             preview: &self.preview_theme,
+            pages: self.pages.as_ref(),
+        }
+    }
+
+    /// The parts of the state the HTML post services work on.
+    pub fn html_parts(&self) -> HtmlParts<'_> {
+        HtmlParts {
+            db: &self.db,
+            pages_dir: self.cfg.pages_dir(),
             pages: self.pages.as_ref(),
         }
     }
