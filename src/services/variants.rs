@@ -12,7 +12,7 @@ use std::io::Cursor;
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageReader, Limits, RgbImage, RgbaImage};
+use image::{ColorType, DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage, RgbaImage};
 
 use crate::services::images::{self, ImageFormat};
 
@@ -75,7 +75,6 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
     if is_animated(format, bytes)? {
         return Err(Skip::Animated);
     }
-    let decoded = decode(format, bytes)?;
     let orientation = match format {
         ImageFormat::Jpeg => crate::services::image_clean::jpeg_orientation(bytes)
             .and_then(|o| u8::try_from(o).ok())
@@ -90,6 +89,11 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
             | Orientation::Rotate90FlipH
             | Orientation::Rotate270FlipH
     );
+    // Width as shown, from the header: a small picture is not decoded.
+    if (if turned { h } else { w }) <= VARIANT_WIDTHS[0] {
+        return Err(Skip::Small);
+    }
+    let decoded = decode(format, bytes)?;
     let (src_w, src_h) = (decoded.width(), decoded.height());
     // Width and height as shown.
     let (up_w, up_h) = if turned {
@@ -107,8 +111,10 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
     } else {
         (decoded.into_rgb8().into_raw(), PixelType::U8x3)
     };
-    let mut source =
-        Image::from_vec_u8(src_w, src_h, pixels, pixel_type).map_err(|_| Skip::Decode)?;
+    let mut source = Image::from_vec_u8(src_w, src_h, pixels, pixel_type).map_err(|e| {
+        tracing::warn!(error = %e, "image variant: pixel buffer refused");
+        Skip::Decode
+    })?;
     let mut resizer = Resizer::new();
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
 
@@ -119,7 +125,10 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
         let mut resized = Image::new(dw, dh, pixel_type);
         resizer
             .resize(&source, &mut resized, &options)
-            .map_err(|_| Skip::Decode)?;
+            .map_err(|e| {
+                tracing::warn!(error = %e, width = vw, "image variant: resize failed");
+                Skip::Decode
+            })?;
         variants.push(Variant {
             w: vw,
             h: vh,
@@ -178,6 +187,8 @@ fn gif_frames(bytes: &[u8]) -> Result<usize, Skip> {
 }
 
 /// The picture decoded under the allocation limit (a JPEG as RGB8).
+/// The decoder's colour type is read first: when the decoded picture plus
+/// its 8-bit copy would not fit in [`MAX_DECODE_ALLOC`], nothing is decoded.
 fn decode(format: ImageFormat, bytes: &[u8]) -> Result<DynamicImage, Skip> {
     let format = match format {
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
@@ -190,7 +201,25 @@ fn decode(format: ImageFormat, bytes: &[u8]) -> Result<DynamicImage, Skip> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    reader.decode().map_err(|_| Skip::Decode)
+    let decoder = reader.into_decoder().map_err(|_| Skip::Decode)?;
+    let (w, h) = decoder.dimensions();
+    if decode_peak(w, h, decoder.color_type()) > MAX_DECODE_ALLOC {
+        return Err(Skip::TooManyPixels);
+    }
+    DynamicImage::from_decoder(decoder).map_err(|_| Skip::Decode)
+}
+
+/// Bytes held at once to decode a `w`×`h` picture of `color`: the decoded
+/// buffer, plus its RGB8 or RGBA8 copy unless it already is one.
+fn decode_peak(w: u32, h: u32, color: ColorType) -> u64 {
+    let pixels = u64::from(w) * u64::from(h);
+    let decoded = pixels * u64::from(color.bytes_per_pixel());
+    let copy = match color {
+        ColorType::Rgb8 | ColorType::Rgba8 => 0,
+        c if c.has_alpha() => pixels * 4,
+        _ => pixels * 3,
+    };
+    decoded + copy
 }
 
 /// `image` turned upright and encoded as lossy WebP.
@@ -209,9 +238,10 @@ fn encode(image: &Image<'_>, alpha: bool, orientation: Orientation) -> Result<Ve
     } else {
         webp::Encoder::from_rgb(upright.as_bytes(), w, h)
     };
-    let memory = encoder
-        .encode_simple(false, WEBP_QUALITY)
-        .map_err(|_| Skip::Decode)?;
+    let memory = encoder.encode_simple(false, WEBP_QUALITY).map_err(|e| {
+        tracing::warn!(error = ?e, width = w, "image variant: WebP encoding failed");
+        Skip::Decode
+    })?;
     Ok(memory.to_vec())
 }
 
@@ -290,10 +320,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn orientation_6_gives_portrait_variants() {
-        // Stored landscape with a red top-left corner; orientation 6 turns
-        // it a quarter clockwise, so the red corner shows top right.
+    /// A 2000×1500 JPEG with a red top-left square and Exif `orientation`.
+    fn red_corner_jpeg(orientation: u16) -> Vec<u8> {
         let img = RgbImage::from_fn(2000, 1500, |x, y| {
             if x < 300 && y < 300 {
                 Rgb([255, 0, 0])
@@ -305,21 +333,174 @@ mod tests {
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut plain, 85)
             .write_image(img.as_raw(), 2000, 1500, image::ExtendedColorType::Rgb8)
             .unwrap();
-        let mut rotated = plain[..2].to_vec();
-        rotated.extend(orientation_segment(6));
-        rotated.extend_from_slice(&plain[2..]);
-        let variants = make(ImageFormat::Jpeg, &rotated).unwrap();
-        let sizes: Vec<_> = variants.iter().map(|v| (v.w, v.h)).collect();
-        assert_eq!(sizes, [(640, 853), (1280, 1707)]);
-        for v in &variants {
-            assert!(v.h > v.w);
+        let mut out = plain[..2].to_vec();
+        out.extend(orientation_segment(orientation));
+        out.extend_from_slice(&plain[2..]);
+        out
+    }
+
+    /// Which corner of each variant is red: `(right, bottom)`.
+    fn assert_red_corner(variants: &[Variant], right: bool, bottom: bool) {
+        let red = |p: &Rgb<u8>| p[0] > 200 && p[1] < 60;
+        for v in variants {
             let img = decode_webp(&v.bytes).to_rgb8();
             assert_eq!((img.width(), img.height()), (v.w, v.h));
-            let red = |p: &Rgb<u8>| p[0] > 200 && p[1] < 60;
-            assert!(red(img.get_pixel(v.w - 5, 5)), "top right is red");
-            assert!(!red(img.get_pixel(5, 5)), "top left is not");
-            assert!(!red(img.get_pixel(v.w - 5, v.h - 5)), "bottom right is not");
+            for (r, b) in [(false, false), (true, false), (false, true), (true, true)] {
+                let x = if r { v.w - 5 } else { 5 };
+                let y = if b { v.h - 5 } else { 5 };
+                assert_eq!(
+                    red(img.get_pixel(x, y)),
+                    (r, b) == (right, bottom),
+                    "{}px variant, corner right={r} bottom={b}",
+                    v.w
+                );
+            }
         }
+    }
+
+    #[test]
+    fn orientation_6_gives_portrait_variants() {
+        // Orientation 6 turns the stored picture a quarter clockwise: the
+        // red corner shows top right.
+        let variants = make(ImageFormat::Jpeg, &red_corner_jpeg(6)).unwrap();
+        let sizes: Vec<_> = variants.iter().map(|v| (v.w, v.h)).collect();
+        assert_eq!(sizes, [(640, 853), (1280, 1707)]);
+        assert!(variants.iter().all(|v| v.h > v.w));
+        assert_red_corner(&variants, true, false);
+    }
+
+    #[test]
+    fn orientation_3_turns_half_way() {
+        let variants = make(ImageFormat::Jpeg, &red_corner_jpeg(3)).unwrap();
+        let sizes: Vec<_> = variants.iter().map(|v| (v.w, v.h)).collect();
+        assert_eq!(sizes, [(640, 480), (1280, 960), (1920, 1440)]);
+        assert_red_corner(&variants, true, true);
+    }
+
+    #[test]
+    fn orientation_8_turns_anticlockwise() {
+        let variants = make(ImageFormat::Jpeg, &red_corner_jpeg(8)).unwrap();
+        let sizes: Vec<_> = variants.iter().map(|v| (v.w, v.h)).collect();
+        assert_eq!(sizes, [(640, 853), (1280, 1707)]);
+        assert_red_corner(&variants, false, true);
+    }
+
+    #[test]
+    fn portrait_jpeg_narrow_when_upright_is_small() {
+        // Stored 1000×600, shown 600×1000: small, decided from the header.
+        let plain = jpeg(1000, 600);
+        let mut b = plain[..2].to_vec();
+        b.extend(orientation_segment(6));
+        b.extend_from_slice(&plain[2..]);
+        assert_eq!(make(ImageFormat::Jpeg, &b).unwrap_err(), Skip::Small);
+        // A header-only file (nothing to decode) is still small.
+        assert_eq!(
+            make(ImageFormat::Jpeg, &fixtures::jpeg(600, 400)).unwrap_err(),
+            Skip::Small
+        );
+    }
+
+    #[test]
+    fn decode_peak_counts_the_8_bit_copy() {
+        use image::ColorType;
+        assert_eq!(decode_peak(10, 10, ColorType::Rgb8), 300);
+        assert_eq!(decode_peak(10, 10, ColorType::Rgba8), 400);
+        assert_eq!(decode_peak(10, 10, ColorType::L8), 100 + 300);
+        assert_eq!(decode_peak(10, 10, ColorType::La8), 200 + 400);
+        assert_eq!(decode_peak(10, 10, ColorType::Rgb16), 600 + 300);
+        assert_eq!(decode_peak(10, 10, ColorType::Rgba16), 800 + 400);
+        // 24 MP of 16-bit RGBA: 192 MB decoded plus 96 MB converted.
+        assert!(decode_peak(6000, 4000, ColorType::Rgba16) > MAX_DECODE_ALLOC);
+        assert!(decode_peak(6000, 4000, ColorType::Rgb8) <= MAX_DECODE_ALLOC);
+    }
+
+    /// CRC-32 (PNG chunks).
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut c = (data.len() as u32).to_be_bytes().to_vec();
+        c.extend_from_slice(kind);
+        c.extend_from_slice(data);
+        let mut crc_input = kind.to_vec();
+        crc_input.extend_from_slice(data);
+        c.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+        c
+    }
+
+    #[test]
+    fn large_16_bit_png_is_refused_before_decoding() {
+        // 4200×4200 = 17.6 MP, under the pixel budget, but 16-bit RGBA
+        // needs 141 MB decoded plus 71 MB for the 8-bit copy. The file
+        // has no image data: a decode would fail with `Decode`.
+        let mut ihdr = 4200u32.to_be_bytes().to_vec();
+        ihdr.extend_from_slice(&4200u32.to_be_bytes());
+        ihdr.extend_from_slice(&[16, 6, 0, 0, 0]);
+        let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
+        b.extend(png_chunk(b"IHDR", &ihdr));
+        b.extend(png_chunk(b"IDAT", &[]));
+        b.extend(png_chunk(b"IEND", &[]));
+        assert_eq!(make(ImageFormat::Png, &b).unwrap_err(), Skip::TooManyPixels);
+    }
+
+    #[test]
+    fn small_16_bit_png_gets_variants() {
+        let img = image::ImageBuffer::<Rgba<u16>, _>::from_fn(800, 100, |x, _| {
+            Rgba([60_000, 1_000, 30_000, (x * 80) as u16])
+        });
+        let mut out = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut out)
+            .write_image(
+                &img.as_raw()
+                    .iter()
+                    .flat_map(|v| v.to_ne_bytes())
+                    .collect::<Vec<_>>(),
+                800,
+                100,
+                image::ExtendedColorType::Rgba16,
+            )
+            .unwrap();
+        let variants = make(ImageFormat::Png, &out).unwrap();
+        assert_eq!(variants.len(), 1);
+        assert_eq!((variants[0].w, variants[0].h), (640, 80));
+        assert!(decode_webp(&variants[0].bytes).color().has_alpha());
+    }
+
+    #[test]
+    fn broken_gif_blocks_are_decode() {
+        let still = |tail: &[u8]| {
+            let mut b = fixtures::gif(800, 10);
+            b.truncate(13);
+            b.extend_from_slice(tail);
+            b
+        };
+        // An unknown block introducer.
+        assert_eq!(
+            make(ImageFormat::Gif, &still(&[0x99, 0x3B])).unwrap_err(),
+            Skip::Decode
+        );
+        // An extension whose sub-block runs past the end.
+        assert_eq!(
+            make(ImageFormat::Gif, &still(&[0x21, 0xF9, 0x40, 1, 2])).unwrap_err(),
+            Skip::Decode
+        );
+        // An image descriptor cut short.
+        assert_eq!(
+            make(ImageFormat::Gif, &still(&[0x2C, 0, 0])).unwrap_err(),
+            Skip::Decode
+        );
     }
 
     #[test]
