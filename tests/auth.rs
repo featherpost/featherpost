@@ -861,6 +861,23 @@ async fn color_mode_labels_fit_one_line() {
 }
 
 #[tokio::test]
+async fn color_mode_radios_preview_before_save() {
+    let app = app_with(&[]).await;
+    let a = signed_in(&app).await;
+    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    // admin.js switches <html data-color-mode> when one of these changes.
+    for value in ["light", "dark", "system"] {
+        assert!(
+            body.contains(&format!(
+                r#"name="color_mode" value="{value}" data-color-preview"#
+            )),
+            "{body}"
+        );
+    }
+    assert!(body.contains("Save keeps it for your account"));
+}
+
+#[tokio::test]
 async fn login_and_setup_ask_for_a_username() {
     let app = app_with(&[]).await;
     let (_, _, body) = get(&app, "localhost", "/admin/login").await;

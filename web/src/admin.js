@@ -89,3 +89,14 @@ import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_for
     node.textContent = zone;
   });
 })();
+
+// The colour mode radios (Settings › Appearance) show their choice at once;
+// Save keeps it for the account. Leaving without saving keeps the old mode.
+(function () {
+  var radios = document.querySelectorAll("input[type=radio][data-color-preview]");
+  Array.prototype.forEach.call(radios, function (radio) {
+    radio.addEventListener("change", function () {
+      if (radio.checked) document.documentElement.setAttribute("data-color-mode", radio.value);
+    });
+  });
+})();

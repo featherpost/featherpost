@@ -153,7 +153,7 @@
 <span class="field-label" id="color-mode-label">{{ t("settings.color_mode") }}</span>
 <div class="segmented" role="radiogroup" aria-labelledby="color-mode-label">
 {%- for value, icon_name in [["light", "sun"], ["dark", "moon"], ["system", "monitor"]] %}
-<label class="segment"><input type="radio" name="color_mode" value="{{ value }}"{% if value == color_mode %} checked{% endif %}><span>{{ icon(icon_name, 16) }}{{ t("settings.color_" ~ value) }}</span></label>
+<label class="segment"><input type="radio" name="color_mode" value="{{ value }}" data-color-preview{% if value == color_mode %} checked{% endif %}><span>{{ icon(icon_name, 16) }}{{ t("settings.color_" ~ value) }}</span></label>
 {%- endfor %}
 </div>
 </div>
