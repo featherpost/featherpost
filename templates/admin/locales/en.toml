@@ -438,6 +438,7 @@
 "import.missing_one" = "1 image is missing"
 "import.missing_many" = "{n} images are missing"
 "import.missing_text" = "Used in the post but not in the upload:"
+"import.unusable_text" = "In the upload but not usable (add a working file of the same name):"
 "import.add_missing" = "Add missing images"
 "import.add_hint" = "One image, several, or a .zip; each goes where an image of the same file name is missing."
 "import.skip_missing" = "If you skip, the draft is still created and shows a \"missing image\" box there."

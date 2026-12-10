@@ -150,7 +150,7 @@ async fn upload_as(
 ) -> Result<String, ServiceError> {
     let parts = env.parts();
     let permit = staging::upload_permit().await;
-    let session = import::new_session(&parts, actor, &permit).await?;
+    let (session, permit) = import::new_session(&parts, actor, permit).await?;
     let path = match session.upload_path(name) {
         Ok(path) => path,
         Err(err) => {
@@ -700,6 +700,18 @@ async fn several_markdown_files_pick_an_entry_that_can_be_changed() {
 }
 
 #[tokio::test]
+async fn every_entry_candidate_is_listed_for_the_select() {
+    let env = env().await;
+    // More Markdown files than a report list holds: the entry select still
+    // offers each one `set_entry` accepts.
+    let names: Vec<String> = (0..600).map(|i| format!("p{i:03}.md")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"x"[..])).collect();
+    let id = upload(&env, "many.zip", &zip_of(&files)).await.unwrap();
+    let r = report(&env, &id).await;
+    assert_eq!(r.candidates, names);
+}
+
+#[tokio::test]
 async fn an_html_bundle_becomes_an_html_post() {
     let env = env().await;
     let page = b"<html><head><title>Page</title><link href=\"css/a.css\" rel=stylesheet>\
@@ -883,6 +895,47 @@ async fn added_images_fill_missing_references() {
     let created = confirm(&env, &id, Locale::En).await.unwrap();
     assert_eq!(created.images_stored, 3);
     assert_eq!(created.images_missing, 0);
+}
+
+#[tokio::test]
+async fn an_image_that_failed_its_check_can_be_replaced() {
+    let env = env().await;
+    let zip = zip_of(&[
+        ("post.md", b"![](img/bad.png)\n\n![](good.png)\n"),
+        ("img/bad.png", b"not a png"),
+        ("good.png", &png(2, 2)),
+    ]);
+    let id = upload(&env, "p.zip", &zip).await.unwrap();
+    let r = report(&env, &id).await;
+    assert_eq!(r.images[0].outcome, Outcome::Invalid);
+    assert_eq!(r.images[1].outcome, Outcome::Stored);
+
+    let add = async |name: &str, bytes: Vec<u8>| {
+        let parts = env.parts();
+        let permit = staging::upload_permit().await;
+        let path = import::added_upload_path(&parts, &env.user, &id, name)
+            .await
+            .unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let upload = UploadFile {
+            name: name.to_string(),
+            path,
+            size: bytes.len() as u64,
+            sha256: sha(&bytes),
+        };
+        import::add_files(&parts, &env.user, permit, &id, upload).await
+    };
+    // A file that passed its check is not replaced.
+    add("good.png", png(5, 5)).await.unwrap();
+    assert_eq!(report(&env, &id).await.unused_added, ["good.png"]);
+    // The one that failed is.
+    add("BAD.png", png(3, 3)).await.unwrap();
+    let r = report(&env, &id).await;
+    assert_eq!(r.images[0].outcome, Outcome::Stored);
+    assert_eq!(r.images[0].found.as_deref(), Some("img/bad.png"));
+    assert!(r.unused_added.is_empty(), "{:?}", r.unused_added);
+    let created = confirm(&env, &id, Locale::En).await.unwrap();
+    assert_eq!(created.images_stored, 2);
 }
 
 #[tokio::test]

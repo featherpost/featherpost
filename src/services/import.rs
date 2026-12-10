@@ -18,7 +18,7 @@ pub mod html_refs;
 mod analyse;
 mod session;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -228,7 +228,6 @@ impl Counts {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Truncated {
     pub images: u32,
-    pub candidates: u32,
     pub links_external: u32,
     pub links_dropped: u32,
     pub skipped: u32,
@@ -434,47 +433,58 @@ fn clean_skipped(lines: Vec<String>) -> Vec<String> {
 /// Open a new session for `actor` and return its folder, where the web
 /// layer writes the upload ([`SessionDir::upload_path`]). Expired
 /// sessions of the user are removed, and the oldest unfinished ones so
-/// that at most [`MAX_OPEN_SESSIONS`] remain with the new one. The caller
-/// must hold the upload slot (`_permit`, then handed to [`start`]): no
-/// other session is being analysed or confirmed while one is removed.
+/// that at most [`MAX_OPEN_SESSIONS`] remain with the new one. `permit`
+/// is the upload slot, held by the blocking work and given back (then
+/// handed to [`start`]): no other session is being analysed or confirmed
+/// while one is removed, even when the request is dropped meanwhile.
 pub async fn new_session(
     parts: &ImportParts<'_>,
     actor: &User,
-    _permit: &SemaphorePermit<'static>,
-) -> Result<SessionDir, ServiceError> {
+    permit: SemaphorePermit<'static>,
+) -> Result<(SessionDir, SemaphorePermit<'static>), ServiceError> {
     let (tmp, owner, now) = (parts.tmp_dir.clone(), actor.id, jiff::Timestamp::now());
-    blocking(move || {
-        std::fs::create_dir_all(&tmp)
-            .with_context(|| format!("cannot create {}", tmp.display()))?;
-        let mut mine = Vec::new();
-        for (_, dir) in session::list(&tmp) {
-            let Ok(meta) = session::read_meta(&dir) else {
-                continue;
-            };
-            if meta.owner != owner {
-                continue;
-            }
-            if meta.expired(now) {
-                staging::remove_dir(&dir);
-            } else if meta.state != State::Confirmed {
-                mine.push((meta.created_at().unwrap_or(now), dir));
-            }
-        }
-        mine.sort();
-        while mine.len() >= MAX_OPEN_SESSIONS {
-            let (_, oldest) = mine.remove(0);
-            staging::remove_dir(&oldest);
-        }
-        let id = session::new_id();
-        let dir = session::dir_of(&tmp, &id);
-        std::fs::create_dir(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-        if let Err(err) = session::write_meta(&dir, &Meta::new(owner, now)) {
-            staging::remove_dir(&dir);
-            return Err(err.into());
-        }
-        Ok(SessionDir { id, dir })
+    let (result, permit) = blocking(move || {
+        let result = new_session_blocking(&tmp, owner, now);
+        (result, permit)
     })
-    .await?
+    .await?;
+    result.map(|session| (session, permit))
+}
+
+fn new_session_blocking(
+    tmp: &Path,
+    owner: i64,
+    now: jiff::Timestamp,
+) -> Result<SessionDir, ServiceError> {
+    session_hook(tmp);
+    std::fs::create_dir_all(tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    let mut mine = Vec::new();
+    for (_, dir) in session::list(tmp) {
+        let Ok(meta) = session::read_meta(&dir) else {
+            continue;
+        };
+        if meta.owner != owner {
+            continue;
+        }
+        if meta.expired(now) {
+            staging::remove_dir(&dir);
+        } else if meta.state != State::Confirmed {
+            mine.push((meta.created_at().unwrap_or(now), dir));
+        }
+    }
+    mine.sort();
+    while mine.len() >= MAX_OPEN_SESSIONS {
+        let (_, oldest) = mine.remove(0);
+        staging::remove_dir(&oldest);
+    }
+    let id = session::new_id();
+    let dir = session::dir_of(tmp, &id);
+    std::fs::create_dir(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    if let Err(err) = session::write_meta(&dir, &Meta::new(owner, now)) {
+        staging::remove_dir(&dir);
+        return Err(err.into());
+    }
+    Ok(SessionDir { id, dir })
 }
 
 /// Analyse the upload written into `session` and store its report; returns
@@ -727,9 +737,11 @@ pub async fn added_upload_path(
 
 /// Add images (one image or a zip of images) to a Markdown session: each
 /// file whose name equals, ignoring case, the file name of exactly one
-/// missing image is placed where that image was looked for; the others
-/// are listed in `unused_added`. Then analyse again. The upload is removed
-/// afterwards; a refused analysis removes the placed images too.
+/// missing image, or of one file whose check failed (invalid, too large),
+/// is placed where that image was looked for (replacing the failed file);
+/// the others are listed in `unused_added`. Then analyse again. The upload
+/// is removed afterwards; a refused analysis removes the placed images too
+/// and puts the replaced files back.
 pub async fn add_files(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -782,23 +794,28 @@ fn add_files_blocking(
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
     let prepared = analyse::prepare(dir, &unpacked.files, &entry)?;
     // Lower-case file name → the distinct places missing images were
-    // looked for.
+    // looked for, and the files whose check failed (replaced when added).
     let mut wanted: HashMap<String, Vec<String>> = HashMap::new();
+    let mut failed: HashSet<String> = HashSet::new();
     for row in prepared.rows() {
-        if let (Outcome::Missing, Some(resolved)) = (row.outcome, row.resolved) {
-            let name = resolved
-                .rsplit('/')
-                .next()
-                .unwrap_or(&resolved)
-                .to_lowercase();
-            let places = wanted.entry(name).or_default();
-            if !places.contains(&resolved) {
-                places.push(resolved);
+        let target = match (row.outcome, row.resolved, row.found) {
+            (Outcome::Missing, Some(resolved), _) => resolved,
+            (Outcome::Invalid | Outcome::TooLarge, _, Some(found)) => {
+                failed.insert(found.clone());
+                found
             }
+            _ => continue,
+        };
+        let name = target.rsplit('/').next().unwrap_or(&target).to_lowercase();
+        let places = wanted.entry(name).or_default();
+        if !places.contains(&target) {
+            places.push(target);
         }
     }
     let files_dir = dir.join(FILES);
     let (mut placed, mut unused) = (Vec::<String>::new(), Vec::new());
+    // Failed files moved aside for their replacement: put back on failure.
+    let mut aside: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut place = |path: &str, reader: &mut dyn std::io::Read| -> Result<(), ServiceError> {
         let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
         let target = match wanted.get(&name).map(Vec::as_slice) {
@@ -815,6 +832,12 @@ fn add_files_blocking(
             }
         };
         let file = files_dir.join(&target);
+        if failed.contains(&target) && file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            let backup = dir.join(format!("replaced-{}", aside.len()));
+            std::fs::rename(&file, &backup)
+                .with_context(|| format!("cannot move {}", file.display()))?;
+            aside.push((backup, file.clone()));
+        }
         if file.symlink_metadata().is_ok() {
             unused.push(path.to_string());
             return Ok(());
@@ -852,17 +875,29 @@ fn add_files_blocking(
         for p in placed {
             let _ = std::fs::remove_file(files_dir.join(p));
         }
+        for (backup, file) in &aside {
+            let _ = std::fs::rename(backup, file);
+        }
     };
     if let Err(err) = result {
         remove_placed(&placed);
         return Err(err);
     }
     unused.sort();
-    unpacked.files.extend(placed.iter().cloned());
+    for p in &placed {
+        if !unpacked.files.contains(p) {
+            unpacked.files.push(p.clone());
+        }
+    }
     meta.unpacked = Some(unpacked);
     meta.unused_added = unused;
     match analyse::analyse(dir, &meta, tz, now) {
-        Ok(analysis) => Ok((meta, analysis)),
+        Ok(analysis) => {
+            for (backup, _) in &aside {
+                let _ = std::fs::remove_file(backup);
+            }
+            Ok((meta, analysis))
+        }
         Err(err) => {
             remove_placed(&placed);
             Err(err)
@@ -1236,6 +1271,30 @@ fn set_confirm_hook(hook: Option<ConfirmHook>) {
     *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
 }
 
+#[cfg(test)]
+static SESSION_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
+
+/// Test seam: run first in `new_session`'s blocking work, with the
+/// sessions' folder.
+#[cfg(test)]
+fn set_session_hook(hook: Option<ConfirmHook>) {
+    *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+}
+
+/// Does nothing outside unit tests.
+fn session_hook(_tmp: &Path) {
+    #[cfg(test)]
+    {
+        let hook = SESSION_HOOK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(_tmp);
+        }
+    }
+}
+
 /// Does nothing outside unit tests.
 fn confirm_hook(_media_dir: &Path) {
     #[cfg(test)]
@@ -1359,7 +1418,7 @@ mod tests {
     /// A Markdown session using one image, `a.png` (added after the upload).
     async fn session_with_image(parts: &ImportParts<'_>, actor: &User) -> String {
         let permit = staging::upload_permit().await;
-        let session = new_session(parts, actor, &permit).await.unwrap();
+        let (session, permit) = new_session(parts, actor, permit).await.unwrap();
         let path = session.upload_path("p.md").unwrap();
         std::fs::write(&path, b"![](a.png)\n").unwrap();
         let id = start(
@@ -1503,5 +1562,51 @@ mod tests {
             .unwrap();
         assert_eq!(media_files(&parts.media_dir), rows);
         assert_eq!(rows.len(), 1);
+    }
+
+    /// A request dropped while `new_session` removes the user's old
+    /// sessions does not free the slot before that work ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_new_session_keeps_the_slot_until_its_cleanup_ends() {
+        use std::sync::{Mutex, mpsc};
+
+        let _serial = HOOK_TESTS.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let (db, actor) = setup(root.path()).await;
+        let tmp = root.path().join("tmp");
+
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+        let ours = tmp.clone();
+        set_session_hook(Some(Arc::new(move |dir: &Path| {
+            if dir == ours {
+                started_tx.lock().unwrap().send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+        })));
+        let request = tokio::spawn({
+            let (db, actor) = (db.clone(), actor.clone());
+            let root = root.path().to_path_buf();
+            async move {
+                let permit = staging::upload_permit().await;
+                new_session(&parts_of(&db, &root), &actor, permit)
+                    .await
+                    .map(|(session, _permit)| session.id)
+            }
+        });
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        request.abort();
+        let _ = request.await;
+        let held = staging::try_upload_permit().is_none();
+        release_tx.send(()).unwrap();
+        let permit =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        set_session_hook(None);
+        drop(permit.expect("new_session never released the slot"));
+        assert!(held, "the slot was freed while the cleanup was running");
     }
 }

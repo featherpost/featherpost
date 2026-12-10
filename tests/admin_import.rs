@@ -399,6 +399,32 @@ async fn missing_images_can_be_added_and_confirm_opens_the_editor_with_a_notice(
 }
 
 #[tokio::test]
+async fn an_image_that_failed_its_check_is_offered_for_replacement() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let bundle = zip(&[
+        ("post.md", b"![bad](img/bad.png)\n"),
+        ("img/bad.png", b"not a png"),
+    ]);
+    let report = start(&app, &cookie, "bad.zip", &bundle).await;
+    let (_, _, body) = page(&app, &cookie, &report).await;
+    assert!(body.contains("Add missing images"), "{body}");
+    assert!(body.contains("not usable"), "{body}");
+
+    let reply = upload_to(
+        &app,
+        &cookie,
+        &format!("{report}/files"),
+        "bad.png",
+        &png(2, 2),
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    let (_, _, body) = page(&app, &cookie, &report).await;
+    assert!(!body.contains("Add missing images"), "{body}");
+}
+
+#[tokio::test]
 async fn the_import_notice_takes_only_small_numbers() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;

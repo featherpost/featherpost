@@ -140,9 +140,10 @@ async fn upload(
     let user = &current.user;
     let saved = upload
         .save(async |name: &str| -> Result<_, ServiceError> {
-            let session: SessionDir = import::new_session(&parts, user, &permit).await?;
+            let (session, permit): (SessionDir, _) =
+                import::new_session(&parts, user, permit).await?;
             match session.upload_path(name) {
-                Ok(path) => Ok((path, session)),
+                Ok(path) => Ok((path, (session, permit))),
                 Err(err) => {
                     session.discard().await;
                     Err(err)
@@ -154,7 +155,7 @@ async fn upload(
         Saved::Done {
             file,
             fields,
-            extra: session,
+            extra: (session, permit),
         } => {
             let skipped: Vec<String> = fields
                 .iter()
@@ -172,17 +173,11 @@ async fn upload(
                 Err(err) => refusal(&ctx, err)?,
             }
         }
-        Saved::Refused { key, .. } => {
-            drop(permit);
-            message(ctx.locale(), key, None)
-        }
-        Saved::Rejected(err) => {
-            drop(permit);
-            refusal(&ctx, err)?
-        }
+        Saved::Refused { key, .. } => message(ctx.locale(), key, None),
+        Saved::Rejected(err) => refusal(&ctx, err)?,
         Saved::Failed {
             key,
-            extra: session,
+            extra: (session, permit),
         } => {
             drop(permit);
             session.discard().await;
@@ -190,7 +185,7 @@ async fn upload(
         }
         Saved::Broken {
             error,
-            extra: session,
+            extra: (session, permit),
         } => {
             drop(permit);
             session.discard().await;
@@ -362,13 +357,23 @@ fn render_report(
         })
         .collect();
     // Where each missing image was looked for, once each.
-    let mut missing: Vec<String> = Vec::new();
+    // Images that can be added: missing ones, and files whose check
+    // failed (an added file of the same name replaces them).
+    let (mut missing, mut unusable): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for row in &report.images {
-        if row.outcome == import::Outcome::Missing {
-            let path = row.resolved.as_deref().unwrap_or(&row.reference);
-            if !missing.iter().any(|m| m == path) {
-                missing.push(path.to_string());
-            }
+        let (list, path) = match row.outcome {
+            import::Outcome::Missing => (
+                &mut missing,
+                row.resolved.as_deref().unwrap_or(&row.reference),
+            ),
+            import::Outcome::Invalid | import::Outcome::TooLarge => match &row.found {
+                Some(found) => (&mut unusable, found.as_str()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if !list.iter().any(|m| m == path) {
+            list.push(path.to_string());
         }
     }
     let base = report_url(id);
@@ -386,6 +391,7 @@ fn render_report(
             size => size_label(report.size_bytes),
             rows => rows,
             missing => missing,
+            unusable => unusable,
             error => error,
             entry_url => format!("{base}/entry"),
             files_url => format!("{base}/files"),
@@ -526,11 +532,24 @@ async fn confirm(
             Ok(Redirect::to(&format!("{}{query}", post_url(&created))).into_response())
         }
         Err(ServiceError::NotFound) => not_found(&ctx),
-        Err(ServiceError::Refused { key, detail }) => {
-            let error = message(ctx.locale(), key, detail.as_deref());
-            show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
-        }
-        Err(err) => Err(err.into()),
+        Err(err) => match on_report(err) {
+            Ok((key, detail)) => {
+                let error = message(ctx.locale(), key, detail.as_deref());
+                show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
+            }
+            Err(err) => Err(err.into()),
+        },
+    }
+}
+
+/// A confirm error shown on step 2 as its message: a refusal, or details
+/// the draft cannot take (`posts::create_imported`'s checks). Anything else
+/// is given back.
+fn on_report(err: ServiceError) -> Result<(&'static str, Option<String>), ServiceError> {
+    match err {
+        ServiceError::Refused { key, detail } => Ok((key, detail)),
+        ServiceError::InvalidInput(key) => Ok((key, None)),
+        err => Err(err),
     }
 }
 
@@ -588,5 +607,31 @@ mod tests {
         }
         assert_eq!(notice_counts(None, Some("1")), None);
         assert_eq!(notice_counts(Some("1"), None), None);
+    }
+
+    #[test]
+    fn confirm_errors_the_draft_cannot_take_are_shown_on_step_two() {
+        for key in [
+            "error.post_content_too_large",
+            "error.post_content",
+            "error.post_tags",
+            "error.post_title",
+            "error.post_summary",
+        ] {
+            let (shown, detail) = on_report(ServiceError::InvalidInput(key)).unwrap();
+            assert_eq!((shown, detail), (key, None));
+            for locale in [Locale::En, Locale::Vi] {
+                assert_ne!(message(locale, key, None), key, "{key} in {locale:?}");
+            }
+        }
+        let refused = ServiceError::Refused {
+            key: "error.import_too_long",
+            detail: None,
+        };
+        assert_eq!(on_report(refused).unwrap(), ("error.import_too_long", None));
+        assert!(matches!(
+            on_report(ServiceError::Conflict("x")),
+            Err(ServiceError::Conflict("x"))
+        ));
     }
 }

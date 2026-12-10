@@ -14,6 +14,7 @@ use super::{
     Counts, FrontMatterReport, HtmlReport, ImageRow, Kind, LIST_MAX, MARKDOWN_BUNDLE_EXTENSIONS,
     Outcome, Report, Truncated, html_refs,
 };
+use crate::render::doc::{self, LinkKind};
 use crate::render::front_matter::{FrontMatter, Warning};
 use crate::render::markdown::{self, Converted, ImageRef, MD_FILE_MAX, MarkdownError, Resolved};
 use crate::services::archive;
@@ -339,7 +340,9 @@ fn resolve(index: &FileIndex, entry_dir: &str, image: &ImageRef) -> Resolution {
         .unwrap_or(raw)
         .trim();
     if is_http(raw) {
-        return if image.wikilink {
+        // Only what the renderer keeps is external; the rest would become
+        // a missing image in the draft.
+        return if image.wikilink || doc::link_kind(raw) != Some(LinkKind::External) {
             Resolution::UnsupportedSource
         } else {
             Resolution::External(raw.to_string())
@@ -880,7 +883,9 @@ pub(super) fn analyse(
         size_bytes: meta.size,
         file_count: meta.file_count,
         entry: entry.clone(),
-        candidates: cap(meta.candidates.clone(), &mut truncated.candidates),
+        // Not capped: the select must offer every file `set_entry` takes
+        // (at most the zip's 2 000 entries).
+        candidates: meta.candidates.clone(),
         several_entries,
         title: None,
         images: Vec::new(),
@@ -1124,6 +1129,13 @@ mod tests {
             r("HTTPS://e.example/x.png"),
             Resolution::External("HTTPS://e.example/x.png".into())
         );
+        // An http(s) URL the renderer would not keep (a control character,
+        // no host) is unsupported, as the draft shows it as missing.
+        assert_eq!(
+            r("https://e.example/a\tb.png"),
+            Resolution::UnsupportedSource
+        );
+        assert_eq!(r("https://"), Resolution::UnsupportedSource);
         assert_eq!(r("pic.svg"), Resolution::UnsupportedType);
         assert_eq!(r("pic"), Resolution::UnsupportedType);
         assert_eq!(

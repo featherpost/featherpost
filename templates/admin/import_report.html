@@ -40,7 +40,6 @@
 </form>
 {%- endif %}
 </div>
-{{ more(report.truncated.candidates) }}
 {%- if report.kind == "markdown" %}
 <ul class="count-chips">
 <li class="count-chip{% if report.counts.found %} tone-found{% endif %}"><strong>{{ report.counts.found }}</strong><span>{{ t("import.count_found") }}</span></li>
@@ -88,11 +87,18 @@
 </section>
 </div>
 <aside class="import-side">
-{%- if missing %}
+{%- if missing or unusable %}
+{%- set addable = missing|length + unusable|length %}
 <section class="card import-missing" aria-labelledby="import-missing-heading">
-<h2 id="import-missing-heading">{% if missing|length == 1 %}{{ t("import.missing_one") }}{% else %}{{ t("import.missing_many", n=missing|length) }}{% endif %}</h2>
+<h2 id="import-missing-heading">{% if addable == 1 %}{{ t("import.missing_one") }}{% else %}{{ t("import.missing_many", n=addable) }}{% endif %}</h2>
+{%- if missing %}
 <p>{{ t("import.missing_text") }}</p>
 <ul class="import-paths">{% for p in missing %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{%- endif %}
+{%- if unusable %}
+<p>{{ t("import.unusable_text") }}</p>
+<ul class="import-paths">{% for p in unusable %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{%- endif %}
 <form class="import-add" method="post" action="{{ files_url }}" enctype="multipart/form-data"
   data-import="add"
   data-alerts="import-alerts"

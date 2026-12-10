@@ -438,6 +438,7 @@
 "import.missing_one" = "1 ảnh bị thiếu"
 "import.missing_many" = "{n} ảnh bị thiếu"
 "import.missing_text" = "Được dùng trong bài nhưng không có trong bản tải lên:"
+"import.unusable_text" = "Có trong bản tải lên nhưng không dùng được (hãy thêm tệp dùng được cùng tên):"
 "import.add_missing" = "Tải ảnh bù"
 "import.add_hint" = "Một ảnh, nhiều ảnh hoặc một file .zip; mỗi ảnh vào đúng chỗ đang thiếu ảnh cùng tên file."
 "import.skip_missing" = "Nếu bỏ qua, bản nháp vẫn được tạo và chỗ ảnh hiện khung \"thiếu ảnh\"."
