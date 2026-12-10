@@ -8,8 +8,9 @@ reader's device.
 ## Make it yours
 
 1. Change `name` (`fptk new` already did) and `license` in `theme.toml`,
-   and replace `LICENSE` with the licence you publish under. The starter itself is MIT-0: copy it,
-   change it and relicense it, no attribution needed.
+   and replace `LICENSE` with the licence you publish under. The starter
+   itself is MIT-0: copy it, change it and relicense it, no attribution
+   needed.
 2. Edit the templates and `assets/style.css`. Every template starts with a
    comment that lists the variables it reads.
 3. Before each upload, raise `version` in `theme.toml`: the admin never

@@ -11,6 +11,8 @@
   /* base.html sets --accent from the `accent` option; this is the fallback. */
   --accent: #15171c;
   --link: var(--accent);
+  /* Accent rules and borders; dark mode swaps it for a light value. */
+  --rule: var(--accent);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
@@ -19,7 +21,8 @@
 }
 
 /* Dark mode follows the reader's system setting. The accent was picked for
-   a light page, so links mix it with the light text colour to stay legible. */
+   a light page (the default equals the dark page colour), so links and
+   accent rules mix it with the light text colour to stay visible. */
 @media (prefers-color-scheme: dark) {
   :root {
     --ink: #f2f3f5;
@@ -28,6 +31,7 @@
     --tint: #24262d;
     --page: #15171c;
     --link: color-mix(in srgb, var(--accent) 30%, #f2f3f5);
+    --rule: var(--link);
   }
 }
 
@@ -41,7 +45,7 @@ body {
   background: var(--page);
   color: var(--ink);
   font: 1rem/1.6 var(--sans);
-  border-top: 6px solid var(--accent);
+  border-top: 6px solid var(--rule);
 }
 
 a { color: var(--link); text-underline-offset: 0.18em; }
@@ -143,7 +147,7 @@ mark { background: var(--tint); color: inherit; box-shadow: inset 0 -2px var(--l
 
 /* One post. */
 .post-header { margin-bottom: 1.5rem; }
-.preview-banner { background: var(--tint); border-left: 4px solid var(--accent); padding: 0.75rem 1rem; }
+.preview-banner { background: var(--tint); border-left: 4px solid var(--rule); padding: 0.75rem 1rem; }
 .outline { border-left: 2px solid var(--line); padding-left: 1rem; margin-bottom: 2rem; font-size: 0.9rem; }
 .outline h2 { font: 600 0.8rem/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.4rem; }
 .outline ol { list-style: none; margin: 0; padding: 0; }
@@ -162,7 +166,7 @@ mark { background: var(--tint); color: inherit; box-shadow: inset 0 -2px var(--l
 .prose h3 { font-size: 1.25rem; margin: 1.8rem 0 0.5rem; }
 .prose h4 { font-size: 1.05rem; margin: 1.5rem 0 0.4rem; }
 .prose img { max-width: 100%; height: auto; display: block; margin: 1.5rem auto; }
-.prose blockquote { margin: 1.5rem 0; padding: 0 0 0 1.25rem; border-left: 3px solid var(--accent); color: var(--muted); font-style: italic; }
+.prose blockquote { margin: 1.5rem 0; padding: 0 0 0 1.25rem; border-left: 3px solid var(--rule); color: var(--muted); font-style: italic; }
 .prose code { font: 0.9em var(--mono); background: var(--tint); padding: 0.1em 0.3em; border-radius: 3px; }
 .prose pre { background: var(--tint); padding: 1rem; border-radius: 6px; overflow-x: auto; line-height: 1.5; }
 .prose pre code { background: none; padding: 0; }
@@ -179,7 +183,7 @@ mark { background: var(--tint); color: inherit; box-shadow: inset 0 -2px var(--l
 .prose .callout { margin: 1.5rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: var(--tint); border-left: 4px solid var(--muted); }
 .prose .callout > :first-child { margin-top: 0; }
 .prose .callout > :last-child { margin-bottom: 0; }
-.prose .callout-tip { border-left-color: var(--accent); }
+.prose .callout-tip { border-left-color: var(--rule); }
 .prose .callout-warning { border-left-color: var(--ink); font-weight: 600; }
 .prose .embed { margin: 1.5rem 0; aspect-ratio: 16 / 9; }
 .prose .embed iframe { width: 100%; height: 100%; border: 0; }

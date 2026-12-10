@@ -44,7 +44,13 @@ fn the_starter_passes_with_only_the_screenshot_warning() {
         "{}",
         report.to_text()
     );
-    assert!(report.skipped.is_empty(), "{:?}", report.skipped);
+    // A developer's own dot-files (a Finder .DS_Store) are skipped and fine.
+    let skipped: Vec<_> = report
+        .skipped
+        .iter()
+        .filter(|path| !path.split('/').any(|seg| seg.starts_with('.')))
+        .collect();
+    assert!(skipped.is_empty(), "{skipped:?}");
     let theme = report.theme.unwrap();
     assert_eq!(theme.name, "starter");
     assert_eq!(theme.version, "1.0.0");
@@ -213,6 +219,7 @@ fn new_theme_refuses_a_file() {
     fs::write(&file, "x").unwrap();
     let err = new_theme(&file, None).unwrap_err();
     assert_eq!(err.exit_code(), 2);
+    assert!(err.to_string().contains("is not a folder"), "{err}");
     assert_eq!(fs::read_to_string(&file).unwrap(), "x");
 }
 
@@ -255,5 +262,52 @@ fn the_builtin_name_is_refused() {
         assert_eq!(err.exit_code(), 2);
         assert!(err.to_string().contains("default"), "{err}");
         assert!(!dir.exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn new_theme_refuses_a_symbolic_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let real = tmp.path().join("real");
+    fs::create_dir(&real).unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let err = new_theme(&link, None).unwrap_err();
+    assert_eq!(err.exit_code(), 2);
+    assert!(err.to_string().contains("is a symbolic link"), "{err}");
+    assert_eq!(fs::read_dir(&real).unwrap().count(), 0);
+}
+
+#[test]
+fn accent_borders_stay_visible_in_dark_mode() {
+    // The default accent equals the dark page colour, so nothing may draw
+    // with var(--accent) directly: rules use --rule (and links --link),
+    // which the dark scheme redefines.
+    let css = fs::read_to_string(starter_dir().join("assets/style.css")).unwrap();
+    let uses: Vec<&str> = css
+        .lines()
+        .filter(|line| line.contains("var(--accent)"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(
+        uses,
+        [
+            "--link: var(--accent);",
+            "--rule: var(--accent);",
+            "--link: color-mix(in srgb, var(--accent) 30%, #f2f3f5);",
+        ]
+    );
+    let dark = &css[css.find("prefers-color-scheme: dark").unwrap()..];
+    let dark = &dark[..dark.find("\n}\n").unwrap()];
+    assert!(dark.contains("--rule: var(--link);"), "{dark}");
+    assert!(dark.contains("--link: color-mix("), "{dark}");
+    for rule in [
+        "6px solid var(--rule)",
+        "4px solid var(--rule)",
+        "3px solid var(--rule)",
+        "border-left-color: var(--rule)",
+    ] {
+        assert!(css.contains(rule), "missing {rule}");
     }
 }

@@ -147,7 +147,14 @@ fn prepare_dir(dir: &Path) -> Result<(), NewError> {
             "cannot read {}: {err}",
             dir.display()
         ))),
-        Ok(meta) if !meta.is_dir() => Err(NewError::NotEmpty(dir.to_path_buf())),
+        Ok(meta) if meta.file_type().is_symlink() => Err(NewError::Io(format!(
+            "{}: is a symbolic link; choose a new folder",
+            dir.display()
+        ))),
+        Ok(meta) if !meta.is_dir() => Err(NewError::Io(format!(
+            "{}: exists and is not a folder; choose a new folder",
+            dir.display()
+        ))),
         Ok(_) => {
             let mut entries = fs::read_dir(dir)
                 .map_err(|err| NewError::Io(format!("cannot read {}: {err}", dir.display())))?;
