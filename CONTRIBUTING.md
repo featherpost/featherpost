@@ -22,7 +22,7 @@ The full rules are in [docs/conventions.md §6.1](docs/conventions.md#61-pull-re
 
 - Keep PRs focused; open an issue first for larger changes.
 - The PR title is a Conventional Commit line; PRs are squash-merged once CI is green.
-- CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and a Docker smoke test.
+- CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and, before each release, a Docker smoke test.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, e.g. `feat: add tag pages`, `fix(admin): ...`. Breaking changes use `feat!:`.
 - Add tests for new behaviour.
 - New dependencies must be licensed compatibly with `MIT OR Apache-2.0` (see `deny.toml`).
