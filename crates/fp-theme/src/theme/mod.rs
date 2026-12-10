@@ -217,7 +217,8 @@ impl Theme {
 
     /// Check the admin options form (field name = option key; an unchecked
     /// checkbox, which sends nothing, is `false`) into values to save. The
-    /// error names the option and an admin catalog key.
+    /// error names the option and a stable code (`theme_option_color`,
+    /// `theme_option_choice` or `theme_option_text`).
     pub fn validate_options(
         &self,
         form: &[(String, String)],

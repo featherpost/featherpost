@@ -25,8 +25,8 @@ theme is and what makes the admin accept one:
 - No HTTP, database or async runtime. `tests/deps.rs` fails if the manifest
   names a dependency outside its allowlist.
 - No admin strings. Errors carry stable codes without the `error.` prefix
-  (`ArchiveError::code()`, `ZipCheckError::code()`); the server maps them to
-  its catalog keys.
+  (`ArchiveError::code()`, `ZipCheckError::code()`, the code returned by
+  `Theme::validate_options`); the server maps them to its catalog keys.
 
 ## Features
 

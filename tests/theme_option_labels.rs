@@ -1,5 +1,5 @@
-//! Every key `Theme::validate_options` can refuse with is in both admin
-//! catalogs. The theme library knows no admin strings, so the check lives
+//! Every code `Theme::validate_options` can refuse with is, with the
+//! `error.` prefix the server adds, a key of both admin catalogs. The theme library knows no admin strings, so the check lives
 //! with the catalogs, in the server (moved from the library's options
 //! tests).
 
@@ -80,10 +80,12 @@ fn every_option_error_key_is_in_the_admin_catalogs() {
         if let Some(value) = value {
             pairs.push((key, value));
         }
-        let (field, want) = theme.validate_options(&form(&pairs)).unwrap_err();
+        let (field, code) = theme.validate_options(&form(&pairs)).unwrap_err();
         assert_eq!(field, key);
+        assert!(!code.starts_with("error."), "{code}");
+        let want = format!("error.{code}");
         assert!(
-            translate(Locale::En, want).is_some() && translate(Locale::Vi, want).is_some(),
+            translate(Locale::En, &want).is_some() && translate(Locale::Vi, &want).is_some(),
             "{want} missing from the admin catalogs"
         );
     }

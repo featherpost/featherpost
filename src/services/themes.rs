@@ -166,6 +166,18 @@ fn refused(key: &'static str, detail: Option<String>) -> ServiceError {
     ServiceError::Refused { key, detail }
 }
 
+/// The admin catalog key of a code from `Theme::validate_options`: the
+/// library reports codes without the `error.` prefix.
+fn option_key(code: &str) -> &'static str {
+    match code {
+        "theme_option_color" => "error.theme_option_color",
+        "theme_option_choice" => "error.theme_option_choice",
+        "theme_option_text" => "error.theme_option_text",
+        // The library has no other code; a refusal still reads sensibly.
+        _ => "error.theme_invalid",
+    }
+}
+
 /// A theme that fails its checks, with the file and reason as the detail.
 fn invalid(err: &ThemeLoadError) -> ServiceError {
     refused("error.theme_invalid", Some(err.to_string()))
@@ -541,7 +553,7 @@ pub async fn save_options(
     let theme = parts.active();
     let values = theme
         .validate_options(form)
-        .map_err(|(option, key)| refused(key, Some(option)))?;
+        .map_err(|(option, code)| refused(option_key(code), Some(option)))?;
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     repo::settings::set(&mut *tx, &options_setting(theme.name()), &values).await?;
     repo::audit::insert(
@@ -646,6 +658,17 @@ pub async fn load_active(parts: &ThemeParts<'_>) -> Result<Arc<Theme>, ServiceEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn option_codes_map_to_their_old_keys() {
+        for code in [
+            "theme_option_color",
+            "theme_option_choice",
+            "theme_option_text",
+        ] {
+            assert_eq!(option_key(code), format!("error.{code}"));
+        }
+    }
 
     #[test]
     fn keys() {

@@ -130,9 +130,18 @@ const fn page_of(
 /// [`OUTLINE`] equal to its output.
 const SAMPLE_DOC_HTML: &str = include_str!("sample_doc.html");
 
+/// One heading of the sample outline, with the fields in the order the
+/// server's renderer writes them, so `post.outline|tojson` shows them so.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Heading {
+    level: u8,
+    id: String,
+    text: String,
+}
+
 /// The outline (h2 and h3 headings) of the pre-rendered sample document,
 /// parsed once.
-static OUTLINE: LazyLock<serde_json::Value> = LazyLock::new(|| {
+static OUTLINE: LazyLock<Vec<Heading>> = LazyLock::new(|| {
     // Embedded and covered by a test: it always parses.
     serde_json::from_str(include_str!("sample_doc_outline.json"))
         .unwrap_or_else(|err| panic!("sample_doc_outline.json: {err}"))
@@ -977,9 +986,36 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_outline_keeps_the_renderer_field_order() {
+        // `post.outline|tojson` shows the fields in the order the server's
+        // renderer writes them: level, id, text.
+        let theme = theme_with(
+            "templates/post.html",
+            "{% extends \"base.html\" %}{% block content %}<pre>{{ post.outline|tojson }}</pre>{% endblock %}",
+        );
+        let out = theme
+            .render_sample(
+                "post-all-blocks",
+                SiteLanguage::En,
+                false,
+                &defaults(),
+                CHECK_FRAME_BASE,
+            )
+            .unwrap();
+        let level = out.find("level").unwrap();
+        let id = out.find("\"id\"").unwrap();
+        let text = out.find("\"text\"").unwrap();
+        assert!(level < id && id < text, "{out}");
+        // The parsed outline is the file, field for field.
+        let file: serde_json::Value =
+            serde_json::from_str(include_str!("sample_doc_outline.json")).unwrap();
+        assert_eq!(serde_json::to_value(&*OUTLINE).unwrap(), file);
+    }
+
+    #[test]
     fn the_builtin_theme_renders_every_block_type() {
         let theme = Theme::load_builtin().unwrap();
-        let first_id = OUTLINE[0]["id"].as_str().unwrap();
+        let first_id = &OUTLINE[0].id;
         for language in [SiteLanguage::En, SiteLanguage::Vi] {
             let out = theme
                 .render_sample(
