@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use fp_theme::archive::ArchiveError;
-use fp_theme::check::{ZipCheckError, check_zip};
+use fp_theme::check::{THEME_ZIP_LIMITS, ZipCheckError, check_zip};
 use fp_theme::folder::{FolderError, fingerprint, walk};
 use fp_theme::pack::pack_bytes;
 
@@ -191,4 +191,41 @@ fn fingerprint_lists_the_walked_files() {
     let sizes: Vec<u64> = print.iter().map(|(_, n, _)| *n).collect();
     let lens: Vec<u64> = walked.files.iter().map(|(_, b)| b.len() as u64).collect();
     assert_eq!(sizes, lens);
+}
+
+#[test]
+fn fingerprint_ignores_what_is_inside_a_skipped_folder() {
+    let dir = copy_minimal();
+    for i in 0..5_000 {
+        write(
+            dir.path(),
+            &format!("node_modules/pkg{}/f{i}.js", i % 50),
+            b"",
+        );
+    }
+    write(dir.path(), ".git/objects/ab/cd", b"x");
+    let before = fingerprint(dir.path()).unwrap();
+    assert_eq!(before.len(), walk(dir.path()).unwrap().files.len());
+    write(dir.path(), "node_modules/pkg1/f1.js", b"changed");
+    write(dir.path(), "node_modules/pkg1/new.js", b"new");
+    assert_eq!(fingerprint(dir.path()).unwrap(), before);
+}
+
+#[test]
+fn fingerprint_stops_past_the_entry_limit() {
+    let dir = copy_minimal();
+    let have = walk(dir.path()).unwrap().files.len();
+    for i in 0..(THEME_ZIP_LIMITS.max_entries - have) {
+        write(dir.path(), &format!("assets/f{i}.txt"), b"");
+    }
+    assert_eq!(
+        fingerprint(dir.path()).unwrap().len(),
+        THEME_ZIP_LIMITS.max_entries
+    );
+    write(dir.path(), "assets/one-more.txt", b"");
+    assert!(matches!(
+        fingerprint(dir.path()),
+        Err(FolderError::Refused(ArchiveError::TooManyEntries))
+    ));
+    assert_eq!(refused(walk(dir.path())).code(), "zip_too_many");
 }

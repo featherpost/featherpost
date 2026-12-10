@@ -57,7 +57,7 @@ pub fn walk(dir: &Path) -> Result<Walked, FolderError> {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut total: u64 = 0;
-    visit(dir, &mut skipped, &mut |found| {
+    visit(dir, Some(&mut skipped), &mut |found| {
         if files.len() >= THEME_ZIP_LIMITS.max_entries {
             return Err(FolderError::Refused(ArchiveError::TooManyEntries));
         }
@@ -85,11 +85,17 @@ pub fn walk(dir: &Path) -> Result<Walked, FolderError> {
 
 /// Path, size and modification time of every file [`walk`] would read,
 /// without reading any (for a watcher to notice edits). The skip list and
-/// the refusal of links apply; the limits do not.
+/// the refusal of links apply. It never opens a skipped folder (a
+/// `node_modules` costs nothing), and it stops at the file past
+/// [`THEME_ZIP_LIMITS`]`.max_entries` with
+/// `Refused(ArchiveError::TooManyEntries)`, as [`walk`] does, so a watcher
+/// polling a huge folder stays cheap and sees the change when it shrinks.
 pub fn fingerprint(dir: &Path) -> Result<Vec<(String, u64, SystemTime)>, FolderError> {
     let mut prints = Vec::new();
-    let mut skipped = Vec::new();
-    visit(dir, &mut skipped, &mut |found| {
+    visit(dir, None, &mut |found| {
+        if prints.len() >= THEME_ZIP_LIMITS.max_entries {
+            return Err(FolderError::Refused(ArchiveError::TooManyEntries));
+        }
         let modified = found.meta.modified().map_err(|e| io(&found.path, &e))?;
         prints.push((found.path, found.meta.len(), modified));
         Ok(())
@@ -125,17 +131,26 @@ fn skipped_name(name: &str, top: bool, file: bool) -> bool {
         || (top && file && name.to_ascii_lowercase().ends_with(".zip"))
 }
 
+/// `fs::read_dir`, counted in tests.
+fn read_dir(path: &Path) -> std::io::Result<fs::ReadDir> {
+    #[cfg(test)]
+    tests::DIRS_READ.with(|n| n.set(n.get() + 1));
+    fs::read_dir(path)
+}
+
 /// Depth-first over `root`, in name order, handing each kept file to
-/// `keep`; skipped entries go to `skipped`.
+/// `keep`. Skipped entries go to `skipped` when it is given, a skipped
+/// folder with its file count; without it, skipped folders are never
+/// opened.
 fn visit(
     root: &Path,
-    skipped: &mut Vec<String>,
+    mut skipped: Option<&mut Vec<String>>,
     keep: &mut dyn FnMut(Found) -> Result<(), FolderError>,
 ) -> Result<(), FolderError> {
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
         let mut entries = Vec::new();
-        for entry in fs::read_dir(&dir).map_err(|e| io(prefix.trim_end_matches('/'), &e))? {
+        for entry in read_dir(&dir).map_err(|e| io(prefix.trim_end_matches('/'), &e))? {
             let entry = entry.map_err(|e| io(prefix.trim_end_matches('/'), &e))?;
             let raw = entry.file_name();
             let Some(name) = raw.to_str() else {
@@ -154,13 +169,15 @@ fn visit(
             let rel = format!("{prefix}{name}");
             let kind = entry.file_type().map_err(|e| io(&rel, &e))?;
             if skipped_name(&name, prefix.is_empty(), !kind.is_dir()) {
-                skipped.push(if kind.is_dir() {
-                    let n = count_files(&entry.path());
-                    let files = if n == 1 { "file" } else { "files" };
-                    format!("{rel}/ ({n} {files})")
-                } else {
-                    rel
-                });
+                if let Some(skipped) = skipped.as_deref_mut() {
+                    skipped.push(if kind.is_dir() {
+                        let n = count_files(&entry.path());
+                        let files = if n == 1 { "file" } else { "files" };
+                        format!("{rel}/ ({n} {files})")
+                    } else {
+                        rel
+                    });
+                }
                 continue;
             }
             if kind.is_symlink() {
@@ -190,7 +207,7 @@ fn count_files(dir: &Path) -> usize {
     let mut count = 0;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(read) = fs::read_dir(&dir) else {
+        let Ok(read) = read_dir(&dir) else {
             continue;
         };
         for entry in read.flatten() {
@@ -220,7 +237,14 @@ fn no_duplicates<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), FolderE
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// Folders opened by [`read_dir`] on this thread.
+        pub(super) static DIRS_READ: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn read_at_most_stops_one_byte_past_the_cap() {
@@ -230,5 +254,27 @@ mod tests {
         assert_eq!(read_at_most(&path, 3).unwrap(), b"0123");
         assert_eq!(read_at_most(&path, 10).unwrap(), b"0123456789");
         assert_eq!(read_at_most(&path, 0).unwrap(), b"0");
+    }
+
+    #[test]
+    fn fingerprint_never_opens_a_skipped_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("theme.toml"), b"x").unwrap();
+        for sub in ["node_modules", ".git", "__MACOSX"] {
+            for i in 0..20 {
+                let folder = dir.path().join(sub).join(format!("d{i}"));
+                fs::create_dir_all(&folder).unwrap();
+                fs::write(folder.join("f"), b"").unwrap();
+            }
+        }
+        DIRS_READ.with(|n| n.set(0));
+        assert_eq!(fingerprint(dir.path()).unwrap().len(), 1);
+        // Only the theme folder itself.
+        assert_eq!(DIRS_READ.with(Cell::get), 1);
+        // The walk still counts them for its listing.
+        DIRS_READ.with(|n| n.set(0));
+        let walked = walk(dir.path()).unwrap();
+        assert_eq!(walked.skipped[0], ".git/ (20 files)");
+        assert!(DIRS_READ.with(Cell::get) > 1);
     }
 }

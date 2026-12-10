@@ -105,6 +105,41 @@ fn dev_command(dir: PathBuf, bind: String, lang: Lang) -> u8 {
             return 2;
         }
     }
+    // Bound and checked before the runtime starts: the first check walks,
+    // packs and renders the theme, which is blocking work.
+    let listener = match std::net::TcpListener::bind(bind.as_str())
+        .and_then(|l| l.set_nonblocking(true).map(|()| l))
+    {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("error: cannot listen on {bind}: {err}");
+            return 2;
+        }
+    };
+    let bound = match listener.local_addr() {
+        Ok(addr) => addr,
+        Err(err) => {
+            eprintln!("error: cannot listen on {bind}: {err}");
+            return 2;
+        }
+    };
+    let language = match lang {
+        Lang::En => SiteLanguage::En,
+        Lang::Vi => SiteLanguage::Vi,
+    };
+    let (app, banner) = router(DevOptions {
+        dir,
+        language,
+        poll: DEV_POLL,
+        bound,
+    });
+    say(&banner.to_string());
+    if let Some(error) = banner.error() {
+        say(error);
+    }
+    if !bound.ip().is_loopback() {
+        eprintln!("warning: listening on {bound}: anyone on the network can see this preview");
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -116,37 +151,13 @@ fn dev_command(dir: PathBuf, bind: String, lang: Lang) -> u8 {
         }
     };
     runtime.block_on(async move {
-        let listener = match tokio::net::TcpListener::bind(bind.as_str()).await {
+        let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
             Err(err) => {
-                eprintln!("error: cannot listen on {bind}: {err}");
+                eprintln!("error: cannot listen on {bound}: {err}");
                 return 2;
             }
         };
-        let bound = match listener.local_addr() {
-            Ok(addr) => addr,
-            Err(err) => {
-                eprintln!("error: cannot listen on {bind}: {err}");
-                return 2;
-            }
-        };
-        let language = match lang {
-            Lang::En => SiteLanguage::En,
-            Lang::Vi => SiteLanguage::Vi,
-        };
-        let (app, banner) = router(DevOptions {
-            dir,
-            language,
-            poll: DEV_POLL,
-            bound,
-        });
-        say(&banner.to_string());
-        if let Some(error) = banner.error() {
-            say(error);
-        }
-        if !bound.ip().is_loopback() {
-            eprintln!("warning: listening on {bound}: anyone on the network can see this preview");
-        }
         let shutdown = async {
             let _ = tokio::signal::ctrl_c().await;
         };

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use fp_theme::SiteLanguage;
 use fp_theme::csp::{ASSET_CSP, PUBLIC_CSP, SANDBOX_CSP};
 use fp_theme_kit::dev::{DevOptions, router};
@@ -427,6 +427,57 @@ async fn a_foreign_host_is_misdirected() {
     }
     // The settings were not changed by the refused request.
     assert!(get(&kit.app, "/").await.body.contains("lang=\"en\""));
+}
+
+async fn get_with_hosts(app: &Router, hosts: &[HeaderValue]) -> StatusCode {
+    let mut request = Request::builder().uri("/");
+    for host in hosts {
+        request = request.header(header::HOST, host.clone());
+    }
+    let request = request.body(Body::empty()).unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_host_header_that_is_not_text_or_repeated_is_misdirected() {
+    let kit = kit();
+    let ok = HeaderValue::from_static("localhost:4000");
+    assert_eq!(
+        get_with_hosts(&kit.app, std::slice::from_ref(&ok)).await,
+        StatusCode::OK
+    );
+    let binary = HeaderValue::from_bytes(b"localhost\xff").unwrap();
+    assert_eq!(
+        get_with_hosts(&kit.app, &[binary]).await,
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    // Even with an allowed authority in the URI, a bad header is refused.
+    let request = Request::builder()
+        .uri("http://localhost:4000/")
+        .header(header::HOST, HeaderValue::from_bytes(b"\x80").unwrap())
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        kit.app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    assert_eq!(
+        get_with_hosts(&kit.app, &[ok.clone(), ok.clone()]).await,
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    assert_eq!(
+        get_with_hosts(&kit.app, &[ok, HeaderValue::from_static("evil.example")]).await,
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    // No header at all: the URI's authority decides (HTTP/2).
+    let request = Request::builder()
+        .uri("http://localhost:4000/")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        kit.app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]

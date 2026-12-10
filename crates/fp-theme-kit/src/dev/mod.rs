@@ -143,6 +143,7 @@ struct Dev {
     last_look: Instant,
     loaded: Loading,
     settings: Settings,
+    terminal: Terminal,
 }
 
 #[derive(Clone)]
@@ -153,7 +154,9 @@ struct Shared {
     bound: SocketAddr,
 }
 
-/// The preview's router and the line to print first.
+/// The preview's router and the line to print first. It checks the theme
+/// once, synchronously (walk, pack, every sample render): call it before
+/// the runtime starts, or from blocking code; `fptk dev` does the former.
 pub fn router(opts: DevOptions) -> (Router, Banner) {
     let print = take_fingerprint(&opts.dir);
     let loaded = load(&opts.dir);
@@ -181,6 +184,7 @@ pub fn router(opts: DevOptions) -> (Router, Banner) {
             fingerprint: print,
             last_look: Instant::now(),
             loaded,
+            terminal: Terminal::default(),
             settings: Settings {
                 language: opts.language,
                 branding: true,
@@ -205,6 +209,27 @@ pub fn router(opts: DevOptions) -> (Router, Banner) {
 }
 
 /// `line` on stdout; a closed stdout is ignored (the server keeps going).
+/// The terminal lines of the server: a line equal to the last one is not
+/// printed again (the error page refreshes every 2 seconds), unless it
+/// comes from a reload.
+#[derive(Debug, Default)]
+struct Terminal {
+    last: Option<String>,
+}
+
+impl Terminal {
+    /// Print `line` unless it repeats the last one and is not `fresh`;
+    /// whether it was printed.
+    fn say(&mut self, line: String, fresh: bool) -> bool {
+        if !fresh && self.last.as_deref() == Some(line.as_str()) {
+            return false;
+        }
+        say(&line);
+        self.last = Some(line);
+        true
+    }
+}
+
 pub fn say(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
@@ -320,16 +345,21 @@ impl Shared {
                     });
                 match &loaded {
                     Ok(new) => {
-                        say(&format!(
-                            "reloaded {} {} ({} ms)",
-                            new.theme.name(),
-                            new.theme.version(),
-                            started.elapsed().as_millis()
-                        ));
+                        dev.terminal.say(
+                            format!(
+                                "reloaded {} {} ({} ms)",
+                                new.theme.name(),
+                                new.theme.version(),
+                                started.elapsed().as_millis()
+                            ),
+                            true,
+                        );
                         // Options the theme no longer declares are dropped.
                         dev.settings.options = new.theme.resolve_options(&dev.settings.options);
                     }
-                    Err(report) => say(&report_problem(report).one_line()),
+                    Err(report) => {
+                        dev.terminal.say(report_problem(report).one_line(), true);
+                    }
                 }
                 dev.loaded = loaded;
             }
@@ -341,12 +371,14 @@ impl Shared {
 // ---------------------------------------------------------------- host check
 
 async fn host_check(State(shared): State<Shared>, request: Request, next: Next) -> Response {
-    let host = request
-        .headers()
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .map(str::to_string)
-        .or_else(|| request.uri().authority().map(|a| a.as_str().to_string()));
+    // One `Host` header of visible ASCII; with none (HTTP/2), the URI's
+    // authority. Two headers, or one that is not text, are refused.
+    let mut hosts = request.headers().get_all(header::HOST).iter();
+    let host = match (hosts.next(), hosts.next()) {
+        (Some(host), None) => host.to_str().ok().map(str::to_string),
+        (None, _) => request.uri().authority().map(|a| a.as_str().to_string()),
+        (Some(_), Some(_)) => None,
+    };
     if host.is_some_and(|host| allowed_host(&host, shared.bound)) {
         return next.run(request).await;
     }
@@ -471,7 +503,12 @@ async fn theme_page(State(shared): State<Shared>, method: Method, uri: Uri) -> R
         }
         Err(err) => {
             let problem = render_problem(&err, &loaded, settings.describe(Some(&loaded.theme)));
-            say(&problem.one_line());
+            shared
+                .dev
+                .lock()
+                .await
+                .terminal
+                .say(problem.one_line(), false);
             error_response(&problem)
         }
     }
@@ -711,6 +748,18 @@ async fn frame() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terminal_skips_exact_repeats_unless_fresh() {
+        let mut terminal = Terminal::default();
+        assert!(terminal.say("error: a".into(), false));
+        assert!(!terminal.say("error: a".into(), false));
+        assert!(terminal.say("error: b".into(), false));
+        assert!(terminal.say("error: b".into(), true));
+        assert!(!terminal.say("error: b".into(), false));
+        assert!(terminal.say("reloaded x 1.0.0 (1 ms)".into(), true));
+        assert!(terminal.say("error: b".into(), false));
+    }
 
     #[test]
     fn hosts() {

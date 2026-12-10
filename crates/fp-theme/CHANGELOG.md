@@ -9,6 +9,8 @@ published; versions follow semver for the code that depends on it.
 
 - `folder::walk` (and `folder::fingerprint`): a theme folder's files, with
   the skip list, NFC names and the archive limits checked before zipping.
+  `fingerprint` never opens a skipped folder and stops at file 501
+  (`zip_too_many`), so a watcher stays cheap.
 - `pack::pack_bytes`: a deterministic zip of a theme's files.
 - `report::check_path`: the check of a folder (packed in memory) or a zip
   through `check::check_zip`, as text or JSON (`"format": 1`), with
