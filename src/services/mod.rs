@@ -1,5 +1,6 @@
 //! Business rules, transactions and permission checks.
 
+pub mod archive;
 pub mod auth;
 pub mod dashboard;
 pub mod posts;
