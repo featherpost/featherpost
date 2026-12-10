@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - A starter theme (`crates/fp-theme-kit/starter/`, MIT-0): every template commented, one option of each type, light and dark, no web fonts or script; CI checks it with `--strict` with both binaries.
 - The theme author guide, `docs/theme-authoring.md`.
 - Theme checks also render an "every block type" sample page, at upload and whenever an installed theme is loaded (startup, preview, activation): a theme that fails on any block the editor makes is refused at upload and cannot be activated or previewed, and an active theme already installed that fails on it falls back to the built-in theme at startup (the setting is kept and the Themes page warns).
+- Images library (Images in the admin menu): every stored image in a grid, newest first, with All / In use / Unused filters and search by file name or description; upload one or more images by button or by dropping them on the page; a details panel (a bottom sheet on phones) with size, dimensions, the sizes made, the alt text (editable), the posts using it, its link to copy, and Delete. An image can be deleted only when no post uses it (any revision, trashed posts and covers included); there is no image trash. Works without JavaScript for upload, filters, search, alt text and delete.
+- Images in the editor: the image button opens a dialog with the library (search, pick, upload) and a Link tab for outside images; images pasted or dropped into the text are uploaded one at a time, in order, and inserted with their library alt text. An empty post shows how to add images. Only image files are uploaded: when rich text from a web page or a word processor is pasted, its images are not uploaded.
+- Cover image for text posts: choose, upload or remove it in the editor's post settings (or from the library without JavaScript). The default theme shows it above the title and in the post list, and the page gets an `og:image` for link previews. Themes read `post.cover` and `PostItem.cover` (`url`, `width`, `height`, `alt`, `srcset`, `share_url`); the starter theme and the theme kit's samples show it.
+- Smaller images for readers: each stored image gets WebP copies 640, 1280 and 1920 px wide (only those narrower than the original), made in the background one image at a time, so a large upload or import never slows down the site. Images in text posts are served with `width`, `height`, `srcset`, `sizes` and `decoding="async"`, also in posts written before this version. Feeds and HTML posts are unchanged. Migration `0010_media_library.sql`.
+- Images API for the editor: `GET /api/v1/media` (search, pages), `POST /api/v1/media` (upload one image) and `PATCH /api/v1/media/{id}` (alt text).
+- `scripts/bench-variants.sh`: a memory check that makes the sizes of a 40 megapixel JPEG in the Docker image under a 256 MiB limit; results in `docs/benchmarks.md`.
 
 ### Changed
 - The posts list has two actions, as designed: "Import content" (Markdown or HTML: a file, a `.zip` or a whole folder) and "Write a post". The separate "New HTML post" button is gone; its upload form stays at `/admin/posts/html/new`.
@@ -42,11 +48,16 @@ All notable changes to this project are documented here. The format follows [Kee
 - Development note: migration `0008_html_posts.sql` changed while this release was being built. A database created by an earlier build of this work fails the migration check; delete it (or the dev data directory) and start again. Released databases are not affected.
 - The repository is a Cargo workspace: the server stays the root package, and the theme core moved into the library `crates/fp-theme`, shared with the theme kit `crates/fp-theme-kit`. Behaviour, admin messages and security headers are unchanged.
 - A theme error about TOML syntax in `theme.toml` or a catalog names the line.
+- The import report no longer warns about JPEGs that carry a GPS location: it lists them and says the location is removed when they are stored. The upload screen says Markdown images have their camera data removed (HTML post files are kept as they are).
 
 ### Fixed
 - Activating a theme ends a theme preview started before it, so the browser that previewed another theme sees the theme just activated instead of the preview for up to 30 minutes.
 - A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
+
+### Security
+- Image metadata is removed when an image is stored (library, editor and Markdown imports): EXIF with the GPS location, XMP, IPTC, comments and data hidden after the end of the picture (such as a phone's motion-photo video). The orientation is kept so pictures stay upright. Images stored by earlier versions are cleaned in the background after the upgrade; a file that cannot be read for cleaning is kept as it was and marked in the library.
+- Image decoding has a budget: only one image is decoded at a time in the whole app, pictures over 40 megapixels get no smaller sizes, and a decode may use at most 192 MiB, so making the sizes of a large photo stays inside a 256 MiB container.
 
 ## [0.1.0] - UNRELEASED-DATE
 

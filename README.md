@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, a theme kit for theme authors, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, a theme kit for theme authors, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. Work on v0.3 has started with images: an images library (upload, alt text, where each image is used), images in the editor (pick, paste or drop) and as a post's cover, the GPS location and camera data removed from every stored image, and smaller WebP sizes served to phones. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 

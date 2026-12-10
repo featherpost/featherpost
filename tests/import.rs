@@ -1183,7 +1183,7 @@ async fn refused_uploads_keep_no_session() {
 }
 
 #[tokio::test]
-async fn jpegs_with_a_gps_location_are_flagged() {
+async fn jpegs_with_a_gps_location_are_listed_without_a_warning() {
     let env = env().await;
     let zip = zip_of(&[
         ("p.md", b"![](here.jpg)\n\n![](plain.jpeg)\n"),
@@ -1195,7 +1195,8 @@ async fn jpegs_with_a_gps_location_are_flagged() {
     assert_eq!(r.images[0].outcome, Outcome::Stored);
     assert_eq!(r.images[1].outcome, Outcome::Stored);
     assert_eq!(r.gps, ["here.jpg"]);
-    assert_eq!(r.warnings, ["import.warn_gps"]);
+    // The location is removed when stored: an info, not a warning.
+    assert!(r.warnings.is_empty());
 
     let zip = zip_of(&[
         ("p.md", b"![](plain.jpg)\n"),

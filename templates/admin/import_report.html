@@ -131,21 +131,26 @@
 {{ more(report.truncated.unused_added) }}
 </section>
 {%- endif %}
-{%- if report.warnings or report.front.warnings %}
+{#- Sessions analysed before the GPS note became an info may still list it. #}
+{%- set warnings = report.warnings|reject("eq", "import.warn_gps")|list %}
+{%- if warnings or report.front.warnings %}
 <section class="card import-warnings" aria-labelledby="import-warnings-heading">
 <h2 id="import-warnings-heading">{{ t("import.warnings_title") }}</h2>
 <ul>
-{%- for w in report.warnings %}
-<li>{{ t(w) }}
-{%- if w == "import.warn_gps" and report.gps %}
-<ul class="import-paths">{% for p in report.gps %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
-{{ more(report.truncated.gps) }}
-{%- endif %}</li>
+{%- for w in warnings %}
+<li>{{ t(w) }}</li>
 {%- endfor %}
 {%- for w in report.front.warnings %}
 <li>{{ t(w) }}</li>
 {%- endfor %}
 </ul>
+</section>
+{%- endif %}
+{%- if report.gps %}
+<section class="card import-list import-info">
+<p>{{ t("import.info_gps") }}</p>
+<ul class="import-paths">{% for p in report.gps %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.gps) }}
 </section>
 {%- endif %}
 {%- if report.skipped %}

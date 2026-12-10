@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Tải theme lên, bộ công cụ làm theme, bài HTML tĩnh và nhập Markdown hoặc HTML (một file, một thư mục hoặc file zip, có báo cáo trước khi tạo bản nháp; ảnh được lưu lại và hiện đúng chỗ trong bài) đã có trên nhánh `main` cho v0.2. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Tải theme lên, bộ công cụ làm theme, bài HTML tĩnh và nhập Markdown hoặc HTML (một file, một thư mục hoặc file zip, có báo cáo trước khi tạo bản nháp; ảnh được lưu lại và hiện đúng chỗ trong bài) đã có trên nhánh `main` cho v0.2. v0.3 đã bắt đầu với ảnh: thư viện ảnh (tải lên, mô tả ảnh, xem ảnh được dùng ở bài nào), chèn ảnh trong trình soạn bài (chọn, dán hoặc kéo thả) và ảnh bìa cho bài, xóa vị trí GPS và thông tin máy ảnh khỏi mọi ảnh được lưu, và tạo các cỡ WebP nhỏ hơn cho điện thoại. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 

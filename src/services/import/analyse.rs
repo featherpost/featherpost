@@ -918,9 +918,6 @@ fn analyse_markdown(
         warnings.push("import.warn_invalid_utf8".to_string());
     }
     warnings.extend(fields.warnings);
-    if !prepared.gps.is_empty() {
-        warnings.push("import.warn_gps".to_string());
-    }
     let rows = prepared.rows();
     let skipped = merged(&unpacked.skipped, &meta.client_skipped);
     report.counts = Counts::of(&rows, skipped.len());
