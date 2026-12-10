@@ -399,6 +399,15 @@ async fn preview_frames_a_signed_page_url() {
     let src = &page.2[src_start..src_end];
     assert!(src.ends_with("/index.html"), "{src}");
     assert!(page.2.contains(&format!("<script>{LISTENER_JS}</script>")));
+    // The theme's "Open full screen" link opens the same signed page, not the
+    // public URL (which is a 404 while the post is a draft).
+    assert!(
+        page.2
+            .contains(&format!(r#"<a class="html-fullscreen" href="{src}""#)),
+        "{}",
+        page.2
+    );
+    assert!(!page.2.contains(&format!("https://{PAGES}/{id}/v1/")));
     let csp = &page.1["content-security-policy"];
     assert!(
         csp.contains(&format!(

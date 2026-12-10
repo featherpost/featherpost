@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::get;
 use minijinja::{Value, context};
 
-use super::{Request, finish, headers, html_ref, tag_ref, url};
+use super::{Request, finish, headers, tag_ref, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
@@ -56,7 +56,7 @@ async fn render(
     let (body_html, html) = match &shown {
         Some((view, src)) => (
             frame::embedded_html(src, &post.title),
-            html_value(state, view),
+            html_value(view, src),
         ),
         None => (post.body_html, Value::from(())),
     };
@@ -105,16 +105,12 @@ fn page_src(state: &AppState, view: &HtmlView, preview: bool) -> String {
     }
 }
 
-/// `post.html` of the contract for an HTML post: `{ url, mode }`. The URL
-/// is always the public one (a "full screen" link for themes).
-fn html_value(state: &AppState, view: &HtmlView) -> Value {
-    html_ref(
-        &state.cfg,
-        view.post_id,
-        view.version,
-        &view.entry,
-        view.mode.as_str(),
-    )
+/// `post.html` of the contract for an HTML post: `{ url, mode }`, where
+/// `url` is the page the frame loads (`src`): the public URL, or in a
+/// preview the signed preview URL, so a theme's "full screen" link also
+/// opens a draft.
+fn html_value(view: &HtmlView, src: &str) -> Value {
+    context! { url => url(src.to_string()), mode => view.mode.as_str() }
 }
 
 /// What a rendered preview frames, so its caller can set the policy.
@@ -152,7 +148,7 @@ pub(crate) async fn render_preview(
     let (body_html, html, framed) = match &shown {
         Some((view, src)) => (
             frame::embedded_html(src, &post.title),
-            html_value(state, view),
+            html_value(view, src),
             Framed::WithListener,
         ),
         None => (post.body_html, Value::from(()), Framed::Nothing),

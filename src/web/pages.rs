@@ -292,7 +292,8 @@ fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
-/// Serve `path` of `version` with `cache_control`, or a plain `404`.
+/// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
+/// are always sent whole (`Accept-Ranges: none`).
 async fn serve(
     state: &AppState,
     version: &html_posts::HtmlVersion,
@@ -324,6 +325,7 @@ async fn serve(
                 let mut res = Body::new(body).into_response();
                 let headers = res.headers_mut();
                 headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("none"));
                 headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
                 headers.insert(
                     header::CACHE_CONTROL,
@@ -338,6 +340,7 @@ async fn serve(
         [
             (header::CONTENT_TYPE, content_type),
             (header::CACHE_CONTROL, cache_control),
+            (header::ACCEPT_RANGES, "none"),
         ],
         body,
     )
@@ -567,6 +570,7 @@ mod tests {
     fn the_resize_script_posts_its_height() {
         assert!(RESIZE_JS.contains("featherpost: \"height\""));
         assert!(RESIZE_JS.contains("\"*\""));
-        assert!(RESIZE_JS.contains("document.documentElement.scrollHeight"));
+        // Behaviour is tested in web/test/page_resize.test.mjs.
+        assert!(RESIZE_JS.contains("getBoundingClientRect().height"));
     }
 }

@@ -121,9 +121,21 @@ async fn split_serves_the_current_version_of_a_published_post() {
         assert_eq!(header(&reply, "content-type"), content_type, "{path}");
         assert_eq!(header(&reply, "cache-control"), IMMUTABLE, "{path}");
         assert_eq!(header(&reply, "content-length"), body.len().to_string());
+        assert_eq!(header(&reply, "accept-ranges"), "none", "{path}");
         assert_eq!(reply.2, body, "{path}: served as stored, nothing injected");
         assert_isolated(&reply, SPLIT_CSP, path);
     }
+    assert_eq!(header(&page, "accept-ranges"), "none", "html");
+    // No range support: a range request gets the whole file.
+    let ranged = get_with(
+        &app,
+        PAGES,
+        &format!("/{id}/v1/style.css"),
+        &[("range", b"bytes=0-3")],
+    )
+    .await;
+    assert_eq!(ranged.0, StatusCode::OK);
+    assert_eq!(ranged.2, "body{color:red}");
 
     // A folder path serves its index; a percent-encoded name is decoded once.
     let docs = get(&app, PAGES, &format!("/{id}/v1/docs/")).await;

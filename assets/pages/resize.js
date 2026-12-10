@@ -13,10 +13,19 @@
   }
   var pending = false;
 
+  // The height of the content. Not documentElement.scrollHeight: that is
+  // never less than the frame itself, so a short page could not shrink a
+  // frame that starts taller than it. The <html> box (body margins
+  // included) and whatever overflows the body are measured instead.
+  function contentHeight() {
+    var html = document.documentElement.getBoundingClientRect().height;
+    var body = document.body ? document.body.scrollHeight : 0;
+    return Math.ceil(Math.max(html, body));
+  }
+
   function send() {
     pending = false;
-    var height = document.documentElement.scrollHeight;
-    window.parent.postMessage({ featherpost: "height", value: height }, "*");
+    window.parent.postMessage({ featherpost: "height", value: contentHeight() }, "*");
   }
 
   // At most one message per frame, however often the size changes.
@@ -28,7 +37,11 @@
   }
 
   if (typeof ResizeObserver === "function") {
-    new ResizeObserver(schedule).observe(document.documentElement);
+    var observer = new ResizeObserver(schedule);
+    observer.observe(document.documentElement);
+    if (document.body) {
+      observer.observe(document.body);
+    }
   }
   window.addEventListener("load", schedule);
   window.addEventListener("resize", schedule);
