@@ -1,4 +1,5 @@
-//! `GET /media/{aa}/{sha256}.{ext}`: stored images, on the public host,
+//! `GET /media/{aa}/{sha256}.{ext}` and `GET /media/{aa}/{sha256}-{w}.webp`
+//! (variants): stored images, on the public host,
 //! the admin host (`split`; the editor shows images by the same relative
 //! URL) and the one host (`single`, `local`); never on the pages host.
 //!

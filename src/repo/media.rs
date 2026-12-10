@@ -14,6 +14,9 @@ pub struct NewMedia<'a> {
     pub height: i64,
     pub original_name: &'a str,
     pub uploaded_by: Option<i64>,
+    /// Whether the stored file has had its metadata removed (every new
+    /// upload); `false` leaves it to the media job.
+    pub clean: bool,
 }
 
 /// Insert a media row, or keep the one with the same `sha256`; returns
@@ -23,8 +26,8 @@ pub async fn insert_or_get(
     media: &NewMedia<'_>,
 ) -> anyhow::Result<i64> {
     sqlx::query(
-        "INSERT INTO media (sha256, path, mime, size_bytes, width, height, original_name, uploaded_by) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sha256) DO NOTHING",
+        "INSERT INTO media (sha256, path, mime, size_bytes, width, height, original_name, uploaded_by, clean) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(sha256) DO NOTHING",
     )
     .bind(media.sha256)
     .bind(media.path)
@@ -34,6 +37,7 @@ pub async fn insert_or_get(
     .bind(media.height)
     .bind(media.original_name)
     .bind(media.uploaded_by)
+    .bind(media.clean)
     .execute(&mut *conn)
     .await
     .with_context(|| format!("cannot store media {}", media.path))?;
@@ -101,4 +105,89 @@ pub async fn release_post(
     }
     removed.sort();
     Ok(removed)
+}
+
+/// How many times the media job may start on one row: a row whose
+/// processing crashed the process (attempt counted, nothing written) is
+/// left alone after that.
+pub const MAX_VARIANT_ATTEMPTS: i64 = 3;
+
+/// A row the media job still has work on.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct PendingMedia {
+    pub id: i64,
+    /// `aa/<sha256>.<ext>` under the media folder.
+    pub path: String,
+    pub mime: String,
+    /// The file has had its metadata removed.
+    pub clean: bool,
+    /// `variants` is set already (only the cleaning is left).
+    pub has_variants: bool,
+}
+
+/// The oldest row without variants or not yet cleaned, that has had fewer
+/// than [`MAX_VARIANT_ATTEMPTS`] attempts.
+pub async fn next_pending(
+    db: impl sqlx::SqliteExecutor<'_>,
+) -> anyhow::Result<Option<PendingMedia>> {
+    sqlx::query_as(
+        "SELECT id, path, mime, clean, variants IS NOT NULL AS has_variants FROM media \
+         WHERE (variants IS NULL OR clean = 0) AND variant_attempts < ? \
+         ORDER BY id LIMIT 1",
+    )
+    .bind(MAX_VARIANT_ATTEMPTS)
+    .fetch_optional(db)
+    .await
+    .context("cannot read pending media")
+}
+
+/// Count an attempt on media `id` (before the work starts, so a crash
+/// counts too).
+pub async fn bump_attempt(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> anyhow::Result<()> {
+    sqlx::query("UPDATE media SET variant_attempts = variant_attempts + 1 WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await
+        .with_context(|| format!("cannot count an attempt on media {id}"))?;
+    Ok(())
+}
+
+/// Store the variants JSON of media `id` and why there are none (`error`);
+/// `false` when the row is gone.
+pub async fn set_variants(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    json: &str,
+    error: Option<&str>,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query("UPDATE media SET variants = ?, variant_error = ? WHERE id = ?")
+        .bind(json)
+        .bind(error)
+        .bind(id)
+        .execute(db)
+        .await
+        .with_context(|| format!("cannot store the variants of media {id}"))?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Mark the file of media `id` as cleaned, with its displayed size and
+/// its new size in bytes; `false` when the row is gone.
+pub async fn set_clean(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    width: i64,
+    height: i64,
+    size_bytes: i64,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE media SET clean = 1, width = ?, height = ?, size_bytes = ? WHERE id = ?",
+    )
+    .bind(width)
+    .bind(height)
+    .bind(size_bytes)
+    .bind(id)
+    .execute(db)
+    .await
+    .with_context(|| format!("cannot mark media {id} clean"))?;
+    Ok(done.rows_affected() > 0)
 }

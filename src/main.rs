@@ -201,6 +201,14 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let scheduler =
         featherpost::jobs::scheduler::spawn(database.clone(), state.pages.clone(), stop_rx.clone());
+    // It starts on the rows left pending (a v0.2 upgrade, a restart).
+    let media_jobs = featherpost::jobs::media_variants::spawn(
+        database.clone(),
+        state.cfg.media_dir(),
+        state.pages.clone(),
+        state.media_jobs.clone(),
+        stop_rx.clone(),
+    );
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -223,6 +231,14 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .is_err()
     {
         tracing::warn!("maintenance did not stop within 5 s");
+    }
+    // A picture being processed finishes first; a cut-off row is retried
+    // at the next start.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), media_jobs)
+        .await
+        .is_err()
+    {
+        tracing::warn!("media job did not stop within 5 s");
     }
     served?;
 

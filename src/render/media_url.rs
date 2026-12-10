@@ -1,6 +1,8 @@
 //! The URL form of a stored image: `/media/<aa>/<sha256>.<ext>`, where
-//! `<sha256>` is the lowercase hex SHA-256 of the file's bytes, `<aa>` its
-//! first two characters and `<ext>` one of `png`, `jpg`, `gif`, `webp`.
+//! `<sha256>` is the lowercase hex SHA-256 of the uploaded bytes, `<aa>` its
+//! first two characters and `<ext>` one of `png`, `jpg`, `gif`, `webp`;
+//! its WebP variants are `/media/<aa>/<sha256>-<w>.webp`, `<w>` one of the
+//! variant widths (640, 1280, 1920).
 //!
 //! Pure string rules shared by the renderer (which image sources it keeps),
 //! the sanitiser, the media service (references, stored paths) and the
@@ -25,14 +27,34 @@ pub fn parse_media_url(src: &str) -> Option<&str> {
     valid_media_path(path).then_some(path)
 }
 
-/// `^[0-9a-f]{2}/[0-9a-f]{64}\.(png|jpg|gif|webp)$` with the folder equal to
-/// the first two characters of the hash.
+/// The widths a variant file may have (`services::variants` makes them).
+pub const VARIANT_WIDTHS: [u32; 3] = [640, 1280, 1920];
+
+/// The stored path of the `w` px wide WebP variant of the stored file
+/// `path` (`aa/<sha256>.<ext>` → `aa/<sha256>-<w>.webp`).
+pub fn variant_path(path: &str, w: u32) -> String {
+    let stem = path.rsplit_once('.').map_or(path, |(stem, _)| stem);
+    format!("{stem}-{w}.webp")
+}
+
+/// `^[0-9a-f]{2}/[0-9a-f]{64}(-(640|1280|1920)\.webp|\.(png|jpg|gif|webp))$`
+/// with the folder equal to the first two characters of the hash.
 pub fn valid_media_path(path: &str) -> bool {
     let Some((folder, file)) = path.split_once('/') else {
         return false;
     };
-    let Some((hash, ext)) = file.split_once('.') else {
+    let Some((name, ext)) = file.split_once('.') else {
         return false;
+    };
+    let hash = match name.split_once('-') {
+        None => name,
+        Some((hash, width)) => {
+            let known = VARIANT_WIDTHS.iter().any(|w| w.to_string() == width);
+            if !known || ext != "webp" {
+                return false;
+            }
+            hash
+        }
     };
     let hex = |s: &str| {
         s.bytes()
@@ -89,6 +111,37 @@ mod tests {
             format!("https://x.y{url}"),
         ] {
             assert_eq!(parse_media_url(&bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn variant_names() {
+        for ext in MEDIA_EXTENSIONS {
+            let original = format!("ab/{SHA}.{ext}");
+            for w in [640, 1280, 1920] {
+                let variant = variant_path(&original, w);
+                assert_eq!(variant, format!("ab/{SHA}-{w}.webp"));
+                assert!(valid_media_path(&variant), "{variant}");
+                assert_eq!(
+                    parse_media_url(&media_url(&variant)),
+                    Some(variant.as_str())
+                );
+            }
+        }
+        for bad in [
+            format!("ab/{SHA}-641.webp"),
+            format!("ab/{SHA}-0640.webp"),
+            format!("ab/{SHA}-640.png"),
+            format!("ab/{SHA}-640.jpg"),
+            format!("ab/{SHA}-640.WEBP"),
+            format!("ab/{SHA}-640"),
+            format!("ab/{SHA}-.webp"),
+            format!("ab/{SHA}-640-640.webp"),
+            format!("ab/{SHA}_640.webp"),
+            format!("cd/{SHA}-640.webp"),
+            format!("ab/{}-640.webp", &SHA[..63]),
+        ] {
+            assert!(!valid_media_path(&bad), "{bad}");
         }
     }
 }

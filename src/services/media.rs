@@ -9,11 +9,14 @@
 //!   comments) are removed from the stored copy ([`image_clean`]), and the
 //!   file is still named by the hash of the uploaded bytes.
 //! - A file is written to `media/.tmp-<random>/` and linked into place; an
-//!   existing file is never overwritten.
+//!   existing file is never overwritten here. The media job
+//!   (`jobs::media_variants`) adds WebP variants next to it
+//!   (`aa/<sha256>-<w>.webp`) and cleans, in place, files stored before
+//!   metadata removal existed.
 //! - References are added on every save of a text post (create, save,
 //!   autosave, restore) and only removed with the post: older revisions can
 //!   be restored. Purging a post deletes the media no other post uses, and
-//!   their files once the transaction has committed.
+//!   their files (original and variants) once the transaction has committed.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -29,7 +32,9 @@ use crate::services::images::{self, file_name};
 use crate::services::staging;
 use crate::services::users::User;
 
-pub use crate::render::media_url::{media_url, parse_media_url, valid_media_path};
+pub use crate::render::media_url::{
+    VARIANT_WIDTHS, media_url, parse_media_url, valid_media_path, variant_path,
+};
 pub use crate::services::images::ImageFormat;
 
 /// Largest image, in bytes (20 MiB).
@@ -125,6 +130,9 @@ pub(crate) struct Stored {
     pub size: u64,
     /// `false` when the same bytes were already stored (nothing written).
     pub created_file: bool,
+    /// A JPEG shown turned a quarter (Exif orientation 5 to 8): its
+    /// displayed width is its stored height.
+    pub turned: bool,
 }
 
 /// Copy `source` into the media store as a `format` file, hashing while
@@ -178,6 +186,7 @@ fn copy_into_place(
     let cleaned = image_clean::clean(format, &uploaded)
         .with_context(|| format!("cannot clean {}", source.display()))?;
     drop(uploaded);
+    let turned = is_turned(format, &cleaned);
     let mut output = std::fs::File::create(&staged)
         .with_context(|| format!("cannot create {}", staged.display()))?;
     output
@@ -215,11 +224,20 @@ fn copy_into_place(
         path,
         size,
         created_file,
+        turned,
     })
 }
 
+/// Whether a `format` file is shown turned a quarter: a JPEG with Exif
+/// orientation 5 to 8.
+pub(crate) fn is_turned(format: ImageFormat, bytes: &[u8]) -> bool {
+    format == ImageFormat::Jpeg
+        && image_clean::jpeg_orientation(bytes).is_some_and(|o| (5..=8).contains(&o))
+}
+
 /// Insert the media row of a stored file, or find the row of the same
-/// bytes (which is kept as it is); returns its ID.
+/// bytes (which is kept as it is); returns its ID. The row holds the
+/// displayed size (swapped for a turned JPEG) and is marked clean.
 pub(crate) async fn upsert(
     tx: &mut SqliteConnection,
     stored: &Stored,
@@ -228,6 +246,11 @@ pub(crate) async fn upsert(
     actor: &User,
 ) -> anyhow::Result<i64> {
     let name = file_name(original_name);
+    let (width, height) = if stored.turned {
+        (checked.height, checked.width)
+    } else {
+        (checked.width, checked.height)
+    };
     repo::media::insert_or_get(
         tx,
         &repo::media::NewMedia {
@@ -235,13 +258,55 @@ pub(crate) async fn upsert(
             path: &stored.path,
             mime: checked.format.content_type(),
             size_bytes: i64::try_from(stored.size).context("image size")?,
-            width: i64::from(checked.width),
-            height: i64::from(checked.height),
+            width: i64::from(width),
+            height: i64::from(height),
             original_name: &name,
             uploaded_by: Some(actor.id),
+            clean: true,
         },
     )
     .await
+}
+
+/// The media job's view of the `media` table (`jobs::media_variants`).
+pub(crate) mod jobs {
+    use crate::db::Db;
+    use crate::repo::media as repo;
+
+    pub(crate) use crate::repo::media::PendingMedia;
+
+    /// The next row with work left, oldest first (see `repo::media::next_pending`).
+    pub(crate) async fn next_pending(db: &Db) -> anyhow::Result<Option<PendingMedia>> {
+        repo::next_pending(&db.read).await
+    }
+
+    /// Count an attempt on media `id`, before the work starts.
+    pub(crate) async fn bump_attempt(db: &Db, id: i64) -> anyhow::Result<()> {
+        repo::bump_attempt(&db.write, id).await
+    }
+
+    /// Store the variants JSON of media `id`, or `[]` and why; `false`
+    /// when the row is gone.
+    pub(crate) async fn set_variants(
+        db: &Db,
+        id: i64,
+        json: &str,
+        error: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        repo::set_variants(&db.write, id, json, error).await
+    }
+
+    /// Mark media `id` clean with its displayed size and file size;
+    /// `false` when the row is gone.
+    pub(crate) async fn set_clean(
+        db: &Db,
+        id: i64,
+        (width, height): (u32, u32),
+        size_bytes: u64,
+    ) -> anyhow::Result<bool> {
+        let size = i64::try_from(size_bytes)?;
+        repo::set_clean(&db.write, id, width.into(), height.into(), size).await
+    }
 }
 
 /// The stored paths of the media URLs in a TipTap document: image `src`
@@ -342,9 +407,21 @@ pub(crate) async fn remove_unused_files(db: &crate::db::Db, media_dir: &Path, pa
     drop(conn);
 }
 
-/// Remove the files at `paths` (below `media_dir`). A missing file is
-/// fine; any other failure is logged, never returned: the rows are
-/// already gone.
+/// The files of the stored file `path`: itself, then every variant it
+/// may have (smallest first). None for a path of another form.
+pub(crate) fn files_of(path: &str) -> Vec<String> {
+    let is_variant = path.ends_with(".webp") && path.contains('-');
+    if !valid_media_path(path) || is_variant {
+        return Vec::new();
+    }
+    let mut files = vec![path.to_string()];
+    files.extend(VARIANT_WIDTHS.iter().map(|&w| variant_path(path, w)));
+    files
+}
+
+/// Remove the files of the stored files at `paths` (below `media_dir`):
+/// each original and its variants ([`files_of`]). A missing file is fine;
+/// any other failure is logged, never returned: the rows are already gone.
 pub(crate) async fn remove_files(media_dir: &Path, paths: Vec<String>) {
     if paths.is_empty() {
         return;
@@ -352,21 +429,28 @@ pub(crate) async fn remove_files(media_dir: &Path, paths: Vec<String>) {
     let media_dir = media_dir.to_path_buf();
     let removed = tokio::task::spawn_blocking(move || {
         for path in paths {
-            if !valid_media_path(&path) {
+            let files = files_of(&path);
+            if files.is_empty() {
                 tracing::warn!(path, "not removing a media file with an unexpected path");
                 continue;
             }
-            let file = media_dir.join(&path);
-            if let Err(err) = std::fs::remove_file(&file)
-                && err.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(file = %file.display(), error = %err, "cannot remove a media file");
+            for name in files {
+                remove_one(&media_dir.join(name));
             }
         }
     })
     .await;
     if let Err(err) = removed {
         tracing::warn!(error = %err, "cannot remove media files");
+    }
+}
+
+/// Remove `file`; a missing file is fine, any other failure is logged.
+fn remove_one(file: &Path) {
+    if let Err(err) = std::fs::remove_file(file)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(file = %file.display(), error = %err, "cannot remove a media file");
     }
 }
 
@@ -586,6 +670,7 @@ mod tests {
             sha256: sha,
             size: 10,
             created_file: true,
+            turned: false,
         };
         let checked = Checked {
             format: ImageFormat::Png,
@@ -619,6 +704,62 @@ mod tests {
                 Some(user.id)
             )
         );
+    }
+
+    #[test]
+    fn files_of_a_path_are_the_original_and_its_variants() {
+        let sha = format!("ab{}", "0".repeat(62));
+        assert_eq!(
+            files_of(&format!("ab/{sha}.jpg")),
+            [
+                format!("ab/{sha}.jpg"),
+                format!("ab/{sha}-640.webp"),
+                format!("ab/{sha}-1280.webp"),
+                format!("ab/{sha}-1920.webp"),
+            ]
+        );
+        assert!(files_of("../x.png").is_empty());
+    }
+
+    /// A JPEG shown turned (orientation 5 to 8) is stored with its
+    /// displayed size; the store reads the orientation of the cleaned file.
+    #[tokio::test]
+    async fn upsert_stores_the_displayed_size() {
+        use crate::services::image_clean::tests::all_metadata_jpeg;
+        let (dir, db) = crate::db::test_db().await;
+        let id = repo::users::insert(&db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        let user = repo::users::find_by_id(&db.read, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let media = dir.path().join("media");
+        let mut stored_ids = Vec::new();
+        for (name, bytes) in [
+            ("turned.jpg", all_metadata_jpeg(false)),
+            ("plain.jpg", jpeg(8, 6)),
+        ] {
+            let source = dir.path().join(name);
+            std::fs::write(&source, &bytes).unwrap();
+            let stored = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+            assert_eq!(stored.turned, name == "turned.jpg");
+            let checked = check_image(name, &bytes, bytes.len() as u64).unwrap();
+            assert_eq!((checked.width, checked.height), (8, 6));
+            let mut tx = db.write.begin().await.unwrap();
+            stored_ids.push(
+                upsert(&mut tx, &stored, &checked, name, &user)
+                    .await
+                    .unwrap(),
+            );
+            tx.commit().await.unwrap();
+        }
+        let sizes: Vec<(i64, i64, i64)> =
+            sqlx::query_as("SELECT width, height, clean FROM media ORDER BY id")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        assert_eq!(sizes, [(6, 8, 1), (8, 6, 1)]);
     }
 
     #[test]
@@ -673,6 +814,7 @@ mod tests {
                 height: 4,
                 original_name: "4.png",
                 uploaded_by: None,
+                clean: true,
             },
         )
         .await
@@ -716,6 +858,7 @@ mod tests {
                 height: 4,
                 original_name: "4.png",
                 uploaded_by: None,
+                clean: true,
             },
         )
         .await

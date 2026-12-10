@@ -365,8 +365,16 @@ async fn missing_images_can_be_added_and_confirm_opens_the_editor_with_a_notice(
     let (_, _, body) = page(&app, &cookie, &report).await;
     assert!(!body.contains("Add missing images"), "{body}");
 
+    // A stored permit means the media job will run once it waits.
+    let woken = || async {
+        tokio::time::timeout(std::time::Duration::ZERO, app.state.media_jobs.notified())
+            .await
+            .is_ok()
+    };
+    assert!(!woken().await, "nothing stored yet");
     let reply = post(&app, &cookie, &format!("{report}/confirm"), &[]).await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert!(woken().await, "the confirm wakes the media job");
     let to = location(&reply).to_string();
     let id: i64 = to
         .strip_prefix("/admin/posts/")

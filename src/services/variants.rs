@@ -18,7 +18,7 @@ use crate::services::images::{self, ImageFormat};
 
 /// The widths of the variants, smallest first; only those below the
 /// picture's (upright) width are made.
-pub(crate) const VARIANT_WIDTHS: [u32; 3] = [640, 1280, 1920];
+pub(crate) const VARIANT_WIDTHS: [u32; 3] = crate::render::media_url::VARIANT_WIDTHS;
 
 /// The most pixels (width × height from the header) that are decoded.
 pub(crate) const MAX_DECODE_PIXELS: u64 = 40_000_000;
@@ -201,12 +201,16 @@ fn decode(format: ImageFormat, bytes: &[u8]) -> Result<DynamicImage, Skip> {
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    let decoder = reader.into_decoder().map_err(|_| Skip::Decode)?;
+    let refused = |e: image::ImageError| {
+        tracing::warn!(error = %e, "image variant: cannot decode");
+        Skip::Decode
+    };
+    let decoder = reader.into_decoder().map_err(refused)?;
     let (w, h) = decoder.dimensions();
     if decode_peak(w, h, decoder.color_type()) > MAX_DECODE_ALLOC {
         return Err(Skip::TooManyPixels);
     }
-    DynamicImage::from_decoder(decoder).map_err(|_| Skip::Decode)
+    DynamicImage::from_decoder(decoder).map_err(refused)
 }
 
 /// Bytes held at once to decode a `w`×`h` picture of `color`: the decoded
