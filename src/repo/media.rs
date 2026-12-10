@@ -141,6 +141,24 @@ pub async fn next_pending(
     .context("cannot read pending media")
 }
 
+/// Close the rows that used up their attempts: `variants` becomes `[]`
+/// when still NULL, and `variant_error` `clean` when the file still has its
+/// metadata (it is served as it is), else `failed`. Returns how many rows
+/// changed; a closed row is not changed again.
+pub async fn finish_exhausted(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE media SET variants = COALESCE(variants, '[]'), \
+         variant_error = CASE WHEN clean = 0 THEN 'clean' ELSE 'failed' END \
+         WHERE variant_attempts >= ? \
+         AND (variants IS NULL OR (clean = 0 AND variant_error IS NOT 'clean'))",
+    )
+    .bind(MAX_VARIANT_ATTEMPTS)
+    .execute(db)
+    .await
+    .context("cannot close media out of attempts")?;
+    Ok(done.rows_affected())
+}
+
 /// Count an attempt on media `id` (before the work starts, so a crash
 /// counts too).
 pub async fn bump_attempt(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> anyhow::Result<()> {

@@ -33,7 +33,7 @@ use crate::services::staging;
 use crate::services::users::User;
 
 pub use crate::render::media_url::{
-    VARIANT_WIDTHS, media_url, parse_media_url, valid_media_path, variant_path,
+    VARIANT_WIDTHS, media_url, parse_media_url, valid_media_path, valid_served_path, variant_path,
 };
 pub use crate::services::images::ImageFormat;
 
@@ -280,6 +280,11 @@ pub(crate) mod jobs {
         repo::next_pending(&db.read).await
     }
 
+    /// Close the rows out of attempts (`[]`, `failed` or `clean`).
+    pub(crate) async fn finish_exhausted(db: &Db) -> anyhow::Result<u64> {
+        repo::finish_exhausted(&db.write).await
+    }
+
     /// Count an attempt on media `id`, before the work starts.
     pub(crate) async fn bump_attempt(db: &Db, id: i64) -> anyhow::Result<()> {
         repo::bump_attempt(&db.write, id).await
@@ -410,8 +415,7 @@ pub(crate) async fn remove_unused_files(db: &crate::db::Db, media_dir: &Path, pa
 /// The files of the stored file `path`: itself, then every variant it
 /// may have (smallest first). None for a path of another form.
 pub(crate) fn files_of(path: &str) -> Vec<String> {
-    let is_variant = path.ends_with(".webp") && path.contains('-');
-    if !valid_media_path(path) || is_variant {
+    if !valid_media_path(path) {
         return Vec::new();
     }
     let mut files = vec![path.to_string()];
@@ -779,6 +783,8 @@ mod tests {
                     {"type": "link", "attrs": {"href": format!("/media/{a}")}}
                 ]}
             ]},
+            // Variants are not content URLs.
+            {"type": "image", "attrs": {"src": format!("/media/{}", variant_path(&a, 640))}},
             // Only image `src` counts, not other nodes' attributes.
             {"type": "embed", "attrs": {"src": format!("/media/{b}")}}
         ]})

@@ -747,6 +747,8 @@ mod tests {
             format!("/media/cd/{sha}.png"),
             format!("/media/ab/{}.png", sha.to_uppercase()),
             format!("/media/ab/{sha}.svg"),
+            // A variant is served, but content names originals only.
+            format!("/media/ab/{sha}-640.webp"),
             format!("/media/ab/{sha}.png?x=1"),
             format!("/media/ab/{sha}.png#x"),
             format!(" /media/ab/{sha}.png/"),

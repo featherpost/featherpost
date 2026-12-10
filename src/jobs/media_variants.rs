@@ -10,13 +10,16 @@
 //! displayed size, make the variants on a blocking thread and write each
 //! (temporary file, then rename), store the variants JSON or the reason
 //! there are none, and clear the page cache. A failure is logged with the
-//! media ID and the job goes on with the next row.
+//! media ID and the job goes on with the next row. A row out of attempts
+//! is closed: `variants = '[]'` and `variant_error` `failed`, or `clean`
+//! when its metadata could not be removed (the file is served as it is).
 //!
 //! It wakes on its `Notify` (after every store) and at start-up, and stops
 //! when the stop signal turns true.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Context;
 use tokio::sync::{Notify, watch};
@@ -32,8 +35,22 @@ use crate::services::media::{self, valid_media_path, variant_path};
 use crate::services::staging;
 use crate::services::variants::{self, Skip};
 
-/// Work through the pending rows, then wait for `notify`; until `stop`
-/// turns true (or its sender is dropped).
+/// Wait after a database error before trying again.
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// What one step did.
+enum Step {
+    /// A row was processed (successfully or not).
+    Worked,
+    /// Nothing pending.
+    Idle,
+    /// The database could not be read or written.
+    Failed,
+}
+
+/// Work through the pending rows, then wait for `notify` (or, after a
+/// database error, [`RETRY_AFTER`]); until `stop` turns true (or its
+/// sender is dropped).
 pub fn spawn(
     db: Db,
     media_dir: PathBuf,
@@ -46,11 +63,20 @@ pub fn spawn(
             if *stop.borrow() {
                 break;
             }
-            if run_once(&db, &media_dir, pages.as_ref()).await {
-                continue;
-            }
+            let retry = match step(&db, &media_dir, pages.as_ref()).await {
+                Step::Worked => continue,
+                Step::Idle => None,
+                Step::Failed => Some(RETRY_AFTER),
+            };
+            let backoff = async {
+                match retry {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
                 () = notify.notified() => {}
+                () = backoff => {}
                 changed = stop.changed() => {
                     if changed.is_err() || *stop.borrow() { break; }
                 }
@@ -59,20 +85,28 @@ pub fn spawn(
     })
 }
 
-/// Process the next pending row; `false` when there is none (or the
-/// database cannot be read: the job then waits for the next wake-up).
+/// Close the rows out of attempts, then process the next pending row;
+/// `false` when there is none (or the database cannot be used).
 pub async fn run_once(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> bool {
+    matches!(step(db, media_dir, pages).await, Step::Worked)
+}
+
+async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
+    if let Err(err) = media_rows::finish_exhausted(db).await {
+        tracing::warn!(error = %format!("{err:#}"), "media job: cannot close failed media");
+        return Step::Failed;
+    }
     let row = match media_rows::next_pending(db).await {
         Ok(Some(row)) => row,
-        Ok(None) => return false,
+        Ok(None) => return Step::Idle,
         Err(err) => {
             tracing::warn!(error = %format!("{err:#}"), "media job: cannot read pending media");
-            return false;
+            return Step::Failed;
         }
     };
     if let Err(err) = media_rows::bump_attempt(db, row.id).await {
         tracing::warn!(media = row.id, error = %format!("{err:#}"), "media job: cannot start");
-        return false;
+        return Step::Failed;
     }
     let span = tracing::info_span!("media_job", media = row.id);
     let mut changed = false;
@@ -90,7 +124,7 @@ pub async fn run_once(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> bool
     if changed {
         pages.clear_pages();
     }
-    true
+    Step::Worked
 }
 
 /// The work on one row; `changed` turns true once a row update is stored.

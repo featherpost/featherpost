@@ -269,6 +269,12 @@ async fn an_interrupted_row_is_retried_up_to_three_attempts() {
         assert_eq!((variants, attempts), (None, attempt));
     }
     assert!(!work(&app).await, "skipped after three attempts");
+    let (variants, error, attempts, ..) = row(&app, gone).await;
+    assert_eq!(
+        (variants.as_deref(), error.as_deref(), attempts),
+        (Some("[]"), Some("failed"), 3),
+        "finished as failed"
+    );
 
     // A row two crashed runs left behind gets its third and last attempt.
     let (crashed, _) = store(&app, &png(300, 200), "png", "image/png", (300, 200), true).await;
@@ -374,4 +380,33 @@ async fn rows_from_before_0010_read_back_unprocessed_and_unclean() {
         .unwrap()
         .flatten();
     assert_eq!(cover, None);
+}
+
+#[tokio::test]
+async fn an_old_file_that_cannot_be_cleaned_is_kept_and_marked() {
+    let app = app_with(&[]).await;
+    // A valid header, then an APP1 segment longer than the file.
+    let mut bytes = jpeg(300, 200);
+    bytes.truncate(bytes.len() - 2);
+    bytes.extend_from_slice(&[0xFF, 0xE1, 0xFF, 0xFF, b'E', b'x']);
+    let (id, path) = store(&app, &bytes, "jpg", "image/jpeg", (300, 200), false).await;
+    for attempt in 1..=3 {
+        assert!(work(&app).await, "attempt {attempt}");
+        let (variants, error, attempts, clean, ..) = row(&app, id).await;
+        assert_eq!(
+            (variants.as_deref(), error.as_deref(), attempts, clean),
+            (Some("[]"), Some("small"), attempt, 0)
+        );
+    }
+    assert!(!work(&app).await);
+    let (variants, error, attempts, clean, ..) = row(&app, id).await;
+    assert_eq!(
+        (variants.as_deref(), error.as_deref(), attempts, clean),
+        (Some("[]"), Some("clean"), 3, 0),
+        "metadata could not be removed"
+    );
+    // Still served as it was; nothing left to do.
+    assert_eq!(std::fs::read(media_dir(&app).join(&path)).unwrap(), bytes);
+    assert!(!work(&app).await);
+    assert_eq!(row(&app, id).await.1.as_deref(), Some("clean"));
 }

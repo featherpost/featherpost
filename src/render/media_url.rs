@@ -37,34 +37,43 @@ pub fn variant_path(path: &str, w: u32) -> String {
     format!("{stem}-{w}.webp")
 }
 
-/// `^[0-9a-f]{2}/[0-9a-f]{64}(-(640|1280|1920)\.webp|\.(png|jpg|gif|webp))$`
-/// with the folder equal to the first two characters of the hash.
+/// `^[0-9a-f]{2}/[0-9a-f]{64}\.(png|jpg|gif|webp)$` with the folder equal
+/// to the first two characters of the hash: a stored original, the only
+/// form content (post bodies, references) may name.
 pub fn valid_media_path(path: &str) -> bool {
-    let Some((folder, file)) = path.split_once('/') else {
-        return false;
-    };
-    let Some((name, ext)) = file.split_once('.') else {
-        return false;
-    };
-    let hash = match name.split_once('-') {
-        None => name,
+    split_path(path).is_some_and(|(_, width)| width.is_none())
+}
+
+/// What `/media/…` serves: an original ([`valid_media_path`]) or one of its
+/// variants, `^[0-9a-f]{2}/[0-9a-f]{64}-(640|1280|1920)\.webp$`.
+pub fn valid_served_path(path: &str) -> bool {
+    split_path(path).is_some()
+}
+
+/// The hash and, for a variant, its width of a served path.
+fn split_path(path: &str) -> Option<(&str, Option<&str>)> {
+    let (folder, file) = path.split_once('/')?;
+    let (name, ext) = file.split_once('.')?;
+    let (hash, width) = match name.split_once('-') {
+        None => (name, None),
         Some((hash, width)) => {
             let known = VARIANT_WIDTHS.iter().any(|w| w.to_string() == width);
             if !known || ext != "webp" {
-                return false;
+                return None;
             }
-            hash
+            (hash, Some(width))
         }
     };
     let hex = |s: &str| {
         s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     };
-    folder.len() == 2
+    let ok = folder.len() == 2
         && hash.len() == 64
         && hex(hash)
         && hash.starts_with(folder)
-        && MEDIA_EXTENSIONS.contains(&ext)
+        && MEDIA_EXTENSIONS.contains(&ext);
+    ok.then_some((hash, width))
 }
 
 #[cfg(test)]
@@ -121,11 +130,10 @@ mod tests {
             for w in [640, 1280, 1920] {
                 let variant = variant_path(&original, w);
                 assert_eq!(variant, format!("ab/{SHA}-{w}.webp"));
-                assert!(valid_media_path(&variant), "{variant}");
-                assert_eq!(
-                    parse_media_url(&media_url(&variant)),
-                    Some(variant.as_str())
-                );
+                assert!(valid_served_path(&variant), "{variant}");
+                // Content may only name originals: a variant pins no row.
+                assert!(!valid_media_path(&variant), "{variant}");
+                assert_eq!(parse_media_url(&media_url(&variant)), None);
             }
         }
         for bad in [
@@ -141,7 +149,10 @@ mod tests {
             format!("cd/{SHA}-640.webp"),
             format!("ab/{}-640.webp", &SHA[..63]),
         ] {
-            assert!(!valid_media_path(&bad), "{bad}");
+            assert!(!valid_served_path(&bad), "{bad}");
+        }
+        for ext in MEDIA_EXTENSIONS {
+            assert!(valid_served_path(&format!("ab/{SHA}.{ext}")));
         }
     }
 }
