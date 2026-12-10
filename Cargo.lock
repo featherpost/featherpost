@@ -596,6 +596,7 @@ dependencies = [
  "image",
  "imagesize",
  "jiff",
+ "libc",
  "minijinja",
  "pulldown-cmark",
  "rpassword",

@@ -179,7 +179,15 @@ async fn process(
         return Ok(());
     }
 
-    let made = blocking(move || variants::make(format, &bytes)).await?;
+    let made = blocking(move || {
+        // Give freed memory back first and after: the decode is the peak.
+        release_free_memory();
+        let made = variants::make(format, &bytes);
+        drop(bytes);
+        release_free_memory();
+        made
+    })
+    .await?;
     let (json, error) = match made {
         Ok(made) => {
             let (dir, path) = (media_dir.to_path_buf(), row.path.clone());
@@ -260,6 +268,17 @@ fn write_synced(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     out.write_all(bytes)
         .and_then(|()| out.sync_all())
         .with_context(|| format!("cannot write {}", file.display()))
+}
+
+/// Return the allocator's free memory to the system (glibc keeps it per
+/// arena otherwise, which adds to the next decode's peak). No-op elsewhere.
+fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` only releases free heap pages; it takes no
+    // pointers and is safe to call from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// Run `f` on a blocking thread, in the current span; a panic is an error.

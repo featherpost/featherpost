@@ -38,10 +38,13 @@ LABEL org.opencontainers.image.title="Featherpost" \
 COPY --from=builder /out/fpost /usr/local/bin/fpost
 COPY --from=builder --chown=65532:65532 /out/data /data
 
+# Two glibc malloc arenas: each blocking thread would otherwise keep its own
+# arena, and the image decode peaks then vary by tens of MiB between runs.
 ENV DATA_DIR=/data \
     BIND_ADDR=0.0.0.0:3000 \
     LOG_FORMAT=json \
-    DEPLOY_MODE=local
+    DEPLOY_MODE=local \
+    MALLOC_ARENA_MAX=2
 
 EXPOSE 3000
 VOLUME ["/data"]
