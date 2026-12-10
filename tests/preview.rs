@@ -99,6 +99,10 @@ async fn preview_shows_unsaved_autosave() {
     assert!(page.2.contains("Preview, not published."), "{}", page.2);
     assert!(page.2.contains("<p>unsaved words</p>"), "{}", page.2);
     assert!(!page.2.contains("saved text"));
+    assert!(
+        page.2.contains("<style>:root{--accent:#15171c}</style>"),
+        "the preview gets the theme options"
+    );
 
     // Asking for a preview saves nothing.
     let ed = posts::get_for_edit(&app.db, id).await.unwrap();

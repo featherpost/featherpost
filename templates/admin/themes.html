@@ -1,0 +1,95 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.themes") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav.themes") }}</h1>
+<form class="theme-upload" method="post" action="/admin/themes/upload" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button button-primary">{{ icon("upload", 18) }}{{ t("themes.upload") }}<input class="visually-hidden" type="file" name="file" accept=".zip,application/zip" required data-auto-submit data-alerts="theme-upload-alerts" data-max-bytes="{{ max_bytes }}" data-too-large="{{ t('error.theme_too_large') }}" aria-describedby="theme-upload-hint"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<p class="hint theme-upload-hint" id="theme-upload-hint">{{ t("themes.upload_hint") }}</p>
+{#- Filled by admin.js when the picked file is too large to send. #}
+<div class="theme-messages" id="theme-upload-alerts"></div>
+<div class="theme-messages">
+{%- if fallback %}<p class="alert" role="alert">{{ t("themes.fallback", theme=fallback) }}</p>{% endif %}
+{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{%- if saved %}<p class="notice" role="status">{{ t(saved.key, theme=saved.theme) }}</p>{% endif %}
+</div>
+<div class="themes{% if not options %} themes-no-options{% endif %}">
+<div class="theme-grid">
+{%- for theme in themes %}
+<article class="theme-card{% if theme.state == 'active' %} is-active{% endif %}" data-theme="{{ theme.key }}">
+<div class="theme-thumb">{% if theme.screenshot %}<img src="{{ theme.screenshot }}" alt="" loading="lazy">{% else %}<span class="theme-thumb-name" aria-hidden="true">{{ theme.name }}</span>{% endif %}</div>
+<div class="theme-body">
+<div class="theme-title"><strong>{{ theme.name }}</strong><span class="muted">{% if theme.builtin %}{{ t("themes.builtin") }} · {% endif %}{{ theme.version }}</span></div>
+<span class="chip{% if theme.state == 'active' %} chip-published{% endif %}">{{ t("themes.state_" ~ theme.state) }}</span>
+<div class="theme-actions">
+<form method="post" action="{{ theme.base }}/preview" target="_blank">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit" title="{{ t('themes.preview_hint') }}">{{ icon("eye", 16) }}{{ t("themes.preview") }}</button>
+</form>
+{%- if theme.state == "active" %}
+{%- if options %}<a class="button" href="#options">{{ t("themes.options") }}</a>{% endif %}
+{%- else %}
+<form method="post" action="{{ theme.base }}/activate">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-primary" type="submit">{% if theme.state == "older" %}{{ t("themes.rollback") }}{% else %}{{ t("themes.activate") }}{% endif %}</button>
+</form>
+{%- endif %}
+{%- if theme.deletable %}
+<details class="theme-delete">
+<summary class="icon-button" aria-label="{{ t('themes.delete_label', theme=theme.label) }}" title="{{ t('themes.delete_label', theme=theme.label) }}">{{ icon("trash", 18) }}</summary>
+<div class="theme-delete-body">
+<p>{{ t("themes.delete_confirm", theme=theme.label) }}</p>
+<form method="post" action="{{ theme.base }}/delete">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-danger-solid" type="submit">{{ t("themes.delete") }}</button>
+</form>
+</div>
+</details>
+{%- endif %}
+</div>
+</div>
+</article>
+{%- endfor %}
+</div>
+{%- if options %}
+<section class="card theme-options" id="options">
+<h2>{{ t("themes.options_title", theme=served_label) }}</h2>
+<form class="section-form" method="post" action="/admin/themes/options">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- for option in options %}
+{%- if option.kind == "boolean" %}
+<label class="theme-check"><input type="checkbox" name="{{ option.key }}" value="true"{% if option.value %} checked{% endif %}>{{ option.label }}</label>
+{%- else %}
+<div class="field">
+<label for="option-{{ option.key }}">{{ option.label }}</label>
+{%- if option.kind == "color" %}
+<input id="option-{{ option.key }}" class="theme-color" type="color" name="{{ option.key }}" value="{{ option.value }}"{% if option.error %} aria-invalid="true"{% endif %}>
+{%- elif option.kind == "select" %}
+<select id="option-{{ option.key }}" name="{{ option.key }}"{% if option.error %} aria-invalid="true"{% endif %}>
+{%- for choice in option.choices %}
+<option value="{{ choice.value }}"{% if choice.value == option.value %} selected{% endif %}>{{ choice.label }}</option>
+{%- endfor %}
+</select>
+{%- else %}
+<input id="option-{{ option.key }}" type="text" name="{{ option.key }}" value="{{ option.value }}" maxlength="{{ option.max_chars }}"{% if option.error %} aria-invalid="true"{% endif %}>
+{%- endif %}
+{%- if option.error %}<span class="field-error" role="alert">{{ option.error }}</span>{% endif %}
+</div>
+{%- endif %}
+{%- endfor %}
+{#- Save comes first so that Enter in a field saves; CSS puts Preview first. #}
+<div class="theme-options-actions">
+<button class="button button-primary" type="submit">{{ icon("save", 16) }}{{ t("themes.save_options") }}</button>
+<button class="button" type="submit" formaction="{{ served_base }}/preview" formtarget="_blank">{{ icon("eye", 16) }}{{ t("themes.preview") }}</button>
+</div>
+<p class="hint">{{ t("themes.options_hint") }}</p>
+</form>
+</section>
+{%- endif %}
+</div>
+{% endblock %}

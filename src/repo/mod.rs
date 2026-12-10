@@ -7,4 +7,5 @@ pub mod sessions;
 pub mod settings;
 pub mod site_images;
 pub mod tags;
+pub mod themes;
 pub mod users;

@@ -137,7 +137,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         "featherpost listening"
     );
 
-    let state = AppState::new(cfg, database.clone())?;
+    let state = AppState::start(cfg, database.clone()).await?;
     tokio::task::spawn_blocking(featherpost::security::passwords::warm_up)
         .await
         .context("cannot prepare password hashing")?;

@@ -109,9 +109,9 @@ async fn list(
         lead => lead,
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         tags => tags,
-        ..req.ctx(state, &path)
+        ..req.ctx(&path)
     };
-    let html = state.theme.render("index.html", ctx)?;
+    let html = req.render(state, "index.html", ctx)?;
     Ok(headers::page(req_headers, html))
 }
 

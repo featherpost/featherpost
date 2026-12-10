@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- Themes page in the admin: upload a theme as a `.zip`, preview, activate, roll back to an older version and delete, without a restart. Several versions of a theme are kept side by side under `DATA_DIR/themes/`.
+- Safe zip reading shared by uploads: size, entry, unpacked-size and compression-ratio limits, unsafe paths and links refused, one top folder stripped.
+- Theme checks at upload: allowed files only, no JavaScript, no `<script>` or `on…=` in templates, name and version rules, and a render of every template with sample data in English and Vietnamese. Versions are immutable.
+- Theme options: a theme declares `[[options]]` in `theme.toml` (colour, select, boolean, text); the admin shows a form and templates read `options.<key>`. Values are kept per theme name across versions.
+- Theme preview: the whole public site renders in another theme for one browser only (cookie on the public host, 30 minutes, never cached, banner with an exit link).
+- Optional `assets/screenshot.png` shown on a theme's card.
+
+### Changed
+- Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.
+- A theme that fails to load at startup is logged and the built-in theme is served (the setting is kept, the Themes page warns); a page that fails with an uploaded theme is rendered by the built-in theme.
+- The mobile "More" page describes Themes as "Upload, preview and switch themes".
+
 ## [0.1.0] - UNRELEASED-DATE
 
 ### Added

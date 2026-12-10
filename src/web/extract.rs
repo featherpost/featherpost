@@ -1,5 +1,7 @@
 //! Custom extractors: the signed-in user and CSRF-checked forms.
 
+use std::marker::PhantomData;
+
 use axum::body::to_bytes;
 use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
@@ -142,24 +144,58 @@ impl<T: DeserializeOwned, const LIMIT: usize> FromRequest<AppState> for CsrfForm
     }
 }
 
-/// A `multipart/form-data` upload of one image: a `_csrf` field matching the
+/// What a [`CsrfUpload`] accepts: the largest file and the catalog keys of
+/// its refusals.
+pub(crate) trait UploadKind {
+    /// Largest file read, in bytes.
+    const MAX_BYTES: usize;
+    /// No file, or an empty one.
+    const MISSING: &'static str;
+    /// The file is over [`Self::MAX_BYTES`] (`{name}` is the file name).
+    const TOO_LARGE: &'static str;
+    /// The body went over the route limit before the file was reached.
+    const TOO_LARGE_UNNAMED: &'static str;
+}
+
+/// A logo or page icon: at most
+/// [`site_images::MAX_BYTES`](crate::services::site_images::MAX_BYTES).
+pub(crate) struct ImageUpload;
+
+impl UploadKind for ImageUpload {
+    const MAX_BYTES: usize = crate::services::site_images::MAX_BYTES;
+    const MISSING: &'static str = "error.image_missing";
+    const TOO_LARGE: &'static str = "error.image_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.upload_too_large";
+}
+
+/// A theme zip: at most
+/// [`THEME_ZIP_MAX`](crate::services::themes::THEME_ZIP_MAX).
+pub(crate) struct ThemeUpload;
+
+impl UploadKind for ThemeUpload {
+    const MAX_BYTES: usize = crate::services::themes::THEME_ZIP_MAX;
+    const MISSING: &'static str = "error.theme_missing";
+    const TOO_LARGE: &'static str = "error.theme_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.theme_too_large";
+}
+
+/// A `multipart/form-data` upload of one file: a `_csrf` field matching the
 /// CSRF cookie, then a `file` field. A missing or wrong token is a 403; a
-/// file problem is in `bytes` (`Err` holds a catalog key) so the handler
-/// can show it on the page. The file is read up to
-/// [`site_images::MAX_BYTES`](crate::services::site_images::MAX_BYTES) and
-/// no further: past that, the rest of the body is read and dropped (up to
-/// the route's body limit) so the answer reaches the browser.
-pub(crate) struct CsrfUpload {
+/// file problem is in `bytes` (`Err` holds a catalog key of `K`) so the
+/// handler can show it on the page. The file is read up to `K::MAX_BYTES`
+/// and no further: past that, the rest of the body is read and dropped (up
+/// to the route's body limit) so the answer reaches the browser.
+pub(crate) struct CsrfUpload<K: UploadKind = ImageUpload> {
     /// The file name the browser sent (may be empty).
     pub name: String,
     pub bytes: Result<Vec<u8>, &'static str>,
+    kind: PhantomData<K>,
 }
 
-impl FromRequest<AppState> for CsrfUpload {
+impl<K: UploadKind> FromRequest<AppState> for CsrfUpload<K> {
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
-        use crate::services::site_images::MAX_BYTES;
         let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
         let mut form = axum::extract::Multipart::from_request(req, state)
             .await
@@ -173,34 +209,30 @@ impl FromRequest<AppState> for CsrfUpload {
         let sent = match form.next_field().await {
             Ok(Some(field)) if field.name() == Some("_csrf") => match field.text().await {
                 Ok(text) => text,
-                Err(err) if too_big(&err) => return Ok(Self::too_large_unnamed()),
+                Err(err) if too_big(&err) => {
+                    return Ok(Self::refused(String::new(), K::TOO_LARGE_UNNAMED));
+                }
                 Err(_) => return Err(forbidden()),
             },
-            Err(err) if too_big(&err) => return Ok(Self::too_large_unnamed()),
+            Err(err) if too_big(&err) => {
+                return Ok(Self::refused(String::new(), K::TOO_LARGE_UNNAMED));
+            }
             _ => return Err(forbidden()),
         };
         let valid = cookie.is_some_and(|cookie| tokens::constant_time_eq(&cookie, &sent));
         if !valid {
             return Err(forbidden());
         }
-        let missing = |name: String| Self {
-            name,
-            bytes: Err("error.image_missing"),
-        };
         let mut field = match form.next_field().await {
             Ok(Some(field)) if field.name() == Some("file") => field,
-            _ => return Ok(missing(String::new())),
+            _ => return Ok(Self::refused(String::new(), K::MISSING)),
         };
         let name = field.file_name().unwrap_or_default().to_string();
-        let too_large = |name: String| Self {
-            name,
-            bytes: Err("error.image_too_large"),
-        };
         let mut bytes: Vec<u8> = Vec::new();
         loop {
             match field.chunk().await {
                 Ok(Some(chunk)) => {
-                    if bytes.len() + chunk.len() > MAX_BYTES {
+                    if bytes.len() + chunk.len() > K::MAX_BYTES {
                         drop(bytes);
                         // Drain: answering mid-upload makes the server close
                         // the connection, which browsers show as a reset.
@@ -208,32 +240,34 @@ impl FromRequest<AppState> for CsrfUpload {
                         while let Ok(Some(mut rest)) = form.next_field().await {
                             while let Ok(Some(_)) = rest.chunk().await {}
                         }
-                        return Ok(too_large(name));
+                        return Ok(Self::refused(name, K::TOO_LARGE));
                     }
                     bytes.extend_from_slice(&chunk);
                 }
                 Ok(None) => break,
                 Err(err) if err.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-                    return Ok(too_large(name));
+                    return Ok(Self::refused(name, K::TOO_LARGE));
                 }
-                Err(_) => return Ok(missing(name)),
+                Err(_) => return Ok(Self::refused(name, K::MISSING)),
             }
         }
         if bytes.is_empty() {
-            return Ok(missing(name));
+            return Ok(Self::refused(name, K::MISSING));
         }
         Ok(Self {
             name,
             bytes: Ok(bytes),
+            kind: PhantomData,
         })
     }
 }
 
-impl CsrfUpload {
-    fn too_large_unnamed() -> Self {
+impl<K: UploadKind> CsrfUpload<K> {
+    fn refused(name: String, key: &'static str) -> Self {
         Self {
-            name: String::new(),
-            bytes: Err("error.upload_too_large"),
+            name,
+            bytes: Err(key),
+            kind: PhantomData,
         }
     }
 }

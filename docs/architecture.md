@@ -22,35 +22,37 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags
+├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
-│                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building)
-├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post preview tokens)
+│                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
+│                      archive (safe zip reading), themes (install, list, activate, delete, options, preview, startup load; takes `ThemeParts`, not `AppState`)
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post and theme preview tokens)
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
 │   ├── sanitize.rs    second pass with ammonia
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
-│   ├── theme.rs       theme engine: loads themes/default/, t(), asset_url(), date and iso filters, fuel limit, hashed assets
+│   ├── theme/         theme engine: mod.rs (render, t(), asset_url(), date and iso filters, fuel limit, hashed assets), load.rs (built-in or installed themes from files, manifest and source checks),
+│   │                  options.rs (`[[options]]` declarations, saved values), samples.rs (sample data to render every template)
 │   ├── dates.rs       public dates in the site time zone and language; RFC 2822 and RFC 3339
 │   └── xml.rs         escaping XML writer for the feed and sitemap
 ├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; maintenance.rs: hourly sessions purge, WAL checkpoint, daily optimize, weekly integrity check
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets, headers (CSP, ETag, 304); page cache layer in mod.rs
+    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304); page cache layer in mod.rs
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
     ├── middleware.rs  same-origin check, session requirement, no-store
-    ├── preview.rs     GET /preview/{token} (public routes only), rendered through the theme
+    ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave); see api.md §6
     └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
-                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs
+                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, themes.rs (list, upload, activate, preview, delete, options, screenshot)
 (planned)
 ├── repo/, services/   html_pages, media, notifications
 ├── render/            markdown.rs, fonts.rs
-├── storage/           atomic file writes, safe zip extraction, disk usage
+├── storage/           atomic file writes, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
 ├── jobs/              storage monitor (the scheduler and maintenance exist)
@@ -105,10 +107,12 @@ pub struct AppState {
     pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per username, in memory
     pub setup_token: Arc<Mutex<Option<String>>>, // one-time first-run token
     pub preview_key: Arc<[u8; 32]>,            // signs preview links
-    pub theme: Arc<Theme>,                     // the built-in default theme (render::theme)
+    pub theme: Arc<RwLock<Arc<Theme>>>,        // the active theme, swapped on activation (read with state.theme())
+    pub builtin_theme: Arc<Theme>,             // the built-in theme, always loaded: fallback and its assets
+    pub preview_theme: Arc<RwLock<Option<Arc<Theme>>>>, // the one theme kept loaded for previews
+    pub theme_failures: Arc<Mutex<HashSet<(String, String)>>>, // render failures already logged
     pub pages: Arc<PageCache>,                 // rendered public pages, 32 MiB cap, cleared as a whole on any change
     // planned:
-    // theme: ArcSwap, hot-swapped on activation (v0.2)
     // notifier, storage, …
 }
 ```
@@ -123,8 +127,8 @@ Runtime: multi-threaded tokio with `WORKER_THREADS` (default 2).
 ### 6.2 Import (folder, zip, `.md`, `.html`)
 Browser zips folders (fflate) → `POST /admin/import` streams to `data/tmp/import-<uuid>/` → safe extraction → NFC-normalise names → detect entry file → filter allowed extensions → analyse links (Markdown: comrak AST; HTML: lol_html) → report → `POST /admin/import/{uuid}/confirm` creates a draft. Unconfirmed imports expire after 24 hours.
 
-### 6.3 Theme activation
-Upload → manifest check → compile → render fixtures → install under `data/themes/<name>/<version>/` → preview via signed token on the public host → activate: update `settings.active_theme`, swap the minijinja environment, clear the cache, audit.
+### 6.3 Theme activation (impl.)
+Upload (≤ 20 MiB) → safe zip read (limits, path rules, top folder stripped) → allowed-file and no-script checks → manifest, catalogs, templates and options → render every template with sample data in `en` and `vi` → move into `DATA_DIR/themes/<name>/<version>/` and insert the `themes` row → optional preview (signed token, cookie on the public host; one preview theme in memory) → activate: store `settings.active_theme`, swap the active theme in `AppState`, clear the page cache, audit. Roll back = activate an older version. At startup `services::themes::load_active` loads the active theme and falls back to the built-in one (logged, setting kept) when it fails; at run time a page that fails with an uploaded theme is rendered by the built-in theme instead. See [themes §10](themes.md#10-uploading-installing-and-switching).
 
 ## 7. Background jobs
 

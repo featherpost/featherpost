@@ -28,6 +28,7 @@ pub struct TestApp {
     pub db: db::Db,
     pub state: AppState,
     pub mode: DeployMode,
+    vars: HashMap<String, String>,
     _dir: tempfile::TempDir,
 }
 
@@ -42,20 +43,39 @@ pub async fn app_with(vars: &[(&str, &str)]) -> TestApp {
     map.insert("DATA_DIR".into(), dir.path().to_string_lossy().into_owned());
     map.entry("SESSION_SECRET".into())
         .or_insert_with(|| SECRET.into());
+    app_in(dir, map).await
+}
+
+/// Start the app on an existing data directory, as the binary does.
+async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp {
     let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
     let mode = cfg.mode;
     let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
         .await
         .unwrap();
-    let state = AppState::new(cfg, database.clone()).unwrap();
+    let state = AppState::start(cfg, database.clone()).await.unwrap();
     let router = app::router(state.clone());
     TestApp {
         router,
         db: database,
         state,
         mode,
+        vars: map,
         _dir: dir,
     }
+}
+
+/// Stop the app and start a new one on the same data directory and
+/// configuration: a server restart.
+pub async fn restart(app: TestApp) -> TestApp {
+    let TestApp { db, vars, _dir, .. } = app;
+    db.close().await;
+    app_in(_dir, vars).await
+}
+
+/// The data directory of the app.
+pub fn data_dir(app: &TestApp) -> &std::path::Path {
+    app._dir.path()
 }
 
 pub async fn split_app() -> TestApp {
@@ -353,4 +373,74 @@ pub async fn post_multipart(
         headers,
         String::from_utf8_lossy(&bytes).into_owned(),
     )
+}
+
+/// The files of the built-in theme, read from the source tree.
+pub fn builtin_files() -> Vec<(String, Vec<u8>)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
+    let mut files = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let rel = path.strip_prefix(&root).unwrap().to_string_lossy();
+                files.push((rel.replace('\\', "/"), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The built-in theme renamed to `name` `version`, whose home page shows
+/// `theme-marker {name} {version}`.
+pub fn theme_files(name: &str, version: &str) -> Vec<(String, Vec<u8>)> {
+    let mut files = builtin_files();
+    for (path, bytes) in &mut files {
+        let text = || String::from_utf8(bytes.clone()).unwrap();
+        if path == "theme.toml" {
+            *bytes = text()
+                .replace(r#"name = "default""#, &format!(r#"name = "{name}""#))
+                .replace(r#"version = "1.0.0""#, &format!(r#"version = "{version}""#))
+                .into_bytes();
+        } else if path == "templates/index.html" {
+            *bytes = text()
+                .replacen(
+                    "{% block content %}",
+                    &format!("{{% block content %}}<p>theme-marker {name} {version}</p>"),
+                    1,
+                )
+                .into_bytes();
+        }
+    }
+    files
+}
+
+/// `files` with `path` set to `content` (added when missing).
+pub fn with_file(
+    mut files: Vec<(String, Vec<u8>)>,
+    path: &str,
+    content: &str,
+) -> Vec<(String, Vec<u8>)> {
+    files.retain(|(p, _)| p != path);
+    files.push((path.to_string(), content.as_bytes().to_vec()));
+    files
+}
+
+pub fn zip_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        w.start_file(name.as_str(), opts).unwrap();
+        std::io::Write::write_all(&mut w, data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
+pub fn theme_zip(name: &str, version: &str) -> Vec<u8> {
+    zip_of(&theme_files(name, version))
 }

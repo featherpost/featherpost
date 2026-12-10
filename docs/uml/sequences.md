@@ -213,18 +213,18 @@ sequenceDiagram
     participant PW as public host: web::public
     participant RT as render::theme
     A->>AW: POST /admin/themes/name@ver/preview
-    AW->>TS: issue_preview(user, name, ver)
-    TS-->>AW: signed token (30 min)
-    AW-->>A: 303 https://blog.example.com/_preview?token=
-    A->>PW: GET /_preview?token=
+    AW->>AW: sign token (30 min)
+    AW-->>A: 303 https://blog.example.com/preview/theme/token
+    A->>PW: GET /preview/theme/token
+    PW->>TS: load_preview(name@ver)
     PW->>PW: verify signature and expiry
-    PW-->>A: preview cookie (public host), 303 /
+    PW-->>A: cookie fp_theme_preview (public host), 303 /
     A->>PW: GET / (preview cookie)
     PW->>RT: render with previewed theme, no cache
     RT-->>A: preview page
     A->>AW: POST /admin/themes/name@ver/activate
-    AW->>TS: activate(user, name, ver)
-    TS->>TS: settings.active_theme, swap minijinja env, clear cache, audit
+    AW->>TS: activate(user, "name@ver")
+    TS->>TS: settings.active_theme, swap active theme, clear cache, audit
     AW-->>A: 303 /admin/themes "Activated"
 ```
 

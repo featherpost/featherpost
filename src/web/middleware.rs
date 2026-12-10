@@ -191,6 +191,8 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
             | "/admin/settings/password"
             | "/admin/settings/sessions"
             | "/admin/settings/preferences"
+            // An upload installs a theme but does not change the site.
+            | "/admin/themes/upload"
     ) {
         return true;
     }
@@ -199,6 +201,10 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
         .and_then(|rest| rest.strip_suffix("/autosave"))
         .or_else(|| {
             path.strip_prefix("/admin/posts/")
+                .and_then(|rest| rest.strip_suffix("/preview"))
+        })
+        .or_else(|| {
+            path.strip_prefix("/admin/themes/")
                 .and_then(|rest| rest.strip_suffix("/preview"))
         })
         .is_some_and(one_id)
@@ -252,6 +258,8 @@ mod tests {
             "/admin/settings/sessions",
             "/admin/settings/preferences",
             "/admin/posts/7/preview",
+            "/admin/themes/upload",
+            "/admin/themes/paper@1.0.0/preview",
         ] {
             assert!(keeps_page_cache(&Method::POST, path), "{path}");
         }
@@ -264,6 +272,9 @@ mod tests {
             "/admin/posts/7/revisions/3/restore",
             "/admin/posts/7/x/preview",
             "/admin/posts//preview",
+            "/admin/themes/paper@1.0.0/activate",
+            "/admin/themes/paper@1.0.0/delete",
+            "/admin/themes/options",
         ] {
             assert!(!keeps_page_cache(&Method::POST, path), "{path}");
         }

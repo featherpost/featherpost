@@ -118,8 +118,8 @@ async fn render(
             .collect::<Vec<_>>(),
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         total => listed.total,
-        ..req.ctx(state, "/search")
+        ..req.ctx("/search")
     };
-    let html = state.theme.render("search.html", ctx)?;
+    let html = req.render(state, "search.html", ctx)?;
     Ok(headers::uncached(StatusCode::OK, html))
 }

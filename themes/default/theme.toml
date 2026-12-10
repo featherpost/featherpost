@@ -2,3 +2,15 @@ name = "default"
 version = "1.0.0"
 featherpost = "1"        # theme contract version
 license = "MIT OR Apache-2.0"
+
+[[options]]
+key = "accent"
+type = "color"
+default = "#15171c"
+label = { en = "Accent colour", vi = "Màu nhấn" }
+
+[[options]]
+key = "show_toc"
+type = "boolean"
+default = true
+label = { en = "Show the table of contents", vi = "Hiện mục lục" }

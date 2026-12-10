@@ -28,7 +28,7 @@ struct ComingSoon {
     tab: &'static str,
 }
 
-const COMING_SOON: [ComingSoon; 5] = [
+const COMING_SOON: [ComingSoon; 4] = [
     ComingSoon {
         path: "/admin/media",
         section: "media",
@@ -36,14 +36,7 @@ const COMING_SOON: [ComingSoon; 5] = [
         sidebar: "media",
         tab: "media",
     },
-    // Themes and Storage are under "More" on mobile.
-    ComingSoon {
-        path: "/admin/themes",
-        section: "themes",
-        version: "v0.2",
-        sidebar: "themes",
-        tab: "more",
-    },
+    // Storage is under "More" on mobile.
     ComingSoon {
         path: "/admin/storage",
         section: "storage",

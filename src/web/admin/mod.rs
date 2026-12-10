@@ -23,6 +23,9 @@ mod more;
 mod posts;
 mod settings;
 mod setup;
+mod themes;
+
+pub(crate) use posts::public_base;
 
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
 /// A signed-in write clears the public page cache.
@@ -35,6 +38,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(more::routes())
         .merge(posts::routes())
         .merge(settings::routes())
+        .merge(themes::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.

@@ -69,7 +69,7 @@ stateDiagram-v2
     installed --> [*] : delete (never the active one)
 ```
 
-Only one version of one theme is `active` at a time. If a page fails to render with the active theme, that request falls back to the default theme and admins are notified; the state does not change.
+Only one version of one theme is `active` at a time. If a page fails to render with the active theme, that request falls back to the built-in theme and the failure is logged once; the state does not change.
 
 ## 4. Storage level
 

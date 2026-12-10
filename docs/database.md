@@ -126,7 +126,8 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `tags`, `post_tags` (impl. in 0003) | `slug` UNIQUE, `name` | an existing tag keeps the spelling it was created with; unused tags are kept |
 | `post_media` | (`post_id`, `media_id`) | maintained on save; drives "unused media" cleanup |
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
-| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme`, `theme_options.<name>`, `storage.*`, `notify.*`, `auth.google.*` |
+| `themes` (impl. in 0007) | `name`, `version` (UNIQUE together), `size_bytes`, `file_count`, `sha256` (of the zip), `installed_at`, `installed_by` | one row per uploaded version, files under `DATA_DIR/themes/<name>/<version>/`; the built-in `default` theme has no row; rows are never edited, only deleted (not the active one) |
+| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage.*`, `notify.*`, `auth.google.*` |
 | `notifications` | `level`, `kind`, `message`, `read_at`, `sent_to` (JSON) | |
 | `audit_log` | `user_id`, `action`, `target`, `detail` (JSON) | every state-changing admin action |
 | `posts_fts` (impl. in 0003) | FTS5 over title, summary, body; `tokenize='unicode61 remove_diacritics 2'` | accent-insensitive search (Vietnamese included); `rowid` = `posts.id`; indexes every post, public search joins `posts` to filter. `đ`/`Đ` are folded to `d` before indexing and matching, because `remove_diacritics` does not fold them |

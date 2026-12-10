@@ -198,7 +198,7 @@ async fn admin_more_page() {
     let app = app_with(&[]).await;
     let (status, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[VI]).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Đổi giao diện, kho theme"));
+    assert!(body.contains("Tải lên, xem thử và đổi theme"));
     assert!(body.contains(r#"href="/admin/themes""#));
     assert!(body.contains(r#"href="/admin/more" aria-current="page""#));
     assert!(!body.contains(r#"href="/admin" aria-current="page""#));

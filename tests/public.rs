@@ -99,13 +99,25 @@ async fn home_uses_site_language() {
     assert!(body.contains("Bài viết"));
 }
 
+#[tokio::test]
+async fn pages_get_the_default_theme_options() {
+    let app = app_with(&[]).await;
+    for path in ["/", "/tags", "/search", "/missing"] {
+        let (_, _, body) = get(&app, "localhost", path).await;
+        assert!(
+            body.contains("<style>:root{--accent:#15171c}</style>"),
+            "{path}: {body}"
+        );
+    }
+}
+
 // ---- Home, paging and post pages ----
 
 use featherpost::repo;
 use featherpost::services::posts::{self, Draft};
 use featherpost::services::users::User;
 
-const PUBLIC_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+const PUBLIC_CSP: &str = "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 async fn author(app: &TestApp) -> User {
     services_admin(app).await;

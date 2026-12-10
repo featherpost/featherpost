@@ -162,6 +162,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/settings.html"),
     ),
     (
+        "themes.html",
+        include_str!("../../templates/admin/themes.html"),
+    ),
+    (
         "posts.html",
         include_str!("../../templates/admin/posts.html"),
     ),

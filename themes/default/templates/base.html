@@ -19,6 +19,9 @@
 {% else %}<link rel="icon" type="image/svg+xml" href="{{ asset_url('logo.svg') }}">
 {% endif %}
 <link rel="stylesheet" href="{{ asset_url('style.css') }}">
+{# Theme options inside <style> are not escaped for CSS; this is safe only
+   because a colour option is always a checked #rrggbb value. #}
+<style>:root{--accent:{{ options.accent }}}</style>
 </head>
 <body>
 <header class="site-header">
