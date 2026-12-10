@@ -18,6 +18,7 @@ use crate::render::doc::{self, LinkKind};
 use crate::render::front_matter::{FrontMatter, Warning};
 use crate::render::markdown::{self, Converted, ImageRef, MD_FILE_MAX, MarkdownError, Resolved};
 use crate::services::html_posts::{self, HTML_ZIP_LIMITS};
+use crate::services::image_clean;
 use crate::services::media::{self, Checked, IMAGE_MAX, ImageFormat, ImageProblem, MAX_IMAGES};
 use crate::services::posts::{MAX_TAG_CHARS, MAX_TITLE_CHARS};
 use crate::services::{ServiceError, staging};
@@ -609,6 +610,20 @@ fn check_file(
     if check == Err(ImageProblem::Invalid) && size > HEAD_BYTES {
         check = media::check_image(name, &read(IMAGE_MAX)?, size);
     }
+    // Storing removes the metadata blocks; a file whose blocks cannot be
+    // parsed would fail there, so it is invalid here.
+    if let Ok(checked) = check {
+        let whole;
+        let bytes = if size > HEAD_BYTES {
+            whole = read(IMAGE_MAX)?;
+            &whole
+        } else {
+            &head
+        };
+        if image_clean::clean(checked.format, bytes).is_err() {
+            check = Err(ImageProblem::Invalid);
+        }
+    }
     let gps = matches!(
         check,
         Ok(Checked {
@@ -692,41 +707,9 @@ pub(super) fn jpeg_has_gps(bytes: &[u8]) -> bool {
     false
 }
 
-fn tiff_has_gps(t: &[u8]) -> bool {
-    let le = match t.get(..2) {
-        Some(b"II") => true,
-        Some(b"MM") => false,
-        _ => return false,
-    };
-    let u16_at = |o: usize| {
-        t.get(o..o.checked_add(2)?).map(|b| {
-            if le {
-                u16::from_le_bytes([b[0], b[1]])
-            } else {
-                u16::from_be_bytes([b[0], b[1]])
-            }
-        })
-    };
-    let u32_at = |o: usize| {
-        t.get(o..o.checked_add(4)?).map(|b| {
-            let b = [b[0], b[1], b[2], b[3]];
-            if le {
-                u32::from_le_bytes(b)
-            } else {
-                u32::from_be_bytes(b)
-            }
-        })
-    };
-    if u16_at(2) != Some(42) {
-        return false;
-    }
-    let Some(ifd) = u32_at(4).and_then(|v| usize::try_from(v).ok()) else {
-        return false;
-    };
-    let Some(count) = u16_at(ifd) else {
-        return false;
-    };
-    (0..usize::from(count)).any(|n| u16_at(ifd + 2 + 12 * n) == Some(0x8825))
+/// Whether IFD0 of a TIFF block holds a GPS IFD pointer (tag 0x8825).
+fn tiff_has_gps(tiff: &[u8]) -> bool {
+    image_clean::ifd0_entries(tiff).is_some_and(|entries| entries.iter().any(|e| e.0 == 0x8825))
 }
 
 /// Parse a front matter `date`: RFC 3339, else a local date and time
@@ -1269,6 +1252,27 @@ mod tests {
             check_file(&path, "fake.png").unwrap().0,
             Err(ImageProblem::Invalid)
         );
+    }
+
+    /// A file whose header reads fine but whose metadata blocks cannot be
+    /// parsed would fail when stored (it cannot be cleaned): it is invalid
+    /// in the report already.
+    #[test]
+    fn images_that_cannot_be_cleaned_are_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cut = crate::services::images::fixtures::jpeg(9, 7);
+        cut.truncate(cut.len() - 2);
+        cut.extend_from_slice(&[0xFF, 0xE1, 0xFF, 0xFF, b'E', b'x']);
+        let path = dir.path().join("cut.jpg");
+        std::fs::write(&path, &cut).unwrap();
+        assert_eq!(
+            check_file(&path, "cut.jpg").unwrap().0,
+            Err(ImageProblem::Invalid)
+        );
+        // The same header with its end in place is fine.
+        let path = dir.path().join("ok.jpg");
+        std::fs::write(&path, crate::services::images::fixtures::jpeg(9, 7)).unwrap();
+        assert!(check_file(&path, "ok.jpg").unwrap().0.is_ok());
     }
 
     #[test]

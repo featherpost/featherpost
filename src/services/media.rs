@@ -5,7 +5,9 @@
 //!
 //! - The format comes from the magic number and must agree with the file
 //!   name's extension; PNG, JPEG, GIF and WebP only (never SVG). Nothing is
-//!   decoded or re-encoded, so metadata stays in the file.
+//!   decoded or re-encoded; metadata blocks (Exif with GPS, XMP, IPTC,
+//!   comments) are removed from the stored copy ([`image_clean`]), and the
+//!   file is still named by the hash of the uploaded bytes.
 //! - A file is written to `media/.tmp-<random>/` and linked into place; an
 //!   existing file is never overwritten.
 //! - References are added on every save of a text post (create, save,
@@ -22,6 +24,7 @@ use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 
 use crate::repo;
+use crate::services::image_clean;
 use crate::services::images::{self, file_name};
 use crate::services::staging;
 use crate::services::users::User;
@@ -114,20 +117,21 @@ pub fn check_image(name: &str, bytes_head: &[u8], size: u64) -> Result<Checked, 
 /// A file in the media store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stored {
-    /// SHA-256 of the bytes, lowercase hex.
+    /// SHA-256 of the uploaded bytes, lowercase hex.
     pub sha256: String,
     /// `aa/<sha256>.<ext>` below the media folder.
     pub path: String,
-    /// Size in bytes.
+    /// Size in bytes of the stored (cleaned) file.
     pub size: u64,
     /// `false` when the same bytes were already stored (nothing written).
     pub created_file: bool,
 }
 
 /// Copy `source` into the media store as a `format` file, hashing while
-/// copying: to `media/.tmp-<random>/` first, then linked to its final
-/// path unless a file is already there (then the copy is dropped). An
-/// existing file is never overwritten. Blocking: call it on a blocking
+/// copying: to `media/.tmp-<random>/` first, cleaned of its metadata
+/// there, then linked to its final path unless a file is already there
+/// (then the copy is dropped). An existing file is never overwritten. A
+/// file whose blocks cannot be parsed is refused (`cannot clean`). Blocking: call it on a blocking
 /// thread. A caller that fails after this may remove the file only when
 /// `created_file` is true.
 pub(crate) fn store_file(
@@ -151,10 +155,10 @@ fn copy_into_place(
     let staged = tmp.join("file");
     let mut input =
         std::fs::File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
-    let mut output = std::fs::File::create(&staged)
-        .with_context(|| format!("cannot create {}", staged.display()))?;
+    // Read once (at most the image limit), hashing the uploaded bytes: the
+    // hash names the file, which holds them without their metadata.
     let mut hasher = Sha256::new();
-    let mut size: u64 = 0;
+    let mut uploaded = Vec::new();
     let mut buf = vec![0; 64 * 1024];
     loop {
         let n = input
@@ -163,21 +167,25 @@ fn copy_into_place(
         if n == 0 {
             break;
         }
-        size += n as u64;
         anyhow::ensure!(
-            size <= IMAGE_MAX,
+            (uploaded.len() + n) as u64 <= IMAGE_MAX,
             "{} grew past the image limit",
             source.display()
         );
         hasher.update(&buf[..n]);
-        output
-            .write_all(&buf[..n])
-            .with_context(|| format!("cannot write {}", staged.display()))?;
+        uploaded.extend_from_slice(&buf[..n]);
     }
+    let cleaned = image_clean::clean(format, &uploaded)
+        .with_context(|| format!("cannot clean {}", source.display()))?;
+    drop(uploaded);
+    let mut output = std::fs::File::create(&staged)
+        .with_context(|| format!("cannot create {}", staged.display()))?;
     output
-        .sync_all()
+        .write_all(&cleaned)
+        .and_then(|()| output.sync_all())
         .with_context(|| format!("cannot write {}", staged.display()))?;
     drop(output);
+    let size = cleaned.len() as u64;
     let sha256: String = hasher
         .finalize()
         .iter()
@@ -479,6 +487,59 @@ mod tests {
         let mut entries: Vec<_> = walk(&media);
         entries.sort();
         assert_eq!(entries, std::slice::from_ref(&first.path));
+    }
+
+    #[test]
+    fn stored_files_lose_their_metadata_but_keep_the_upload_hash() {
+        use crate::services::image_clean::{self, tests::all_metadata_jpeg};
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        let source = root.path().join("gps.jpg");
+        let bytes = all_metadata_jpeg(false);
+        std::fs::write(&source, &bytes).unwrap();
+        let first = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+        let sha: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(first.sha256, sha, "the hash of the uploaded bytes");
+        assert_eq!(first.path, format!("{}/{sha}.jpg", &sha[..2]));
+        assert!(first.created_file);
+        let on_disk = std::fs::read(media.join(&first.path)).unwrap();
+        assert_eq!(
+            on_disk,
+            image_clean::clean(ImageFormat::Jpeg, &bytes).unwrap()
+        );
+        assert!(!on_disk.windows(3).any(|w| w == b"GPS"));
+        assert!(on_disk.len() < bytes.len());
+        assert_eq!(first.size, on_disk.len() as u64, "the stored size");
+        assert_eq!(image_clean::jpeg_orientation(&on_disk), Some(6));
+
+        let second = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+        assert_eq!(
+            second,
+            Stored {
+                created_file: false,
+                ..first.clone()
+            }
+        );
+        assert_eq!(walk(&media), std::slice::from_ref(&first.path));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_cleaned_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        let source = root.path().join("cut.jpg");
+        // A valid header, then an APP1 segment longer than the file.
+        let mut bytes = jpeg(5, 5);
+        bytes.truncate(bytes.len() - 2);
+        bytes.extend_from_slice(&[0xFF, 0xE1, 0xFF, 0xFF, b'E', b'x']);
+        assert!(check_image("cut.jpg", &bytes, bytes.len() as u64).is_ok());
+        std::fs::write(&source, &bytes).unwrap();
+        let err = store_file(&media, &source, ImageFormat::Jpeg).unwrap_err();
+        assert!(format!("{err:#}").contains("cannot clean"), "{err:#}");
+        assert!(walk(&media).is_empty());
     }
 
     #[test]
