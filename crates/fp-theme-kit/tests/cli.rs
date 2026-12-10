@@ -286,3 +286,114 @@ fn new_refuses_a_folder_that_is_not_empty_or_a_bad_name() {
     assert_eq!(out.status.code(), Some(2));
     assert!(!dir.path().join("y").exists());
 }
+
+/// A running `fptk dev`, killed when dropped.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The first line `read` gives within 30 seconds.
+fn first_line(read: impl std::io::Read + Send + 'static) -> String {
+    use std::io::BufRead;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        let _ = std::io::BufReader::new(read).read_line(&mut line);
+        let _ = tx.send(line);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(30))
+        .expect("a first line")
+}
+
+fn dev(dir: &Path, bind: &str) -> Running {
+    Running(
+        Command::new(env!("CARGO_BIN_EXE_fptk"))
+            .args(["dev", dir.to_str().unwrap(), "--bind", bind])
+            .env_clear()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn dev_serves_on_the_port_it_prints() {
+    use std::io::{Read, Write};
+    let mut child = dev(&fixtures().join("minimal"), "127.0.0.1:0");
+    let line = first_line(child.0.stdout.take().unwrap());
+    let addr = line
+        .trim_end()
+        .strip_prefix("Serving minimal 1.0.0 at http://")
+        .and_then(|rest| rest.strip_suffix('/'))
+        .unwrap_or_else(|| panic!("{line:?}"));
+    let addr: std::net::SocketAddr = addr.parse().unwrap();
+    assert!(addr.ip().is_loopback());
+    assert_ne!(addr.port(), 0);
+
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .unwrap();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+    assert!(response.contains("<!-- minimal:index.html -->"));
+
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .write_all(b"GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 421 "), "{response}");
+}
+
+#[test]
+fn dev_on_every_interface_warns() {
+    let mut child = dev(&fixtures().join("minimal"), "0.0.0.0:0");
+    let line = first_line(child.0.stdout.take().unwrap());
+    assert!(
+        line.starts_with("Serving minimal 1.0.0 at http://0.0.0.0:"),
+        "{line}"
+    );
+    let warning = first_line(child.0.stderr.take().unwrap());
+    assert!(warning.starts_with("warning: "), "{warning}");
+    assert!(warning.contains("network"), "{warning}");
+}
+
+#[test]
+fn dev_on_loopback_does_not_warn() {
+    let mut child = dev(&fixtures().join("minimal"), "127.0.0.1:0");
+    first_line(child.0.stdout.take().unwrap());
+    let _ = child.0.kill();
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.0.stderr.take().unwrap(), &mut stderr).unwrap();
+    assert!(!stderr.contains("warning"), "{stderr}");
+}
+
+#[test]
+fn dev_refuses_a_missing_folder_or_a_zip() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = fptk(dir.path(), &["dev", "nope", "--bind", "127.0.0.1:0"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
+    assert!(out.stdout.is_empty());
+
+    fs::write(dir.path().join("t.zip"), "PK").unwrap();
+    let out = fptk(dir.path(), &["dev", "t.zip", "--bind", "127.0.0.1:0"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
+
+    let out = fptk(dir.path(), &["dev", ".", "--bind", "not an address"]);
+    assert_eq!(out.status.code(), Some(2));
+}

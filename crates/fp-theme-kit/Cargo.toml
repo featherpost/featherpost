@@ -23,7 +23,13 @@ fp-theme.workspace = true
 clap.workspace = true
 getrandom.workspace = true
 thiserror.workspace = true
+# `fptk dev`: the server's web stack, on a current-thread runtime.
+axum.workspace = true
+bytes.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "macros", "signal", "time"] }
 
 [dev-dependencies]
-serde_json.workspace = true
+http-body-util.workspace = true
 tempfile.workspace = true
+tower = { workspace = true, features = ["util"] }

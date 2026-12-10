@@ -1,5 +1,6 @@
-//! The Featherpost theme kit (`fptk`): start a theme from the starter, and
-//! check and pack a theme folder with the admin's own rules. Every verdict
+//! The Featherpost theme kit (`fptk`): start a theme from the starter,
+//! preview it locally ([`dev`]), and check and pack a theme folder with the
+//! admin's own rules. Every verdict
 //! comes from the `fp-theme` library (`fp_theme::check::check_zip`), the
 //! code the admin upload runs, so the kit cannot accept a theme the admin
 //! refuses.
@@ -8,6 +9,7 @@
 //! `0` pass, `1` theme refused (or `--strict` with a warning), `2` usage
 //! or I/O.
 
+pub mod dev;
 pub mod pack;
 pub mod starter;
 

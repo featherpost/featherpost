@@ -14,4 +14,8 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 - `fptk pack <DIR> [--out <PATH>] [--force]`: a deterministic
   `<name>-<version>.zip` of a theme folder that passed the check, written
   atomically; an existing file is kept unless `--force`.
+- `fptk dev <DIR> [--bind <ADDR>] [--lang en|vi]`: a local preview of
+  every sample page, reloaded when a file changes, with an error page,
+  the `/_kit` settings page, the public site's headers and a host check;
+  it listens on `127.0.0.1:4000` by default.
 - Exit codes `0` pass, `1` refused, `2` usage or I/O, for every command.

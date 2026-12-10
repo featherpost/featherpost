@@ -622,12 +622,17 @@ dependencies = [
 name = "fp-theme-kit"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "bytes",
  "clap",
  "fp-theme",
  "getrandom",
+ "http-body-util",
  "serde_json",
  "tempfile",
  "thiserror",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

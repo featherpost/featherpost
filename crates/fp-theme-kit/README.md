@@ -4,7 +4,8 @@ The Featherpost theme kit: a command-line tool, `fptk`, for theme authors.
 It starts a new theme from a small starter theme, checks a theme with the
 same code the admin runs on an upload (the `fp-theme` library), so a theme
 that passes `fptk check` is a theme the admin accepts, and it packs a theme
-folder into the zip you upload.
+folder into the zip you upload. `fptk dev` previews a theme folder in the
+browser while you edit it.
 
 It needs no database, no server and no configuration.
 
@@ -74,13 +75,42 @@ Files the folder walk skips: any name starting with `.` (`.git/`,
 `.DS_Store`), `__MACOSX`, `Thumbs.db`, `desktop.ini`, `node_modules`,
 names ending in `~`, and `.zip` files at the top level (earlier packs).
 
+### `fptk dev <DIR> [--bind <ADDR>] [--lang en|vi]`
+
+A local preview: every sample page the check renders, at the path it
+stands for on a blog, with the public site's security headers. It prints
+`Serving <name> <version> at http://127.0.0.1:4000/` and runs until
+Ctrl+C.
+
+| Path | Shows |
+|------|-------|
+| `/`, `/posts`, `/page/2` | the front page; page 2 |
+| `/posts/mot-ngay`, `/posts/kitchen-sink`, `/posts/trang-html` | a post; every block type; an HTML post |
+| `/preview/42` | a post preview |
+| `/tags`, `/tags/ha-noi` | all tags; a tag |
+| `/search?q=ha+noi`, `/search` | search with and without a query |
+| anything else | the 404 page |
+| `/_kit` | links to every sample page, and a form for the language, the site logo and icon, and the theme's options |
+
+- The pages show sample data only: no database, nothing is written.
+- Save a file and reload the page: the folder is checked again, with the
+  same rules as `fptk check`. When the theme does not pass, every page
+  shows the error with the lines around it, and refreshes itself every 2
+  seconds until it is fixed. The terminal prints
+  `reloaded <name> <version> (<n> ms)` or the error.
+- Settings from `/_kit` live in memory and survive reloads.
+- `--bind` defaults to `127.0.0.1:4000`; port `0` picks a free one. Any
+  other address than loopback prints a warning: everyone on the network
+  can then see the preview. Requests must name `localhost`, `127.0.0.1`,
+  `[::1]` or the bound address as their host; others get `421`.
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
 | 0 | the theme passes (warnings allowed, unless `--strict`) |
 | 1 | the theme is refused, or `--strict` and there is a warning |
-| 2 | usage or I/O problem: bad arguments, a path that is missing or unreadable, an output file that exists (`pack` without `--force`), a folder that is not empty or an invalid name (`new`) |
+| 2 | usage or I/O problem: bad arguments, a path that is missing or unreadable, an output file that exists (`pack` without `--force`), a folder that is not empty or an invalid name (`new`), a missing folder or an address that cannot be bound (`dev`) |
 
 Reports go to stdout; I/O problems print `error: …` on stderr.
 
