@@ -1,6 +1,9 @@
-//! Session and CSRF cookies. `split` and `single` mode use `__Host-` cookies
-//! (HTTPS, bound to the exact host); `local` mode runs on plain HTTP and
-//! cannot use `Secure` cookies.
+//! Session and CSRF cookies, and the theme preview cookie. `split` and
+//! `single` mode use `__Host-` cookies for the session and CSRF (HTTPS,
+//! bound to the exact host); `local` mode runs on plain HTTP and cannot use
+//! `Secure` cookies. The theme preview cookie keeps one name in every mode,
+//! with the same flags: host-only, `Path=/`, `HttpOnly`, `Secure` outside
+//! `local` mode.
 
 use axum::http::{HeaderMap, HeaderValue, header};
 
@@ -63,6 +66,24 @@ pub(crate) fn csrf_cookie(mode: DeployMode, value: &str) -> HeaderValue {
     )
 }
 
+/// The cookie holding a theme preview token on the public host.
+pub(crate) const THEME_PREVIEW: &str = "fp_theme_preview";
+
+/// The theme preview cookie holding `token`, kept for `max_age` seconds
+/// (what remains of the token's life).
+pub(crate) fn theme_preview_cookie(mode: DeployMode, token: &str, max_age: i64) -> HeaderValue {
+    build(
+        mode,
+        THEME_PREVIEW,
+        token,
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_theme_preview_cookie(mode: DeployMode) -> HeaderValue {
+    build(mode, THEME_PREVIEW, "", "SameSite=Lax; Max-Age=0")
+}
+
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
     let secure = if mode == DeployMode::Local {
         ""
@@ -70,7 +91,8 @@ fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue 
         "; Secure"
     };
     let cookie = format!("{name}={value}; Path=/; HttpOnly{secure}; {extra}");
-    // Names, hex values and fixed attributes are always valid header bytes.
+    // Names, hex values, verified preview tokens and fixed attributes are
+    // always valid header bytes.
     HeaderValue::from_str(&cookie).expect("cookie built from ASCII parts")
 }
 
@@ -94,5 +116,19 @@ mod tests {
         assert!(!c.contains("Domain"));
         let local = session_cookie(DeployMode::Local, "v");
         assert!(!local.to_str().unwrap().contains("Secure"));
+    }
+
+    #[test]
+    fn theme_preview_cookie_flags() {
+        let c = theme_preview_cookie(DeployMode::Single, "t.default.1.x", 1800);
+        assert_eq!(
+            c.to_str().unwrap(),
+            "fp_theme_preview=t.default.1.x; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=1800"
+        );
+        let cleared = clear_theme_preview_cookie(DeployMode::Local);
+        assert_eq!(
+            cleared.to_str().unwrap(),
+            "fp_theme_preview=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        );
     }
 }

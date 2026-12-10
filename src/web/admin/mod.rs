@@ -24,6 +24,8 @@ mod posts;
 mod settings;
 mod setup;
 
+pub(crate) use posts::public_base;
+
 /// Every admin route. Pages need a session, except sign-in, setup and assets.
 /// A signed-in write clears the public page cache.
 /// The whole admin answers with `X-Robots-Tag` and the admin CSP (unless a

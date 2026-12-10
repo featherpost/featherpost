@@ -7,6 +7,7 @@ mod home;
 mod posts;
 mod search;
 mod tags;
+pub(crate) mod theme_preview;
 
 pub(crate) use posts::render_preview;
 
@@ -32,7 +33,8 @@ use crate::services::site_images::Branding;
 
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
-/// the query), assets (already in memory) and 404s do not.
+/// the query), assets (already in memory) and 404s do not. A theme preview
+/// cookie switches the theme for its browser ([`theme_preview`]).
 pub fn routes(state: &AppState) -> Router<AppState> {
     let cached = Router::new()
         .merge(home::routes())
@@ -46,16 +48,18 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(assets::routes())
         .merge(crate::web::site_images::routes())
         .fallback(fallback)
+        .layer(from_fn_with_state(state.clone(), theme_preview::layer))
 }
 
 /// Serve a GET from the page cache, or render it and keep the result when
 /// it is a `200` built by [`headers::document`]. None of these routes reads
 /// the query string, so the key leaves it out. Percent-encoded paths are
 /// passed through uncached: every slug is plain ASCII, so they would only
-/// add other keys for the same page.
+/// add other keys for the same page. A theme preview neither reads nor
+/// writes the cache.
 async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next) -> Response {
     let path = req.uri().path();
-    if req.method() != Method::GET || path.contains('%') {
+    if req.method() != Method::GET || path.contains('%') || theme_preview::current().is_some() {
         return next.run(req).await;
     }
     let host = req
@@ -267,7 +271,8 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
 }
 
 /// The site settings, base URL and theme of one request. The theme is
-/// taken once, so a concurrent activation cannot mix two themes in a page.
+/// taken once, so a concurrent activation cannot mix two themes in a page;
+/// during a theme preview it is the preview theme.
 struct Request {
     site: Site,
     branding: Branding,
@@ -283,7 +288,7 @@ impl Request {
         let branding = services::site_images::branding(&state.db).await?;
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
         let base = base_url(&state.cfg, host);
-        let theme = state.theme();
+        let theme = theme_preview::current().unwrap_or_else(|| state.theme());
         let options = services::themes::saved_options(&state.db.read, theme.name()).await?;
         Ok(Self {
             site,

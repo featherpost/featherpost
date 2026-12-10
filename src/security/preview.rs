@@ -3,6 +3,11 @@
 //! A token is `{post_id}.{expires_at}.{mac}`: `expires_at` in unix seconds,
 //! `mac` the HMAC-SHA256 of `{post_id}.{expires_at}` under the preview key,
 //! in base64url without padding.
+//!
+//! A theme preview token is `t.{key}.{expires_at}.{mac}`: `key` is
+//! `default` or `name@version`, and `mac` the HMAC-SHA256 of
+//! `t.{key}.{expires_at}` under a key derived from the preview key with its
+//! own label, so a post token never verifies as a theme token or the reverse.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -16,6 +21,9 @@ pub const PREVIEW_TTL_SECS: i64 = 1800;
 
 /// Domain separation: the preview key is not the session secret itself.
 const KEY_LABEL: &[u8] = b"featherpost preview v1";
+
+/// Domain separation between post and theme preview tokens.
+const THEME_KEY_LABEL: &[u8] = b"featherpost theme preview v1";
 
 /// The preview key for a `SESSION_SECRET`: HMAC-SHA256(secret, label).
 pub fn derive_key(secret: &[u8]) -> [u8; 32] {
@@ -57,6 +65,62 @@ pub fn verify(key: &[u8; 32], token: &str, now: i64) -> Option<i64> {
         return None;
     }
     Some(post_id)
+}
+
+/// A verified theme preview token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeToken {
+    /// `default` or `name@version`, as signed. Only its characters are
+    /// checked here: the theme services parse it.
+    pub key: String,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+/// A theme preview token for theme `key`, valid until `expires_at`.
+pub fn sign_theme(key: &[u8; 32], theme_key: &str, expires_at: i64) -> String {
+    let payload = format!("t.{theme_key}.{expires_at}");
+    let mut mac = new_mac(&theme_mac_key(key));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The theme key and expiry of a valid theme token: signed with the theme
+/// key derived from `key`, not expired at `now`, not expiring more than
+/// [`PREVIEW_TTL_SECS`] ahead, and naming a key of lowercase letters,
+/// digits, `-`, `.` and `@` only (so the token is a plain cookie value).
+pub fn verify_theme(key: &[u8; 32], token: &str, now: i64) -> Option<ThemeToken> {
+    let (payload, tag) = token.rsplit_once('.')?;
+    let (head, expires_text) = payload.rsplit_once('.')?;
+    let theme_key = head.strip_prefix("t.")?;
+    let key_chars_ok = !theme_key.is_empty()
+        && theme_key.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b'@')
+        });
+    if !key_chars_ok {
+        return None;
+    }
+    let expires_at = canonical_i64(expires_text)?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&theme_mac_key(key));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    if now > expires_at || expires_at > now.saturating_add(PREVIEW_TTL_SECS) {
+        return None;
+    }
+    Some(ThemeToken {
+        key: theme_key.to_string(),
+        expires_at,
+    })
+}
+
+/// The key theme tokens are signed with: HMAC-SHA256(preview key, label).
+fn theme_mac_key(key: &[u8; 32]) -> [u8; 32] {
+    let mut mac = new_mac(key);
+    mac.update(THEME_KEY_LABEL);
+    mac.finalize().into_bytes().into()
 }
 
 /// A number written exactly as `sign` writes it: no sign, no leading zero.
@@ -137,6 +201,85 @@ mod tests {
         ] {
             assert_eq!(verify(&KEY, bad, NOW), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn theme_sign_then_verify() {
+        let expires = NOW + PREVIEW_TTL_SECS;
+        let token = sign_theme(&KEY, "paper@1.2.3", expires);
+        assert!(
+            token.starts_with(&format!("t.paper@1.2.3.{expires}.")),
+            "{token}"
+        );
+        assert_eq!(
+            verify_theme(&KEY, &token, NOW),
+            Some(ThemeToken {
+                key: "paper@1.2.3".into(),
+                expires_at: expires
+            })
+        );
+        let builtin = sign_theme(&KEY, "default", expires);
+        assert_eq!(verify_theme(&KEY, &builtin, NOW).unwrap().key, "default");
+    }
+
+    #[test]
+    fn theme_token_rejects_tampering_and_expiry() {
+        let expires = NOW + 600;
+        let token = sign_theme(&KEY, "paper@1.0.0", expires);
+        let mac = token.rsplit('.').next().unwrap().to_string();
+        // Another theme, another expiry, the same MAC.
+        assert_eq!(
+            verify_theme(&KEY, &format!("t.paper@1.0.1.{expires}.{mac}"), NOW),
+            None
+        );
+        assert_eq!(
+            verify_theme(&KEY, &format!("t.paper@1.0.0.{}.{mac}", expires + 1), NOW),
+            None
+        );
+        // Another key, expired, too far ahead.
+        assert_eq!(verify_theme(&[8; 32], &token, NOW), None);
+        assert_eq!(verify_theme(&KEY, &token, expires + 1), None);
+        let far = sign_theme(&KEY, "paper@1.0.0", NOW + PREVIEW_TTL_SECS + 1);
+        assert_eq!(verify_theme(&KEY, &far, NOW), None);
+        // Keys with characters a theme key never has.
+        for key in ["", "a;b", "a b", "../x@1.0.0", "Paper@1.0.0", "a=b"] {
+            let token = sign_theme(&KEY, key, expires);
+            assert_eq!(verify_theme(&KEY, &token, NOW), None, "{key}");
+        }
+        for bad in [
+            "",
+            "t.",
+            "t..1.x",
+            "paper@1.0.0.1800000600.abc",
+            &format!("{token}="),
+        ] {
+            assert_eq!(verify_theme(&KEY, bad, NOW), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn post_and_theme_tokens_are_not_interchangeable() {
+        let expires = NOW + 600;
+        // A post token is never a theme token, nor the reverse.
+        let post = sign(&KEY, 42, expires);
+        assert_eq!(verify_theme(&KEY, &post, NOW), None);
+        assert_eq!(verify_theme(&KEY, &format!("t.{post}"), NOW), None);
+        let theme = sign_theme(&KEY, "default", expires);
+        assert_eq!(verify(&KEY, &theme, NOW), None);
+        // Same payload shape under the post label: the MACs differ.
+        let theme_mac = theme.rsplit('.').next().unwrap();
+        let post_mac = sign(&KEY, 42, expires);
+        assert_ne!(theme_mac, post_mac.rsplit('.').next().unwrap());
+        let forged = format!("t.default.{expires}.{}", {
+            let mut mac = new_mac(&KEY);
+            mac.update(format!("t.default.{expires}").as_bytes());
+            URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+        });
+        assert_eq!(
+            verify_theme(&KEY, &forged, NOW),
+            None,
+            "signed with the post key, not the theme key"
+        );
     }
 
     #[test]

@@ -99,7 +99,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
 
 /// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
 /// links stay relative.
-pub(super) fn public_base(state: &AppState) -> String {
+pub(crate) fn public_base(state: &AppState) -> String {
     match (state.cfg.mode, state.cfg.public_host.as_deref()) {
         (DeployMode::Split, Some(host)) => format!("https://{host}"),
         _ => String::new(),

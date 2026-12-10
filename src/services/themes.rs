@@ -559,6 +559,50 @@ pub async fn saved_options(
     Ok(saved.unwrap_or(serde_json::Value::Null))
 }
 
+/// The theme a preview of `key` renders with, or `None` when `key` names
+/// no installed theme or the version no longer loads (logged). The
+/// built-in theme is always loaded; an installed version is taken from the
+/// preview slot when it holds that version, else loaded, checked and put
+/// in the slot in place of the previous one. No lock is held while loading.
+pub async fn load_preview(
+    parts: &ThemeParts<'_>,
+    key: &str,
+) -> Result<Option<Arc<Theme>>, ServiceError> {
+    let (name, version) = match parse_key(key) {
+        None => return Ok(None),
+        Some(Key::Builtin) => return Ok(Some(parts.builtin.clone())),
+        Some(Key::Uploaded { name, version }) => (name, version),
+    };
+    // Checked on every request, even with the slot filled: a version
+    // deleted while it was loading may have reached the slot after delete
+    // emptied it.
+    if repo::themes::find(&parts.db.read, name, version)
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    if let Some(theme) = parts.preview().filter(|t| t.key() == key) {
+        return Ok(Some(theme));
+    }
+    match load_installed(parts.version_dir(name, version), name, version).await {
+        Ok(theme) => {
+            let theme = Arc::new(theme);
+            parts.set_preview(Some(theme.clone()));
+            Ok(Some(theme))
+        }
+        Err(err) => {
+            tracing::warn!(
+                theme = %key,
+                path = err.path.as_deref().unwrap_or(""),
+                error = %err,
+                "the preview theme failed to load"
+            );
+            Ok(None)
+        }
+    }
+}
+
 /// The theme to serve at startup: the one the `active_theme` setting names.
 /// When it cannot be loaded or fails its checks, the error (theme key, file
 /// and reason) is logged and the built-in theme is served; the setting is
