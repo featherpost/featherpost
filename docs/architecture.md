@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented (M0–M6) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M8) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -22,11 +22,13 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes
+├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
-│                      archive (safe zip reading), themes (install, list, activate, delete, options, preview, startup load; takes `ThemeParts`, not `AppState`)
-├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post and theme preview tokens)
+│                      archive (safe zip reading), themes (install, list, activate, delete, options, preview, startup load; takes `ThemeParts`, not `AppState`),
+│                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
+│                      staging (temp folder, write, rename into place; shared by themes and HTML posts)
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens)
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
@@ -46,11 +48,14 @@ src/
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
     ├── middleware.rs  same-origin check, session requirement, no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
+    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
+    ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave); see api.md §6
     └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
-                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, themes.rs (list, upload, activate, preview, delete, options, screenshot)
+                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
+                       themes.rs (list, upload, activate, preview, delete, options, screenshot)
 (planned)
-├── repo/, services/   html_pages, media, notifications
+├── repo/, services/   media, notifications
 ├── render/            markdown.rs, fonts.rs
 ├── storage/           atomic file writes, disk usage
 ├── security/          OIDC
@@ -62,6 +67,7 @@ tests/                 HTTP integration tests (tower::ServiceExt::oneshot agains
 themes/default/       the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
+assets/pages/          resize.js, added to every served page of an HTML post, embedded in the binary
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 ```
@@ -89,11 +95,16 @@ request ─► Router
             └─ fallback: dispatch(Host)
                  ├─ Site::Public   → public router        (split, PUBLIC_HOST)
                  ├─ Site::Admin    → admin router          (split, ADMIN_HOST; "/" → /admin)
-                 ├─ Site::Combined → public + admin router (single / local)
+                 ├─ Site::Pages    → pages router          (split, PAGES_HOST; nothing else is routed there)
+                 ├─ Site::Combined → public + admin router (single / local), pages router nested at /p
                  └─ Site::Unknown  → 421 Misdirected Request
 ```
 
+The pages router (`web::pages`) is one router used in both places: the whole `PAGES_HOST` in `split` mode, everything below `/p` in `single` and `local` mode. Nested as a service, it sits outside the public layers (page cache, theme preview cookie, public CSP) and adds its own isolation headers to every response it gives, `404`s included.
+
 Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). A write clears unless it failed with a 4xx; draft creation, autosave, preview links, logout and the password, session and preference forms keep the cache; the scheduler also clears it when the year changes in the site time zone. In `local` mode only configured and loopback hosts get cache entries, so arbitrary `Host` headers cannot fill it. If the cache layer cannot read a rendered body it answers the public 500 with `no-store` and the public CSP. Previews, `/search`, 404s and assets are outside the cache.
+
+A post page that shows an HTML post carries its own CSP (frame source and listener hash), which the page cache stores with the page so a cache hit sends the same policy.
 
 Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup and assets need a session; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
 
@@ -111,7 +122,7 @@ pub struct AppState {
     pub builtin_theme: Arc<Theme>,             // the built-in theme, always loaded: fallback and its assets
     pub preview_theme: Arc<RwLock<Option<Arc<Theme>>>>, // the one theme kept loaded for previews
     pub theme_failures: Arc<Mutex<HashSet<(String, String)>>>, // render failures already logged
-    pub pages: Arc<PageCache>,                 // rendered public pages, 32 MiB cap, cleared as a whole on any change
+    pub pages: Arc<PageCache>,                 // rendered public pages (and their CSP), 32 MiB cap, cleared as a whole on any change
     // planned:
     // notifier, storage, …
 }
@@ -129,6 +140,9 @@ Browser zips folders (fflate) → `POST /admin/import` streams to `data/tmp/impo
 
 ### 6.3 Theme activation (impl.)
 Upload (≤ 20 MiB) → safe zip read (limits, path rules, top folder stripped) → allowed-file and no-script checks → manifest, catalogs, templates and options → render every template with sample data in `en` and `vi` → move into `DATA_DIR/themes/<name>/<version>/` and insert the `themes` row → optional preview (signed token, cookie on the public host; one preview theme in memory) → activate: store `settings.active_theme`, swap the active theme in `AppState`, clear the page cache, audit. Roll back = activate an older version. At startup `services::themes::load_active` loads the active theme and falls back to the built-in one (logged, setting kept) when it fails; at run time a page that fails with an uploaded theme is rendered by the built-in theme instead. See [themes §10](themes.md#10-uploading-installing-and-switching).
+
+### 6.4 HTML posts (impl.)
+Upload (`.html` ≤ 10 MiB, or `.zip` ≤ 100 MiB through the safe zip reader) → bundle checks (allowed extensions, others skipped and listed; entry page) → page text scan (title, first 100 000 characters of text → search body, word count, excerpt) → write the files to `DATA_DIR/pages/.tmp-<random>/` on a blocking thread → in one write transaction: post row (new post: draft, title from `<title>` or the file name), version row, set current, rename to `pages/<id>/v<n>/`, search index, audit → commit (any failure removes the files). A new version adds `v<n+1>` the same way; rollback only switches the current version (and the search text); nothing is ever deleted except by purge, which removes `pages/<id>/` after the commit. Serving: `web::pages` checks `public_version` (published, not trashed, current) or a page token, resolves the path inside the version folder, injects `resize.js` into HTML files and streams the rest. Showing: `web::public::posts` builds the frame (`web::frame`) as `post.body_html` for the theme, or the bare full-screen page, with the extended CSP.
 
 ## 7. Background jobs
 

@@ -6,11 +6,11 @@ Featherpost is primarily server-rendered HTML. This document lists every route, 
 
 | Mode | Public routes | Admin routes | HTML posts |
 |------|---------------|--------------|------------|
-| `split` | `PUBLIC_HOST` | `ADMIN_HOST` (`/` redirects to `/admin`) | `PAGES_HOST`, served by the reverse proxy |
-| `single` | `PUBLIC_HOST` | `PUBLIC_HOST/admin…` | `PUBLIC_HOST/p/…`, served by the reverse proxy with CSP sandbox |
-| `local` | any host | any host `/admin…` | `/p/…` |
+| `split` | `PUBLIC_HOST` | `ADMIN_HOST` (`/` redirects to `/admin`) | `PAGES_HOST` (impl.), served by the app; that host serves nothing else |
+| `single` | `PUBLIC_HOST` | `PUBLIC_HOST/admin…` | `PUBLIC_HOST/p/…` (impl.), served by the app with the CSP sandbox |
+| `local` | any host | any host `/admin…` | `/p/…` (impl.), as in `single` |
 
-Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on every host.
+Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on every host (on the pages host too, as plain JSON without the pages isolation policy).
 
 ## 2. Common behaviour
 
@@ -38,7 +38,7 @@ Checks that the database answers.
 | GET | `/` (impl.) | Home: the newest post as lead, then the list, 10 per page; the theme's `index.html` |
 | GET | `/posts` (impl.) | The post list without the front page's lead post; the "Posts" menu item |
 | GET | `/page/{n}` (impl.) | Next pages of the list. `/page/1` is a `301` to `/posts`; a page past the end or a non-numeric `n` is a 404 |
-| GET | `/posts/{slug}` (impl.) | A published post (rich text, through `post.html`). A draft, scheduled, trashed or unknown slug is a 404. HTML posts: planned |
+| GET | `/posts/{slug}` (impl.) | A published post. A text post goes through the theme's `post.html`; an HTML post too when its display mode is `embedded` (the frame markup is its `body_html`), or a bare full-screen page (a 40 px bar with the blog name and the post title, the frame filling the rest) when it is `fullscreen`. A page showing an HTML post gets its own CSP ([security §4.6](security.md#46-response-headers)). A draft, scheduled, trashed or unknown slug is a 404 |
 | GET | `/tags` (impl.) | All tags that have a published post, with counts |
 | GET | `/tags/{slug}`, `/tags/{slug}/page/{n}` (impl.) | Published posts with a tag; `/tags/{slug}/page/1` is a `301` to `/tags/{slug}`; a tag with no published post is a 404 |
 | GET | `/search?q=&page=` (impl.) | Full-text search over published posts; an empty query shows the form only; the first `q` wins when repeated, bytes that are not UTF-8 are replaced, and a `page` that is not a number is a themed 404; `Cache-Control: no-store`, never cached in memory |
@@ -48,11 +48,33 @@ Checks that the database answers.
 | GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and a policy that blocks scripts; served from the active, the preview or the built-in theme; a wrong hash or unknown file is a 404 |
 | GET | `/site-image/{kind}-{hash16}.{ext}` (impl.) | The blog's logo or page icon (`kind` is `logo` or `icon`, `hash16` the first 16 hex characters of the SHA-256 of the bytes); also on the admin host. `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; an old or unknown name is a plain 404 |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
-| GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached |
+| GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached. An HTML post's preview frames a signed page preview URL (§4.1) of its current version, embedded or on the bare full-screen page as its display mode says; the policy then also allows that frame and, when embedded, the height listener |
 | GET | `/preview/theme/{token}` (impl.) | Exchange a signed theme preview token (30 minutes at most) for the `fp_theme_preview` cookie on the public host and `303` to `/`; a bad, expired or unknown token is a plain 404. From then on that browser sees the whole public site in the previewed theme, with a banner, never cached ([themes §10](themes.md#10-uploading-installing-and-switching)) |
 | GET | `/preview/theme/exit` (impl.) | Clears the cookie and `303` to `/` |
 
+HTML posts appear in the lists, tag pages, search, the sitemap and the feed like text posts. Their excerpt (when they have no summary) and reading time come from the text of the entry page, read once at upload: the first 100 000 characters of text outside `script`, `style`, `noscript`, `template` and `title`. In the feed an HTML post has a `<description>` (summary or excerpt) and a link, but no `content:encoded`, since feed readers cannot run the page.
+
 Every public HTML page (home, post, tags, search, 404) is rendered by the active theme ([themes](themes.md)) and carries the public `Content-Security-Policy` ([security §4.6](security.md#46-response-headers)). Pages, tag lists and feeds send `Cache-Control: no-cache` with an `ETag`; a matching `If-None-Match` gets `304`. `/search` and every 404 send `Cache-Control: no-store`. Rendered pages, tag pages and feeds are also kept in the in-memory page cache (key: host and path; paths with `%` are not cached) until a write clears it: any admin or API write that does not fail with a 4xx (a 5xx clears too, since the write may have committed), first-run setup, the scheduler, and the scheduler's first run in a new year in the site time zone (the footer year). Creating a draft, autosave, preview links, logout and the password, session and preference forms change no public page and keep the cache. In `local` mode, where any `Host` is answered, only the configured hosts, `localhost`, `127.0.0.1` and `[::1]` (any port) are stored. Canonical and `og:url` are left out of 404 pages and previews. Unknown paths get the theme's 404 page; unknown `/admin/…` paths get a 303 to the sign-in page when signed out and the localised admin 404 page when signed in (`/admin/` with a trailing slash is a 308 to `/admin`); unknown `/api` and `/preview` paths get a plain 404.
+
+### 4.1 Pages routes (HTML post files)
+
+`{base}` is empty on `PAGES_HOST` (`split`) and `/p` on the one host (`single`, `local`).
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `{base}/{post_id}/v{n}/{path}` (impl.) | A file of version `n`. Served only when the post is published, not in the trash, and `n` is its current version: `Cache-Control: public, max-age=31536000, immutable` (a version never changes). Anything else (draft, scheduled, trashed, an older version, unknown post or file) is a plain `404` with `no-store` |
+| GET | `{base}/t/{token}/{path}` (impl.) | The same files behind a signed page preview token (30 minutes; names the post and the version): any version of a post that is not in the trash, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`. A bad or expired token, or a trashed post, is a plain `404` |
+| GET | `{base}/_featherpost/resize.js` (impl.) | The height script added to every served page; `Cache-Control: public, max-age=86400` |
+
+Paths:
+
+- An empty path (`…/v{n}/`) is the version's entry file; a path ending in `/` (`dir/`) serves `dir/index.html`. `/{post_id}/v{n}` (and `/t/{token}`) without the trailing slash is a `404`, not a redirect: relative links in the page would break there.
+- The path is percent-decoded once and must name a stored file exactly. Empty, `.` and `..` segments, backslashes, NUL, and anything resolving outside the version folder (a link included) are a `404`.
+- `n` is a plain positive number (`v2`; not `v02`, `V2` or `2`); `post_id` likewise.
+- `Content-Type` comes from the extension (`text/html; charset=utf-8`, `text/css; charset=utf-8`, `text/javascript`, `image/png`, `application/wasm`, …; unknown: `application/octet-stream`). Every `.html`/`.htm` file gets `<script src="{base}/_featherpost/resize.js"></script>` inserted before its last `</body>` (any case), or appended when there is none; other files are sent byte for byte.
+- No HTTP Range support: files are always sent whole with `Accept-Ranges: none` (audio and video in a bundle play, but cannot be streamed from the middle).
+
+Every pages response, `404`s and `405`s included, carries the isolation headers ([security §4.6](security.md#46-response-headers)): `Content-Security-Policy` (split: `frame-ancestors https://{PUBLIC_HOST}`; single and local: `sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'`), `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. Pages responses never go through the page cache, the theme preview cookie or the public CSP. Unknown paths below `{base}` are a plain `404`.
 
 ## 5. Admin routes
 
@@ -72,18 +94,22 @@ All under `/admin`. Require a session unless noted.
 | `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
-| `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo |
+| `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo. HTML posts carry an "HTML" chip and link to their own page |
 | `/admin/posts/new` (impl.) | GET | Empty editor |
 | `/admin/posts` (impl.) | POST | Create a draft from the editor form; the post and its first save are stored together, so a rejected form (422) stores nothing |
-| `/admin/posts/{id}/edit` (impl.) | GET | Editor (TipTap) with its own CSP, see [security §4.6](security.md#46-response-headers) |
-| `/admin/posts/{id}` (impl.) | POST | Editor form; field `action` is `save`, `publish`, `schedule`, `unschedule` or `unpublish`. The form body limit is 3 x 2 MiB + 64 KiB (other forms: 64 KiB) |
-| `/admin/posts/{id}/revisions?rev=` (impl.) | GET | Revision history; `rev` shows one revision (default and non-numeric `rev`: the current revision; an unknown number: 404) |
+| `/admin/posts/{id}/edit` (impl.) | GET | Editor (TipTap) with its own CSP, see [security §4.6](security.md#46-response-headers). For an HTML post: `303` to `/admin/posts/{id}/html` |
+| `/admin/posts/{id}` (impl.) | POST | Editor form; field `action` is `save`, `publish`, `schedule`, `unschedule` or `unpublish`. The form body limit is 3 x 2 MiB + 64 KiB (other forms: 64 KiB). 404 for an HTML post |
+| `/admin/posts/{id}/revisions?rev=` (impl.) | GET | Revision history; `rev` shows one revision (default and non-numeric `rev`: the current revision; an unknown number: 404). 404 for an HTML post (it has versions, not revisions) |
 | `/admin/posts/{id}/revisions/{rev}/restore` (impl.) | POST | Restore an older revision, then open the editor (`?saved=restored`); the current revision changes nothing (`?notice=already_current`) |
 | `/admin/posts/{id}/trash` (impl.) | POST | Move to the trash; 303 to `/admin/posts?notice=trashed&post={id}`, or back to the list page the request came from, keeping its query |
 | `/admin/posts/{id}/restore` (impl.) | POST | Restore from the trash |
-| `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash) |
-| `/admin/posts/{id}/preview` (impl.) | POST | Issue a signed link; 303 to the public host's `/preview/{token}` |
-| `/admin/html` (+ `/{id}/versions`, `/{id}/rollback/{v}`) | GET, POST | HTML posts |
+| `/admin/posts/{id}/purge` (impl.) | GET, POST | Confirmation page, then permanent delete (only for posts in the trash); for an HTML post its files (`pages/<id>/`) are removed after the database commit |
+| `/admin/posts/{id}/preview` (impl.) | POST | Issue a signed link; 303 to the public host's `/preview/{token}`. For an HTML post the preview frames a signed page preview URL of its current version, in its display mode |
+| `/admin/posts/html/new` (impl.) | GET, POST | Upload form for a new HTML post; `multipart/form-data`: `_csrf`, then `file` (a `.html`/`.htm` page of at most 10 MiB, or a `.zip` of at most 100 MiB; body limit 101 MiB). Creates a draft with version 1 and `303` to `/admin/posts/{id}/html?saved=created`; a refused upload is a `422` with the reason and stores nothing. Bundle rules in [security §4.9](security.md#49-html-posts) |
+| `/admin/posts/{id}/html` (impl.) | GET | The HTML post page: details (title, slug, tags, description), display mode (`embedded` or `fullscreen`), status card, versions table and the files skipped in the current version. A trashed post shows a notice with Restore and a read-only form. 404 for a text post or an unknown id |
+| `/admin/posts/{id}/html` (impl.) | POST | Saves the details and display mode, then applies `action` (`save`, `publish`, `schedule`, `unschedule`, `unpublish`; the same `?saved=` and `?notice=` values as the editor). Field errors: `422` with inline messages and the submitted values, nothing stored; an unknown action or mode: `400` |
+| `/admin/posts/{id}/html/versions` (impl.) | POST | Multipart upload of a new version (same rules as a new post); it becomes current; `303` to `?saved=version`, a refused file `422` with the message in the versions card |
+| `/admin/posts/{id}/html/versions/{n}/current` (impl.) | POST | Make version `n` current again (rollback; no version is ever deleted); `303` to `?saved=rolled_back`, the current version to `?notice=already_current`, an unknown version 404 |
 | `/admin/import` (impl.: placeholder page until v0.2) (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
 | `/admin/media` (impl.: placeholder page until v0.3) | GET, POST | Media library, image upload |
 | `/admin/trash` | GET, POST | Restore or permanently delete |
@@ -127,7 +153,7 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/api/v1/posts` (impl.) | Create an empty draft; 201 `{"id": 42, "edit_url": "/admin/posts/42/edit", "revision_id": 7}` (`revision_id`: its current revision) |
-| POST | `/api/v1/posts/{id}/autosave` (impl.) | Autosave draft (overwrites the autosave revision); body `{"title", "content_json"}`; 200 `{"saved_at": "<RFC 3339 UTC>"}` |
+| POST | `/api/v1/posts/{id}/autosave` (impl.) | Autosave draft (overwrites the autosave revision); body `{"title", "content_json"}`; 200 `{"saved_at": "<RFC 3339 UTC>"}`. 404 `not_found` for an HTML post |
 | POST | `/api/v1/media` | Image upload from the editor; returns the media record |
 | GET | `/api/v1/media?q=&page=` | Media picker for the editor |
 | GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |

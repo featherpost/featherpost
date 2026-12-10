@@ -47,7 +47,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
                                          Notifications: SMTP · Telegram/Discord/Slack webhooks
 ```
 
-- **Caddy** terminates TLS (automatic certificates), compresses responses and serves static files: `/media/*`, theme assets and the whole pages host.
+- **Caddy** terminates TLS (automatic certificates), compresses responses and serves static files (`/media/*`); everything else, the pages host and `/p/` included, is proxied to the app. The app serves the files of HTML posts itself so that drafts, older versions and trashed posts stay private (only the current version of a published post is public; previews use a signed token) and every response gets its isolation headers.
 - **featherpost** is a single binary: public site, admin, rendering, imports, background jobs.
 - **SQLite** in WAL mode is the only database. **Litestream** (optional) replicates it continuously off-site.
 
@@ -57,9 +57,9 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 |------|-------|-----------|--------------|
 | `split` (default for servers) | `PUBLIC_HOST`, `ADMIN_HOST`, `PAGES_HOST` | Three origins | none |
 | `single` | `PUBLIC_HOST` only; admin under `/admin`, HTML posts under `/p/` | HTML posts get `Content-Security-Policy: sandbox` (opaque origin) | JavaScript in uploaded themes is disabled |
-| `local` | any host, HTTP | none | for localhost/LAN testing only |
+| `local` | any host, HTTP | HTML posts under `/p/` with the same CSP sandbox as `single`; nothing else | for localhost/LAN testing only |
 
-The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
+The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, the pages host serves only the files of HTML posts, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
 
 ## 5. Security model
 
@@ -67,7 +67,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 | Boundary | Mechanism |
 |----------|-----------|
-| HTML posts vs. everything else | Served from `PAGES_HOST` (split) or with CSP `sandbox` (single); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host |
+| HTML posts vs. everything else | Served by the app from `PAGES_HOST` (split) or under `/p/` with CSP `sandbox` (single, local); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host; the frame's height comes from an injected script and one hashed listener on the post page, the only script a public page may run |
 | Theme JavaScript vs. admin | Admin lives on its own origin; the session cookie (`__Host-session`) is host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
 | Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
@@ -78,7 +78,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 ## 6. Content model
 
 - **Rich-text post** (`kind = text`): edited with TipTap; stored as ProseMirror JSON plus rendered HTML and plain text; every save creates a revision.
-- **HTML post** (`kind = html`): an uploaded file or folder stored as an immutable version under `pages/<post_id>/v<n>/`, shown inside the theme's frame through an auto-resizing iframe (`embedded`) or full screen (`fullscreen`).
+- **HTML post** (`kind = html`, impl.): an uploaded `.html` file or `.zip` stored as an immutable version under `pages/<post_id>/v<n>/`, shown inside the theme's frame through an auto-resizing iframe (`embedded`) or on a bare page with a thin bar (`fullscreen`). A new upload adds a version; rollback makes an older one current again. Lists, search, tags, the feed and the sitemap show it like a text post (excerpt and reading time from the page's text). Folder upload and the import report come with the import (v0.2).
 - **Import** (`.md`, `.html`, folder or zip): a two-step flow. The upload is analysed into a report (entry file, images found or missing, external links, skipped files), then the admin confirms and a draft is created. Markdown images are imported into the media library at the position they appear; HTML bundles keep their folder structure.
 
 ## 7. Themes

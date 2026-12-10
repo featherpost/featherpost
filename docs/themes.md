@@ -139,10 +139,12 @@ Shared shapes:
 
 - `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef], kind, html? }`
 - `kind` is `text` (a post written in the editor) or `html` (an uploaded HTML page). `html` is
-  `{ url, mode }` for an HTML post and none otherwise: `url` is the public address of the page
-  itself, `mode` is `embedded` or `fullscreen`. An HTML post without a summary has the start of
+  `{ url, mode }` for an HTML post and none otherwise: `url` is the address of the page
+  itself (the one its frame loads: the public address, or on a preview the signed preview
+  address), `mode` is `embedded` or `fullscreen`. An HTML post without a summary has the start of
   its page's text (at most 300 characters) as `summary` in lists; its `reading_minutes` counts
-  the page's words.
+  the page's words. Both come from the first 100 000 characters of the entry page's text
+  (script, style and the like left out), read once at upload, so a very long page counts short.
 - `TagRef { name, slug, url }`
 - `TagCount { name, slug, url, count }`
 - `PostLink { title, slug, url }`
@@ -169,9 +171,15 @@ HTML posts: `post.html` renders only embedded ones (a full-screen one gets a bar
 the server, outside the theme). Their `body_html` is the frame the server built (the page in a
 sandboxed `<iframe>` inside `<div class="fp-html-frame">`, then a small inline script that sets the
 frame's height); print it with `|safe` as for any post, and give `.fp-html-frame iframe` a width
-and a default height (the built-in theme: `width: 100%; height: 80vh`). `outline` is empty. A theme
-may link to `post.html.url` to open the page on its own (the built-in theme's `post.fullscreen`
-string). Only pages showing an HTML post allow that one script, by its hash.
+and a default height (the built-in theme: `width: 100%; height: 80vh`; without such a rule the
+browser's default frame is 300 × 150 px until the script sets the height, and the width stays
+narrow). The script then sets the frame's height (inline `style`) to the page's own height,
+300–20 000 px, so the frame grows and shrinks with its content and needs no scroll bar. `outline`
+is empty. A theme may link to `post.html.url` to open the page on its own: the built-in theme
+prints `<p class="html-fullscreen-link"><a class="html-fullscreen" href="{{ post.html.url }}">`
+with the `post.fullscreen` string ("Open full screen") under the frame. Only pages showing an
+HTML post allow that one script, by its hash; a theme cannot add scripts of its own there either.
+The class name `fp-html-frame` (on the frame's `<div>`) is part of contract v1.
 
 Timestamps (`published_at`) are UTC strings: pass them through `date` or
 `iso`, never print them raw.
@@ -264,7 +272,9 @@ A theme is a `.zip` of the layout in §1.
   is refused (`error.theme_exists`); raise the version in `theme.toml`.
 - **Checks:** the manifest, catalogs, templates and options (§2) are checked,
   then every template is rendered with sample data in both English and
-  Vietnamese (options at their defaults and varied, §2). A theme that fails
+  Vietnamese (options at their defaults and varied, §2); the samples include
+  a text post, an embedded HTML post (`kind` `html`, `post.html` set) and an
+  HTML item in the lists. A theme that fails
   is not installed; nothing is left on disk.
 
 ### Installed themes

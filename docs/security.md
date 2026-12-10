@@ -36,12 +36,12 @@ The central rule: **untrusted code never runs on the admin origin**.
 | Boundary | `split` mode | `single` mode | `local` mode |
 |----------|--------------|---------------|--------------|
 | Admin | `ADMIN_HOST` only; `/admin` is not routed on other hosts (impl.) | `PUBLIC_HOST/admin` | any host |
-| HTML posts | `PAGES_HOST`, served by the app (only published current versions, or a signed preview path); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host | `/p/…` with `Content-Security-Policy: sandbox` (opaque origin) | no isolation |
+| HTML posts (impl.) | `PAGES_HOST`, served by the app (only published current versions, or a signed preview path); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host | `/p/…` with `Content-Security-Policy: sandbox` (opaque origin), served by the app | as `single` (the sandbox still applies; no TLS) |
 | Theme JavaScript | runs only on `PUBLIC_HOST` | disabled | allowed |
 | Previews of themes and drafts | on the public host with a signed, short-lived token; never on the admin origin | same | same |
 | Unknown `Host` | `421 Misdirected Request` (impl.) | same | accepted |
 
-`local` mode has no isolation and no TLS. It is for development and LAN testing only; the server logs a warning at startup when it binds to a non-loopback address in `local` mode.
+`local` mode has no host isolation (only HTML posts keep their CSP sandbox) and no TLS. It is for development and LAN testing only; the server logs a warning at startup when it binds to a non-loopback address in `local` mode.
 
 ## 4. Controls
 
@@ -63,6 +63,8 @@ The central rule: **untrusted code never runs on the admin origin**.
 - Changing the password signs out every other session of that user; Settings also has "Sign out all other devices" (impl.). Wrong current passwords are audited and rate limited per account like sign-in (impl.).
 - Preview tokens are signed (HMAC with `SESSION_SECRET`), carry the target and an expiry of at most 30 minutes, and give read-only access to one preview.
 - Post preview links (impl.): the token is `{post_id}.{expires_at}.{mac}`, with the MAC (HMAC-SHA256, base64url without padding) over `{post_id}.{expires_at}`. The key is HMAC-SHA256(`SESSION_SECRET`, `"featherpost preview v1"`), so the session secret itself never signs anything else. With no secret (`local` mode) the key is 32 random bytes per process, so previews stop working at restart. Verification parses canonical ids only and compares in constant time; an expired, tampered, unknown or trashed target gets the same plain 404. `/preview/{token}` exists only on the public routes (the public host in `split` mode). The token is part of the URL, so it appears in request-trace logs; that is acceptable because it expires within 30 minutes and only shows a post the admin could read anyway.
+
+- Page previews of HTML posts (impl.): `{base}/t/{token}/{path}` on the pages origin takes a token `{post_id}.{version}.{expires_at}.{mac}`, the MAC being HMAC-SHA256 over `{post_id}.{version}.{expires_at}` under HMAC-SHA256(preview key, `"featherpost page preview v1"`), so post, theme and page tokens never verify as each other. Same rules as post previews: canonical numbers, exactly four fields, at most 30 minutes ahead, constant-time comparison, a trashed post or any bad token is the same plain 404, `Cache-Control: no-store`. The admin never sees this token directly: the post preview page (`/preview/{token}`) builds it for the post's current version.
 
 - Theme previews (impl.): `/preview/theme/{token}` (public routes only) takes a token `t.{key}.{expires_at}.{mac}`, where `key` is `default` or `name@version` and the MAC is HMAC-SHA256 over `t.{key}.{expires_at}` under HMAC-SHA256(preview key, `"featherpost theme preview v1"`), so post and theme tokens never verify as each other. A valid token for an installed theme that loads is stored in the cookie `fp_theme_preview` (host-only, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` outside `local` mode, `Max-Age` = the token's remaining life, at most 30 minutes) and the browser goes to `/`; anything else is a plain 404. With that cookie every public page renders in the preview theme with its saved options and a banner, skips the page cache on read and write, and is sent with `Cache-Control: no-store`, `X-Robots-Tag: noindex` and no `ETag`; other visitors are unaffected. An invalid, expired or tampered cookie, or one naming a deleted theme, is ignored and cleared. `/preview/theme/exit` clears it.
 
@@ -103,11 +105,15 @@ The central rule: **untrusted code never runs on the admin origin**.
 | `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'` | every theme asset (`/assets/...`, built-in theme included) | impl. |
 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` | all hosts, set by Caddy | impl. (deploy) |
 | `Content-Security-Policy: default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'`, `Cache-Control: no-cache` and an `ETag` (`304` on a match) | every public HTML page; `/search` and 404s send `Cache-Control: no-store` instead | impl. |
-| The public policy with `frame-src` extended by `PAGES_HOST` | public pages that embed HTML posts | planned |
-| `Content-Security-Policy: sandbox …` | HTML posts in `single` mode | planned |
+| The public policy with the pages origin (`https://PAGES_HOST` in `split`, `'self'` otherwise) added to `frame-src` and `script-src 'sha256-…'` (the hash of the height listener, [§4.9](#49-html-posts)) instead of `'none'` | public pages that embed an HTML post (display mode `embedded`), the page cache keeps this policy with the page | impl. |
+| The public policy with the pages origin added to `frame-src`; `script-src` stays `'none'` | the bare full-screen page of an HTML post | impl. |
+| The preview policy extended the same way (frame source; listener hash when embedded) | `/preview/{token}` of an HTML post | impl. |
+| `Content-Security-Policy: frame-ancestors https://PUBLIC_HOST`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` | every response of the pages host in `split` mode, `404`s, `405`s and `resize.js` included (not `/healthz`, which is plain JSON) | impl. |
+| `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` | every response under `/p/` in `single` and `local` mode, `404`s included | impl. |
+| `Cache-Control: public, max-age=31536000, immutable` (current version of a published post) or `no-store` (previews, every 404); `Accept-Ranges: none` | page files | impl. |
 | `Cache-Control: no-store` | admin pages and anything with a session | impl. |
 
-Public pages run no script at all (`script-src 'none'`); admin pages load scripts only from `/admin/assets/`.
+Public pages run no script at all (`script-src 'none'`), except one: a page that embeds an HTML post allows the fixed height listener by its hash and nothing else. Admin pages load scripts only from `/admin/assets/`.
 
 The editor CSP is the only admin policy that differs from the strict one, and it allows two things the strict one does not. `img-src` accepts any `https:`, `http:` and `data:` image, because posts embed images from anywhere and the editor shows them. `style-src` allows `'unsafe-inline'` because the editor sets inline styles from script (text colour and font marks from TipTap, and the position of toolbar panels). Scripts stay `'self'` only: `'unsafe-inline'` applies to styles, never to `script-src` (which falls back to `default-src 'self'`), so injected markup cannot run code. Content typed in the editor is validated and sanitised on the server before it is stored ([§4.5](#45-output-and-content)).
 
@@ -136,7 +142,22 @@ The editor CSP is the only admin policy that differs from the strict one, and it
 - Theme JavaScript does not exist in v0.2, so there is nothing to strip in `single` mode; if it is ever allowed, it must stay off in `single` mode because it would share an origin with the admin.
 - Theme store installs check the signature of `index.json` and the SHA-256 of each release zip before running the normal upload pipeline ([decision 14](decisions.md)).
 
-### 4.9 Outbound requests
+### 4.9 HTML posts
+
+An HTML post is a page (or a zip of a page with its CSS, JavaScript, images, fonts…) that the admin uploads and readers' browsers run as is. Its script is trusted by nobody: it must not reach the blog's or the admin's origin in any mode (impl.).
+
+- **Own origin.** In `split` mode the files are served from `PAGES_HOST`, which serves only the pages routes ([api §4.1](api.md#41-pages-routes-html-post-files); `/healthz` answers on every host). In `single` and `local` mode they are served under `/p/` with `Content-Security-Policy: sandbox allow-scripts allow-popups allow-forms`, which gives the page an opaque origin: it cannot read the blog's cookies or storage, and its requests are cross-site. Every pages response carries its isolation policy, `404`s, `405`s, previews and `resize.js` included. `PAGES_HOST` is usually same-site with the admin host (a sibling subdomain), so same-site cookies would be sent on requests it makes there; the session cookie is host-only and every admin write still needs the CSRF token and a same-origin `Origin` ([§4.3](#43-csrf-and-request-origin)).
+- **Frame.** The public page frames it with `<iframe sandbox="allow-scripts allow-popups allow-forms" loading="lazy" referrerpolicy="no-referrer" title="…">`, never `allow-same-origin`, so even in `split` mode the framed page runs in an opaque origin. `frame-ancestors` lets only the public host (`split`) or the same origin frame it.
+- **Height.** The server inserts `<script src="{base}/_featherpost/resize.js"></script>` before the last `</body>` of every served `.html`/`.htm` file. That script posts `{ featherpost: "height", value }` (the height of the `<html>` box, or the body's overflow when larger) to `parent` with target `"*"` (the frame has no origin the parent could name); it carries nothing else. The parent's listener is one fixed inline script (`web::frame::LISTENER_JS`) allowed by its SHA-256 in `script-src`; it accepts a message only when `event.source` is its own frame's window and the value is a finite number, and clamps the height to 300–20 000 px. A page can therefore only change the height of its own frame, within those bounds.
+- **What is served.** Only the current version of a published post that is not in the trash, at `{base}/{post_id}/v{n}/…`; drafts, scheduled and trashed posts and older versions are a plain `404` with `no-store`. Previews use a signed page token ([§4.2](#42-sessions-and-cookies)); a trashed post's preview is a 404 too. The served version is cached as `immutable` for a year: after a rollback, an unpublish or a trash the app stops serving the old URL at once, but a copy a browser or proxy already cached is not recalled.
+- **Paths.** The path is percent-decoded once; empty, `.` and `..` segments, `\` and NUL are refused; only plain components are joined to the version folder, and the canonical file must still lie inside the canonical version folder and be a regular file (a link pointing out is a 404).
+- **Uploads.** `.html`/`.htm` (at most 10 MiB, stored as `index.html`) or `.zip` (at most 100 MiB, 2 000 entries, 200 MiB unpacked, compression ratio 100 per entry) through the shared safe-zip reader (no absolute or `..` path, `\`, NUL, symlink or device; one top folder stripped; `__MACOSX/` and `.DS_Store` dropped). Only these extensions are stored: `html htm css js mjs json map txt xml csv svg png jpg jpeg gif webp avif ico bmp woff woff2 ttf otf eot wasm mp3 wav ogg`; other files are skipped and listed to the admin. The entry is `index.html` (or `index.htm`) at the root, else the only root page; otherwise the upload is refused. The files are written to `pages/.tmp-<random>/`, then renamed to `pages/<post_id>/v<n>/` inside the write transaction; any failure removes them.
+- **Immutable versions.** A version is never changed or deleted while the post exists: a new upload adds `v<n+1>`, a rollback only changes which version is current. Trash keeps the files; purge removes `pages/<post_id>/` after the database commit.
+- **Content type** comes from the extension with `nosniff`; SVG and HTML in a bundle are fine because they live on the pages origin.
+- **Audit.** `post.created` (`{kind: "html", version, sha256}`), `post.html_version_added` (`{version, sha256}`), `post.html_rolled_back` (`{version, previous}`), `post.display_mode_changed` (`{mode}`) and `post.meta_saved` (`{slug}`, details saved on the HTML post page), plus the usual publish, trash and purge entries; target `post:<id>`.
+- **Text paths stay away.** The rich-text editor, revisions, autosave and revision restore refuse HTML posts (the editor URL redirects to the HTML post page; the others answer 404), so no revision is ever attached to one.
+
+### 4.10 Outbound requests
 
 The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backups, the theme store and (later) webhooks.
 
@@ -144,33 +165,33 @@ The server makes outbound requests only for: Google OIDC, SMTP, Telegram, backup
 - URLs that admins type (webhooks, custom backup endpoints) are resolved first and **rejected if they point to loopback, private, link-local or metadata addresses**, unless the operator opts in with an environment variable.
 - The importer reports external links and images but **never fetches them**.
 
-### 4.10 Secrets and configuration
+### 4.11 Secrets and configuration
 
 - Secrets come from environment variables or `*_FILE` variables (Docker secrets); they are never stored in the database or editable in the admin ([decision 26](decisions.md)).
 - `SESSION_SECRET` (or `SESSION_SECRET_FILE`) must be at least 32 random bytes; startup fails in `split` and `single` mode if it is missing or too short (impl.).
 - `Config`'s `Debug` output redacts secrets (impl.); secrets are never included in error contexts.
 - `.env` files, databases and `data/` are git-ignored and must never be committed ([conventions §6](conventions.md#6-git-workflow)).
 
-### 4.11 Logging and audit
+### 4.12 Logging and audit
 
 - `tracing` logs never contain passwords, tokens, cookies, session IDs, `Authorization` headers or full request bodies. Log the user ID, not the username.
-- Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change (impl. for setup, sign-in, sign-out and account changes).
-- Sign-in successes and failures, password changes, theme installs and permanent deletes are always audited.
+- Every state-changing admin action writes an `audit_log` row (user, action, target, details) in the same transaction as the change (impl. for setup, sign-in, sign-out, account changes, themes and HTML posts).
+- Sign-in successes and failures, password changes, theme installs, HTML post uploads, versions and rollbacks, and permanent deletes are always audited.
 
-### 4.12 Data at rest and backups
+### 4.13 Data at rest and backups
 
 - The data directory holds password hashes, session hashes and unpublished drafts. Backups must go to a **private** bucket; the install guide says so and recommends server-side encryption.
 - Backup credentials need only write access to their own prefix where the provider supports it.
 - Permanent deletion (trash purge) is explicit, confirmed and audited; nothing is auto-deleted.
 
-### 4.13 Deployment
+### 4.14 Deployment
 
 - Distroless image, non-root user, read-only root filesystem; only `/data` is writable (impl.).
 - TLS is terminated by Caddy with automatic certificates; the app itself listens on HTTP inside the Docker network and must not be exposed directly to the internet.
 - The admin host can be limited to known IP addresses in the Caddyfile (commented example in `deploy/Caddyfile.split`).
 - Memory limit set in Compose so a runaway request cannot take down the host.
 
-### 4.14 Supply chain
+### 4.15 Supply chain
 
 - `cargo-deny` checks licences, advisories (RustSec) and banned crates in CI (impl.).
 - Dependabot updates Cargo, GitHub Actions and Docker base images monthly, one grouped PR each (impl.); cargo-deny also runs weekly on `main` for new advisories.
@@ -198,6 +219,7 @@ Copy into the PR description when a change touches authentication, sessions, upl
 Security behaviour is tested like any other behaviour ([conventions §5](conventions.md#5-testing)). Each control gets at least one test that fails if the control is removed:
 
 - host routing: admin routes are unreachable from the public and pages hosts; unknown hosts get `421` (impl.);
+- HTML posts (impl.): isolation headers on every pages response in each mode; drafts, unpublished and trashed posts and older versions not served; page preview tokens (tampered, expired, too long, cross-kind); path traversal (`..`, `%2e%2e`, `%2f`, `%5c`, `\`, NUL, invalid UTF-8, a link out); the pages host serves nothing else; the post page CSP hash equals the listener bytes; the frame never has `allow-same-origin` (`tests/html_pages.rs`, `tests/public_html_posts.rs`);
 - security headers on public and admin responses (impl.);
 - `escape` and rendering of malicious input (impl. for `escape`);
 - CSRF rejection, missing or foreign `Origin`, invalid sessions (impl.); expired sessions and preview tokens;

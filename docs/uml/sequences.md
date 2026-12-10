@@ -235,14 +235,16 @@ sequenceDiagram
     autonumber
     actor R as Reader
     participant P as blog host: featherpost
-    participant C as pages host: Caddy file_server
+    participant C as pages host: featherpost (web::pages)
     R->>P: GET /posts/my-demo
-    P-->>R: theme page with iframe sandbox src=https://pages.example.com/42/v3/index.html
+    P-->>R: theme page: iframe sandbox src=https://pages.example.com/42/v3/index.html + hashed listener; CSP frame-src pages host, script-src 'sha256-…'
     R->>C: GET /42/v3/index.html
-    C-->>R: file, CSP frame-ancestors https://blog.example.com
-    R->>C: GET /42/v3/app.js, style.css, images
-    C-->>R: files
-    Note over R,C: Scripts run in the pages origin and cannot read blog or admin cookies.
+    C->>C: post 42 published, not trashed, v3 current? path inside pages/42/v3/?
+    C-->>R: page with resize.js injected before the closing body tag; CSP frame-ancestors https://blog.example.com, immutable
+    R->>C: GET /42/v3/app.js, style.css, images, /_featherpost/resize.js
+    C-->>R: files (whole, Accept-Ranges: none)
+    Note over R: In the browser, resize.js in the frame posts {featherpost: "height", value} to the parent page; the listener sets the frame height
+    Note over R,C: The listener accepts only its own frame's messages and clamps to 300–20 000 px. Framed scripts run in an opaque origin and cannot read blog or admin cookies.
 ```
 
 ## 9. Scheduler publishes due posts (impl.)

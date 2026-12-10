@@ -93,9 +93,34 @@ CREATE TABLE site_images (
     original_name TEXT NOT NULL,
     updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
+
+-- 0008_html_posts.sql: static HTML posts. An HTML post is a posts row with
+-- kind 'html'; each upload is an immutable version whose files live in
+-- DATA_DIR/pages/<post_id>/v<version>/ (derived from the row, not stored)
+ALTER TABLE posts ADD COLUMN display_mode TEXT NOT NULL DEFAULT 'embedded'
+    CHECK (display_mode IN ('embedded', 'fullscreen'));
+ALTER TABLE posts ADD COLUMN current_html_version_id INTEGER; -- no FK (circular), kept by services
+
+CREATE TABLE html_page_versions (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id    INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    version    INTEGER NOT NULL,                -- 1, 2, … per post
+    entry_file TEXT NOT NULL,                   -- entry page inside the version folder
+    file_count INTEGER NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256     TEXT NOT NULL,                   -- of the upload, lowercase hex
+    skipped    TEXT NOT NULL DEFAULT '[]',      -- JSON array of paths not stored
+    word_count INTEGER NOT NULL DEFAULT 0,      -- words of the entry page's text
+    excerpt    TEXT NOT NULL DEFAULT '',        -- start of that text, <= 300 chars
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    UNIQUE (post_id, version)
+) STRICT;
 ```
 
-Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). Details never hold passwords or tokens.
+HTML post version rows are never updated; a rollback only changes `posts.current_html_version_id`. `word_count` and `excerpt` are computed once from the first 100 000 characters of the entry page's text (outside `script`, `style`, `noscript`, `template` and `title`), so lists and feeds never read the files. Purging the post deletes its rows (cascade) and then its `pages/<post_id>/` folder.
+
+Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). HTML posts (target `post:<id>`): `post.created` (`{kind: "html", version, sha256}`), `post.html_version_added` (`{version, sha256}`), `post.html_rolled_back` (`{version, previous}`), `post.display_mode_changed` (`{mode}`) and `post.meta_saved` (`{slug}`); `post.purged` also names the `kind`. Details never hold passwords or tokens.
 
 `_sqlx_migrations` is managed by sqlx.
 
@@ -119,9 +144,9 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `users` (impl. in 0002) | see §4 | `password_hash` NULL = Google sign-in only |
 | `user_identities` | `user_id`, `provider`, `subject`, `email`, `last_login_at`; UNIQUE(`provider`,`subject`) | `subject` is the stable OIDC `sub` |
 | `sessions` (impl. in 0002) | see §4 | host-only cookie on the admin host |
-| `posts` (impl. in 0003) | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL`. `id` is `AUTOINCREMENT` so a purged post's ID is never reused (audit rows name posts by ID). `slug` is NULL while a draft has no title. `cover_media_id` (v0.3), `display_mode` and `current_html_version_id` (HTML posts) are added by their milestones. `current_revision_id` has no foreign key (circular); services keep it. `published_at`: now on first publish, the chosen time on schedule, kept on unpublish (a republish keeps the original date), NULL on unschedule, unchanged by edits |
+| `posts` (impl. in 0003) | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL`. `id` is `AUTOINCREMENT` so a purged post's ID is never reused (audit rows name posts by ID). `slug` is NULL while a draft has no title. `cover_media_id` (v0.3) is added by its milestone; `display_mode` (default `embedded`) and `current_html_version_id` (HTML posts, no foreign key, kept by services) by 0008. `current_revision_id` has no foreign key (circular); services keep it. `published_at`: now on first publish, the chosen time on schedule, kept on unpublish (a republish keeps the original date), NULL on unschedule, unchanged by edits |
 | `post_revisions` (impl. in 0003, 0004) | `post_id`, `title`, `content_json`, `body_html`, `body_text`, `fonts_used` (JSON), `word_count`, `outline_json`, `is_autosave`, `import_source`, `author_id` | `content_json` is the source of truth; `body_html`/`body_text` are derived on save. `fonts_used` is a JSON array of font names. `word_count` (reading time) and `outline_json` (JSON array of `{level, id, text}` for the h2/h3 headings, whose `id`s are the `h-*` anchors in `body_html`) are computed on save (migration 0004 backfills `word_count` approximately from `body_text`). At most one `is_autosave = 1` row per post (unique partial index), overwritten in place and deleted by the next manual save |
-| `html_page_versions` | `post_id`, `version`, `dir_path`, `entry_file`, `file_count`, `size_bytes`, `sha256`, `deleted_at`; UNIQUE(`post_id`,`version`) | files under `pages/<post_id>/v<version>/` |
+| `html_page_versions` (impl. in 0008) | see §4 | files under `DATA_DIR/pages/<post_id>/v<version>/`, derived from the row (no stored path); immutable rows, no soft delete: they go with the post on purge |
 | `media` | `path` UNIQUE, `kind`, `original_name`, `mime`, `size_bytes`, `sha256` UNIQUE, `width`, `height`, `alt`, `variants` (JSON), `uploaded_by`, `deleted_at` | `sha256` deduplicates uploads |
 | `tags`, `post_tags` (impl. in 0003) | `slug` UNIQUE, `name` | an existing tag keeps the spelling it was created with; unused tags are kept |
 | `post_media` | (`post_id`, `media_id`) | maintained on save; drives "unused media" cleanup |

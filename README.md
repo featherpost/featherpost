@@ -53,7 +53,7 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 |------|-------|-----------|----------|
 | `split` *(recommended)* | `blog.`, `admin.`, `pages.` | full: three separate origins | you control DNS for a domain |
 | `single` | one host (`/admin`, `/p/`) | HTML posts sandboxed with CSP; theme JavaScript disabled | you only have one hostname |
-| `local` | any (HTTP) | none, for testing only | localhost or LAN |
+| `local` | any (HTTP) | HTML posts sandboxed with CSP as in `single`; no TLS, for testing only | localhost or LAN |
 
 ```bash
 mkdir featherpost && cd featherpost
