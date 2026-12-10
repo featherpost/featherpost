@@ -10,7 +10,7 @@
 
 ## 2. Code layout
 
-Implemented (M0–M8) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M9) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 ```
 src/
@@ -22,16 +22,23 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions)
+├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
 │                      archive (safe zip reading), themes (install, list, activate, delete, options, preview, startup load; takes `ThemeParts`, not `AppState`),
 │                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
-│                      staging (temp folder, write, rename into place; shared by themes and HTML posts)
+│                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
+│                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
+│                      media (image checks, content-addressed store, references, purge cleanup under the write lock),
+│                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
+│                      image resolution, GPS check, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens)
 ├── render/
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
+│   ├── markdown.rs    Markdown → editor JSON (pulldown-cmark event stream, mapping table in its docs, bounded size and depth)
+│   ├── front_matter.rs YAML subset (own reader) and TOML front matter → title, slug, tags, summary, date
+│   ├── media_url.rs   the exact `/media/<aa>/<sha256>.<ext>` URL form (pure)
 │   ├── sanitize.rs    second pass with ammonia
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 │   ├── theme/         theme engine: mod.rs (render, t(), asset_url(), date and iso filters, fuel limit, hashed assets), load.rs (built-in or installed themes from files, manifest and source checks),
@@ -45,7 +52,9 @@ src/
     ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304); page cache layer in mod.rs
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
-    ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, PeerAddr
+    ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, CsrfUpload, CsrfUploadToFile (streams a multipart file to disk), PeerAddr
+    ├── files.rs       FileBody: streams a regular file with its length (pages and media)
+    ├── media.rs       GET /media/{aa}/{file}: exact names only, immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
@@ -53,23 +62,24 @@ src/
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave); see api.md §6
     └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
                        posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
-                       themes.rs (list, upload, activate, preview, delete, options, screenshot)
+                       themes.rs (list, upload, activate, preview, delete, options, screenshot),
+                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel)
 (planned)
-├── repo/, services/   media, notifications
-├── render/            markdown.rs, fonts.rs
+├── repo/, services/   media library (v0.3), notifications
+├── render/            fonts.rs
 ├── storage/           atomic file writes, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
-├── jobs/              storage monitor (the scheduler and maintenance exist)
-└── import/            bundle analysis and confirmation (Markdown and HTML)
+└── jobs/              storage monitor (the scheduler and maintenance exist)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
 themes/default/       the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 assets/pages/          resize.js, added to every served page of an HTML post, embedded in the binary
+tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
-web/                   admin JavaScript: TipTap editor and autosave in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
+web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 ```
 
 ## 3. Layers
@@ -85,7 +95,8 @@ HTTP → tower middleware (trace, security headers, admin: same-origin, session,
 Rules:
 - Handlers never run SQL directly: they call `services/`, which call `repo/`.
 - Permission checks live in services, not only in handlers.
-- Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`, behind a semaphore of 1 for image work.
+- Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`.
+- **One heavy upload at a time, app-wide** (impl.): `services::staging::upload_permit()` is a semaphore of one shared by theme uploads, HTML posts and versions, import uploads, adding images to an import and import confirm. The upload extractors (`CsrfUpload`, `CsrfUploadToFile`) take the permit before reading the body (the CSRF field included); handlers pass it into the service, which moves it into its `spawn_blocking` closure (confirm: into its own spawned task) and gets it back with the result, so it is released only when the work ends, also when the client goes away. Cancel of an import waits for the permit itself.
 
 ## 4. Request flow
 
@@ -133,10 +144,14 @@ Runtime: multi-threaded tokio with `WORKER_THREADS` (default 2).
 ## 6. Pipelines (planned)
 
 ### 6.1 Publishing a rich-text post
-`content_json` from TipTap → validate against the node schema → `render::doc` (allow-listed nodes, marks, attributes; URL schemes `https`/`mailto`) → ammonia → store revision with `body_html`, `body_text`, `fonts_used` → sync `post_media` → update FTS → audit → clear page cache.
+`content_json` from TipTap → validate against the node schema → `render::doc` (allow-listed nodes, marks, attributes; URL schemes `https`/`mailto`) → ammonia → store revision with `body_html`, `body_text`, `fonts_used` → add `post_media` references (impl.) → update FTS → audit → clear page cache.
 
-### 6.2 Import (folder, zip, `.md`, `.html`)
-Browser zips folders (fflate) → `POST /admin/import` streams to `data/tmp/import-<uuid>/` → safe extraction → NFC-normalise names → detect entry file → filter allowed extensions → analyse links (Markdown: comrak AST; HTML: lol_html) → report → `POST /admin/import/{uuid}/confirm` creates a draft. Unconfirmed imports expire after 24 hours.
+### 6.2 Import (folder, zip, `.md`, `.html`) (impl.)
+Browser zips folders and several files with fflate (images and zips stored, text deflated; junk such as `.DS_Store` is dropped, files neither kind keeps are left out and named in a `skipped` field) → `POST /admin/import` takes the upload slot, creates `DATA_DIR/tmp/import-<32 hex>/` and streams the body to `upload.<ext>` while counting (100 MiB) and hashing → on a blocking thread: list the zip (no inflating), choose the kind and entry from the names (`index.html` → HTML; else `index.md`, `README.md`, the only root `.md`…; several candidates flagged) → Markdown: unpack only `.md` and PNG/JPEG/GIF/WebP files through the safe zip reader, convert the entry with `render::markdown` (pulldown-cmark), resolve each image reference inside the bundle, check each image (magic bytes, size, dimensions, GPS); HTML: M8's unpack into a temporary folder to read the entry page, plus a report-only scan of its `src`/`href` → `report.json` → step 2 (change the entry, add missing images, which rebuilds the report) → `POST …/confirm`: Markdown stores each image in the media store (content-addressed, hard link into place), then in one write transaction upserts the `media` rows, re-copies any file a concurrent purge removed, creates the draft (title, slug, tags, summary, past date as `published_at`, revision with `import_source`, search index), adds `post_media` and the audit row; HTML calls `html_posts::create_from_path` with the chosen entry. Then `meta.json` records the post and the rest of the folder is removed. A failure removes only the media files that confirm created (and no row uses). Sessions expire after 24 hours (maintenance).
+
+Conversion notes: the mapping from Markdown to editor nodes is the table in the module documentation of `src/render/markdown.rs` (golden files in `tests/fixtures/markdown/`). Points worth knowing: the five GitHub alerts (`> [!NOTE]` …, nothing after the bracket) become callouts, while Obsidian callouts with a title (`> [!info] Title`), other kinds and foldable ones (`> [!tip]-`) stay quotes with their literal text; a leading h1 is removed only when it is the title, so when front matter has a different `title` the h1 stays, as an h2; a bare URL loses a trailing `)` only when that `)` has no matching `(` (GitHub's rule, so `…/Foo_(bar)` keeps it); a tag longer than 50 characters is cut, with a warning; the title falls back to the leading h1, then to the upload's file name without extension (a zip named `my-trip.zip` with an untitled `README.md` gives "my-trip"), and is cut to 200 characters with a warning.
+
+Known limits: remote images and links are never fetched, so an `http(s)` image keeps loading from its original host (or breaks if that host goes away); on a case-insensitive file system (macOS by default) a zip holding both `A` and `a/b` can still fail with a server error instead of the clear refusal (Linux, and so Docker, is not affected); stored images keep their metadata until the v0.3 image pipeline.
 
 ### 6.3 Theme activation (impl.)
 Upload (≤ 20 MiB) → safe zip read (limits, path rules, top folder stripped) → allowed-file and no-script checks → manifest, catalogs, templates and options → render every template with sample data in `en` and `vi` → move into `DATA_DIR/themes/<name>/<version>/` and insert the `themes` row → optional preview (signed token, cookie on the public host; one preview theme in memory) → activate: store `settings.active_theme`, swap the active theme in `AppState`, clear the page cache, audit. Roll back = activate an older version. At startup `services::themes::load_active` loads the active theme and falls back to the built-in one (logged, setting kept) when it fails; at run time a page that fails with an uploaded theme is rendered by the built-in theme instead. See [themes §10](themes.md#10-uploading-installing-and-switching).
@@ -150,7 +165,7 @@ Upload (`.html` ≤ 10 MiB, or `.zip` ≤ 100 MiB; one heavy upload at a time, a
 |-----|----------|---------|
 | scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
 | storage_monitor (planned) | 10 min (+ before uploads) | disk and quota levels, notifications with hysteresis |
-| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown. Expired imports are planned for v0.2 |
+| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown |
 
 ## 8. Errors and logging
 

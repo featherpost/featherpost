@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Importing files, uploading themes and HTML posts arrive in later versions. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -98,7 +98,7 @@ Before applying migrations to an existing database, Featherpost writes a backup 
 ## Roadmap
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
-- **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML folder import, theme starter kit
+- **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
 - **v0.3**: images and fonts, storage alerts, backups (Litestream), export/import
 - **v0.4**: Google sign-in, multiple authors and roles, importers (WordPress, Ghost, Hugo), community theme store
 

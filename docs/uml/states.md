@@ -32,23 +32,22 @@ Rules: public queries show only `published` posts with `deleted_at IS NULL`; a s
 
 ## 2. Import
 
-An upload under `data/tmp/import-<uuid>/` ([architecture §6.2](../architecture.md#62-import-folder-zip-md-html)).
+An import session under `DATA_DIR/tmp/import-<id>/` (`id` = 32 lowercase hex), recorded in its `meta.json` ([architecture §6.2](../architecture.md#62-import-folder-zip-md-html-impl)). Only its owner sees it; a session that is not `open` or `confirmed` is gone (`404`).
 
 ```mermaid
 stateDiagram-v2
-    [*] --> receiving : POST /admin/import
-    receiving --> rejected : over limit, bad type, unsafe zip
-    receiving --> analysing : upload complete
-    analysing --> rejected : no entry file found
-    analysing --> reported : report ready
-    reported --> confirmed : POST /admin/import/{uuid}/confirm
-    reported --> cancelled : POST /admin/import/{uuid}/cancel
-    reported --> expired : 24 h without action
-    confirmed --> [*] : draft post created, temp files removed
-    rejected --> [*] : temp files removed
-    cancelled --> [*] : temp files removed
-    expired --> [*] : maintenance job removes temp files
+    [*] --> uploading : POST /admin/import (slot taken, body streamed)
+    uploading --> [*] : refused (type, size, no entry, unsafe zip, too many images): folder removed, 422
+    uploading --> open : analysed, report.json written
+    open --> open : POST …/entry (change entry, may switch kind)
+    open --> open : POST …/files (add missing images, report rebuilt)
+    open --> confirmed : POST …/confirm (draft created)
+    confirmed --> confirmed : POST …/confirm again (same post)
+    open --> [*] : POST …/cancel, a 4th upload of the user, or 24 h (maintenance)
+    confirmed --> [*] : 24 h (maintenance)
 ```
+
+A confirmed session keeps only `meta.json` (`state: "confirmed"`, the post id), so a repeated confirm or a reload of the report goes to the post. A session left in `uploading` by a client that disconnected keeps only `meta.json` until it is the oldest of three or 24 hours old.
 
 ## 3. Theme version
 

@@ -1,6 +1,6 @@
 # Sequence diagrams
 
-One diagram per important flow. Participants use module names from the code. Only §1 is implemented today; the others are the agreed design.
+One diagram per important flow. Participants use module names from the code. Sections marked (impl.) are implemented; the others are the agreed design.
 
 ## 1. Request dispatch by host (impl.)
 
@@ -143,7 +143,7 @@ Autosave does not create a new revision each time, does not touch the page cache
 
 ## 5. Publish a rich-text post
 
-`publish` publishes the current revision as it stands, so the handler saves the editor's content first (two transactions). Syncing `post_media` arrives with media (v0.3).
+`publish` publishes the current revision as it stands, so the handler saves the editor's content first (two transactions). The save also adds `post_media` rows for any `/media/…` image it uses (impl.).
 
 ```mermaid
 sequenceDiagram
@@ -172,34 +172,69 @@ sequenceDiagram
     W-->>A: 303 /admin/posts/42/edit with "Published" message
 ```
 
-## 6. Import a folder or zip
+## 6. Import a folder or zip (impl.)
 
-Two requests: upload and analyse, then confirm ([states §2](states.md#2-import)).
+Upload and analyse, then (optionally) add missing images, then confirm ([states §2](states.md#2-import)). Every step that writes takes the app-wide upload slot, held until its blocking work ends.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor A as Admin
-    participant B as Browser (fflate)
+    participant B as Browser (import.js, fflate)
     participant W as web::admin::import
-    participant I as import
-    participant ST as storage
+    participant I as services::import
+    participant FS as DATA_DIR/tmp/import-id
+    participant M as services::media
     participant S as services::posts
-    A->>B: choose a folder or files
-    B->>B: zip the folder in the browser
-    B->>W: POST /admin/import (multipart, streamed)
-    W->>ST: stream to data/tmp/import-uuid/ with size limit
-    W->>I: analyse(uuid)
-    I->>ST: safe extract (no .., absolute paths or symlinks, ratio check)
-    I->>I: find entry file, parse links (comrak or lol_html)
-    I-->>W: report (entry, images found or missing, skipped files)
-    W-->>A: 303 /admin/import/uuid (report page)
-    A->>W: POST /admin/import/uuid/confirm
-    W->>I: confirm(user, uuid)
-    I->>S: create draft (media imported, links rewritten)
-    S-->>I: post id
-    I->>ST: remove temp folder
-    W-->>A: 303 /admin/posts/id/edit
+    A->>B: drop or pick a folder or files
+    B->>B: zip them (keep sub-folders, skip unknown types)
+    B->>W: POST /admin/import (_csrf, skipped, file)
+    W->>W: take the upload slot before the body
+    W->>I: new_session
+    W->>FS: stream the body to upload.zip (count, hash, 100 MiB cap)
+    W->>I: start(permit, session, upload)
+    I->>FS: list the zip, choose kind and entry, unpack .md and images
+    I->>I: convert (render::markdown), resolve images, check them, GPS
+    I->>FS: report.json
+    W-->>A: 303 /admin/import/id (report)
+    opt missing images
+        A->>W: POST /admin/import/id/files (image or zip)
+        W->>I: add_files: place by file name, rebuild the report
+    end
+    A->>W: POST /admin/import/id/confirm
+    W->>I: confirm(permit, id)
+    I->>M: store_file for each image (content-addressed)
+    I->>S: one transaction: media upsert, re-copy a missing file, create_imported, post_media, audit
+    I->>FS: meta.json state confirmed, remove the rest
+    W-->>A: 303 /admin/posts/id/edit?saved=imported&stored=N&missing=M
+```
+
+An HTML bundle takes the same steps; its confirm calls `html_posts::create_from_path` with the chosen entry and opens `/admin/posts/{id}/html?saved=imported`. Confirm runs in its own task, so a client that disconnects does not stop it; a second confirm of the same session waits for the slot and then returns the same post.
+
+## 6a. Purge a post with stored images (impl.)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant S as services::posts
+    participant R as repo::media
+    participant D as db write connection
+    participant FS as DATA_DIR/media
+    A->>S: purge(id) (post in the trash)
+    S->>D: BEGIN
+    S->>R: release_for_purge: delete the post's post_media rows,<br/>then media rows no other post uses (paths returned)
+    S->>D: delete the post, audit post.purged (media_removed), COMMIT
+    S->>D: acquire the write connection
+    loop each released path
+        S->>R: path_in_use(path)?
+        alt no row names it
+            S->>FS: unlink
+        else an import stored the same bytes meanwhile
+            S->>S: keep the file
+        end
+    end
+    S->>D: release
 ```
 
 ## 7. Theme preview and activation
@@ -237,13 +272,13 @@ sequenceDiagram
     participant P as blog host: featherpost
     participant C as pages host: featherpost (web::pages)
     R->>P: GET /posts/my-demo
-    P-->>R: theme page: iframe sandbox src=https://pages.example.com/42/v3/index.html + hashed listener; CSP frame-src pages host, script-src 'sha256-…'
+    P-->>R: theme page: iframe sandbox src=https://pages.example.com/42/v3/index.html + hashed listener, CSP frame-src pages host and script-src 'sha256-…'
     R->>C: GET /42/v3/index.html
     C->>C: post 42 published, not trashed, v3 current? path inside pages/42/v3/?
-    C-->>R: page with resize.js injected before the closing body tag; CSP sandbox + frame-ancestors https://blog.example.com, immutable
+    C-->>R: page with resize.js injected before the closing body tag, CSP sandbox + frame-ancestors https://blog.example.com, immutable
     R->>C: GET /42/v3/app.js, style.css, images, /_featherpost/resize.js
     C-->>R: files (whole, Accept-Ranges: none)
-    Note over R: In the browser, resize.js in the frame posts {featherpost: "height", value} to the parent page; the listener sets the frame height
+    Note over R: In the browser, resize.js in the frame posts {featherpost: "height", value} to the parent page, and the listener sets the frame height
     Note over R,C: The listener accepts only its own frame's messages and clamps to 300–20 000 px. Framed scripts run in an opaque origin and cannot read blog or admin cookies.
 ```
 
@@ -279,6 +314,8 @@ sequenceDiagram
     loop every hour (first run 60 s after start)
         J->>S: purge_expired_sessions(now)
         S->>D: delete expired and idle sessions
+        J->>J: staging::sweep_temp: .tmp-* folders over 1 h old in pages/, themes/, media/, tmp/
+        J->>J: import::sweep: import sessions over 24 h old in tmp/
         J->>D: wal_checkpoint(TRUNCATE)
         opt last run of this step 24 h ago or more
             J->>D: PRAGMA optimize
@@ -286,7 +323,7 @@ sequenceDiagram
         opt last run of this step 7 days ago or more
             J->>D: PRAGMA integrity_check (read pool)
         end
-        Note over J,D: A failing step is logged and counted; the others still run.
+        Note over J,D: A failing step is logged and counted, the others still run.
     end
 ```
 
@@ -324,5 +361,5 @@ sequenceDiagram
             W-->>R: 200, ETag, CSP
         end
     end
-    Note over R,PC: Any admin or API write that does not fail with a 4xx (5xx included), setup, the scheduler and a new year in the site time zone clear the whole cache; draft creation, autosave, preview links, logout and password, session and preference changes do not. In local mode only configured and loopback hosts are stored. 404s, /search and previews are never stored.
+    Note over R,PC: Any admin or API write that does not fail with a 4xx (5xx included), setup, the scheduler and a new year in the site time zone clear the whole cache. Draft creation, autosave, preview links, logout and password, session and preference changes do not. In local mode only configured and loopback hosts are stored. 404s, /search and previews are never stored.
 ```

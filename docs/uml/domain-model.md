@@ -72,11 +72,15 @@ erDiagram
     }
     media {
         int id PK
-        text path UK
-        text sha256 UK
-        text mime
+        text sha256 UK "content address"
+        text path UK "aa/sha256.ext under DATA_DIR/media"
+        text mime "png, jpeg, gif, webp"
         int size_bytes
-        text deleted_at
+        int width
+        int height
+        text original_name
+        int uploaded_by FK
+        text deleted_at "v0.3"
     }
     tags {
         int id PK
@@ -88,8 +92,8 @@ erDiagram
         int tag_id FK
     }
     post_media {
-        int post_id FK
-        int media_id FK
+        int post_id FK "cascade on purge"
+        int media_id FK "restrict"
     }
     audit_log {
         int id PK
@@ -197,7 +201,7 @@ classDiagram
     Post "1" *-- "1..*" Revision : current_revision_id
     Post "0..*" -- "0..*" Tag : post_tags
     Draft ..> Revision : save() creates
-    Revision ..> Rendered : body from render::doc
+    Revision ..> Rendered : body rendered by render/doc.rs
 ```
 
 ## 3. Domain types (planned)
