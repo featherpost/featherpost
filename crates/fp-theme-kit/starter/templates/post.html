@@ -1,0 +1,64 @@
+{#- post.html: one post, and the preview of a post (/preview/…).
+
+    Reads (besides what base.html reads):
+      post      title, summary, url, published_at, reading_minutes,
+                body_html (already sanitised), tags [name, url],
+                outline [level, id, text] (the h2 and h3 of the body),
+                kind ("text" or "html") and html? ({ url, mode } for an
+                uploaded HTML page)
+      older     the previous post (title, url) or none
+      newer     the next post (title, url) or none
+      preview   true on a preview link: show a banner, no canonical
+      options   show_reading_time -#}
+{% extends "base.html" %}
+{% block title %}{{ post.title }} · {{ site.title }}{% endblock %}
+{% block meta %}
+{% if post.summary %}<meta name="description" content="{{ post.summary }}">
+{% endif %}<meta property="og:title" content="{{ post.title }}">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="{{ post.published_at|iso }}">
+{%- endblock %}
+{#- A preview is not the post's address: keep it out of search engines. #}
+{% block canonical %}{% if not preview %}{{ super() }}{% endif %}{% endblock %}
+{% block content %}
+{% if preview %}<p class="preview-banner" role="note">{{ t('preview.banner') }}</p>
+{% endif %}
+<article class="post">
+<header class="post-header">
+<h1>{{ post.title }}</h1>
+<p class="entry-meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time>
+{%- if options.show_reading_time %} · {{ t('post.minutes', n=post.reading_minutes) }}{% endif %}</p>
+</header>
+{#- The outline lists the body's h2 and h3; worth showing from two up. #}
+{% if post.outline|length >= 2 %}
+<nav class="outline" aria-labelledby="outline-title">
+<h2 id="outline-title">{{ t('post.toc') }}</h2>
+<ol>
+{% for heading in post.outline %}<li class="outline-{{ heading.level }}"><a href="#{{ heading.id }}">{{ heading.text }}</a></li>
+{% endfor %}</ol>
+</nav>
+{% endif %}
+<div class="prose">
+{#- body_html is the only value a theme may print with |safe: the server
+    sanitised it. For an HTML post it is the server's frame around the
+    page (<div class="fp-html-frame">); style.css sizes that frame. #}
+{{ post.body_html|safe }}
+</div>
+{% if post.kind == "html" %}<p class="fullscreen"><a href="{{ post.html.url }}">{{ t('post.fullscreen') }}</a></p>
+{% endif %}
+{% if post.tags %}<footer class="post-tags">
+<h2 class="visually-hidden">{{ t('post.tags') }}</h2>
+<ul class="tag-list">
+{% for tag in post.tags %}<li><a href="{{ tag.url }}">{{ tag.name }}</a></li>
+{% endfor %}</ul>
+</footer>
+{% endif %}
+</article>
+{#- Previews have neither neighbour. #}
+{% if older or newer %}
+<nav class="neighbours" aria-label="{{ t('post.neighbours') }}">
+{% if older %}<a class="older" href="{{ older.url }}"><span>{{ t('post.older') }}</span>{{ older.title }}</a>{% endif %}
+{% if newer %}<a class="newer" href="{{ newer.url }}"><span>{{ t('post.newer') }}</span>{{ newer.title }}</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

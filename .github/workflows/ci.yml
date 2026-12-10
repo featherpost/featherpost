@@ -11,6 +11,7 @@ on:
       - "**"
       - "!docs/**"
       - "!**/*.md"
+      - "crates/fp-theme-kit/starter/**" # its README.md is embedded in fptk
       - "!LICENSE-*"
       - "!web/**"
       - "web/src/toolbar.js" # a Rust test checks its font list
@@ -49,6 +50,10 @@ jobs:
       # warning behind that feature cannot hide in the workspace build.
       - run: cargo clippy -p fp-theme -p fp-theme-kit --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The starter theme passes both binaries' check. `--strict` once it
+      # has a screenshot; until then its one warning is `no_screenshot`.
+      - run: cargo run --locked -p fp-theme-kit -- check crates/fp-theme-kit/starter
+      - run: cargo run --locked --bin featherpost -- theme check crates/fp-theme-kit/starter
 
   deny:
     name: licenses · advisories

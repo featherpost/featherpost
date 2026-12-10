@@ -5,17 +5,18 @@
 //! `--strict`), `1` theme refused (or `--strict` with a warning), `2` usage
 //! or I/O. Reports go to stdout; I/O problems print `error: …` on stderr.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use fp_theme::report::{Input, Report, check_path, write_report};
 use fp_theme_kit::VERSION;
 use fp_theme_kit::pack::{PackError, pack, size};
+use fp_theme_kit::starter::new_theme;
 
 #[derive(Parser)]
 #[command(name = "fp-theme-kit", bin_name = "fptk", version = VERSION)]
-#[command(about = "Check and pack Featherpost themes with the admin's own rules")]
+#[command(about = "Start, check and pack Featherpost themes with the admin's own rules")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -23,6 +24,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Write the starter theme into a new folder.
+    New {
+        /// The folder to create (it may exist if it is empty).
+        dir: PathBuf,
+        /// The theme's name (default: the folder's name).
+        #[arg(long)]
+        name: Option<String>,
+    },
     /// Check a theme folder or zip as the admin upload would.
     Check {
         /// A theme folder or a `.zip` file.
@@ -51,9 +60,37 @@ enum Command {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     ExitCode::from(match cli.command {
+        Command::New { dir, name } => new_command(dir, name),
         Command::Check { path, json, strict } => check(path, json, strict),
         Command::Pack { dir, out, force } => pack_command(dir, out, force),
     })
+}
+
+fn new_command(dir: PathBuf, name: Option<String>) -> u8 {
+    match new_theme(&dir, name.as_deref()) {
+        Ok(name) => {
+            let shown = dir.display().to_string();
+            let cd = if dir == Path::new(".") {
+                String::new()
+            } else if shown.contains(char::is_whitespace) {
+                format!("  cd \"{shown}\"\n")
+            } else {
+                format!("  cd {shown}\n")
+            };
+            let text = format!("Created the theme {name} in {shown}\n\nNext:\n{cd}  fptk dev .\n");
+            match write_quietly(text.as_bytes()) {
+                Ok(()) => 0,
+                Err(err) => {
+                    eprintln!("error: cannot write to stdout: {err}");
+                    2
+                }
+            }
+        }
+        Err(err) => {
+            eprintln!("error: {err}");
+            err.exit_code()
+        }
+    }
 }
 
 fn check(path: PathBuf, json: bool, strict: bool) -> u8 {

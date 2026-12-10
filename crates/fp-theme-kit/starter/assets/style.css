@@ -1,0 +1,203 @@
+/* The starter theme's only stylesheet. No web fonts and nothing from another
+   origin: system font stacks only. A url("x.svg") here (path relative to
+   assets/) is rewritten to the file's hashed address when the theme loads. */
+
+:root {
+  --ink: #15171c;
+  --muted: #5b606b;
+  --line: #d9dce1;
+  --tint: #eceef1;
+  --page: #ffffff;
+  /* base.html sets --accent from the `accent` option; this is the fallback. */
+  --accent: #15171c;
+  --link: var(--accent);
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --column: 38rem;
+  color-scheme: light dark;
+}
+
+/* Dark mode follows the reader's system setting. The accent was picked for
+   a light page, so links mix it with the light text colour to stay legible. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f2f3f5;
+    --muted: #a3a8b3;
+    --line: #353841;
+    --tint: #24262d;
+    --page: #15171c;
+    --link: color-mix(in srgb, var(--accent) 30%, #f2f3f5);
+  }
+}
+
+/* The `width` option: base.html puts width-narrow or width-wide on <body>. */
+.width-wide { --column: 52rem; }
+
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 1rem/1.6 var(--sans);
+  border-top: 6px solid var(--accent);
+}
+
+a { color: var(--link); text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+.column { max-width: var(--column); margin: 0 auto; padding: 0 1.25rem; }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+.skip { position: absolute; left: 1rem; top: -3rem; background: var(--page); padding: 0.5rem; }
+.skip:focus { top: 1rem; }
+
+/* Masthead: the blog's name on the left, the menu on the right. */
+.masthead { padding: 2rem 0 1rem; border-bottom: 1px solid var(--line); }
+.masthead-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.brand {
+  display: flex; align-items: center; gap: 0.6rem;
+  color: var(--ink); text-decoration: none;
+  font: 700 1.5rem/1.2 var(--serif);
+}
+.brand img { height: 2rem; width: auto; }
+.tagline { margin-top: 0.4rem; margin-bottom: 0; color: var(--muted); }
+
+nav ul { list-style: none; margin: 0; padding: 0; }
+.menu-inline { display: flex; gap: 1.25rem; }
+.menu-inline a, .menu-small a { color: var(--ink); text-decoration: none; }
+.menu-inline a[aria-current="page"], .menu-small a[aria-current="page"] {
+  text-decoration: underline; text-decoration-color: var(--link); text-decoration-thickness: 2px;
+}
+
+/* On phones the list hides and the <details> menu takes over. */
+.menu-small { display: none; position: relative; }
+.menu-small summary {
+  cursor: pointer; padding: 0.3rem 0.7rem;
+  border: 1px solid var(--line); border-radius: 4px;
+}
+.menu-small ul {
+  position: absolute; right: 0; z-index: 1; min-width: 10rem;
+  margin-top: 0.4rem; padding: 0.5rem 0;
+  background: var(--page); border: 1px solid var(--line); border-radius: 4px;
+}
+.menu-small li a { display: block; padding: 0.4rem 1rem; }
+
+@media (max-width: 40rem) {
+  .menu-inline { display: none; }
+  .menu-small { display: block; }
+}
+
+main { padding-top: 2rem; padding-bottom: 3rem; }
+
+h1, h2, h3, h4 { font-family: var(--serif); line-height: 1.25; }
+h1 { font-size: 2.1rem; margin: 0 0 1rem; }
+
+.section-title {
+  font: 600 0.8rem/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); margin: 2.5rem 0 0.5rem;
+}
+
+/* Post lists. */
+.entry-meta { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.entry { padding: 1.25rem 0; border-bottom: 1px solid var(--line); }
+.entry-title { font-size: 1.35rem; margin: 0.2rem 0 0.4rem; }
+.entry-title a, .lead-title a { color: var(--ink); text-decoration: none; }
+.entry-title a:hover, .lead-title a:hover { text-decoration: underline; }
+.entry-summary { margin: 0 0 0.6rem; font-family: var(--serif); }
+.empty { color: var(--muted); }
+
+.lead { background: var(--tint); padding: 1.5rem; border-radius: 6px; }
+.lead-title { font-size: 1.9rem; margin: 0.3rem 0 0.6rem; }
+.lead-summary { margin: 0; font: 1.1rem/1.6 var(--serif); }
+
+mark { background: var(--tint); color: inherit; box-shadow: inset 0 -2px var(--link); }
+
+.tag-list { display: flex; flex-wrap: wrap; gap: 0.4rem; list-style: none; margin: 0; padding: 0; }
+.tag-list a {
+  display: inline-block; padding: 0.1rem 0.6rem; font-size: 0.85rem;
+  border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none;
+}
+.tag-list a:hover { border-color: var(--ink); }
+
+.tag-index { list-style: none; padding: 0; }
+.tag-index li { display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+.count { color: var(--muted); font-size: 0.875rem; }
+
+.paging { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-top: 2rem; }
+.paging-number { color: var(--muted); font-size: 0.875rem; margin: 0 auto; }
+
+/* Search. */
+.search-form label { display: block; font-weight: 600; margin-bottom: 0.3rem; }
+.search-row { display: flex; gap: 0.5rem; }
+.search-row input, .search-row button { font: inherit; padding: 0.5rem 0.75rem; border-radius: 4px; }
+.search-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--page); color: var(--ink); }
+.search-row button { border: 1px solid var(--ink); background: var(--ink); color: var(--page); cursor: pointer; }
+.search-status { color: var(--muted); }
+
+/* One post. */
+.post-header { margin-bottom: 1.5rem; }
+.preview-banner { background: var(--tint); border-left: 4px solid var(--accent); padding: 0.75rem 1rem; }
+.outline { border-left: 2px solid var(--line); padding-left: 1rem; margin-bottom: 2rem; font-size: 0.9rem; }
+.outline h2 { font: 600 0.8rem/1.4 var(--sans); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 0.4rem; }
+.outline ol { list-style: none; margin: 0; padding: 0; }
+.outline-3 { padding-left: 1rem; }
+.fullscreen { font-size: 0.9rem; }
+.post-tags { margin-top: 2rem; }
+.neighbours { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-top: 2.5rem; }
+.neighbours a { display: block; padding: 1rem; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-decoration: none; }
+.neighbours a:hover { border-color: var(--ink); }
+.neighbours span { display: block; color: var(--muted); font-size: 0.8rem; }
+.neighbours .newer { grid-column: 2; text-align: right; }
+
+/* The post body: every block the editor makes. */
+.prose { font: 1.125rem/1.7 var(--serif); }
+.prose h2 { font-size: 1.5rem; margin: 2.2rem 0 0.6rem; }
+.prose h3 { font-size: 1.25rem; margin: 1.8rem 0 0.5rem; }
+.prose h4 { font-size: 1.05rem; margin: 1.5rem 0 0.4rem; }
+.prose img { max-width: 100%; height: auto; display: block; margin: 1.5rem auto; }
+.prose blockquote { margin: 1.5rem 0; padding: 0 0 0 1.25rem; border-left: 3px solid var(--accent); color: var(--muted); font-style: italic; }
+.prose code { font: 0.9em var(--mono); background: var(--tint); padding: 0.1em 0.3em; border-radius: 3px; }
+.prose pre { background: var(--tint); padding: 1rem; border-radius: 6px; overflow-x: auto; line-height: 1.5; }
+.prose pre code { background: none; padding: 0; }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0; }
+.prose ul, .prose ol { padding-left: 1.5rem; }
+.prose li > p { margin: 0.25rem 0; }
+.prose table { border-collapse: collapse; width: 100%; margin: 1.5rem 0; font: 0.95rem/1.5 var(--sans); }
+.prose th, .prose td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.prose th { background: var(--tint); }
+.prose th p, .prose td p { margin: 0; }
+.prose .align-center { text-align: center; }
+.prose .align-right { text-align: right; }
+.prose .align-justify { text-align: justify; }
+.prose .callout { margin: 1.5rem 0; padding: 0.75rem 1rem; border-radius: 6px; background: var(--tint); border-left: 4px solid var(--muted); }
+.prose .callout > :first-child { margin-top: 0; }
+.prose .callout > :last-child { margin-bottom: 0; }
+.prose .callout-tip { border-left-color: var(--accent); }
+.prose .callout-warning { border-left-color: var(--ink); font-weight: 600; }
+.prose .embed { margin: 1.5rem 0; aspect-ratio: 16 / 9; }
+.prose .embed iframe { width: 100%; height: 100%; border: 0; }
+
+/* An uploaded HTML page, in the frame the server builds. Give it a width
+   and a starting height; the server's script then fits the height. */
+.fp-html-frame iframe { width: 100%; height: 80vh; border: 0 }
+
+/* The author's font choices (render::doc::FONTS). No font files ship here:
+   each class asks for the font by name, in case the reader has it, then
+   falls back to the system's serif or sans. */
+.font-literata { font-family: Literata, var(--serif); }
+.font-lora { font-family: Lora, var(--serif); }
+.font-noto-serif { font-family: "Noto Serif", var(--serif); }
+.font-source-serif-4 { font-family: "Source Serif 4", var(--serif); }
+.font-be-vietnam-pro { font-family: "Be Vietnam Pro", var(--sans); }
+.font-inter { font-family: Inter, var(--sans); }
+
+.site-footer { border-top: 1px solid var(--line); padding: 1.5rem 0 2.5rem; color: var(--muted); font-size: 0.875rem; }
+.site-footer p { margin: 0.3rem 0; }
+.footer-note { color: var(--ink); }

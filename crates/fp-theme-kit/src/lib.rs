@@ -1,13 +1,15 @@
-//! The Featherpost theme kit (`fptk`): check and pack a theme folder with
-//! the admin's own rules. Every verdict comes from the `fp-theme` library
-//! (`fp_theme::check::check_zip`), the code the admin upload runs, so the
-//! kit cannot accept a theme the admin refuses.
+//! The Featherpost theme kit (`fptk`): start a theme from the starter, and
+//! check and pack a theme folder with the admin's own rules. Every verdict
+//! comes from the `fp-theme` library (`fp_theme::check::check_zip`), the
+//! code the admin upload runs, so the kit cannot accept a theme the admin
+//! refuses.
 //!
 //! `main.rs` only parses arguments and maps results to exit codes:
 //! `0` pass, `1` theme refused (or `--strict` with a warning), `2` usage
 //! or I/O.
 
 pub mod pack;
+pub mod starter;
 
 use fp_theme::CONTRACT_VERSION;
 

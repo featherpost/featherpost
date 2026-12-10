@@ -238,3 +238,51 @@ fn a_closed_pipe_is_not_a_panic() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(out.stderr.is_empty());
 }
+
+#[test]
+fn new_writes_the_starter_and_prints_the_next_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = fptk(dir.path(), &["new", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.contains("cd x\n"), "{text}");
+    assert!(text.contains("fptk dev .\n"), "{text}");
+    assert!(out.stderr.is_empty());
+    let manifest = fs::read_to_string(dir.path().join("x/theme.toml")).unwrap();
+    assert!(manifest.contains("name = \"x\""), "{manifest}");
+
+    let out = fptk(dir.path(), &["check", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+}
+
+#[test]
+fn new_takes_a_name_and_an_absolute_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("My Theme");
+    let out = fptk(
+        dir.path(),
+        &["new", target.to_str().unwrap(), "--name", "paper"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let manifest = fs::read_to_string(target.join("theme.toml")).unwrap();
+    assert!(manifest.contains("name = \"paper\""), "{manifest}");
+}
+
+#[test]
+fn new_refuses_a_folder_that_is_not_empty_or_a_bad_name() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("x")).unwrap();
+    fs::write(dir.path().join("x/a.txt"), "a").unwrap();
+    let out = fptk(dir.path(), &["new", "x"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
+
+    let out = fptk(dir.path(), &["new", "Bad Name"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).contains("--name"), "{}", stderr(&out));
+
+    let out = fptk(dir.path(), &["new", "y", "--name", "default"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!dir.path().join("y").exists());
+}

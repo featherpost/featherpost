@@ -1,0 +1,13 @@
+{#- tags.html: every tag (/tags).
+
+    Reads (besides what base.html reads):
+      tags   name, slug, url, count for each tag -#}
+{% extends "base.html" %}
+{% block title %}{{ t('tags.title') }} · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>{{ t('tags.title') }}</h1>
+<ul class="tag-index">
+{% for tag in tags %}<li><a href="{{ tag.url }}">{{ tag.name }}</a>
+<span class="count">{% if tag.count == 1 %}{{ t('tag.count_one') }}{% else %}{{ t('tag.count', n=tag.count) }}{% endif %}</span></li>
+{% endfor %}</ul>
+{% endblock %}

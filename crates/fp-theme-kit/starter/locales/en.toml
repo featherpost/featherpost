@@ -1,0 +1,44 @@
+# Every piece of text the theme shows, in English. vi.toml must have the
+# same keys. Templates call t('key'), or t('key', n=…) for a placeholder.
+"nav.posts" = "Posts"
+"nav.tags" = "Tags"
+"nav.search" = "Search"
+"nav.feed" = "RSS feed"
+"nav.menu" = "Menu"
+"nav.skip" = "Skip to content"
+
+"home.latest" = "Latest posts"
+"home.empty" = "Nothing here yet."
+"page.newer" = "Newer posts"
+"page.older" = "Older posts"
+"page.number" = "Page {n} of {total}"
+"page.nav" = "Pages"
+
+"post.minutes" = "{n} min read"
+"post.toc" = "On this page"
+"post.tags" = "Tags"
+"post.older" = "Older"
+"post.newer" = "Newer"
+"post.neighbours" = "More posts"
+"post.fullscreen" = "Open this page full screen"
+"preview.banner" = "Preview: this post is not published, and the link expires within 30 minutes."
+
+"tags.title" = "Tags"
+"tag.title" = "Tagged “{name}”"
+"tag.count" = "{n} posts"
+"tag.count_one" = "1 post"
+
+"search.title" = "Search"
+"search.label" = "Search the posts"
+"search.button" = "Search"
+"search.results" = "{n} results for “{q}”"
+"search.result_one" = "1 result for “{q}”"
+"search.none" = "Nothing matches “{q}”."
+"search.hint" = "Try a shorter word; accents are optional."
+"search.start" = "Type a word to search the posts."
+
+"error.title" = "Page not found"
+"error.body" = "There is nothing at this address. It may have moved or been removed."
+"error.home" = "Go to the home page"
+
+"footer.powered" = "Powered by Featherpost"

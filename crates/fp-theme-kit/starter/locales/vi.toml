@@ -1,0 +1,44 @@
+# Mọi chữ theme hiển thị, bằng tiếng Việt. Phải có đúng các khoá của
+# en.toml. Template gọi t('khoá'), hoặc t('khoá', n=…) khi có chỗ thay.
+"nav.posts" = "Bài viết"
+"nav.tags" = "Tag"
+"nav.search" = "Tìm kiếm"
+"nav.feed" = "Nguồn RSS"
+"nav.menu" = "Menu"
+"nav.skip" = "Đến nội dung chính"
+
+"home.latest" = "Bài mới"
+"home.empty" = "Chưa có bài nào."
+"page.newer" = "Bài mới hơn"
+"page.older" = "Bài cũ hơn"
+"page.number" = "Trang {n}/{total}"
+"page.nav" = "Các trang"
+
+"post.minutes" = "{n} phút đọc"
+"post.toc" = "Trong bài này"
+"post.tags" = "Tag"
+"post.older" = "Bài trước"
+"post.newer" = "Bài sau"
+"post.neighbours" = "Bài khác"
+"post.fullscreen" = "Mở trang này toàn màn hình"
+"preview.banner" = "Bản xem trước: bài chưa đăng, liên kết hết hạn sau 30 phút."
+
+"tags.title" = "Tag"
+"tag.title" = "Tag “{name}”"
+"tag.count" = "{n} bài"
+"tag.count_one" = "1 bài"
+
+"search.title" = "Tìm kiếm"
+"search.label" = "Tìm trong các bài viết"
+"search.button" = "Tìm"
+"search.results" = "{n} kết quả cho “{q}”"
+"search.result_one" = "1 kết quả cho “{q}”"
+"search.none" = "Không có bài nào khớp “{q}”."
+"search.hint" = "Thử từ ngắn hơn; gõ không dấu cũng được."
+"search.start" = "Gõ một từ để tìm trong các bài viết."
+
+"error.title" = "Không tìm thấy trang"
+"error.body" = "Địa chỉ này không có gì. Trang có thể đã được chuyển hoặc gỡ."
+"error.home" = "Về trang chủ"
+
+"footer.powered" = "Chạy bằng Featherpost"

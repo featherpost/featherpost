@@ -1,9 +1,10 @@
 # fp-theme-kit
 
 The Featherpost theme kit: a command-line tool, `fptk`, for theme authors.
-It checks a theme with the same code the admin runs on an upload (the
-`fp-theme` library), so a theme that passes `fptk check` is a theme the
-admin accepts, and it packs a theme folder into the zip you upload.
+It starts a new theme from a small starter theme, checks a theme with the
+same code the admin runs on an upload (the `fp-theme` library), so a theme
+that passes `fptk check` is a theme the admin accepts, and it packs a theme
+folder into the zip you upload.
 
 It needs no database, no server and no configuration.
 
@@ -23,6 +24,20 @@ fp-theme-kit 0.1.0 (theme contract 1)
 ```
 
 ## Commands
+
+### `fptk new <DIR> [--name <NAME>]`
+
+Writes the starter theme into `<DIR>`, which is created (or may exist if
+it is empty), then prints the next steps (`cd <DIR>`, `fptk dev .`).
+
+- The theme's name is `--name`, or else the folder's own name. Either way
+  it must be a valid theme name (1-40 lowercase letters, digits or `-`),
+  and `default` is taken by the built-in theme.
+- In `theme.toml` only `name` and `version` (`0.1.0`) change.
+- The starter (`crates/fp-theme-kit/starter/`, embedded in the binary) is
+  a complete theme with one option of each type, both languages, light and
+  dark styles, no web fonts and no script. It is licensed MIT-0: copy and
+  relicense it freely.
 
 ### `fptk check <PATH> [--json] [--strict]`
 
@@ -65,7 +80,7 @@ names ending in `~`, and `.zip` files at the top level (earlier packs).
 |------|---------|
 | 0 | the theme passes (warnings allowed, unless `--strict`) |
 | 1 | the theme is refused, or `--strict` and there is a warning |
-| 2 | usage or I/O problem: bad arguments, a path that is missing or unreadable, an output file that exists (`pack` without `--force`) |
+| 2 | usage or I/O problem: bad arguments, a path that is missing or unreadable, an output file that exists (`pack` without `--force`), a folder that is not empty or an invalid name (`new`) |
 
 Reports go to stdout; I/O problems print `error: …` on stderr.
 
@@ -84,4 +99,5 @@ yet: install from a checkout as above.
 
 ## License
 
-MIT OR Apache-2.0.
+MIT OR Apache-2.0. The starter theme in `starter/` is a separate work under
+MIT-0 (its own `LICENSE`).

@@ -1,0 +1,13 @@
+{#- 404.html: page not found. Receives only what base.html reads. -#}
+{% extends "base.html" %}
+{% block title %}{{ t('error.title') }} · {{ site.title }}{% endblock %}
+{% block meta %}
+<meta name="robots" content="noindex">
+{%- endblock %}
+{#- A missing page has no canonical address. #}
+{% block canonical %}{% endblock %}
+{% block content %}
+<h1>{{ t('error.title') }}</h1>
+<p>{{ t('error.body') }}</p>
+<p><a href="{{ nav.home }}">{{ t('error.home') }}</a></p>
+{% endblock %}

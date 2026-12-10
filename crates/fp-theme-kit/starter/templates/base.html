@@ -1,0 +1,77 @@
+{#- base.html: the frame every page shares. The other templates extend it
+    and fill its blocks: title, meta, canonical and content.
+
+    Reads (docs/themes.md §5), available in every template:
+      site        title, description, language, logo?, icon?
+      nav         home, posts, tags, search, feed (paths)
+      section     home | posts | tags | search: marks the current menu item
+      canonical   absolute URL of this page
+      theme_name  this theme's name
+      year        the current year, for the footer
+      options     accent, width, footer_note (theme.toml)
+    Helpers: t('key') for a string, asset_url('file') for a file in assets/.
+    Everything printed with {{ }} is escaped; nothing here is marked safe. -#}
+<!doctype html>
+<html lang="{{ site.language }}" data-theme="{{ theme_name }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site.title }}{% endblock %}</title>
+{%- block meta %}
+{% if site.description %}<meta name="description" content="{{ site.description }}">
+{% endif %}<meta property="og:title" content="{{ site.title }}">
+<meta property="og:type" content="website">
+{%- endblock %}
+{#- 404 and previews empty this block: they have no canonical address. #}
+{%- block canonical %}
+<link rel="canonical" href="{{ canonical }}">
+<meta property="og:url" content="{{ canonical }}">
+{%- endblock %}
+<link rel="alternate" type="application/rss+xml" title="{{ site.title }}" href="{{ nav.feed }}">
+{#- The blog's own icon when the owner set one, else the theme's. #}
+{% if site.icon %}<link rel="icon" type="{{ site.icon.type }}" href="{{ site.icon.url }}">
+<link rel="apple-touch-icon" href="{{ site.icon.url }}">
+{% else %}<link rel="icon" type="image/svg+xml" href="{{ asset_url('icon.svg') }}">
+{% endif %}<link rel="stylesheet" href="{{ asset_url('style.css') }}">
+{#- Only a colour option may go inside <style>: its value is always a
+    checked #rrggbb. Never put a text option here. #}
+<style>:root{--accent:{{ options.accent }}}</style>
+</head>
+{#- The `width` option becomes a class; style.css sets the column width. #}
+<body class="width-{{ options.width }}">
+<a class="skip" href="#content">{{ t('nav.skip') }}</a>
+{#- The menu links, written once and used twice below. -#}
+{% macro menu_links() %}
+<li><a href="{{ nav.posts }}"{% if section == "posts" %} aria-current="page"{% endif %}>{{ t('nav.posts') }}</a></li>
+<li><a href="{{ nav.tags }}"{% if section == "tags" %} aria-current="page"{% endif %}>{{ t('nav.tags') }}</a></li>
+<li><a href="{{ nav.search }}"{% if section == "search" %} aria-current="page"{% endif %}>{{ t('nav.search') }}</a></li>
+{% endmacro %}
+<header class="masthead">
+<div class="column masthead-inner">
+<a class="brand" href="{{ nav.home }}"{% if section == "home" %} aria-current="page"{% endif %}>
+{%- if site.logo %}<img src="{{ site.logo.url }}" alt="" width="{{ site.logo.width }}" height="{{ site.logo.height }}">{% endif -%}
+<span>{{ site.title }}</span></a>
+<nav aria-label="{{ t('nav.menu') }}">
+{#- Wide screens show the list; phones get a <details> menu that opens
+    without any script (themes run none). CSS shows one or the other. #}
+<ul class="menu-inline">{{ menu_links() }}</ul>
+<details class="menu-small">
+<summary>{{ t('nav.menu') }}</summary>
+<ul>{{ menu_links() }}</ul>
+</details>
+</nav>
+</div>
+{% if site.description %}<p class="column tagline">{{ site.description }}</p>
+{% endif %}</header>
+<main id="content" class="column">
+{% block content %}{% endblock %}
+</main>
+<footer class="site-footer">
+<div class="column">
+{#- A text option is plain text: escaped like everything else. #}
+{% if options.footer_note %}<p class="footer-note">{{ options.footer_note }}</p>
+{% endif %}<p>© {{ year }} {{ site.title }} · <a href="{{ nav.feed }}">{{ t('nav.feed') }}</a> · {{ t('footer.powered') }}</p>
+</div>
+</footer>
+</body>
+</html>

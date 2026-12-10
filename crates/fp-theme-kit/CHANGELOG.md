@@ -7,6 +7,8 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ### Added
 
+- `fptk new <DIR> [--name <NAME>]`: a new theme folder from the embedded
+  starter theme (MIT-0), renamed, at version `0.1.0`.
 - `fptk check <PATH> [--json] [--strict]`: the admin's upload check on a
   theme folder or zip, with the same output as `featherpost theme check`.
 - `fptk pack <DIR> [--out <PATH>] [--force]`: a deterministic

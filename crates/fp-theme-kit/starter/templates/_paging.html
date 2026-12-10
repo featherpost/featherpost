@@ -1,0 +1,13 @@
+{#- _paging.html: links to newer and older pages of a list. Included by
+    index.html, tag.html and search.html.
+
+    Reads:
+      page   number, total_pages, newer_url?, older_url?
+             (newer_url and older_url are none on the first and last page) -#}
+{% if page.newer_url or page.older_url %}
+<nav class="paging" aria-label="{{ t('page.nav') }}">
+{% if page.newer_url %}<a rel="prev" href="{{ page.newer_url }}">← {{ t('page.newer') }}</a>{% endif %}
+<span class="paging-number">{{ t('page.number', n=page.number, total=page.total_pages) }}</span>
+{% if page.older_url %}<a rel="next" href="{{ page.older_url }}">{{ t('page.older') }} →</a>{% endif %}
+</nav>
+{% endif %}

@@ -1,0 +1,44 @@
+# The manifest: the four fields below are required (docs/themes.md §2).
+# `fptk new` sets your name and version 0.1.0. Change `license` (and the
+# LICENSE file) to the licence you want to publish your theme under.
+name = "starter"         # 1-40 lowercase letters, digits or '-'; "default" is taken
+version = "1.0.0"        # MAJOR.MINOR.PATCH; raise it before each upload
+featherpost = "1"        # the theme contract this theme follows
+license = "MIT-0"
+
+# Options: settings the site owner changes in the admin (Themes › Options).
+# Templates read them as `options.<key>`. There is one of each type here;
+# delete the ones you do not need, and the templates' uses with them.
+
+# A colour, always a checked `#rrggbb`: the only kind of option that is
+# safe inside <style> (see templates/base.html).
+[[options]]
+key = "accent"
+type = "color"
+default = "#15171c"
+label = { en = "Accent colour", vi = "Màu nhấn" }
+
+# One value out of a list: base.html puts it in a class on <body>.
+[[options]]
+key = "width"
+type = "select"
+default = "narrow"
+label = { en = "Page width", vi = "Độ rộng trang" }
+choices = [
+  { value = "narrow", label = { en = "Narrow", vi = "Hẹp" } },
+  { value = "wide", label = { en = "Wide", vi = "Rộng" } },
+]
+
+# On or off: shows the reading time in post lists and on posts.
+[[options]]
+key = "show_reading_time"
+type = "boolean"
+default = true
+label = { en = "Show the reading time", vi = "Hiện thời gian đọc" }
+
+# One line of text, at most 200 characters, may be empty: a footer note.
+[[options]]
+key = "footer_note"
+type = "text"
+default = ""
+label = { en = "Footer note", vi = "Ghi chú cuối trang" }
