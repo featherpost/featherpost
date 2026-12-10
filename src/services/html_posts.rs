@@ -48,6 +48,9 @@ const SINGLE_ENTRY: &str = "index.html";
 /// Most characters of entry text kept for search.
 const MAX_TEXT_CHARS: usize = 100_000;
 
+/// Most characters of a version's stored excerpt.
+pub const EXCERPT_CHARS: usize = 300;
+
 /// The parts of the application state the HTML post services work on (see
 /// `AppState::html_parts`).
 pub struct HtmlParts<'a> {
@@ -58,7 +61,8 @@ pub struct HtmlParts<'a> {
 }
 
 /// How an HTML post is shown on the public site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DisplayMode {
     /// In a frame inside the theme's post page.
     Embedded,
@@ -114,6 +118,10 @@ pub struct HtmlVersion {
     pub sha256: String,
     /// Paths of the upload that were not stored.
     pub skipped: Vec<String>,
+    /// Words of the entry page's visible text.
+    pub word_count: i64,
+    /// The start of that text, at most [`EXCERPT_CHARS`] characters.
+    pub excerpt: String,
     pub created_at: String,
     pub created_by: Option<i64>,
     /// Whether it is the post's live version.
@@ -136,10 +144,64 @@ impl HtmlVersion {
             size_bytes: row.size_bytes,
             sha256: row.sha256,
             skipped,
+            word_count: row.word_count,
+            excerpt: row.excerpt,
             created_at: row.created_at,
             created_by: row.created_by,
         }
     }
+}
+
+/// What the public site needs to show an HTML post: which file of which
+/// version to frame, and how.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HtmlView {
+    pub post_id: i64,
+    pub version: i64,
+    /// Path of the entry page inside the version folder.
+    pub entry: String,
+    pub mode: DisplayMode,
+}
+
+impl HtmlView {
+    /// The view of `post` at its current version, read from the version
+    /// row `row`. An unknown stored mode shows the post embedded.
+    pub(crate) fn new(post: &Post, row: &VersionRow) -> Self {
+        Self {
+            post_id: post.id,
+            version: row.version,
+            entry: row.entry_file.clone(),
+            mode: DisplayMode::parse(&post.display_mode).unwrap_or(DisplayMode::Embedded),
+        }
+    }
+}
+
+/// The start of `text` for lists and feeds: at most `max` characters, cut
+/// after the last whole word that fits (a single longer word is cut).
+pub fn excerpt(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut chars = 0;
+    for word in text.split_whitespace() {
+        let len = word.chars().count();
+        let sep = usize::from(chars > 0);
+        if chars + sep + len > max {
+            if chars == 0 {
+                out = word.chars().take(max).collect();
+            }
+            break;
+        }
+        if sep == 1 {
+            out.push(' ');
+        }
+        out.push_str(word);
+        chars += sep + len;
+    }
+    out
+}
+
+/// The number of words in `text` (runs of non-space characters).
+fn word_count(text: &str) -> i64 {
+    i64::try_from(text.split_whitespace().count()).unwrap_or(i64::MAX)
 }
 
 /// The folder of version `version` of post `post_id`.
@@ -459,6 +521,8 @@ struct Staged {
     skipped: Vec<String>,
     title: Option<String>,
     text: String,
+    word_count: i64,
+    excerpt: String,
 }
 
 /// Check the upload and write its files to `pages/.tmp-<random>/`, off
@@ -485,6 +549,8 @@ async fn stage(pages_dir: &Path, upload_name: &str, bytes: &[u8]) -> Result<Stag
             sha256,
             skipped: bundle.skipped,
             title: bundle.title,
+            word_count: word_count(&bundle.text),
+            excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
             text: bundle.text,
         })
     })
@@ -514,6 +580,8 @@ async fn add_staged(
             size_bytes: i64::try_from(staged.size_bytes).unwrap_or(i64::MAX),
             sha256: &staged.sha256,
             skipped: &skipped,
+            word_count: staged.word_count,
+            excerpt: &staged.excerpt,
             created_by: Some(actor.id),
         },
     )
@@ -1001,6 +1069,22 @@ mod tests {
             let _ = page_text(page);
         }
         assert_eq!(page_text(b"\xff<p>ok</p>").text, "\u{fffd} ok");
+    }
+
+    #[test]
+    fn excerpts_end_at_a_word_boundary() {
+        assert_eq!(excerpt("one two three", 9), "one two");
+        assert_eq!(excerpt("one two three", 7), "one two");
+        assert_eq!(excerpt("one two three", 13), "one two three");
+        assert_eq!(excerpt("  a \n b  ", 10), "a b");
+        assert_eq!(excerpt("", 10), "");
+        assert_eq!(excerpt("abcdefghij klm", 4), "abcd");
+        let long = "lời chào ".repeat(100);
+        let cut = excerpt(&long, EXCERPT_CHARS);
+        assert!(cut.chars().count() <= EXCERPT_CHARS);
+        assert_eq!(cut.chars().count(), 300, "{cut}");
+        assert!(long.starts_with(&cut) && long[cut.len()..].starts_with(' '));
+        assert_eq!(word_count(" a b\tc\n"), 3);
     }
 
     #[test]

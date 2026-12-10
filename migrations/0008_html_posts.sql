@@ -16,6 +16,8 @@ CREATE TABLE html_page_versions (
     size_bytes INTEGER NOT NULL,                -- stored files, in bytes
     sha256     TEXT NOT NULL,                   -- of the upload, lowercase hex
     skipped    TEXT NOT NULL DEFAULT '[]',      -- JSON array of paths not stored (type not allowed)
+    word_count INTEGER NOT NULL DEFAULT 0,      -- words of the entry page's visible text (reading time)
+    excerpt    TEXT NOT NULL DEFAULT '',        -- start of that text, <= 300 chars, cut at a word boundary
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     UNIQUE (post_id, version)

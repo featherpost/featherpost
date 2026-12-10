@@ -20,10 +20,11 @@
 <p class="meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time> · {{ t('post.minutes', n=post.reading_minutes) }}</p>
 </header>
 <div class="prose">
-{# body_html is sanitised by render::doc and ammonia: the only |safe in the theme. #}
+{# body_html is sanitised by render::doc and ammonia (an HTML post: the server's frame markup): the only |safe in the theme. #}
 {{ post.body_html|safe }}
 </div>
-{% if older or newer %}<nav class="neighbours">
+{% if post.html %}<p class="html-fullscreen-link"><a class="html-fullscreen" href="{{ post.html.url }}">{{ t('post.fullscreen') }}</a></p>
+{% endif %}{% if older or newer %}<nav class="neighbours">
 {% if older %}<a class="neighbour neighbour-older" href="{{ older.url }}"><span class="neighbour-label">← {{ t('post.previous') }}</span><span class="neighbour-title">{{ older.title }}</span></a>
 {% endif %}{% if newer %}<a class="neighbour neighbour-newer" href="{{ newer.url }}"><span class="neighbour-label">{{ t('post.next') }} →</span><span class="neighbour-title">{{ newer.title }}</span></a>
 {% endif %}</nav>

@@ -1,4 +1,6 @@
-//! `GET /posts/{slug}`: one published post.
+//! `GET /posts/{slug}`: one published post. An HTML post is framed in the
+//! theme's `post.html` (embedded) or shown on a bare page (full screen),
+//! see `web::frame`.
 
 use axum::Router;
 use axum::extract::{Path, State};
@@ -7,11 +9,13 @@ use axum::response::Response;
 use axum::routing::get;
 use minijinja::{Value, context};
 
-use super::{Request, finish, headers, tag_ref, url};
+use super::{Request, finish, headers, html_ref, tag_ref, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
+use crate::services::html_posts::{DisplayMode, HtmlView};
 use crate::services::posts::PostLink;
+use crate::web::{frame, pages};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/posts/{slug}", get(show))
@@ -37,6 +41,25 @@ async fn render(
     let post = services::posts::published_by_slug(&state.db, slug)
         .await?
         .ok_or(AppError::NotFound)?;
+    let shown = post
+        .html
+        .as_ref()
+        .map(|view| (view, page_src(state, view, false)));
+    if let Some((view, src)) = &shown
+        && view.mode == DisplayMode::Fullscreen
+    {
+        let site = services::settings::site(&state.db).await?;
+        let page = frame::fullscreen_page(site.language.code(), &site.title, &post.title, src);
+        let csp = headers::html_post_csp(&state.cfg, false);
+        return Ok(headers::page_with_csp(req_headers, page, csp));
+    }
+    let (body_html, html) = match &shown {
+        Some((view, src)) => (
+            frame::embedded_html(src, &post.title),
+            html_value(state, view),
+        ),
+        None => (post.body_html, Value::from(())),
+    };
     let (older, newer) = services::posts::neighbours(&state.db, post.id).await?;
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
@@ -46,7 +69,7 @@ async fn render(
             url => url(path.to_string()),
             slug => post.slug,
             published_at => post.published_at,
-            body_html => post.body_html,
+            body_html => body_html,
             tags => post.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
             outline => post
                 .outline
@@ -54,25 +77,86 @@ async fn render(
                 .map(|h| context! { level => h.level, id => h.id.as_str(), text => h.text.as_str() })
                 .collect::<Vec<_>>(),
             reading_minutes => post.reading_minutes,
+            kind => post.kind,
+            html => html,
         },
         older => older.map(link),
         newer => newer.map(link),
         preview => false,
         ..req.ctx(path)
     };
-    let html = req.render(state, "post.html", ctx)?;
-    Ok(headers::page(req_headers, html))
+    let rendered = req.render(state, "post.html", ctx)?;
+    Ok(match shown {
+        Some(_) => {
+            let csp = headers::html_post_csp(&state.cfg, true);
+            headers::page_with_csp(req_headers, rendered, csp)
+        }
+        None => headers::page(req_headers, rendered),
+    })
+}
+
+/// The URL the frame of an HTML post loads: the public URL of its current
+/// version, or for a preview a signed preview URL of that version.
+fn page_src(state: &AppState, view: &HtmlView, preview: bool) -> String {
+    if preview {
+        pages::preview_page_url(state, view.post_id, view.version, &view.entry)
+    } else {
+        pages::page_url(&state.cfg, view.post_id, view.version, &view.entry)
+    }
+}
+
+/// `post.html` of the contract for an HTML post: `{ url, mode }`. The URL
+/// is always the public one (a "full screen" link for themes).
+fn html_value(state: &AppState, view: &HtmlView) -> Value {
+    html_ref(
+        &state.cfg,
+        view.post_id,
+        view.version,
+        &view.entry,
+        view.mode.as_str(),
+    )
+}
+
+/// What a rendered preview frames, so its caller can set the policy.
+pub(crate) enum Framed {
+    /// A text post: nothing.
+    Nothing,
+    /// An embedded HTML post: a frame and the height listener.
+    WithListener,
+    /// A full-screen HTML post: the bare page, a frame and no script.
+    Bare,
 }
 
 /// A preview of `post` through `post.html`: the post's newest text with the
 /// theme's preview banner, no neighbours. Not cached, not run through the
-/// page cache; the caller sets the preview headers.
+/// page cache; the caller sets the preview headers. An HTML post frames a
+/// signed preview URL of its current version, embedded or on the bare
+/// full-screen page as its display mode says.
 pub(crate) async fn render_preview(
     state: &AppState,
     req_headers: &HeaderMap,
     post: services::posts::PreviewPost,
-) -> Result<String, AppError> {
+) -> Result<(String, Framed), AppError> {
     let path = format!("/preview/{}", post.id);
+    let shown = post
+        .html
+        .as_ref()
+        .map(|view| (view, page_src(state, view, true)));
+    if let Some((view, src)) = &shown
+        && view.mode == DisplayMode::Fullscreen
+    {
+        let site = services::settings::site(&state.db).await?;
+        let page = frame::fullscreen_page(site.language.code(), &site.title, &post.title, src);
+        return Ok((page, Framed::Bare));
+    }
+    let (body_html, html, framed) = match &shown {
+        Some((view, src)) => (
+            frame::embedded_html(src, &post.title),
+            html_value(state, view),
+            Framed::WithListener,
+        ),
+        None => (post.body_html, Value::from(()), Framed::Nothing),
+    };
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         post => context! {
@@ -81,7 +165,7 @@ pub(crate) async fn render_preview(
             url => url(path.clone()),
             slug => "",
             published_at => post.published_at,
-            body_html => post.body_html,
+            body_html => body_html,
             tags => post.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
             outline => post
                 .outline
@@ -89,13 +173,15 @@ pub(crate) async fn render_preview(
                 .map(|h| context! { level => h.level, id => h.id.as_str(), text => h.text.as_str() })
                 .collect::<Vec<_>>(),
             reading_minutes => post.reading_minutes,
+            kind => post.kind,
+            html => html,
         },
         older => Value::from(()),
         newer => Value::from(()),
         preview => true,
         ..req.ctx(&path)
     };
-    req.render(state, "post.html", ctx)
+    Ok((req.render(state, "post.html", ctx)?, framed))
 }
 
 /// `PostLink` of the contract.

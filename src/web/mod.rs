@@ -3,6 +3,7 @@ pub mod api;
 pub(crate) mod client_ip;
 pub(crate) mod cookies;
 pub(crate) mod extract;
+pub mod frame;
 pub mod health;
 pub(crate) mod middleware;
 pub mod pages;

@@ -111,8 +111,8 @@ async fn render(
             .map(|item| {
                 context! {
                     title_marks => marks(&item.title, &query),
-                    summary_marks => marks(&item.summary, &query),
-                    ..post_item(item)
+                    summary_marks => marks(item.summary_or_excerpt(), &query),
+                    ..post_item(&state.cfg, item)
                 }
             })
             .collect::<Vec<_>>(),

@@ -9,7 +9,7 @@ mod search;
 mod tags;
 pub(crate) mod theme_preview;
 
-pub(crate) use posts::render_preview;
+pub(crate) use posts::{Framed, render_preview};
 
 use std::sync::Arc;
 
@@ -94,6 +94,7 @@ async fn page_cache(State(state): State<AppState>, req: HttpRequest, next: Next)
         content_type: document.content_type,
         body,
         etag: document.etag,
+        csp: document.csp,
     };
     let res = headers::cached(&request_headers, &page);
     if cacheable {
@@ -317,16 +318,34 @@ impl Request {
     }
 }
 
-/// A post in a list (`PostItem` of the contract).
-fn post_item(item: &PostListItem) -> Value {
+/// A post in a list (`PostItem` of the contract). An HTML post without a
+/// summary shows the excerpt of its current version instead.
+fn post_item(cfg: &Config, item: &PostListItem) -> Value {
     let slug = item.slug.as_deref().unwrap_or_default();
+    let html = match (&item.html_version, &item.html_entry) {
+        (Some(version), Some(entry)) if item.kind == "html" => {
+            html_ref(cfg, item.id, *version, entry, &item.display_mode)
+        }
+        _ => Value::from(()),
+    };
     context! {
         title => item.title.as_str(),
-        summary => item.summary.as_str(),
+        summary => item.summary_or_excerpt(),
         url => url(format!("/posts/{slug}")),
         published_at => item.published_at.as_deref().unwrap_or_default(),
         reading_minutes => item.reading_minutes,
         tags => item.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
+        kind => item.kind.as_str(),
+        html => html,
+    }
+}
+
+/// `post.html` / `PostItem.html` of the contract: `{ url, mode }`, the
+/// public URL of the current version's entry page and the display mode.
+fn html_ref(cfg: &Config, post_id: i64, version: i64, entry: &str, mode: &str) -> Value {
+    context! {
+        url => url(crate::web::pages::page_url(cfg, post_id, version, entry)),
+        mode => mode,
     }
 }
 

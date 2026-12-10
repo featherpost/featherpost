@@ -114,7 +114,7 @@ async fn page(
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         tag => context! { name => tag.name.as_str(), slug => tag.slug.as_str() },
-        posts => listed.items.iter().map(post_item).collect::<Vec<_>>(),
+        posts => listed.items.iter().map(|item| post_item(&state.cfg, item)).collect::<Vec<_>>(),
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         ..req.ctx(&page_path(slug, number))
     };

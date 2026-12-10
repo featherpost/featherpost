@@ -10,10 +10,11 @@ use crate::db::{self, Db};
 use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
+use crate::services::ServiceError;
+use crate::services::html_posts::{self, HtmlView};
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
-use crate::services::{ServiceError, html_posts};
 
 pub use crate::repo::posts::PostRow as Post;
 pub use crate::repo::posts::TagRef;
@@ -80,17 +81,19 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
     Ok(id)
 }
 
-/// Save the editor's content as a new revision.
+/// Save the editor's content as a new revision. An HTML post is
+/// `NotFound`: its content is its uploaded versions.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, id).await?;
     save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
 
 /// Store unsaved work. Readers keep seeing the last manual save.
-/// Returns when it was stored (RFC 3339, UTC).
+/// Returns when it was stored (RFC 3339, UTC). An HTML post is `NotFound`,
+/// as for [`save`]: it has no rich text.
 pub async fn autosave(
     db: &Db,
     actor: &User,
@@ -103,7 +106,7 @@ pub async fn autosave(
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    editable_post(&mut tx, id).await?;
+    editable_text_post(&mut tx, id).await?;
     let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
         &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
@@ -113,9 +116,11 @@ pub async fn autosave(
     Ok(saved_at)
 }
 
+/// A rich-text post for the editor; an HTML post is `NotFound`.
 pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
+        .filter(|post| post.kind != "html")
         .ok_or(ServiceError::NotFound)?;
     let revision_id = post
         .current_revision_id
@@ -147,16 +152,38 @@ pub struct PreviewPost {
     pub tags: Vec<Tag>,
     pub outline: Vec<Heading>,
     pub reading_minutes: u32,
+    /// `text` or `html`.
+    pub kind: String,
+    /// For an HTML post: its current version, framed by the web layer
+    /// (`body_html` is then empty).
+    pub html: Option<HtmlView>,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
 /// else the current revision, whatever the status. A trashed post is
-/// `NotFound`. A post without a publish date shows `now` as its date.
+/// `NotFound`. A post without a publish date shows `now` as its date. An
+/// HTML post shows its current version, whatever the status.
 pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPost, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
         .ok_or(ServiceError::NotFound)?;
+    if post.kind == "html" {
+        let row = current_html_version(db, &post).await?;
+        let tags = repo::tags::for_post(&db.read, id).await?;
+        return Ok(PreviewPost {
+            id,
+            html: Some(HtmlView::new(&post, &row)),
+            title: post.title,
+            summary: post.summary,
+            published_at: post.published_at.unwrap_or_else(|| now.to_string()),
+            body_html: String::new(),
+            tags,
+            outline: Vec::new(),
+            reading_minutes: reading_minutes(row.word_count),
+            kind: post.kind,
+        });
+    }
     let revision = match repo::revisions::find_autosave(&db.read, id).await? {
         Some(autosave) => autosave,
         None => {
@@ -178,7 +205,24 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
         tags,
         outline: parse_outline(&revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
+        kind: post.kind,
+        html: None,
     })
+}
+
+/// The live version of an HTML post; a missing one is an internal error
+/// (every HTML post is created with its first version).
+async fn current_html_version(
+    db: &Db,
+    post: &Post,
+) -> Result<repo::html_pages::VersionRow, ServiceError> {
+    let version_id = post
+        .current_html_version_id
+        .ok_or_else(|| anyhow::anyhow!("HTML post {} has no current version", post.id))?;
+    Ok(repo::html_pages::find_by_id(&db.read, version_id)
+        .await?
+        .filter(|row| row.post_id == post.id)
+        .ok_or_else(|| anyhow::anyhow!("HTML version {version_id} missing"))?)
 }
 
 /// `Ok` when a preview link may be made for the post: it exists and is
@@ -217,7 +261,7 @@ pub async fn restore_revision(
     revision_id: i64,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, id).await?;
     let old = repo::revisions::find(&mut *tx, revision_id)
         .await?
         .filter(|rev| rev.post_id == id)
@@ -472,9 +516,11 @@ pub struct PublicPost {
     pub title: String,
     pub summary: String,
     pub published_at: String,
-    /// Sanitised HTML from `render::doc`.
+    /// Sanitised HTML from `render::doc`; empty for an HTML post (the web
+    /// layer frames `html`).
     pub body_html: String,
-    /// Plain text of the body, for the feed's description fallback.
+    /// Plain text of the body, for the feed's description fallback; for an
+    /// HTML post the stored excerpt of its current version.
     #[serde(skip)]
     pub body_text: String,
     pub fonts: Vec<String>,
@@ -483,6 +529,10 @@ pub struct PublicPost {
     pub outline: Vec<Heading>,
     /// Estimated reading time, at least 1.
     pub reading_minutes: u32,
+    /// `text` or `html`.
+    pub kind: String,
+    /// For an HTML post: the current version to frame and the display mode.
+    pub html: Option<HtmlView>,
 }
 
 /// Words read per minute for `reading_minutes`.
@@ -533,6 +583,24 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
 
 /// The theme's view of a published post.
 async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, ServiceError> {
+    if post.kind == "html" {
+        let row = current_html_version(db, &post).await?;
+        let tags = repo::tags::for_post(&db.read, post.id).await?;
+        let html = HtmlView::new(&post, &row);
+        return Ok(html_public_post(
+            PostFields {
+                id: post.id,
+                slug: post.slug,
+                title: post.title,
+                summary: post.summary,
+                published_at: post.published_at,
+            },
+            html,
+            row.excerpt,
+            row.word_count,
+            tags,
+        ));
+    }
     let revision_id = post
         .current_revision_id
         .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
@@ -594,6 +662,34 @@ fn build_public_post(post: PostFields, revision: RevisionFields<'_>, tags: Vec<T
         tags,
         outline: parse_outline(revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
+        kind: "text".to_string(),
+        html: None,
+    }
+}
+
+/// The [`PublicPost`] of an HTML post: no body (the web layer frames
+/// `html`), its excerpt as the plain text, no fonts or outline.
+fn html_public_post(
+    post: PostFields,
+    html: HtmlView,
+    excerpt: String,
+    word_count: i64,
+    tags: Vec<Tag>,
+) -> PublicPost {
+    PublicPost {
+        id: post.id,
+        slug: post.slug.unwrap_or_default(),
+        title: post.title,
+        summary: post.summary,
+        published_at: post.published_at.unwrap_or_default(),
+        body_html: String::new(),
+        body_text: excerpt,
+        fonts: Vec::new(),
+        tags,
+        outline: Vec::new(),
+        reading_minutes: reading_minutes(word_count),
+        kind: "html".to_string(),
+        html: Some(html),
     }
 }
 
@@ -634,24 +730,37 @@ pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, Ser
     Ok(rows
         .into_iter()
         .map(|row| {
-            build_public_post(
-                PostFields {
-                    id: row.id,
-                    slug: row.slug,
-                    title: row.title,
-                    summary: row.summary,
-                    published_at: row.published_at,
-                },
-                RevisionFields {
-                    id: row.revision_id,
-                    body_html: row.body_html,
-                    body_text: row.body_text,
-                    fonts_used: &row.fonts_used,
-                    outline_json: &row.outline_json,
-                    word_count: row.word_count,
-                },
-                row.tags,
-            )
+            let fields = PostFields {
+                id: row.id,
+                slug: row.slug,
+                title: row.title,
+                summary: row.summary,
+                published_at: row.published_at,
+            };
+            match (row.html_version, row.html_entry) {
+                (Some(version), Some(entry)) if row.kind == "html" => {
+                    let html = HtmlView {
+                        post_id: row.id,
+                        version,
+                        entry,
+                        mode: html_posts::DisplayMode::parse(&row.display_mode)
+                            .unwrap_or(html_posts::DisplayMode::Embedded),
+                    };
+                    html_public_post(fields, html, row.body_text, row.word_count, row.tags)
+                }
+                _ => build_public_post(
+                    fields,
+                    RevisionFields {
+                        id: row.revision_id.unwrap_or_default(),
+                        body_html: row.body_html,
+                        body_text: row.body_text,
+                        fonts_used: &row.fonts_used,
+                        outline_json: &row.outline_json,
+                        word_count: row.word_count,
+                    },
+                    row.tags,
+                ),
+            }
         })
         .collect())
 }
@@ -968,6 +1077,17 @@ async fn editable_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, Servi
         .ok_or(ServiceError::NotFound)?;
     if post.deleted_at.is_some() {
         return Err(ServiceError::Conflict("in_trash"));
+    }
+    Ok(post)
+}
+
+/// The post, if it is a rich-text post not in the trash: an HTML post is
+/// `NotFound` (it has no revisions to edit), a trashed one
+/// `Conflict("in_trash")`.
+async fn editable_text_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    let post = editable_post(tx, id).await?;
+    if post.kind == "html" {
+        return Err(ServiceError::NotFound);
     }
     Ok(post)
 }

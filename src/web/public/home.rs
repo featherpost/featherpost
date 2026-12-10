@@ -83,7 +83,11 @@ async fn list(
     if number > total_pages {
         return Err(AppError::NotFound);
     }
-    let mut items: Vec<Value> = listed.items.iter().map(post_item).collect();
+    let mut items: Vec<Value> = listed
+        .items
+        .iter()
+        .map(|item| post_item(&state.cfg, item))
+        .collect();
     let lead = if front && !items.is_empty() {
         Some(items.remove(0))
     } else {

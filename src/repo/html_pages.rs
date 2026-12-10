@@ -15,6 +15,10 @@ pub struct VersionRow {
     pub sha256: String,
     /// JSON array of the paths that were not stored.
     pub skipped: String,
+    /// Words of the entry page's visible text.
+    pub word_count: i64,
+    /// The start of that text (at most 300 characters).
+    pub excerpt: String,
     pub created_at: String,
     pub created_by: Option<i64>,
 }
@@ -28,18 +32,21 @@ pub struct NewVersion<'a> {
     pub size_bytes: i64,
     pub sha256: &'a str,
     pub skipped: &'a str,
+    pub word_count: i64,
+    pub excerpt: &'a str,
     pub created_by: Option<i64>,
 }
 
 const COLUMNS: &str = "id, post_id, version, entry_file, file_count, size_bytes, sha256, \
-                       skipped, created_at, created_by";
+                       skipped, word_count, excerpt, created_at, created_by";
 
 /// Insert a version; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, v: &NewVersion<'_>) -> anyhow::Result<i64> {
     let done = sqlx::query(
         "INSERT INTO html_page_versions \
-         (post_id, version, entry_file, file_count, size_bytes, sha256, skipped, created_by) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+         (post_id, version, entry_file, file_count, size_bytes, sha256, skipped, word_count, \
+         excerpt, created_by) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(v.post_id)
     .bind(v.version)
@@ -48,6 +55,8 @@ pub async fn insert(db: impl SqliteExecutor<'_>, v: &NewVersion<'_>) -> anyhow::
     .bind(v.size_bytes)
     .bind(v.sha256)
     .bind(v.skipped)
+    .bind(v.word_count)
+    .bind(v.excerpt)
     .bind(v.created_by)
     .execute(db)
     .await
@@ -122,6 +131,8 @@ mod tests {
             size_bytes: 10,
             sha256: "ab",
             skipped: "[]",
+            word_count: 3,
+            excerpt: "a b c",
             created_by: None,
         }
     }
@@ -143,6 +154,7 @@ mod tests {
         let row = find(&db.read, post, 1).await.unwrap().unwrap();
         assert_eq!(row.id, a);
         assert!(row.created_at.ends_with('Z'));
+        assert_eq!((row.word_count, row.excerpt.as_str()), (3, "a b c"));
         assert_eq!(find_by_id(&db.read, a).await.unwrap().unwrap().version, 1);
         assert!(find(&db.read, post, 3).await.unwrap().is_none());
         crate::repo::posts::delete(&db.write, post).await.unwrap();

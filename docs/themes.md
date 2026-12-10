@@ -137,7 +137,12 @@ so test them with `{% if x %}`.
 
 Shared shapes:
 
-- `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef] }`
+- `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef], kind, html? }`
+- `kind` is `text` (a post written in the editor) or `html` (an uploaded HTML page). `html` is
+  `{ url, mode }` for an HTML post and none otherwise: `url` is the public address of the page
+  itself, `mode` is `embedded` or `fullscreen`. An HTML post without a summary has the start of
+  its page's text (at most 300 characters) as `summary` in lists; its `reading_minutes` counts
+  the page's words.
 - `TagRef { name, slug, url }`
 - `TagCount { name, slug, url, count }`
 - `PostLink { title, slug, url }`
@@ -149,7 +154,7 @@ Per template:
 | Template | Variables |
 |----------|-----------|
 | `index.html` | `posts: [PostItem]`, `lead: PostItem?` (page 1 only: the newest post, not repeated in `posts`), `page: Page`, `tags: [TagCount]` |
-| `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes }`, `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
+| `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes, kind, html? }`, `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
 | `tag.html` | `tag { name, slug }`, `posts: [PostItem]`, `page: Page` |
 | `tags.html` | `tags: [TagCount]` |
 | `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]` where each item also has `title_marks` and `summary_marks: [{ text, marked }]` (the text in pieces, the words matching the query marked, ignoring case and accents), `page: Page`, `total` |
@@ -160,13 +165,22 @@ so a list of posts under it uses `h2` for each row title (the built-in
 `_post_item.html` partial reads `row_level`, default 3 for rows under an `h2`
 section such as the home page's "Latest posts").
 
+HTML posts: `post.html` renders only embedded ones (a full-screen one gets a bare page built by
+the server, outside the theme). Their `body_html` is the frame the server built (the page in a
+sandboxed `<iframe>` inside `<div class="fp-html-frame">`, then a small inline script that sets the
+frame's height); print it with `|safe` as for any post, and give `.fp-html-frame iframe` a width
+and a default height (the built-in theme: `width: 100%; height: 80vh`). `outline` is empty. A theme
+may link to `post.html.url` to open the page on its own (the built-in theme's `post.fullscreen`
+string). Only pages showing an HTML post allow that one script, by its hash.
+
 Timestamps (`published_at`) are UTC strings: pass them through `date` or
 `iso`, never print them raw.
 
 ## 6. Escaping
 
 Auto-escaping is on for every `.html` template. `post.body_html` is the only
-value already sanitised (by the renderer and ammonia) and the only one a theme
+value already sanitised (by the renderer and ammonia; for an HTML post, built by the server)
+and the only one a theme
 may print with `|safe`. Never mark site titles, post titles, summaries, tag
 names or the search query safe.
 
@@ -205,6 +219,8 @@ are never cached, carry no `ETag`, and send `no-store`,
 `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer`. Their
 Content Security Policy is stricter than the public one: it allows the theme's
 own styles, fonts and images but no scripts ([security](security.md#46-response-headers)).
+A preview of an HTML post frames a signed, short-lived address of its current version (whatever
+its status) and its policy also allows that frame and, when embedded, the height script.
 
 ## 9. Limits (rendering)
 

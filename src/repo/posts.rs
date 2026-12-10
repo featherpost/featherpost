@@ -223,8 +223,31 @@ pub struct PostListRow {
     /// read from a JSON array, never split from a joined string.
     #[sqlx(try_from = "TagsJson")]
     pub tags: Vec<TagRef>,
-    /// Estimated reading time from the current revision, at least 1.
+    /// Estimated reading time from the current revision (or, for an HTML
+    /// post, its current version), at least 1.
     pub reading_minutes: i64,
+    /// `text` or `html`.
+    pub kind: String,
+    /// `embedded` or `fullscreen` (HTML posts).
+    pub display_mode: String,
+    /// Number of the current version of an HTML post.
+    pub html_version: Option<i64>,
+    /// Entry file of that version.
+    pub html_entry: Option<String>,
+    /// The stored excerpt of that version; empty for text posts.
+    pub excerpt: String,
+}
+
+impl PostListRow {
+    /// The summary, or for an HTML post without one the excerpt of its
+    /// current version.
+    pub fn summary_or_excerpt(&self) -> &str {
+        if self.summary.trim().is_empty() {
+            &self.excerpt
+        } else {
+            &self.summary
+        }
+    }
 }
 
 /// A tag as shown next to a post.
@@ -253,7 +276,17 @@ const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, po
      (SELECT tags.name, tags.slug FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
      WHERE post_tags.post_id = posts.id ORDER BY tags.name)), '[]') AS tags, \
      MAX(1, (COALESCE((SELECT word_count FROM post_revisions \
-     WHERE post_revisions.id = posts.current_revision_id), 0) + 199) / 200) AS reading_minutes";
+     WHERE post_revisions.id = posts.current_revision_id), \
+     (SELECT word_count FROM html_page_versions \
+     WHERE html_page_versions.id = posts.current_html_version_id), 0) + 199) / 200) \
+     AS reading_minutes, \
+     posts.kind, posts.display_mode, \
+     (SELECT version FROM html_page_versions \
+     WHERE html_page_versions.id = posts.current_html_version_id) AS html_version, \
+     (SELECT entry_file FROM html_page_versions \
+     WHERE html_page_versions.id = posts.current_html_version_id) AS html_entry, \
+     COALESCE((SELECT excerpt FROM html_page_versions \
+     WHERE html_page_versions.id = posts.current_html_version_id), '') AS excerpt";
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status.
@@ -408,11 +441,13 @@ pub async fn neighbour(
     .await?)
 }
 
-/// A published post with its current revision and tags, for the feed.
+/// A published post with its current revision (or HTML version) and tags,
+/// for the feed. For an HTML post the revision columns are empty,
+/// `body_text` is the version's excerpt and `word_count` its word count.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct FeedRow {
     pub id: i64,
-    pub revision_id: i64,
+    pub revision_id: Option<i64>,
     pub slug: Option<String>,
     pub title: String,
     pub summary: String,
@@ -425,6 +460,10 @@ pub struct FeedRow {
     /// Tags by name, read from a JSON array (names may contain commas).
     #[sqlx(try_from = "TagsJson")]
     pub tags: Vec<Tag>,
+    pub kind: String,
+    pub display_mode: String,
+    pub html_version: Option<i64>,
+    pub html_entry: Option<String>,
 }
 
 impl TryFrom<TagsJson> for Vec<Tag> {
@@ -440,24 +479,35 @@ impl TryFrom<TagsJson> for Vec<Tag> {
     }
 }
 
-/// The newest published posts with their current revision and tags,
-/// newest first, in one statement (so one consistent snapshot).
+/// The newest published posts with their current revision (text posts) or
+/// current version (HTML posts) and tags, newest first, in one statement
+/// (so one consistent snapshot). A post missing its revision or version is
+/// left out.
 pub async fn latest_published(
     db: impl SqliteExecutor<'_>,
     limit: i64,
 ) -> anyhow::Result<Vec<FeedRow>> {
     Ok(sqlx::query_as(
         "SELECT posts.id, post_revisions.id AS revision_id, posts.slug, posts.title, \
-         posts.summary, posts.published_at, post_revisions.body_html, \
-         post_revisions.body_text, post_revisions.fonts_used, post_revisions.word_count, \
-         post_revisions.outline_json, \
+         posts.summary, posts.published_at, \
+         COALESCE(post_revisions.body_html, '') AS body_html, \
+         COALESCE(post_revisions.body_text, v.excerpt, '') AS body_text, \
+         COALESCE(post_revisions.fonts_used, '[]') AS fonts_used, \
+         COALESCE(post_revisions.word_count, v.word_count, 0) AS word_count, \
+         COALESCE(post_revisions.outline_json, '[]') AS outline_json, \
          COALESCE((SELECT json_group_array(json_object('id', id, 'slug', slug, 'name', name)) \
          FROM (SELECT tags.id, tags.slug, tags.name FROM post_tags \
          JOIN tags ON tags.id = post_tags.tag_id WHERE post_tags.post_id = posts.id \
-         ORDER BY tags.name COLLATE NOCASE)), '[]') AS tags \
-         FROM posts JOIN post_revisions ON post_revisions.id = posts.current_revision_id \
+         ORDER BY tags.name COLLATE NOCASE)), '[]') AS tags, \
+         posts.kind, posts.display_mode, v.version AS html_version, \
+         v.entry_file AS html_entry \
+         FROM posts \
+         LEFT JOIN post_revisions ON post_revisions.id = posts.current_revision_id \
+         LEFT JOIN html_page_versions AS v ON v.id = posts.current_html_version_id \
+         AND posts.kind = 'html' \
          WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
          AND posts.slug IS NOT NULL \
+         AND (post_revisions.id IS NOT NULL OR v.id IS NOT NULL) \
          ORDER BY posts.published_at DESC, posts.id DESC LIMIT ?",
     )
     .bind(limit)
