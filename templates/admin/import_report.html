@@ -1,0 +1,198 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon, stepper, more %}
+{% block title %}{{ t("import.title") }}{% endblock %}
+{% block head %}
+<script src="{{ asset_url('import.js') }}" defer></script>
+{%- endblock %}
+{% block content %}
+<div class="page-head import-head">
+<div class="html-head-text">
+<a class="back-link" href="/admin/import">{{ icon("back") }}{{ t("import.title") }}</a>
+<h1>{{ t("import.check_title") }}</h1>
+</div>
+{{ stepper(2) }}
+</div>
+<div class="html-messages" id="import-alerts">
+{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif -%}
+</div>
+<div class="import-grid">
+<div class="import-main">
+<section class="card import-report" aria-labelledby="import-name">
+<div class="import-report-head">
+<h2 id="import-name">{{ report.name }}</h2>
+<span class="muted">{{ t(kind_key) }} · {% if report.file_count == 1 %}{{ t("import.files_one") }}{% else %}{{ t("import.files_many", n=report.file_count) }}{% endif %} · {{ size }}</span>
+</div>
+{%- if report.title %}
+<p class="import-line">{{ t("import.draft_title") }}: <strong>{{ report.title }}</strong></p>
+{%- endif %}
+<div class="import-line import-entry">
+<span>{{ t("import.entry") }}: <code>{{ report.entry }}</code></span>
+{%- if report.candidates|length > 1 %}
+<form class="import-entry-form" method="post" action="{{ entry_url }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="visually-hidden" for="import-entry">{{ t("import.entry") }}</label>
+<select id="import-entry" name="entry" data-auto-submit>
+{%- for c in report.candidates %}
+<option value="{{ c }}"{% if c == report.entry %} selected{% endif %}>{{ c }}</option>
+{%- endfor %}
+</select>
+<button class="button" type="submit">{{ t("import.change") }}</button>
+</form>
+{%- endif %}
+</div>
+{{ more(report.truncated.candidates) }}
+{%- if report.kind == "markdown" %}
+<ul class="count-chips">
+<li class="count-chip{% if report.counts.found %} tone-found{% endif %}"><strong>{{ report.counts.found }}</strong><span>{{ t("import.count_found") }}</span></li>
+<li class="count-chip{% if report.counts.missing %} tone-missing{% endif %}"><strong>{{ report.counts.missing }}</strong><span>{{ t("import.count_missing") }}</span></li>
+<li class="count-chip"><strong>{{ report.counts.external }}</strong><span>{{ t("import.count_external") }}</span></li>
+<li class="count-chip"><strong>{{ report.counts.skipped }}</strong><span>{{ t("import.count_skipped") }}</span></li>
+</ul>
+{%- if rows %}
+<div class="import-table-wrap">
+<table class="import-table">
+<thead>
+<tr><th scope="col">{{ t("import.table_reference") }}</th><th scope="col">{{ t("import.table_found") }}</th><th scope="col">{{ t("import.table_result") }}</th></tr>
+</thead>
+<tbody>
+{%- for row in rows %}
+<tr>
+<td class="cell-ref"><code>{{ row.reference }}</code></td>
+<td class="cell-found">{% if row.found %}<code>{{ row.found }}</code>{% else %}<span class="muted">—</span>{% endif %}</td>
+<td class="cell-result"><span class="chip chip-{{ row.tone }}">{{ t(row.result_key) }}</span></td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{{ more(report.truncated.images) }}
+{%- else %}
+<p class="muted">{{ t("import.no_images") }}</p>
+{%- endif %}
+{%- elif report.html %}
+<div class="import-html">
+<p class="import-line">{{ t("import.html_page") }}: <code>{{ report.entry }}</code>{% if report.html.title %} · {{ report.html.title }}{% endif %}</p>
+<p class="hint">{{ t("import.html_kept") }}</p>
+{%- if report.html.missing_local %}
+<h3>{{ t("import.html_missing_local") }}</h3>
+<ul class="import-paths">{% for p in report.html.missing_local %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.missing_local) }}
+{%- endif %}
+{%- if report.html.external %}
+<h3>{{ t("import.html_external") }}</h3>
+<ul class="import-paths">{% for p in report.html.external %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.external) }}
+{%- endif %}
+</div>
+{%- endif %}
+</section>
+</div>
+<aside class="import-side">
+{%- if missing %}
+<section class="card import-missing" aria-labelledby="import-missing-heading">
+<h2 id="import-missing-heading">{% if missing|length == 1 %}{{ t("import.missing_one") }}{% else %}{{ t("import.missing_many", n=missing|length) }}{% endif %}</h2>
+<p>{{ t("import.missing_text") }}</p>
+<ul class="import-paths">{% for p in missing %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+<form class="import-add" method="post" action="{{ files_url }}" enctype="multipart/form-data"
+  data-import="add"
+  data-alerts="import-alerts"
+  data-keep="{{ keep }}"
+  data-accepted="{{ keep }}"
+  data-images="{{ images }}"
+  data-max-bytes="{{ max_bytes }}"
+  data-max-image="{{ max_image }}"
+  data-max-files="{{ max_files }}"
+  data-msg-type="{{ t('error.import_add_type') }}"
+  data-msg-too-large="{{ t('error.import_too_large') }}"
+  data-msg-image-too-large="{{ t('import.precheck_image') }}"
+  data-msg-too-many="{{ t('import.precheck_too_many') }}"
+  data-msg-empty="{{ t('error.import_add_type') }}"
+  data-msg-failed="{{ t('import.upload_failed') }}"
+  data-msg-uploading="{{ t('import.phase_uploading') }}"
+  data-msg-zipping="{{ t('import.phase_zipping') }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button import-add-button">{{ icon("image-plus") }}{{ t("import.add_missing") }}<input class="visually-hidden" type="file" name="file" accept="{{ accept_images }}" required data-pick="add"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+<p class="hint" data-add-status>{{ t("import.add_hint") }}</p>
+</form>
+<p class="hint">{{ t("import.skip_missing") }}</p>
+</section>
+{%- endif %}
+{%- if report.unused_added %}
+<section class="card import-list">
+<h2>{{ t("import.unused_title") }}</h2>
+<ul class="import-paths">{% for p in report.unused_added %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.unused_added) }}
+</section>
+{%- endif %}
+{%- if report.warnings or report.front.warnings %}
+<section class="card import-warnings" aria-labelledby="import-warnings-heading">
+<h2 id="import-warnings-heading">{{ t("import.warnings_title") }}</h2>
+<ul>
+{%- for w in report.warnings %}
+<li>{{ t(w) }}
+{%- if w == "import.warn_gps" and report.gps %}
+<ul class="import-paths">{% for p in report.gps %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.gps) }}
+{%- endif %}</li>
+{%- endfor %}
+{%- for w in report.front.warnings %}
+<li>{{ t(w) }}</li>
+{%- endfor %}
+</ul>
+</section>
+{%- endif %}
+{%- if report.skipped %}
+<section class="card import-list">
+<h2>{{ t("import.skipped_title", n=report.counts.skipped) }}</h2>
+<ul class="import-paths">{% for p in report.skipped %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.skipped) }}
+<p class="hint">{% if report.kind == "markdown" %}{{ t("import.skipped_hint_markdown") }}{% else %}{{ t("import.skipped_hint_html") }}{% endif %}</p>
+</section>
+{%- endif %}
+{%- if report.front.format %}
+<section class="card import-list">
+<h2>{{ t("import.front_title") }}</h2>
+{%- if report.front.used %}<p>{{ t("import.front_used") }} {% for k in report.front.used %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+{%- if report.front.ignored %}<p class="muted">{{ t("import.front_ignored") }} {% for k in report.front.ignored %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{{ more(report.truncated.front_ignored) }}{% endif %}
+</section>
+{%- endif %}
+{%- if report.other_markdown %}
+<section class="card import-list">
+<h2>{{ t("import.other_title") }}</h2>
+<p class="hint">{{ t("import.one_post") }}</p>
+<ul class="import-paths">{% for p in report.other_markdown %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.other_markdown) }}
+</section>
+{%- endif %}
+{%- if report.links_external %}
+<details class="card import-list import-links">
+<summary><span>{{ t("import.links_title", n=report.links_external|length + report.truncated.links_external) }}</span>{{ icon("chevron-down", 18) }}</summary>
+<ul class="import-paths">{% for p in report.links_external %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.links_external) }}
+</details>
+{%- endif %}
+{%- if report.links_dropped %}
+<section class="card import-list">
+<h2>{{ t("import.links_dropped_title") }}</h2>
+<p class="hint">{{ t("import.links_dropped_hint") }}</p>
+<ul class="import-paths">{% for p in report.links_dropped %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
+{{ more(report.truncated.links_dropped) }}
+</section>
+{%- endif %}
+{%- if report.raw_html_removed %}
+<p class="notice">{{ t("import.raw_html", n=report.raw_html_removed) }}</p>
+{%- endif %}
+<div class="import-actions">
+<form method="post" action="{{ confirm_url }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-primary button-wide" type="submit">{{ icon("file-plus") }}{{ t("import.create") }}</button>
+</form>
+<form method="post" action="{{ cancel_url }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-quiet button-wide" type="submit">{{ icon("close") }}{{ t("import.cancel") }}</button>
+</form>
+</div>
+</aside>
+</div>
+{% endblock %}

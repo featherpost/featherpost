@@ -28,7 +28,7 @@ struct ComingSoon {
     tab: &'static str,
 }
 
-const COMING_SOON: [ComingSoon; 4] = [
+const COMING_SOON: [ComingSoon; 3] = [
     ComingSoon {
         path: "/admin/media",
         section: "media",
@@ -43,14 +43,6 @@ const COMING_SOON: [ComingSoon; 4] = [
         version: "v0.3",
         sidebar: "storage",
         tab: "more",
-    },
-    // Import lives inside Posts.
-    ComingSoon {
-        path: "/admin/import",
-        section: "import",
-        version: "v0.2",
-        sidebar: "posts",
-        tab: "posts",
     },
     // Notifications open from the bell, not from the sidebar.
     ComingSoon {

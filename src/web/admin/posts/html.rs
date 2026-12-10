@@ -296,6 +296,7 @@ fn page_saved_key(value: &str) -> Option<&'static str> {
         "created" => Some("html.saved_created"),
         "version" => Some("html.saved_version"),
         "rolled_back" => Some("html.saved_rolled_back"),
+        "imported" => Some("import.notice_imported_html"),
         other => saved_key(other),
     }
 }

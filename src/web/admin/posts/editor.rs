@@ -64,6 +64,9 @@ pub(crate) struct PostForm {
 pub(crate) struct EditQuery {
     saved: Option<String>,
     notice: Option<String>,
+    /// After an import (`saved=imported`): images stored and missing.
+    stored: Option<String>,
+    missing: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,6 +194,12 @@ pub(crate) async fn edit(
     let mut view = View::stored(&editable, revisions);
     view.saved = query.saved.as_deref().and_then(saved_key);
     view.notice = query.notice.as_deref().and_then(notice_key);
+    if query.saved.as_deref() == Some("imported") {
+        view.imported = crate::web::admin::import::notice_counts(
+            query.stored.as_deref(),
+            query.missing.as_deref(),
+        );
+    }
     render(&state, &headers, &current, &csrf, StatusCode::OK, &view)
 }
 
@@ -465,6 +474,8 @@ struct View {
     errors: FieldErrors,
     saved: Option<&'static str>,
     notice: Option<&'static str>,
+    /// Just imported: (images stored, images missing).
+    imported: Option<(u32, u32)>,
 }
 
 impl View {
@@ -676,6 +687,7 @@ fn render(
             errors => Value::from(Serde(&view.errors)),
             saved => view.saved,
             notice => view.notice,
+            imported => view.imported.map(|(stored, missing)| context! { stored, missing }),
             data => data,
         },
     };

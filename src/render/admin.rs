@@ -85,7 +85,8 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
             &format!("url(\"{}?v={}\")", font.name, font.version_hex()),
         );
     }
-    // The editor bundle is built by `build.rs` from `web/dist` (or a stub).
+    // The editor and import bundles are built by `build.rs` from `web/dist`
+    // (or a stub).
     for (name, content_type, bytes) in [
         (
             "admin.js",
@@ -101,6 +102,11 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
             "editor.css",
             "text/css; charset=utf-8",
             include_bytes!(concat!(env!("OUT_DIR"), "/web/editor.css")),
+        ),
+        (
+            "import.js",
+            "text/javascript; charset=utf-8",
+            include_bytes!(concat!(env!("OUT_DIR"), "/web/import.js")),
         ),
     ] {
         assets.push(Asset::new(name, content_type, Cow::Borrowed(bytes)));
@@ -188,6 +194,14 @@ const TEMPLATES: &[(&str, &str)] = &[
     (
         "html_post.html",
         include_str!("../../templates/admin/html_post.html"),
+    ),
+    (
+        "import_upload.html",
+        include_str!("../../templates/admin/import_upload.html"),
+    ),
+    (
+        "import_report.html",
+        include_str!("../../templates/admin/import_report.html"),
     ),
 ];
 

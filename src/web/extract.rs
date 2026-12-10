@@ -1,14 +1,18 @@
 //! Custom extractors: the signed-in user and CSRF-checked forms.
 
 use std::marker::PhantomData;
+use std::path::PathBuf;
 
 use axum::body::to_bytes;
-use axum::extract::{FromRequest, FromRequestParts, Request};
+use axum::extract::multipart::MultipartError;
+use axum::extract::{FromRequest, FromRequestParts, Multipart, Request};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::SemaphorePermit;
 
 use crate::app::AppState;
@@ -199,6 +203,20 @@ impl UploadKind for HtmlUpload {
     const HEAVY: bool = true;
 }
 
+/// An import upload (step 1, or missing images on step 2): at most
+/// [`IMPORT_UPLOAD_MAX`](crate::services::import::IMPORT_UPLOAD_MAX),
+/// streamed to a file in the import session ([`CsrfUploadToFile`]).
+pub(crate) struct ImportUpload;
+
+impl UploadKind for ImportUpload {
+    #[allow(clippy::cast_possible_truncation)] // 100 MiB fits every usize we build for.
+    const MAX_BYTES: usize = crate::services::import::IMPORT_UPLOAD_MAX as usize;
+    const MISSING: &'static str = "error.import_missing";
+    const TOO_LARGE: &'static str = "error.import_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.import_too_large";
+    const HEAVY: bool = true;
+}
+
 /// A `multipart/form-data` upload of one file: a `_csrf` field matching the
 /// CSRF cookie, then a `file` field. A missing or wrong token is a 403; a
 /// file problem is in `bytes` (`Err` holds a catalog key of `K`) so the
@@ -245,32 +263,9 @@ impl<K: UploadKind> CsrfUpload<K> {
     }
 
     async fn read(req: Request, state: &AppState) -> Result<Self, Response> {
-        let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
-        let mut form = axum::extract::Multipart::from_request(req, state)
-            .await
-            .map_err(|_| forbidden())?;
-        // A body far over the limit can fail before the token is read: say
-        // the file is too large (no state changes without a valid token).
-        let too_big = |err: &axum::extract::multipart::MultipartError| {
-            err.status() == StatusCode::PAYLOAD_TOO_LARGE
-        };
-        // The token comes first, so nothing of the file is read without it.
-        let sent = match form.next_field().await {
-            Ok(Some(field)) if field.name() == Some("_csrf") => match field.text().await {
-                Ok(text) => text,
-                Err(err) if too_big(&err) => {
-                    return Ok(Self::refused(String::new(), K::TOO_LARGE_UNNAMED));
-                }
-                Err(_) => return Err(forbidden()),
-            },
-            Err(err) if too_big(&err) => {
-                return Ok(Self::refused(String::new(), K::TOO_LARGE_UNNAMED));
-            }
-            _ => return Err(forbidden()),
-        };
-        let valid = cookie.is_some_and(|cookie| tokens::constant_time_eq(&cookie, &sent));
-        if !valid {
-            return Err(forbidden());
+        let (mut form, token) = multipart_with_token(req, state).await?;
+        if token == Token::BodyTooLarge {
+            return Ok(Self::refused(String::new(), K::TOO_LARGE_UNNAMED));
         }
         let mut field = match form.next_field().await {
             Ok(Some(field)) if field.name() == Some("file") => field,
@@ -317,6 +312,278 @@ impl<K: UploadKind> CsrfUpload<K> {
             bytes: Err(key),
             permit: None,
             kind: PhantomData,
+        }
+    }
+}
+
+fn too_big(err: &MultipartError) -> bool {
+    err.status() == StatusCode::PAYLOAD_TOO_LARGE
+}
+
+/// What the `_csrf` field of a multipart form said.
+#[derive(PartialEq, Eq)]
+enum Token {
+    Valid,
+    /// The body went over the route limit before the token was read. No
+    /// state changes without a valid token, so the caller only says the
+    /// file is too large.
+    BodyTooLarge,
+}
+
+/// The multipart form of `req` after its first field, `_csrf`, matched the
+/// CSRF cookie: so nothing of a file is read without the token. A missing or
+/// wrong token is the 403 response.
+async fn multipart_with_token(
+    req: Request,
+    state: &AppState,
+) -> Result<(Multipart, Token), Response> {
+    let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
+    let mut form = Multipart::from_request(req, state)
+        .await
+        .map_err(|_| forbidden())?;
+    let sent = match form.next_field().await {
+        Ok(Some(field)) if field.name() == Some("_csrf") => match field.text().await {
+            Ok(text) => text,
+            Err(err) if too_big(&err) => return Ok((form, Token::BodyTooLarge)),
+            Err(_) => return Err(forbidden()),
+        },
+        Err(err) if too_big(&err) => return Ok((form, Token::BodyTooLarge)),
+        _ => return Err(forbidden()),
+    };
+    let valid = cookie.is_some_and(|cookie| tokens::constant_time_eq(&cookie, &sent));
+    if !valid {
+        return Err(forbidden());
+    }
+    Ok((form, Token::Valid))
+}
+
+/// Read and drop the rest of a multipart body: answering mid-upload makes
+/// the server close the connection, which browsers show as a reset. The
+/// route's body limit bounds it.
+async fn drain(form: &mut Multipart) {
+    while let Ok(Some(mut rest)) = form.next_field().await {
+        while let Ok(Some(_)) = rest.chunk().await {}
+    }
+}
+
+/// Bytes kept of each text field read before the file of a
+/// [`CsrfUploadToFile`] (the rest is read and dropped).
+const TEXT_FIELD_MAX: usize = 128 * 1024;
+/// Text fields kept before the file.
+const TEXT_FIELDS_MAX: usize = 8;
+
+/// A `multipart/form-data` upload streamed to a file: `_csrf` first (a
+/// missing or wrong token is a 403), then optional text fields, then the
+/// `file` field, which [`CsrfUploadToFile::save`] writes to the path the
+/// handler picks from its name, counting and hashing the bytes. Past
+/// `K::MAX_BYTES` the partial file is removed and the rest of the body is
+/// read and dropped (up to the route's body limit), so the page with the
+/// message reaches the browser. The file is never held in memory.
+///
+/// A heavy kind waits for the app-wide upload slot before the body is read
+/// ([`CsrfUploadToFile::permit`]).
+pub(crate) struct CsrfUploadToFile<K: UploadKind> {
+    form: Multipart,
+    /// Set when the body was refused before the file was reached.
+    early: Option<&'static str>,
+    permit: Option<SemaphorePermit<'static>>,
+    kind: PhantomData<K>,
+}
+
+/// A file written by [`CsrfUploadToFile::save`].
+#[derive(Debug)]
+pub(crate) struct SavedFile {
+    /// The file name the browser sent.
+    pub name: String,
+    pub path: PathBuf,
+    pub size: u64,
+    /// SHA-256 of the bytes, lowercase hex.
+    pub sha256: String,
+}
+
+/// What [`CsrfUploadToFile::save`] did. `T` is what the handler's `target`
+/// returned with the path (handed back for clean-up), `E` its refusal.
+pub(crate) enum Saved<T, E> {
+    /// The file is written. `fields` are the text fields sent before it.
+    Done {
+        file: SavedFile,
+        fields: Vec<(String, String)>,
+        extra: T,
+    },
+    /// No file, an unnamed one, or a body over the limit before the file:
+    /// `target` was not called and nothing was written.
+    Refused { key: &'static str },
+    /// `target` refused the file name.
+    Rejected(E),
+    /// The file was refused while it was written (too large, empty, or the
+    /// body ended early); what was written is removed.
+    Failed { key: &'static str, extra: T },
+    /// The disk refused the write; what was written is removed.
+    Broken { error: std::io::Error, extra: T },
+}
+
+impl<K: UploadKind> FromRequest<AppState> for CsrfUploadToFile<K> {
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let permit = if K::HEAVY {
+            Some(staging::upload_permit().await)
+        } else {
+            None
+        };
+        let (form, token) = multipart_with_token(req, state).await?;
+        Ok(Self {
+            form,
+            early: (token == Token::BodyTooLarge).then_some(K::TOO_LARGE_UNNAMED),
+            permit,
+            kind: PhantomData,
+        })
+    }
+}
+
+/// Removes a partly written file when dropped, unless kept: an error, or
+/// a request dropped mid-upload (the client went away), leaves nothing.
+struct PartialFile(Option<PathBuf>);
+
+impl PartialFile {
+    fn keep(mut self) -> PathBuf {
+        self.0.take().unwrap_or_default()
+    }
+}
+
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+impl<K: UploadKind> CsrfUploadToFile<K> {
+    /// The upload slot for the service: the one taken before the body was
+    /// read, else one taken now.
+    pub async fn take_permit(&mut self) -> SemaphorePermit<'static> {
+        match self.permit.take() {
+            Some(permit) => permit,
+            None => staging::upload_permit().await,
+        }
+    }
+
+    /// Read the text fields up to the `file` field, ask `target` where to
+    /// write a file of that name, and stream the file there.
+    pub async fn save<T, E>(
+        &mut self,
+        target: impl AsyncFnOnce(&str) -> Result<(PathBuf, T), E>,
+    ) -> Saved<T, E> {
+        let refused = |key| Saved::Refused { key };
+        if let Some(key) = self.early {
+            return refused(key);
+        }
+        let form = &mut self.form;
+        let mut fields = Vec::new();
+        let mut field = loop {
+            match form.next_field().await {
+                Ok(Some(field)) if field.name() == Some("file") => break field,
+                Ok(Some(mut field)) => {
+                    let name = field.name().unwrap_or_default().to_string();
+                    let mut value = Vec::new();
+                    loop {
+                        match field.chunk().await {
+                            Ok(Some(chunk)) => {
+                                let room = TEXT_FIELD_MAX.saturating_sub(value.len());
+                                value.extend_from_slice(&chunk[..room.min(chunk.len())]);
+                            }
+                            Ok(None) => break,
+                            Err(err) if too_big(&err) => return refused(K::TOO_LARGE_UNNAMED),
+                            Err(_) => return refused(K::MISSING),
+                        }
+                    }
+                    if fields.len() < TEXT_FIELDS_MAX {
+                        fields.push((name, String::from_utf8_lossy(&value).into_owned()));
+                    }
+                }
+                Ok(None) => return refused(K::MISSING),
+                Err(err) if too_big(&err) => return refused(K::TOO_LARGE_UNNAMED),
+                Err(_) => return refused(K::MISSING),
+            }
+        };
+        let name = field.file_name().unwrap_or_default().to_string();
+        // An empty file input still sends the field, with no name.
+        if name.is_empty() {
+            while let Ok(Some(_)) = field.chunk().await {}
+            drain(form).await;
+            return refused(K::MISSING);
+        }
+        let (path, extra) = match target(&name).await {
+            Ok(found) => found,
+            Err(err) => {
+                while let Ok(Some(_)) = field.chunk().await {}
+                drain(form).await;
+                return Saved::Rejected(err);
+            }
+        };
+        let partial = PartialFile(Some(path.clone()));
+        let mut out = match tokio::fs::File::create(&path).await {
+            Ok(file) => tokio::io::BufWriter::new(file),
+            Err(error) => {
+                while let Ok(Some(_)) = field.chunk().await {}
+                drain(form).await;
+                return Saved::Broken { error, extra };
+            }
+        };
+        let mut hasher = Sha256::new();
+        let mut size: u64 = 0;
+        let failed = loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    size += chunk.len() as u64;
+                    if size > K::MAX_BYTES as u64 {
+                        break Some(K::TOO_LARGE);
+                    }
+                    hasher.update(&chunk);
+                    if let Err(error) = out.write_all(&chunk).await {
+                        drop(out);
+                        drop(partial);
+                        while let Ok(Some(_)) = field.chunk().await {}
+                        drain(form).await;
+                        return Saved::Broken { error, extra };
+                    }
+                }
+                Ok(None) => break (size == 0).then_some(K::MISSING),
+                Err(err) if too_big(&err) => break Some(K::TOO_LARGE),
+                // Cut short (the browser cancelled).
+                Err(_) => break Some(K::MISSING),
+            }
+        };
+        if let Some(key) = failed {
+            drop(out);
+            drop(partial);
+            while let Ok(Some(_)) = field.chunk().await {}
+            drain(form).await;
+            return Saved::Failed { key, extra };
+        }
+        if let Err(error) = out.flush().await {
+            drop(out);
+            drop(partial);
+            drain(form).await;
+            return Saved::Broken { error, extra };
+        }
+        drop(out);
+        drain(form).await;
+        let sha256 = hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Saved::Done {
+            file: SavedFile {
+                name,
+                path: partial.keep(),
+                size,
+                sha256,
+            },
+            fields,
+            extra,
         }
     }
 }

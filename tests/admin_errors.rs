@@ -160,14 +160,6 @@ async fn coming_soon_sections_render() {
             "Dung lượng đĩa, cảnh báo và sao lưu.",
         ),
         (
-            "/admin/import",
-            "Import",
-            "Nhập file",
-            "v0.2",
-            "Import Markdown and HTML files or folders as drafts.",
-            "Nhập file hoặc thư mục Markdown và HTML thành bản nháp.",
-        ),
-        (
             "/admin/notifications",
             "Notifications",
             "Thông báo",
@@ -204,6 +196,7 @@ async fn coming_soon_sections_highlight_the_right_nav_items() {
     let cases: [(&str, &[&str], &[&str]); 4] = [
         ("/admin/media", &["Images"], &["Images"]),
         ("/admin/storage", &["Storage"], &["More"]),
+        // Import is a page of its own now, still under Posts.
         ("/admin/import", &["Posts"], &["Posts"]),
         ("/admin/notifications", &[], &["More"]),
     ];
