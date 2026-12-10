@@ -66,7 +66,7 @@ flowchart LR
     public --> pubmods["home, posts, tags, search, feeds, assets (impl.)"]
     public --> media["web::media<br/>GET /media/{aa}/{file} (impl.)"]
     admin --> media
-    admin --> admmods["posts, themes, settings, import (impl.); media library, storage (planned)"]
+    admin --> admmods["posts, themes, settings, import, images library (impl.); storage (planned)"]
 ```
 
 ## 3. Rendering pipeline (impl.)

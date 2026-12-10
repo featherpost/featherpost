@@ -284,6 +284,14 @@ async fn a_zip_with_images_lists_each_reference_and_says_gps_is_removed() {
     );
     assert!(body.contains("here.jpg"));
     assert!(!body.contains("Check before creating the draft"), "{body}");
+    assert!(
+        body.contains(r#"aria-labelledby="import-gps-heading""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<h2 id="import-gps-heading">GPS location</h2>"#),
+        "{body}"
+    );
     // In Vietnamese too.
     set_locale(&app, "vi").await;
     let (_, _, body) = page(&app, &cookie, &report).await;

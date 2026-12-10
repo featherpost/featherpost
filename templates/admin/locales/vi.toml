@@ -384,6 +384,7 @@
 "import.warn_slug_invalid" = "Slug trong front matter không hợp lệ (chỉ chữ thường, số và dấu gạch ngang) nên slug được tạo từ tiêu đề."
 "import.warn_slug_taken" = "Slug trong front matter đã có bài khác dùng nên slug được tạo từ tiêu đề."
 "import.info_gps" = "Một số ảnh có lưu vị trí chụp (GPS). Vị trí này sẽ được xóa khi lưu ảnh."
+"import.gps_title" = "Vị trí GPS"
 "import.front_unterminated" = "Front matter không có dòng đóng nên được đọc như văn bản."
 "import.front_too_large" = "Front matter dài hơn 16 KB nên đã bị bỏ qua."
 "import.front_malformed" = "Một số dòng front matter không đọc được và đã bị bỏ qua."

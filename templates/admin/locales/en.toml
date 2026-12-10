@@ -384,6 +384,7 @@
 "import.warn_slug_invalid" = "The slug in the front matter is not valid (lowercase letters, digits and hyphens only), so one is made from the title."
 "import.warn_slug_taken" = "Another post already uses the slug in the front matter, so one is made from the title."
 "import.info_gps" = "Some images hold the GPS location where they were taken. It is removed when they are stored."
+"import.gps_title" = "GPS location"
 "import.front_unterminated" = "The front matter has no closing line, so it was read as text."
 "import.front_too_large" = "The front matter is longer than 16 KB and was skipped."
 "import.front_malformed" = "Some front matter lines could not be read and were skipped."

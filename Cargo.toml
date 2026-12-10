@@ -86,7 +86,7 @@ unicode-normalization.workspace = true
 webp = { version = "0.3", default-features = false }
 zip.workspace = true
 
-# `malloc_trim` after each image the media job decodes (glibc only).
+# `malloc_trim` before and after each image the media job decodes (glibc only).
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
 libc = "0.2.191"
 

@@ -13,12 +13,17 @@
 # Three numbers are printed:
 #   - peak RSS of the fpost process (VmHWM in /proc, read from a sidecar
 #     container that shares its PID namespace): the main figure;
-#   - the container cgroup's memory.peak (RSS plus page cache of the files
-#     written, so it is higher), when the kernel offers it;
+#   - the container cgroup's memory.peak (the whole container, page cache
+#     included), when the kernel offers it;
 #   - the highest `docker stats` sample (sampled about once a second, so it
 #     can miss a short peak).
 # The script fails if the container was killed for memory, if the variants
-# do not appear within 5 minutes, or if the peak RSS reaches 256 MiB.
+# do not appear within 5 minutes, or if the peak RSS reaches 256 MiB; it
+# warns when the peak is over 200 MiB (the target that leaves room for
+# requests, see docs/benchmarks.md).
+#
+# Needs on the host: docker, curl, python3 (JSON and the free port) and,
+# without --jpeg, cargo. The sidecar reads use the alpine:3.22 image.
 
 set -eu
 
@@ -27,6 +32,7 @@ SECRET=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 USERNAME=bench
 PASSWORD='bench password for variants'
 LIMIT_MIB=256
+WARN_MIB=200
 # A small image with a shell and cat, for the sidecar reads.
 SIDECAR=alpine:3.22
 
@@ -135,12 +141,12 @@ i=0
 while :; do
     curl -fsS -o "$WORK/list.json" -b "$JAR" -H "Host: localhost" "$BASE/api/v1/media" \
         || fail "server stopped answering"
-    done=$(python3 -c '
+    ready=$(python3 -c '
 import json, sys
 items = {i["id"]: i for i in json.load(open(sys.argv[1]))["items"]}
 item = items.get(int(sys.argv[2]))
 print("yes" if item and item["thumb_url"] != item["url"] else "no")' "$WORK/list.json" "$ID")
-    [ "$done" = "yes" ] && break
+    [ "$ready" = "yes" ] && break
     [ "$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")" = "false" ] \
         || fail "the container was killed for memory"
     i=$((i + 1))
@@ -181,6 +187,9 @@ for line in open(sys.argv[1]):
         best = max(best, float(m.group(1)) * units[m.group(2)])
 print("highest docker stats sample: %.1f MiB" % best)' "$WORK/stats.txt"
 
+if [ "$HWM_KIB" -gt $((WARN_MIB * 1024)) ]; then
+    echo "WARNING peak RSS is over the $WARN_MIB MiB target" >&2
+fi
 if [ "$HWM_KIB" -ge $((LIMIT_MIB * 1024)) ]; then
     echo "FAIL peak RSS is not under $LIMIT_MIB MiB" >&2
     exit 1

@@ -147,7 +147,8 @@
 </section>
 {%- endif %}
 {%- if report.gps %}
-<section class="card import-list import-info">
+<section class="card import-list" aria-labelledby="import-gps-heading">
+<h2 id="import-gps-heading">{{ t("import.gps_title") }}</h2>
 <p>{{ t("import.info_gps") }}</p>
 <ul class="import-paths">{% for p in report.gps %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
 {{ more(report.truncated.gps) }}

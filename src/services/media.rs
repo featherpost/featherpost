@@ -1,6 +1,6 @@
-//! The media store (minimal until the v0.3 media library): images kept
-//! byte for byte under `DATA_DIR/media/<aa>/<sha256>.<ext>`, one file and
-//! one `media` row per distinct content, and the posts that use them
+//! The media store: images cleaned of their metadata and kept under
+//! `DATA_DIR/media/<aa>/<sha256>.<ext>` (the hash of the uploaded bytes),
+//! one file and one `media` row per distinct content, and the posts that use them
 //! (`post_media`).
 //!
 //! - The format comes from the magic number and must agree with the file
