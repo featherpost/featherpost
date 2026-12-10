@@ -456,7 +456,7 @@ fn align_class(node: &Value) -> &'static str {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum LinkKind {
+pub(crate) enum LinkKind {
     /// `http`/`https`.
     External,
     /// `mailto`, `/path` or `#fragment`.
@@ -464,7 +464,9 @@ enum LinkKind {
 }
 
 /// Classify an (already trimmed) URL, or `None` if it is not allowed.
-fn link_kind(url: &str) -> Option<LinkKind> {
+/// Shared with the Markdown importer, which keeps exactly the links this
+/// renderer keeps.
+pub(crate) fn link_kind(url: &str) -> Option<LinkKind> {
     // Browsers delete tabs and newlines inside URLs, so "/\t/x" would become
     // the external "//x". No control character is ever needed in a link.
     if url.chars().any(char::is_control) {

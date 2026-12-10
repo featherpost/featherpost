@@ -1,0 +1,83 @@
+{
+  "content": [
+    {
+      "content": [
+        {
+          "text": "Some text with Linked note and an alias.",
+          "type": "text"
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "attrs": {
+        "alt": "",
+        "src": "/media/17/17a0d546402920baddf0bf4abc1c33b558791a6001d9e4fcc770f2db06dcc852.jpg"
+      },
+      "type": "image"
+    },
+    {
+      "attrs": {
+        "alt": "Diagram of the route",
+        "src": "/media/ce/ce98cb39d20650bfd694c94e45d5e15a1398ef00e16a000abf20cf49e61edd9d.png"
+      },
+      "type": "image"
+    },
+    {
+      "attrs": {
+        "alt": "",
+        "src": "/media/09/09f7459d122fca5639501b0a9a0105dad10ed064435bae5b11a9d9ee0cd8c066.webp"
+      },
+      "type": "image"
+    },
+    {
+      "attrs": {
+        "kind": "tip"
+      },
+      "content": [
+        {
+          "content": [
+            {
+              "text": "Callouts written GFM style work.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "type": "callout"
+    },
+    {
+      "content": [
+        {
+          "content": [
+            {
+              "text": "[!info] Titled callout Not a GFM alert: stays a quote.",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "type": "blockquote"
+    },
+    {
+      "attrs": {
+        "kind": "warning"
+      },
+      "content": [
+        {
+          "content": [
+            {
+              "text": "Missing image: missing-sketch.png",
+              "type": "text"
+            }
+          ],
+          "type": "paragraph"
+        }
+      ],
+      "type": "callout"
+    }
+  ],
+  "type": "doc"
+}
