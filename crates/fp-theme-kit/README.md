@@ -7,7 +7,9 @@ that passes `fptk check` is a theme the admin accepts, and it packs a theme
 folder into the zip you upload. `fptk dev` previews a theme folder in the
 browser while you edit it.
 
-It needs no database, no server and no configuration.
+It needs no database, no server and no configuration. The full workflow,
+with examples and common errors, is in the
+[theme authoring guide](../../docs/theme-authoring.md).
 
 ## Install
 
@@ -17,7 +19,8 @@ From a checkout of the Featherpost repository:
 cargo install --locked --path crates/fp-theme-kit
 ```
 
-This installs the `fptk` binary. `fptk --version` prints the kit's version
+This installs the `fptk` binary. Prebuilt binaries come in v0.3; until
+then, this is the way to install it. `fptk --version` prints the kit's version
 and the theme contract it checks against:
 
 ```
@@ -62,7 +65,8 @@ Checks the folder, then writes the zip that was checked as
 for the installed version.
 
 - `--out` is a folder to write into (default: the current directory), or a
-  path ending in `.zip` for the file itself.
+  path ending in `.zip` for the file itself. The folder must exist: `--out`
+  into a missing folder exits 2 and writes nothing.
 - An existing file is not replaced unless `--force` is given: theme
   versions cannot change once installed, so bump the version instead.
 - If the theme would be refused, the check report is printed and nothing
@@ -102,7 +106,12 @@ Ctrl+C.
 - `--bind` defaults to `127.0.0.1:4000`; port `0` picks a free one. Any
   other address than loopback prints a warning: everyone on the network
   can then see the preview. Requests must name `localhost`, `127.0.0.1`,
-  `[::1]` or the bound address as their host; others get `421`.
+  `[::1]` or the bound address as their host; others get `421`. So
+  `--bind 0.0.0.0:4000` still answers only `localhost` and loopback: to
+  preview from a phone, bind the machine's LAN address
+  (`--bind 192.168.1.20:4000`) and open that address on the phone.
+- The `/_kit` form is a `GET` to `/_kit/set`. It changes only the in-memory
+  preview settings (language, logo and icon, option values), never a file.
 
 ## Exit codes
 
@@ -125,7 +134,7 @@ Reports go to stdout; I/O problems print `error: …` on stderr.
 The kit has its own version, in `crates/fp-theme-kit/Cargo.toml`, and its
 own [changelog](CHANGELOG.md). A release is tagged `fp-theme-kit-vX.Y.Z`;
 the server's tags (`vX.Y.Z`) are separate. There are no prebuilt binaries
-yet: install from a checkout as above.
+until v0.3: install from a checkout as above.
 
 ## License
 

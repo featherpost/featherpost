@@ -1,5 +1,7 @@
 #!/bin/sh
-# Smoke test of the three deployment modes (local, split, single).
+# Smoke test of the three deployment modes (local, split, single), then
+# `featherpost theme check` on the starter theme (passes) and on a copy with
+# a script added (refused).
 #
 #   sh scripts/smoke-modes.sh --image featherpost:ci            (docker run; CI)
 #   sh scripts/smoke-modes.sh --binary target/debug/featherpost  (no docker; local)
@@ -33,6 +35,7 @@ PORT=
 PID=
 CONTAINER=
 DATA=
+THEME_TMP=
 WORK=$(mktemp -d)
 
 stop_server() {
@@ -51,6 +54,9 @@ stop_server() {
 cleanup() {
     stop_server
     rm -rf "$WORK"
+    if [ -n "$THEME_TMP" ]; then
+        rm -rf "$THEME_TMP"
+    fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -168,3 +174,35 @@ check local localhost /healthz 200
 stop_server
 
 echo "all deployment modes OK"
+
+# theme_check DIR WANT: run `theme check` on a theme folder, expect exit WANT.
+theme_check() {
+    dir=$1 want=$2
+    set +e
+    if [ "$TARGET" = "--image" ]; then
+        docker run --rm -v "$dir:/theme:ro" "$VALUE" theme check /theme >"$THEME_TMP/out.txt" 2>&1
+    else
+        "$VALUE" theme check "$dir" >"$THEME_TMP/out.txt" 2>&1
+    fi
+    got=$?
+    set -e
+    if [ "$got" != "$want" ]; then
+        echo "FAIL [theme] check $(basename "$dir"): expected exit $want, got $got" >&2
+        cat "$THEME_TMP/out.txt" >&2
+        exit 1
+    fi
+    echo "ok   [theme] check $(basename "$dir") -> exit $got"
+}
+
+echo "== theme check =="
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+THEME_TMP=$(mktemp -d)
+cp -R "$ROOT/crates/fp-theme-kit/starter" "$THEME_TMP/starter"
+theme_check "$THEME_TMP/starter" 0
+# Themes run no JavaScript: the upload, and so the check, refuses a script.
+echo '<script></script>' >>"$THEME_TMP/starter/templates/base.html"
+theme_check "$THEME_TMP/starter" 1
+rm -rf "$THEME_TMP"
+THEME_TMP=
+
+echo "theme check OK"

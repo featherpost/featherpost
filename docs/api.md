@@ -204,9 +204,19 @@ featherpost create-admin --username U [--name N]
                                     create the administrator, or reset its password  (impl.)
                                     and end its sessions; password on stdin
 featherpost restore-check           verify the latest backup                         (planned)
-featherpost theme check|dev|pack    theme author tools                               (planned)
+featherpost theme check <dir|zip> [--json] [--strict]
+                                    the admin upload's checks on a theme folder or   (impl.)
+                                    zip; exit 0 pass, 1 refused, 2 usage
 featherpost --version | --help
 ```
+
+`featherpost theme check` runs before the configuration is read: it needs no
+environment, opens no database and writes nothing, so it also works in the
+Docker image (`docker run --rm -v "$PWD/my-theme:/theme:ro" IMAGE theme check /theme`).
+Its output is the same as `fptk check`'s. Creating, previewing and packing a
+theme is the job of the theme kit, a separate binary (`fptk new`, `dev`,
+`check`, `pack`): see the [theme authoring guide](theme-authoring.md) and
+[themes §11](themes.md#11-tools).
 
 ## 8. Configuration
 

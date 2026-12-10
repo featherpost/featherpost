@@ -5,6 +5,10 @@ published; versions follow semver for the code that depends on it.
 
 ## [Unreleased]
 
+## [0.1.0]
+
+The first version.
+
 ### Added
 
 - `folder::walk` (and `folder::fingerprint`): a theme folder's files, with
@@ -15,11 +19,6 @@ published; versions follow semver for the code that depends on it.
 - `report::check_path`: the check of a folder (packed in memory) or a zip
   through `check::check_zip`, as text or JSON (`"format": 1`), with
   warnings and exit codes.
-
-## [0.1.0]
-
-### Added
-
 - The theme core, moved out of the Featherpost server: `Theme` and its
   loading, options, catalogs and sample pages; `dates`; the safe zip reader
   (`archive`); the upload check (`check::check_zip` and its limits); the

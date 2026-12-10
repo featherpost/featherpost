@@ -23,12 +23,22 @@ theme is and what makes the admin accept one:
 
 - The Featherpost server: upload, preview, activation, options and the
   public site.
-- The theme kit, so an author's check gives the admin's verdict.
+- The theme kit (`crates/fp-theme-kit`, binary `fptk`), so an author's
+  check gives the admin's verdict and `fptk dev` previews with the same
+  rendering and policies.
+
+Both `featherpost theme check` and `fptk check` are a few lines around
+`report::check_path`; the upload calls `check::check_zip` directly. There is
+no second validator.
 
 ## Rules
 
 - No HTTP, database or async runtime. `tests/deps.rs` fails if the manifest
-  names a dependency outside its allowlist.
+  names a dependency outside its allowlist: `bytes`, `jiff`, `minijinja`,
+  `serde`, `serde_json`, `sha2`, `thiserror`, `toml`, `tracing`,
+  `unicode-normalization` and `zip` (dev: `tempfile`). `tracing` is allowed
+  because it is a logging facade with no runtime; the library logs two
+  warnings through it.
 - No admin strings. Errors carry stable codes without the `error.` prefix
   (`ArchiveError::code()`, `ZipCheckError::code()`, the code returned by
   `Theme::validate_options`); the server maps them to its catalog keys.

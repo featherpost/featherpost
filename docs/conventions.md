@@ -40,12 +40,13 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 
 | Directory | Contents |
 |-----------|----------|
-| `src/` | the single Rust crate (no Cargo workspace until a second binary is needed) |
+| `src/` | the server crate (`featherpost`), the root package of the Cargo workspace |
+| `crates/` | the other workspace crates: `fp-theme` (the theme library) and `fp-theme-kit` (the `fptk` binary, with the starter theme in `starter/`); each has its own `README.md` and `CHANGELOG.md` |
 | `migrations/` | numbered SQL migrations, embedded at compile time |
 | `tests/` | integration tests; shared helpers in `tests/common/`; sample inputs in `tests/fixtures/<area>/` |
 | `templates/admin/` | admin minijinja templates and string catalogs (`locales/en.toml`, `locales/vi.toml`, same keys), embedded in the binary |
 | `assets/admin/` | static admin files (CSS, fonts with their licence), embedded in the binary and served under `/admin/assets/` |
-| `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` *(planned)* |
+| `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` |
 | `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed; `build.rs` embeds the result, or a stub that says the bundle is missing |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |
 | `docs/` | engineering documentation |
@@ -62,9 +63,10 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
 | `repo/` | SQL, one file per aggregate | `db` |
 | `render/`, `storage/`, `security/`, `notify/` | self-contained building blocks (HTML rendering, files, crypto, email/webhooks) | external crates only |
+| `fp-theme` (crate) | the theme core: themes, rendering and samples, safe zip reading, the upload check, CSPs, folder walk, pack, check report; below `render` | nothing of the server. Its dependencies are on an allowlist (`crates/fp-theme/tests/deps.rs`): `bytes`, `jiff`, `minijinja`, `serde`, `serde_json`, `sha2`, `thiserror`, `toml`, `tracing`, `unicode-normalization`, `zip`; dev: `tempfile`. `tracing` is a logging facade with no runtime; never axum, tower, http, sqlx, tokio, ammonia, clap or anyhow |
 
 Rules:
-- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/`, SQL only in `repo/`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
+- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/`, SQL only in `repo/`; `fp_theme` may be named by `render`, `services`, `web`, `app.rs`, `error.rs` and `main.rs`, not by `repo`, `security`, `db.rs`, `jobs` or `page_cache`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
 - **Only `repo/` contains SQL.**
@@ -203,9 +205,13 @@ Every change reaches `main` through a pull request; nobody pushes to `main` dire
 ## 7. Versioning and releases
 
 - [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may contain breaking changes, which are always listed in the changelog with upgrade notes.
-- Tags `vX.Y.Z` trigger the multi-arch image release (`:X.Y.Z`, `:X.Y`, `:latest`; `:X` from 1.0).
-- `CHANGELOG.md` follows Keep a Changelog; every user-visible PR adds a line under `Unreleased`.
-- The theme template contract has its own version (`min_engine`); it only gains fields within a major version.
+- Three versions, one per crate:
+  - the server (`featherpost`, root `Cargo.toml`): tags `vX.Y.Z` trigger the multi-arch image release (`:X.Y.Z`, `:X.Y`, `:latest`; `:X` from 1.0);
+  - the theme kit (`crates/fp-theme-kit`): tagged `fp-theme-kit-vX.Y.Z` when its version changes. The tag does not start with `v`, so it starts no image release. No workflow builds kit binaries until v0.3; authors install it with `cargo install --locked --path crates/fp-theme-kit`;
+  - the theme library (`crates/fp-theme`): versioned in its `Cargo.toml` only, no tags.
+  No crate is published to crates.io (`publish = false`); they depend on each other by path.
+- `CHANGELOG.md` follows Keep a Changelog; every user-visible PR adds a line under `Unreleased`. The root changelog is the server's; each crate in `crates/` keeps its own.
+- The theme contract has its own version (`featherpost = "1"` in `theme.toml`); it only gains fields within a major version. The kit's `--version` names the contract it checks against.
 
 ## 8. Documentation
 

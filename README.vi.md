@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Tải theme lên, bài HTML tĩnh và nhập Markdown hoặc HTML (một file, một thư mục hoặc file zip, có báo cáo trước khi tạo bản nháp; ảnh được lưu lại và hiện đúng chỗ trong bài) đã có trên nhánh `main` cho v0.2. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Tải theme lên, bộ công cụ làm theme, bài HTML tĩnh và nhập Markdown hoặc HTML (một file, một thư mục hoặc file zip, có báo cáo trước khi tạo bản nháp; ảnh được lưu lại và hiện đúng chỗ trong bài) đã có trên nhánh `main` cho v0.2. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -63,7 +63,25 @@ docker compose logs featherpost | grep setup   # link /admin/setup?token=… dù
 
 Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml`.
 
-Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md).
+Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md). Lệnh mới `featherpost theme check <thư mục|zip> [--json] [--strict]` chạy đúng các bước kiểm tra của admin khi tải theme lên (thoát với mã 0 nếu đạt, 1 nếu bị từ chối, 2 nếu sai cú pháp hoặc lỗi đọc file); lệnh này không cần cấu hình hay cơ sở dữ liệu nên chạy được cả trong image Docker.
+
+## Bộ công cụ theme
+
+Muốn tự làm theme? Bộ công cụ theme `fptk` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (từ v0.3 sẽ có bản dựng sẵn):
+
+```
+cargo install --locked --path crates/fp-theme-kit
+fptk new <thư-mục> [--name N]   # thư mục theme mới từ theme khởi đầu
+fptk dev <thư-mục> [--bind A]   # xem trước với dữ liệu mẫu tại http://127.0.0.1:4000/
+fptk check <thư-mục|zip> [--json] [--strict]
+fptk pack <thư-mục> [--out P] [--force]   # <name>-<version>.zip mà admin nhận
+```
+
+Hướng dẫn chi tiết (tiếng Anh): [docs/theme-authoring.md](docs/theme-authoring.md).
+
+## Cấu trúc mã nguồn
+
+Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`, `templates/`, `assets/`, `themes/default/`, JavaScript của admin trong `web/`), còn `crates/` chứa thư viện theme `fp-theme` và bộ công cụ theme `fp-theme-kit` (kèm theme khởi đầu).
 
 ## Đóng góp & giấy phép
 

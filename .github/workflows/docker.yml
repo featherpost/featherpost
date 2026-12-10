@@ -28,7 +28,7 @@ jobs:
           tags: featherpost:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Deployment modes (split, single, local)
+      - name: Deployment modes (split, single, local) and theme check
         run: sh scripts/smoke-modes.sh --image featherpost:ci
       - name: Container healthcheck
         run: |

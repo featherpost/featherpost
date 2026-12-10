@@ -23,6 +23,7 @@ pub const STARTER: &[(&str, &[u8])] = &[
     starter_file!("LICENSE"),
     starter_file!("README.md"),
     starter_file!("assets/icon.svg"),
+    starter_file!("assets/screenshot.png"),
     starter_file!("assets/style.css"),
     starter_file!("locales/en.toml"),
     starter_file!("locales/vi.toml"),

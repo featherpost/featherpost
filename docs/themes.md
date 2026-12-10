@@ -9,6 +9,10 @@ The built-in `default` theme (`themes/default/`) is embedded in the binary and
 always available. Other themes are uploaded as a `.zip` from the admin
 (§10) and follow the same contract.
 
+To make a theme, start with the [theme authoring guide](theme-authoring.md):
+the theme kit (`fptk`) creates a theme from a starter, previews it with
+sample posts, checks it and packs the zip (§11).
+
 ## 1. Layout
 
 ```
@@ -28,6 +32,10 @@ themes/{name}/
 │   └── _*.html         optional partials, included by the templates above
 └── assets/             CSS, fonts, images (served with hashed URLs)
 ```
+
+The starter theme of the theme kit (`crates/fp-theme-kit/starter/`, MIT-0)
+has exactly this layout, with every template commented and one option of
+each type; `fptk new` copies it (§11).
 
 ## 2. Manifest
 
@@ -280,6 +288,11 @@ A theme is a `.zip` of the layout in §1.
   a text post, an embedded HTML post (`kind` `html`, `post.html` set) and an
   HTML item in the lists. A theme that fails
   is not installed; nothing is left on disk.
+- **The same checks outside the admin:** the upload, `featherpost theme
+  check` and `fptk check` all run one function, `check_zip` of the
+  `fp-theme` library (`crates/fp-theme`). The two commands check a folder by
+  packing it in memory and checking that zip, so a theme they pass is a
+  theme the upload accepts, and they print the same report (§11).
 
 ### Installed themes
 
@@ -332,3 +345,39 @@ Every theme asset response, the built-in theme's included, carries
 `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'`,
 so an SVG with a script cannot run.
+
+## 11. Tools
+
+The theme kit, `fptk` (crate `crates/fp-theme-kit`), is a separate binary
+for theme authors; the server keeps only `featherpost theme check`. Install
+it with `cargo install --locked --path crates/fp-theme-kit` from a checkout
+(prebuilt binaries come in v0.3). The workflow, examples and common errors
+are in the [theme authoring guide](theme-authoring.md). Every command exits
+`0` when the theme passes, `1` when it is refused (or `--strict` and there
+is a warning) and `2` on a usage or I/O problem.
+
+**`fptk new <dir> [--name N]`** writes the starter theme into a new or empty
+folder, with `name` set to the folder's name (or `N`) and `version` to
+`0.1.0`.
+
+**`fptk dev <dir> [--bind A] [--lang en|vi]`** serves every sample page at
+the path it stands for on a blog (`/`, `/posts/kitchen-sink`, `/tags`, …),
+by default at `http://127.0.0.1:4000/`, with the public site's security
+headers. It checks the folder again after a change and shows an error page
+that reloads itself until the theme passes. `/_kit` sets the language,
+the logo and icon placeholders and the option values, in memory only. It
+uses sample data only and writes nothing.
+
+**`fptk check <dir|zip> [--json] [--strict]`** and **`featherpost theme
+check <dir|zip> [--json] [--strict]`** run the upload's checks (§10) and
+print the same report, as text (`path:line: message`) or JSON. The check
+stops at the first error, as the upload does; warnings (no screenshot, no
+licence, no readme, a missing string, a zip near the size limit) are
+listed in full. `--strict` turns warnings into a refusal. The server's
+command also runs from the Docker image
+(`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`).
+
+**`fptk pack <dir> [--out P] [--force]`** checks the folder and writes the
+zip it checked as `<name>-<version>.zip`: deterministic (same files, same
+bytes), files only with no top folder, written atomically. An existing file
+is kept unless `--force`.

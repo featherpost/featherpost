@@ -32,10 +32,12 @@ reader's device.
 | `templates/_paging.html` | Links to newer and older pages. |
 | `assets/style.css` | All the styles: light and dark, the post body, the author's font choices. |
 | `assets/icon.svg` | The page icon, used when the blog has none of its own. |
+| `assets/screenshot.png` | The picture on the theme's card in the admin, 1280 × 800. |
 | `README.md`, `LICENSE` | This file and the licence. They go into the zip but are never served. |
 
-Add `assets/screenshot.png` (1280 × 800) to show your theme on its card in
-the admin; `fptk check` warns until it exists.
+Replace `assets/screenshot.png` with a picture of your own theme, 1280 × 800
+(take it from `fptk dev`). Without it the admin card shows no picture and
+`fptk check` warns.
 
 ## Workflow
 

@@ -246,7 +246,7 @@ sequenceDiagram
     participant AW as admin host: web::admin::themes
     participant TS as services::themes
     participant PW as public host: web::public
-    participant RT as render::theme
+    participant RT as fp_theme (theme render)
     A->>AW: POST /admin/themes/name@ver/preview
     AW->>AW: sign token (30 min)
     AW-->>A: 303 https://blog.example.com/preview/theme/token
@@ -337,7 +337,7 @@ sequenceDiagram
     participant PC as page cache
     participant H as page handler
     participant S as services
-    participant T as render::theme
+    participant T as fp_theme (theme render)
     R->>W: GET /posts/my-post (If-None-Match?)
     W->>PC: get(host + path)
     alt cache hit

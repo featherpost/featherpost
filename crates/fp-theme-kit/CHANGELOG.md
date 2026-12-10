@@ -5,6 +5,10 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.1.0]
+
+The first version.
+
 ### Added
 
 - `fptk new <DIR> [--name <NAME>]`: a new theme folder from the embedded
@@ -19,3 +23,5 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
   the `/_kit` settings page, the public site's headers and a host check;
   it listens on `127.0.0.1:4000` by default.
 - Exit codes `0` pass, `1` refused, `2` usage or I/O, for every command.
+- The starter theme passes `fptk check --strict` (it has a 1280 × 800
+  screenshot); CI checks it with both binaries.

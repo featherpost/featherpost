@@ -1,5 +1,5 @@
 //! The starter theme (`crates/fp-theme-kit/starter/`) and `new_theme`: the
-//! starter passes the admin's checks with only the missing screenshot,
+//! starter passes the admin's checks with no warning at all,
 //! the embedded copy equals the folder, it loads nothing remote and runs
 //! no script, and `new_theme` writes a theme that passes too.
 
@@ -35,15 +35,11 @@ fn starter_manifest() -> String {
 }
 
 #[test]
-fn the_starter_passes_with_only_the_screenshot_warning() {
+fn the_starter_passes_with_no_warning() {
     let report = check(&starter_dir());
     assert!(report.ok(), "{}", report.to_text());
-    assert_eq!(
-        warning_codes(&report),
-        ["no_screenshot"],
-        "{}",
-        report.to_text()
-    );
+    assert!(warning_codes(&report).is_empty(), "{}", report.to_text());
+    assert_eq!(report.exit_code(true), 0, "{}", report.to_text());
     // A developer's own dot-files (a Finder .DS_Store) are skipped and fine.
     let skipped: Vec<_> = report
         .skipped
@@ -124,6 +120,17 @@ fn the_packed_starter_is_small() {
 }
 
 #[test]
+fn the_screenshot_is_1280_by_800_and_small() {
+    let png = fs::read(starter_dir().join("assets/screenshot.png")).unwrap();
+    assert!(png.len() <= 150 * 1024, "{} bytes", png.len());
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    assert_eq!(&png[12..16], b"IHDR");
+    let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    assert_eq!((width, height), (1280, 800));
+}
+
+#[test]
 fn every_option_is_used_by_a_template() {
     let theme = starter_theme();
     let templates: String = STARTER
@@ -175,7 +182,7 @@ fn new_theme_writes_a_renamed_starter_that_passes() {
 
     let report = check(&dir);
     assert!(report.ok(), "{}", report.to_text());
-    assert_eq!(warning_codes(&report), ["no_screenshot"]);
+    assert!(warning_codes(&report).is_empty(), "{}", report.to_text());
     let theme = report.theme.unwrap();
     assert_eq!(theme.name, "my-blog");
     assert_eq!(theme.version, "0.1.0");
