@@ -12,12 +12,31 @@ test("links follow render::doc: http(s), mailto, /path, #fragment", () => {
   }
 });
 
-test("images need an absolute http(s) address", () => {
+test("images need an absolute http(s) address or a stored image URL", () => {
   assert.ok(imageAllowed("https://example.com/a.png"));
   assert.ok(imageAllowed("http://example.com/a.png"));
   assert.ok(imageAllowed("HTTPS://example.com/a.png"));
   assert.ok(imageAllowed("  https://example.com/a.png "));
   for (const bad of ["/media/a.png", "data:image/png;base64,AA", "javascript:x", "a.png", "", "http:example.com/a.png", "https:/x.y/a.png", "https://", "https://x.y/\ta.png", "mailto:a@b.c"]) {
+    assert.ok(!imageAllowed(bad), bad);
+  }
+  // render::media_url: /media/<aa>/<sha256>.<ext>, aa = the hash's first two characters.
+  const hash = "ab" + "0123456789abcdef".repeat(3) + "0123456789abcd";
+  assert.equal(hash.length, 64);
+  for (const ext of ["png", "jpg", "gif", "webp"]) assert.ok(imageAllowed(`/media/ab/${hash}.${ext}`), ext);
+  assert.ok(imageAllowed(` /media/ab/${hash}.jpg `));
+  for (const bad of [
+    "/media/../x",
+    `/media/cd/${hash}.jpg`,
+    `/media/ab/${hash}-640.webp`,
+    `/media/ab/${hash}.svg`,
+    `/media/ab/${hash}.JPG`,
+    `/media/AB/${hash.toUpperCase()}.jpg`,
+    `/media/ab/${hash}.jpg?x=1`,
+    `/media/ab/${hash.slice(1)}.jpg`,
+    `//media/ab/${hash}.jpg`,
+    `/media/ab/${hash}.jpg/`,
+  ]) {
     assert.ok(!imageAllowed(bad), bad);
   }
 });

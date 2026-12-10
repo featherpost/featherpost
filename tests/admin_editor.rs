@@ -840,9 +840,11 @@ async fn settings_are_an_aside_and_a_new_post_has_its_action_forms() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, "/admin/posts/new").await.2;
-    // No <dialog> in the page: settings.js adds one on phones only.
+    // Settings are not a <dialog> in the page (settings.js adds one on
+    // phones only); the image dialog is the page's only one.
     assert!(body.contains(r#"<aside id="post-settings" class="post-settings""#));
-    assert!(!body.contains("<dialog"));
+    assert_eq!(body.matches("<dialog").count(), 1);
+    assert!(body.contains("<dialog id=\"image-dialog\""));
     assert!(!body.contains("role=\"complementary\""));
     // editor.js points these at the post once it is created.
     assert!(body.contains(r#"<form id="preview-form" method="post" target="_blank" hidden>"#));
@@ -1015,4 +1017,39 @@ async fn revision_select_options_show_utc_and_the_current_marker() {
         )),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn editor_page_has_the_image_picker() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "T", "x").await;
+    for path in [
+        "/admin/posts/new".to_string(),
+        format!("/admin/posts/{id}/edit"),
+    ] {
+        let body = page(&app, &cookie, &path).await.2;
+        assert!(body.contains("<dialog id=\"image-dialog\""), "{path}");
+        assert!(body.contains("data-media-api=\"/api/v1/media\""), "{path}");
+        assert!(body.contains("id=\"image-tab-library\""), "{path}");
+        assert!(body.contains("id=\"image-tab-link\""), "{path}");
+        assert!(body.contains("id=\"image-search\""), "{path}");
+        assert!(
+            body.contains("accept=\"image/png,image/jpeg,image/gif,image/webp\""),
+            "{path}"
+        );
+        assert!(body.contains("id=\"editor-hint\""), "{path}");
+    }
+    // The strings editor.js shows come with the page.
+    let body = page(&app, &cookie, "/admin/posts/new").await.2;
+    let data = post_data(&body);
+    for key in [
+        "editor.media_uploading",
+        "editor.media_upload_failed",
+        "editor.media_empty",
+        "editor.media_load_more",
+    ] {
+        assert!(data["i18n"][key].is_string(), "{key}");
+    }
 }

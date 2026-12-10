@@ -5,6 +5,8 @@ import { createAutosave } from "./autosave.js";
 import { mountToolbar, el } from "./toolbar.js";
 import { mountSettings } from "./settings.js";
 import { previewSubmit } from "./preview.js";
+import { createUploadQueue, sendImage, failureReason } from "./media_upload.js";
+import { openPicker } from "./media_picker.js";
 import {
   LOCAL_PREFIX,
   OFFER_PREFIX,
@@ -51,11 +53,25 @@ function main() {
   const readOnly = !!data.read_only;
   const startedNew = data.id == null;
 
+  // Pasted, dropped and chosen images: uploaded one at a time.
+  const uploads = createUploadQueue({
+    upload: (file) => sendImage({ fetch: (...args) => fetch(...args), url: `${data.api_base}/media`, csrf: data.csrf }, file),
+  });
+
   // A post the server already rejected keeps its content field: the text
   // sent with the form, shown again with the error.
   const editor = new Editor({
     element: mount,
-    extensions: extensions({ placeholder: t("placeholder") }),
+    extensions: extensions({
+      placeholder: t("placeholder"),
+      upload: readOnly
+        ? undefined
+        : {
+            upload: (file) => uploads.add(file),
+            uploading: t("media_uploading"),
+            failed: (err) => show(t("media_upload_failed", { reason: failureReason(err, t) }), "error"),
+          },
+    }),
     content: usable(data.content) ?? "",
     editable: !readOnly,
     editorProps: {
@@ -68,7 +84,18 @@ function main() {
     },
   });
 
-  mountToolbar(document.getElementById("toolbar"), editor, t);
+  const openImage = () => openPicker(editor, { t });
+  mountToolbar(document.getElementById("toolbar"), editor, t, { openImage });
+
+  // The hint inside an empty text: drag, paste or choose an image.
+  const hint = document.getElementById("editor-hint");
+  if (hint && !readOnly) {
+    mount.append(hint);
+    hint.querySelector("[data-choose-image]")?.addEventListener("click", openImage);
+    const showHint = () => (hint.hidden = !editor.isEmpty);
+    editor.on("update", showHint);
+    showHint();
+  }
   const settings = mountSettings({ form, t });
   settings.words(editor.getText());
   editor.on("update", () => settings.words(editor.getText()));

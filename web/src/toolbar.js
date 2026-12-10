@@ -54,13 +54,20 @@ export function linkAllowed(href) {
   return linkKind(href) !== null;
 }
 
+/** A stored original, as `render::media_url::parse_media_url` reads it
+ * (variants such as `-640.webp` are never content). */
+const MEDIA_SRC = /^\/media\/([0-9a-f]{2})\/([0-9a-f]{64})\.(png|jpg|gif|webp)$/;
+
 /**
- * Image addresses the editor lets a writer insert: http:// or https://.
- * `render::doc` also keeps `/media/…` URLs, which only an import puts in a
- * post until the v0.3 media library.
+ * Image addresses `render::doc` keeps (after trimming): http:// or
+ * https://, or exactly `/media/<aa>/<sha256>.<ext>` with `<aa>` the first
+ * two characters of the hash.
  */
 export function imageAllowed(src) {
-  return linkKind(src) === "external";
+  const url = String(src).trim();
+  if (linkKind(url) === "external") return true;
+  const m = MEDIA_SRC.exec(url);
+  return !!m && m[2].startsWith(m[1]);
 }
 
 const ICONS = {
@@ -190,8 +197,10 @@ export function ask(t, { title, fields, submit, validate }) {
   });
 }
 
-/** Build the toolbar into `root` for `editor`. `t(key, vars)` looks up `editor.*` strings. */
-export function mountToolbar(root, editor, t) {
+/** Build the toolbar into `root` for `editor`. `t(key, vars)` looks up
+ * `editor.*` strings. `openImage()` opens the page's image dialog and
+ * returns false when there is none (then a plain address form asks). */
+export function mountToolbar(root, editor, t, { openImage } = {}) {
   const updaters = [];
   const panels = [];
   const chain = () => editor.chain().focus();
@@ -439,6 +448,7 @@ export function mountToolbar(root, editor, t) {
   }
 
   async function insertImage() {
+    if (openImage?.()) return;
     const values = await ask(t, {
       title: t("tb_image"),
       submit: t("tb_insert"),
