@@ -10,3 +10,12 @@ Checklist for a release. Only the maintainer pushes tags and creates releases. R
 6. Watch the release-image workflow: it first builds the image and runs the smoke test (the Docker workflow), and builds and pushes amd64 and arm64 only if that passes. Then check that the image has amd64 and arm64: `docker buildx imagetools inspect ghcr.io/featherpost/featherpost:<version>`.
 7. Create a GitHub release with the matching `CHANGELOG.md` section.
 8. Run the pushed image through the smoke test: `sh scripts/smoke-modes.sh --image ghcr.io/featherpost/featherpost:<version>`.
+
+## Release candidates
+
+A release candidate is tagged `v<version>-rc.<n>`, for example `v0.2.0-rc.1`, and follows the checklist above with these differences:
+
+- Skip step 2 (the upgrade fixture) and step 3 (the CHANGELOG date): both belong to the final release. The changes stay under `[Unreleased]`.
+- Step 4 sets `version` to the candidate, for example `0.2.0-rc.1`.
+- The release-image workflow publishes only `ghcr.io/featherpost/featherpost:<version>-rc.<n>`; it does not move `latest` or the `<major>.<minor>` tag.
+- Step 7 creates the GitHub release as a pre-release.
