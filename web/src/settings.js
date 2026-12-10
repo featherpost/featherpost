@@ -1,6 +1,7 @@
 // The post settings card: status select and primary button, schedule time,
 // tag chips, the phone bottom sheet and the word count.
 import { el } from "./toolbar.js";
+import { toLocalInput } from "./time_format.js";
 
 const WORDS_PER_MINUTE = 200;
 const PHONE = "(max-width: 640px)";
@@ -14,14 +15,6 @@ export function countWords(text) {
 /** Minutes to read `words` at 200 words a minute, rounded up, at least 1. */
 export function readingMinutes(words) {
   return Math.max(1, Math.ceil(words / WORDS_PER_MINUTE));
-}
-
-/** "YYYY-MM-DDTHH:MM" in the browser's time zone, for <input type="datetime-local">. */
-export function toLocalInput(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** Tag names from the comma-separated field, without blanks or repeats. */

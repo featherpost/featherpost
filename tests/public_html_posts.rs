@@ -522,7 +522,9 @@ async fn the_editor_and_the_autosave_api_refuse_html_posts() {
         &[("cookie", cookie.as_bytes())],
     )
     .await;
-    assert_eq!(editor.0, StatusCode::NOT_FOUND);
+    // The editor sends an HTML post to its own admin page.
+    assert_eq!(editor.0, StatusCode::SEE_OTHER);
+    assert_eq!(editor.1["location"], format!("/admin/posts/{id}/html"));
     let reply = send(
         &app,
         Method::POST,

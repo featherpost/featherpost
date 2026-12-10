@@ -139,6 +139,14 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     })
 }
 
+/// Any post, text or HTML, in the trash or not (for admin pages that only
+/// need its row, such as the delete-forever confirmation).
+pub async fn get(db: &Db, id: i64) -> Result<Post, ServiceError> {
+    repo::posts::find(&db.read, id)
+        .await?
+        .ok_or(ServiceError::NotFound)
+}
+
 /// What a preview link shows.
 #[derive(Clone, Debug)]
 pub struct PreviewPost {
@@ -902,20 +910,87 @@ async fn save_in(
     draft: &Draft<'_>,
     tags: Option<&[&str]>,
 ) -> Result<(), ServiceError> {
-    let title = valid_title(draft.title)?;
+    let meta = check_meta(
+        tx,
+        post,
+        &Meta {
+            title: draft.title,
+            summary: draft.summary,
+            slug: draft.slug,
+            tags,
+        },
+    )
+    .await?;
+    let rendered = render(draft.content_json)?;
+    let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
+
+    let revision = repo::revisions::insert(
+        &mut *tx,
+        &new_revision(
+            post.id,
+            &meta.title,
+            draft.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
+    )
+    .await?;
+    repo::revisions::delete_autosave(&mut *tx, post.id).await?;
+    repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
+    write_meta(tx, post.id, &meta).await?;
+    repo::posts::index(
+        &mut *tx,
+        post.id,
+        &fold_d(&meta.title),
+        &fold_d(&meta.summary),
+        &fold_d(&rendered.text),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The details a save may change, as sent. Shared by text posts and HTML
+/// posts so both check them the same way.
+pub(crate) struct Meta<'a> {
+    pub title: &'a str,
+    pub summary: &'a str,
+    /// A slug typed by the admin; `None` keeps the current one (or derives
+    /// one from the title while there is none).
+    pub slug: Option<&'a str>,
+    /// `None` keeps the post's tags.
+    pub tags: Option<&'a [&'a str]>,
+}
+
+/// [`Meta`] once checked: trimmed, the slug chosen, tags as (slug, name).
+pub(crate) struct CheckedMeta {
+    pub title: String,
+    pub summary: String,
+    pub slug: Option<String>,
+    pub tags: Option<Vec<(String, String)>>,
+}
+
+/// Check the details `meta` would give `post`: title length (and a title
+/// at all once the post is not a draft), summary length, tags, and a
+/// typed slug's form and that no other post uses it.
+pub(crate) async fn check_meta(
+    tx: &mut SqliteConnection,
+    post: &Post,
+    meta: &Meta<'_>,
+) -> Result<CheckedMeta, ServiceError> {
+    let title = valid_title(meta.title)?;
     // Readers see published posts and will see scheduled ones: keep a title.
     if title.is_empty() && post.status != "draft" {
         return Err(ServiceError::InvalidInput("error.post_title_required"));
     }
-    let summary = draft.summary.trim();
+    let summary = meta.summary.trim();
     if summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(ServiceError::InvalidInput("error.post_summary"));
     }
-    let tags = tags.map(valid_tags).transpose()?;
-    let rendered = render(draft.content_json)?;
-    let fonts = fonts_json(&rendered);
-    let outline = outline_json(&rendered);
-    let slug = match draft.slug {
+    let tags = meta.tags.map(valid_tags).transpose()?;
+    let slug = match meta.slug {
         Some(slug) => {
             if !valid_slug(slug) {
                 return Err(ServiceError::InvalidInput("error.post_slug"));
@@ -930,38 +1005,35 @@ async fn save_in(
             None => derive_slug(tx, title, post.id).await?,
         },
     };
+    Ok(CheckedMeta {
+        title: title.to_string(),
+        summary: summary.to_string(),
+        slug,
+        tags,
+    })
+}
 
-    let revision = repo::revisions::insert(
+/// Store checked details: title, summary, slug and, when given, the tags.
+pub(crate) async fn write_meta(
+    tx: &mut SqliteConnection,
+    id: i64,
+    meta: &CheckedMeta,
+) -> Result<(), ServiceError> {
+    repo::posts::set_meta(
         &mut *tx,
-        &new_revision(
-            post.id,
-            title,
-            draft.content_json,
-            &rendered,
-            &fonts,
-            &outline,
-            actor,
-        ),
+        id,
+        &meta.title,
+        &meta.summary,
+        meta.slug.as_deref(),
     )
     .await?;
-    repo::revisions::delete_autosave(&mut *tx, post.id).await?;
-    repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
-    repo::posts::set_meta(&mut *tx, post.id, title, summary, slug.as_deref()).await?;
-    if let Some(tags) = tags {
+    if let Some(tags) = &meta.tags {
         let mut ids = Vec::with_capacity(tags.len());
-        for (slug, name) in &tags {
+        for (slug, name) in tags {
             ids.push(repo::tags::upsert(&mut *tx, slug, name).await?);
         }
-        repo::tags::set_for_post(tx, post.id, &ids).await?;
+        repo::tags::set_for_post(tx, id, &ids).await?;
     }
-    repo::posts::index(
-        &mut *tx,
-        post.id,
-        &fold_d(title),
-        &fold_d(summary),
-        &fold_d(&rendered.text),
-    )
-    .await?;
     Ok(())
 }
 

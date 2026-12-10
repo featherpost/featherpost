@@ -1,7 +1,8 @@
-//! The `/admin/posts` area: the post list, and the editor with its form
-//! actions (in `posts/editor.rs`).
+//! The `/admin/posts` area: the post list, the editor with its form
+//! actions (in `posts/editor.rs`) and the pages of HTML posts (in
+//! `posts/html.rs`).
 
-use axum::extract::{Query, State};
+use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
@@ -17,6 +18,7 @@ use crate::services::posts::{self, AdminFilter, PostListItem};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 mod editor;
+mod html;
 mod revisions;
 mod trash;
 
@@ -26,6 +28,21 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/posts", get(list).post(editor::create))
         .route("/admin/posts/new", get(editor::new_post))
+        .route(
+            "/admin/posts/html/new",
+            get(html::new_page)
+                .post(html::create)
+                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+        )
+        .route("/admin/posts/{id}/html", get(html::show).post(html::save))
+        .route(
+            "/admin/posts/{id}/html/versions",
+            post(html::upload_version).layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+        )
+        .route(
+            "/admin/posts/{id}/html/versions/{version}/current",
+            post(html::make_current),
+        )
         .route("/admin/posts/{id}", post(editor::update))
         .route("/admin/posts/{id}/edit", get(editor::edit))
         .route("/admin/posts/{id}/revisions", get(revisions::show))
@@ -81,6 +98,12 @@ fn row(item: PostListItem, public_base: &str) -> Value {
         }
         _ => None,
     };
+    // An HTML post is edited on its own page, not in the rich-text editor.
+    let edit_url = if item.kind == "html" {
+        format!("/admin/posts/{}/html", item.id)
+    } else {
+        format!("/admin/posts/{}/edit", item.id)
+    };
     // `updated_at` is RFC 3339 UTC; its first ten characters are the date,
     // shown until the browser formats the `<time>` element.
     let updated_date: String = item.updated_at.chars().take(10).collect();
@@ -94,6 +117,9 @@ fn row(item: PostListItem, public_base: &str) -> Value {
         updated_at => item.updated_at,
         updated_date => updated_date,
         view_url => view_url,
+        html => item.kind == "html",
+        // Built from a number: nothing to escape (minijinja would escape `/`).
+        edit_url => Value::from_safe_string(edit_url),
     }
 }
 

@@ -557,6 +557,23 @@ pub async fn index(
     Ok(())
 }
 
+/// Replace the title and summary of a post in the search index, keeping
+/// its body text.
+pub async fn reindex_meta(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    title: &str,
+    summary: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE posts_fts SET title = ?, summary = ? WHERE rowid = ?")
+        .bind(title)
+        .bind(summary)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 pub async fn unindex(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<()> {
     sqlx::query("DELETE FROM posts_fts WHERE rowid = ?")
         .bind(id)

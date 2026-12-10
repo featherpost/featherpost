@@ -514,7 +514,7 @@ fn image_ctx(image: &SiteImage) -> minijinja::Value {
 }
 
 /// `512 B`, `24 KB`, `1.4 MB`.
-fn size_label(bytes: u64) -> String {
+pub(crate) fn size_label(bytes: u64) -> String {
     const KB: u64 = 1024;
     if bytes < KB {
         format!("{bytes} B")

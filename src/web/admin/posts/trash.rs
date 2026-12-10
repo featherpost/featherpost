@@ -109,8 +109,9 @@ pub(crate) async fn confirm_purge(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
-    let editable = posts::get_for_edit(&state.db, id).await?;
-    if editable.post.deleted_at.is_none() {
+    // Any kind of post: an HTML post has no revision to read the title from.
+    let post = posts::get(&state.db, id).await?;
+    if post.deleted_at.is_none() {
         return Err(AppError::NotFound);
     }
     let page = Page {
@@ -120,7 +121,7 @@ pub(crate) async fn confirm_purge(
         csrf: Some(csrf.value.as_str()),
         extra: context! {
             id => id,
-            post_title => &editable.revision.title,
+            post_title => &post.title,
         },
     };
     render_page(&state, &headers, page)

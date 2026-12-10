@@ -179,6 +179,18 @@ impl UploadKind for ThemeUpload {
     const TOO_LARGE_UNNAMED: &'static str = "error.theme_too_large";
 }
 
+/// An HTML post: a `.html` / `.htm` page or a `.zip` bundle, at most
+/// [`HTML_ZIP_MAX`](crate::services::html_posts::HTML_ZIP_MAX) (a single
+/// page has a lower limit, checked by the service).
+pub(crate) struct HtmlUpload;
+
+impl UploadKind for HtmlUpload {
+    const MAX_BYTES: usize = crate::services::html_posts::HTML_ZIP_MAX;
+    const MISSING: &'static str = "error.html_missing";
+    const TOO_LARGE: &'static str = "error.html_upload_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.html_upload_too_large";
+}
+
 /// A `multipart/form-data` upload of one file: a `_csrf` field matching the
 /// CSRF cookie, then a `file` field. A missing or wrong token is a 403; a
 /// file problem is in `bytes` (`Err` holds a catalog key of `K`) so the

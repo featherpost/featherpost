@@ -257,10 +257,10 @@ async fn refused(
     .await
 }
 
-/// The message of a refused theme operation: the catalog text with
+/// The message of a refused upload or theme operation: the catalog text with
 /// `{detail}` filled (a file path and reason, a theme name). A detail the
 /// text needs but the error lacks reads as "no details, see the log".
-fn message(locale: Locale, key: &str, detail: Option<&str>) -> String {
+pub(super) fn message(locale: Locale, key: &str, detail: Option<&str>) -> String {
     let text = i18n::translate(locale, key).unwrap_or(key);
     if !text.contains("{detail}") {
         return text.to_string();

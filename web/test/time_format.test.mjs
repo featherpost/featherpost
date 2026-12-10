@@ -34,3 +34,14 @@ test("a select option gets the local time in front of the rest of its text", asy
   assert.equal(optionText("bad", " · x", opts), null);
   assert.equal(optionText(AT, null, opts), null);
 });
+
+test("schedule fields go from UTC to local input and back", async () => {
+  const { toLocalInput, fromLocalInput } = await import("../src/time_format.js");
+  const local = toLocalInput(AT);
+  assert.match(local, /^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+  assert.equal(fromLocalInput(local), "2026-12-09T15:04:00.000Z");
+  assert.equal(toLocalInput(""), "");
+  assert.equal(toLocalInput("nope"), "");
+  assert.equal(fromLocalInput(""), "");
+  assert.equal(fromLocalInput("nope"), "");
+});

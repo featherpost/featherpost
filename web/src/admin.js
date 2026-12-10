@@ -1,7 +1,7 @@
 // Formats <time datetime data-format="date|datetime"> and revision options in
 // the browser's locale and time zone. The server-rendered UTC text stays
 // when JavaScript is off.
-import { formatTime, optionText } from "./time_format.js";
+import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -62,5 +62,30 @@ import { formatTime, optionText } from "./time_format.js";
       }
       input.form.submit();
     });
+  });
+})();
+
+// An <input type="datetime-local" data-utc data-utc-target="id"> shows the
+// stored UTC time in local time, and its form sends the chosen time in UTC
+// through the hidden input named by data-utc-target. A [data-tz-name]
+// element shows the browser's time zone.
+(function () {
+  var inputs = document.querySelectorAll("input[type=datetime-local][data-utc-target]");
+  Array.prototype.forEach.call(inputs, function (input) {
+    var hidden = document.getElementById(input.getAttribute("data-utc-target"));
+    if (!hidden || !input.form) return;
+    if (!input.value) input.value = toLocalInput(input.getAttribute("data-utc"));
+    input.form.addEventListener("submit", function () {
+      hidden.value = fromLocalInput(input.value);
+    });
+  });
+  var zone = "UTC";
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch (e) {
+    // Keep "UTC".
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-tz-name]"), function (node) {
+    node.textContent = zone;
   });
 })();

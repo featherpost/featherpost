@@ -5,6 +5,7 @@
 <div class="page-head">
 <h1>{{ t("nav.posts") }}</h1>
 <div class="actions">
+<a class="button" href="/admin/posts/html/new">{{ icon("upload") }}{{ t("posts.new_html") }}</a>
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
 </div>
 </div>
@@ -48,7 +49,7 @@
 {%- for post in rows %}
 <tr>
 <td class="cell-title">
-<a class="post-title" href="/admin/posts/{{ post.id }}/edit">{{ post.title or t("posts.untitled") }}</a>
+<span class="post-title-line"><a class="post-title" href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a>{% if post.html %} <span class="chip chip-kind">{{ t("posts.kind_html") }}</span>{% endif %}</span>
 <span class="post-slug">{% if post.slug %}/posts/{{ post.slug }}{% else %}{{ t("posts.no_slug") }}{% endif %}</span>
 </td>
 <td class="cell-status"><span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span></td>
@@ -65,7 +66,7 @@
 {%- if post.view_url %}
 <a class="icon-action" href="{{ post.view_url }}" target="_blank" rel="noopener">{{ icon("eye", 17) }}<span class="action-label">{{ t("posts.view") }}</span></a>
 {%- endif %}
-<a class="icon-action" href="/admin/posts/{{ post.id }}/edit">{{ icon("write", 17) }}<span class="action-label">{{ t("posts.edit") }}</span></a>
+<a class="icon-action" href="{{ post.edit_url }}">{{ icon("write", 17) }}<span class="action-label">{{ t("posts.edit") }}</span></a>
 <form method="post" action="/admin/posts/{{ post.id }}/trash">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="icon-action action-danger" type="submit">{{ icon("trash", 17) }}<span class="action-label">{{ t("posts.trash") }}</span></button>
