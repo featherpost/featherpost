@@ -1,0 +1,40 @@
+{#- index.html: the home page (/) and the next pages of posts (/page/2, …).
+
+    Reads (besides what base.html reads):
+      lead    the newest post on page 1 (a PostItem), none on other pages;
+              it is not repeated in `posts`
+      posts   the PostItems of this page
+      page    number, total_pages, newer_url?, older_url? (_paging.html)
+      tags    every tag with its post count: name, url, count -#}
+{% extends "base.html" %}
+{% block content %}
+{#- One h1 per page. The masthead already shows the title, so this one is
+    for screen readers and search engines only. #}
+<h1 class="visually-hidden">{{ site.title }}</h1>
+{% if lead %}
+<article class="lead">
+<p class="entry-meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time>
+{%- if options.show_reading_time %} · {{ t('post.minutes', n=lead.reading_minutes) }}{% endif %}</p>
+<h2 class="lead-title"><a href="{{ lead.url }}">{{ lead.title }}</a></h2>
+{% if lead.summary %}<p class="lead-summary">{{ lead.summary }}</p>
+{% endif %}</article>
+{% endif %}
+{% if posts or not lead %}
+<section class="entries" aria-labelledby="latest">
+<h2 id="latest" class="section-title">{{ t('home.latest') }}</h2>
+{#- Rows under this h2 use h3 titles: _post_item.html's default. #}
+{% for item in posts %}{% include "_post_item.html" %}
+{% else %}<p class="empty">{{ t('home.empty') }}</p>
+{% endfor %}
+</section>
+{% endif %}
+{% include "_paging.html" %}
+{% if tags %}
+<section class="all-tags" aria-labelledby="tags-title">
+<h2 id="tags-title" class="section-title">{{ t('nav.tags') }}</h2>
+<ul class="tag-list">
+{% for tag in tags %}<li><a href="{{ tag.url }}">{{ tag.name }}</a></li>
+{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

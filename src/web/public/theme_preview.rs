@@ -20,12 +20,12 @@ use axum::response::Response;
 
 use super::headers;
 use crate::app::AppState;
-use crate::render::dates::SiteLanguage;
-use crate::render::theme::Theme;
 use crate::render::xml::escape_text;
 use crate::security::preview;
 use crate::services;
 use crate::web::cookies;
+use fp_theme::SiteLanguage;
+use fp_theme::Theme;
 
 tokio::task_local! {
     static PREVIEW: Arc<Theme>;

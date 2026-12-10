@@ -9,7 +9,7 @@
 //! `date` and `iso` read the language and time zone from it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -18,14 +18,16 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, Value};
 use sha2::{Digest, Sha256};
 
-use crate::render::dates::{SiteLanguage, public_date};
+use crate::dates::{SiteLanguage, public_date};
 
 mod load;
 mod options;
 mod samples;
 
+pub(crate) use load::manifest_summary;
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
 pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
+pub use samples::{CHECK_FRAME_BASE, SamplePage};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -46,18 +48,28 @@ pub const CONTRACT_TEMPLATES: &[&str] = &[
 const FUEL_PER_RENDER: u64 = 2_000_000;
 
 /// A theme file: its path inside the theme directory and its bytes.
+#[cfg(any(test, feature = "builtin"))]
 type ThemeFile = (&'static str, &'static [u8]);
 
+/// A file of the built-in theme, which stays in the server's
+/// `themes/default/` (two levels above this crate).
+#[cfg(any(test, feature = "builtin"))]
 macro_rules! theme_file {
     ($path:literal) => {
         (
             $path,
-            include_bytes!(concat!("../../../themes/default/", $path)) as &[u8],
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../themes/default/",
+                $path
+            )) as &[u8],
         )
     };
 }
 
-/// The built-in default theme, embedded at compile time.
+/// The built-in default theme, embedded at compile time (only with the
+/// `builtin` feature).
+#[cfg(any(test, feature = "builtin"))]
 static BUILTIN: &[ThemeFile] = &[
     theme_file!("theme.toml"),
     theme_file!("locales/en.toml"),
@@ -144,6 +156,8 @@ pub struct Theme {
     env: Environment<'static>,
     assets: Vec<ThemeAsset>,
     options: Vec<OptionDecl>,
+    /// The string catalogs `t()` reads, kept for [`Theme::missing_strings`].
+    catalogs: Arc<Catalogs>,
 }
 
 impl std::fmt::Debug for Theme {
@@ -204,7 +218,8 @@ impl Theme {
 
     /// Check the admin options form (field name = option key; an unchecked
     /// checkbox, which sends nothing, is `false`) into values to save. The
-    /// error names the option and an admin catalog key.
+    /// error names the option and a stable code (`theme_option_color`,
+    /// `theme_option_choice` or `theme_option_text`).
     pub fn validate_options(
         &self,
         form: &[(String, String)],
@@ -215,6 +230,21 @@ impl Theme {
     /// Render a contract template with `ctx` (which must hold `site`).
     pub fn render(&self, template: &str, ctx: Value) -> Result<String, ThemeError> {
         Ok(self.env.get_template(template)?.render(ctx)?)
+    }
+
+    /// The `(language, key)` pairs `t()` has not found in this theme's
+    /// catalogs so far, sorted by language, then key.
+    pub fn missing_strings(&self) -> Vec<(&'static str, String)> {
+        let mut missing: Vec<(&'static str, String)> = self
+            .catalogs
+            .missing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        missing.sort();
+        missing
     }
 
     /// The asset at `path`, only when `hash8` is its current hash.
@@ -250,7 +280,7 @@ impl Catalogs {
     fn parse(en: &str, vi: &str) -> Result<Self, ThemeLoadError> {
         let catalog = |path: &str, src: &str| {
             toml::from_str::<HashMap<String, String>>(src)
-                .map_err(|e| ThemeLoadError::at(path, e.message().to_string()))
+                .map_err(|e| ThemeLoadError::toml(path, src, &e))
         };
         let en = catalog("locales/en.toml", en)?;
         let vi = catalog("locales/vi.toml", vi)?;
@@ -764,28 +794,8 @@ mod tests {
     }
 
     #[test]
-    fn every_post_font_has_a_rule_in_the_stylesheet() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
-        let css = std::fs::read_to_string(root.join("assets/style.css")).unwrap();
-        // Families with files in the theme; the rest are fallback stacks only.
-        let shipped = ["Literata", "Be Vietnam Pro", "Inter", "Source Serif 4"];
-        for (name, class) in crate::render::doc::FONTS {
-            assert!(
-                css.contains(&format!(".{class} {{")),
-                "no rule for .{class}"
-            );
-            if shipped.contains(name) {
-                assert!(
-                    css.contains(&format!("font-family: \"{name}\";")),
-                    "no @font-face for {name}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn every_builtin_file_is_listed() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/default");
         let mut on_disk = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {

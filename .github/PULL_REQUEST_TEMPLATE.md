@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] `cargo fmt`, `cargo clippy -- -D warnings` and `cargo test` pass
+- [ ] `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked` passes
 - [ ] Commits are signed off (`git commit -s`) per the DCO
 - [ ] New migrations are added as new files (released migrations are never edited)
 - [ ] Docs / CHANGELOG updated if user-visible

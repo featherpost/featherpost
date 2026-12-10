@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
@@ -9,10 +10,11 @@ use featherpost::config::Config;
 use featherpost::security::passwords::PasswordProblem;
 use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
+use fp_theme::report::{Input, check_path, write_report};
 
 /// Featherpost: a lightweight, self-hosted blog engine.
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "fpost", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -36,11 +38,39 @@ enum Command {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Theme tools. They need no configuration or database.
+    Theme {
+        #[command(subcommand)]
+        command: ThemeCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum ThemeCommand {
+    /// Check a theme folder or zip exactly as the admin's upload would.
+    /// Exits 0 when it passes, 1 when it would be refused (or, with
+    /// `--strict`, has a warning), 2 when the path cannot be read.
+    Check {
+        /// A theme folder (checked as the zip it would pack to) or a `.zip`.
+        path: PathBuf,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Treat warnings as failures.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli) {
+    let command = cli.command.unwrap_or(Command::Serve);
+    // Before any configuration, tracing or runtime: theme commands run with
+    // any (or no) environment.
+    if let Command::Theme { command } = command {
+        return ExitCode::from(theme(command));
+    }
+    match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
@@ -49,9 +79,32 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> anyhow::Result<()> {
+/// Run a theme command; returns the exit code (0 pass, 1 refused, 2 usage
+/// or I/O).
+fn theme(command: ThemeCommand) -> u8 {
+    match command {
+        ThemeCommand::Check { path, json, strict } => {
+            let label = path.display().to_string();
+            let report = match Input::from_path(&path).and_then(|input| check_path(&input, &label))
+            {
+                Ok(report) => report,
+                Err(err) => {
+                    eprintln!("error: {err}");
+                    return 2;
+                }
+            };
+            // A closed pipe (`| head -1`) is quiet; the verdict stands.
+            if let Err(err) = write_report(&mut std::io::stdout().lock(), &report, json) {
+                eprintln!("error: cannot write the report: {err}");
+                return 2;
+            }
+            report.exit_code(strict)
+        }
+    }
+}
+
+fn run(command: Command) -> anyhow::Result<()> {
     let cfg = Config::from_env()?;
-    let command = cli.command.unwrap_or(Command::Serve);
 
     if let Command::Healthcheck = command {
         return healthcheck::run(cfg.bind_addr);
@@ -79,7 +132,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 database.close().await;
                 result
             }
-            Command::Healthcheck => unreachable!(),
+            Command::Healthcheck | Command::Theme { .. } => unreachable!(),
         }
     })
 }

@@ -6,10 +6,10 @@ use jiff::tz::TimeZone;
 use serde_json::json;
 
 use crate::db::Db;
-use crate::render::dates::SiteLanguage;
 use crate::repo;
 use crate::services::ServiceError;
 use crate::services::users::User;
+use fp_theme::SiteLanguage;
 
 const DEFAULT_SITE_TITLE: &str = "Featherpost";
 const DEFAULT_ZONE: &str = "UTC";

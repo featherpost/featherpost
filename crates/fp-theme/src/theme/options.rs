@@ -264,13 +264,14 @@ pub(super) fn validate(
     Ok(Json::Object(map))
 }
 
-/// The admin catalog key explaining a bad value of `kind`.
+/// The stable code explaining a bad value of `kind` (the server maps it
+/// to its admin catalog key).
 fn error_key(kind: &OptionKind) -> &'static str {
     match kind {
-        OptionKind::Color => "error.theme_option_color",
-        OptionKind::Select(_) => "error.theme_option_choice",
+        OptionKind::Color => "theme_option_color",
+        OptionKind::Select(_) => "theme_option_choice",
         // Booleans always have a value.
-        OptionKind::Boolean | OptionKind::Text => "error.theme_option_text",
+        OptionKind::Boolean | OptionKind::Text => "theme_option_text",
     }
 }
 
@@ -328,8 +329,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::render::theme::load::builtin_entries;
-    use crate::render::theme::{Theme, ThemeSource};
+    use crate::theme::load::builtin_entries;
+    use crate::theme::{Theme, ThemeSource};
 
     const HEAD: &str =
         "name = \"paper\"\nversion = \"1.0.0\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n";
@@ -638,14 +639,14 @@ label = { en = "Tagline", vi = "Khẩu hiệu" }
         ];
         let long = "x".repeat(MAX_TEXT_CHARS + 1);
         let cases: &[(&str, Option<&str>, &str)] = &[
-            ("accent", Some("blue"), "error.theme_option_color"),
-            ("accent", Some("#12345"), "error.theme_option_color"),
-            ("accent", None, "error.theme_option_color"),
-            ("layout", Some("masonry"), "error.theme_option_choice"),
-            ("layout", None, "error.theme_option_choice"),
-            ("tagline", Some("a\nb"), "error.theme_option_text"),
-            ("tagline", Some(long.as_str()), "error.theme_option_text"),
-            ("tagline", None, "error.theme_option_text"),
+            ("accent", Some("blue"), "theme_option_color"),
+            ("accent", Some("#12345"), "theme_option_color"),
+            ("accent", None, "theme_option_color"),
+            ("layout", Some("masonry"), "theme_option_choice"),
+            ("layout", None, "theme_option_choice"),
+            ("tagline", Some("a\nb"), "theme_option_text"),
+            ("tagline", Some(long.as_str()), "theme_option_text"),
+            ("tagline", None, "theme_option_text"),
         ];
         for &(key, value, want) in cases {
             let mut pairs: Vec<(&str, &str)> =
@@ -655,12 +656,6 @@ label = { en = "Tagline", vi = "Khẩu hiệu" }
             }
             let err = theme.validate_options(&form(&pairs)).unwrap_err();
             assert_eq!(err, (key.to_string(), want), "{key} = {value:?}");
-            assert!(
-                crate::render::i18n::translate(crate::render::i18n::Locale::En, want).is_some()
-                    && crate::render::i18n::translate(crate::render::i18n::Locale::Vi, want)
-                        .is_some(),
-                "{want} missing from the admin catalogs"
-            );
         }
     }
 

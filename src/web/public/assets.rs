@@ -15,9 +15,8 @@ use axum::routing::get;
 use super::headers;
 use crate::app::AppState;
 
-/// `Content-Security-Policy` of every theme asset.
-pub(crate) const ASSET_CSP: &str =
-    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'";
+/// `Content-Security-Policy` of every theme asset (from the theme library).
+pub(crate) use fp_theme::csp::ASSET_CSP;
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new().route("/assets/{theme}/{hash}/{*path}", get(show))

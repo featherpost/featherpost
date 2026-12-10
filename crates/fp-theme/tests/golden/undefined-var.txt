@@ -1,0 +1,9 @@
+Checking undefined-var (folder)
+  theme     minimal 1.0.0, contract 1, 1 option
+  files     13, 1.5 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       <n> KiB (limit 20 MiB)
+error: templates/tags.html:2: undefined value: `nope` is undefined
+    2 | <h1>{{ nope }}</h1>
+  in sample "all tags" (en)
+warning: assets/screenshot.png: no screenshot; the theme's card in the admin shows no picture
+FAILED: the admin would refuse this theme

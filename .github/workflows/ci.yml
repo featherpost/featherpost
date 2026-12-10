@@ -11,6 +11,7 @@ on:
       - "**"
       - "!docs/**"
       - "!**/*.md"
+      - "crates/fp-theme-kit/starter/**" # its README.md is embedded in fpost-theme
       - "!LICENSE-*"
       - "!web/**"
       - "web/src/toolbar.js" # a Rust test checks its font list
@@ -44,8 +45,16 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The kit builds the library without `builtin`; checked on its own so a
+      # warning behind that feature cannot hide in the workspace build.
+      - run: cargo clippy -p fp-theme -p fp-theme-kit --locked -- -D warnings
+      # On its own, the kit's tests build fp-theme without `builtin`.
+      - run: cargo test -p fp-theme-kit --locked
+      - run: cargo test --workspace --locked
+      # The starter theme passes both binaries' check with no warning.
+      - run: cargo run --locked -p fp-theme-kit -- check --strict crates/fp-theme-kit/starter
+      - run: cargo run --locked --bin fpost -- theme check --strict crates/fp-theme-kit/starter
 
   deny:
     name: licenses · advisories
@@ -53,3 +62,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --workspace --all-features

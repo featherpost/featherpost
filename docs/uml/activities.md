@@ -10,7 +10,7 @@ flowchart TD
     issue --> branch[Create branch<br/>feat/ fix/ docs/ chore/ refactor/]
     branch --> test[Write a failing test]
     test --> code[Write code until the test passes]
-    code --> local[cargo fmt, clippy -D warnings, cargo test]
+    code --> local[cargo fmt, clippy and test, all with --workspace]
     local --> green{All green?}
     green -- no --> code
     green -- yes --> docs[Update docs, UML diagrams, CHANGELOG]

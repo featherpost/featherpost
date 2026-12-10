@@ -17,13 +17,13 @@ use crate::config::{Config, DeployMode, Site};
 use crate::db::Db;
 use crate::page_cache::{PAGE_CACHE_BYTES, PageCache};
 use crate::render::admin::AdminTemplates;
-use crate::render::theme::Theme;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
 use crate::services::html_posts::HtmlParts;
 use crate::services::themes::{self, ThemeParts};
 use crate::web;
+use fp_theme::Theme;
 
 #[derive(Clone)]
 pub struct AppState {

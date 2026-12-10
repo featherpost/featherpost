@@ -79,7 +79,7 @@ flowchart LR
     md["Markdown import<br/>services::import"] --> markdown["render::markdown<br/>pulldown-cmark, front_matter (impl.)"] --> tiptap
     doc --> sanitize["render::sanitize<br/>ammonia (impl.)"]
     sanitize --> stored["body_html, body_text"]
-    stored --> theme["render::theme<br/>minijinja, built-in default theme (impl.)"]
+    stored --> theme["fp_theme (crate)<br/>minijinja, built-in default theme (impl.)"]
     theme --> cache["page_cache<br/>in-memory, 32 MiB (impl.)"]
     cache --> response["HTTP response"]
 ```
@@ -99,3 +99,46 @@ flowchart LR
     doc["render::doc + sanitize"] -->|"accepts src = media_url only"| url["render::media_url"]
     serve --> url
 ```
+
+## 5. Crates (impl.)
+
+The Cargo workspace. The theme library sits under the server; the theme kit is a separate binary beside it that uses the same library. Arrows mean "depends on".
+
+```mermaid
+flowchart TB
+    subgraph server["featherpost (root package)"]
+        services["services::themes<br/>install, activate, options, preview"]
+        web["web<br/>public site, admin, CSP headers"]
+        cli["main.rs<br/>fpost theme check"]
+    end
+    subgraph kit["fp-theme-kit (binary fpost-theme)"]
+        new["new<br/>embedded starter/"]
+        dev["dev<br/>axum preview, sample data"]
+        kcheck["check"]
+        pack["pack"]
+    end
+    subgraph lib["fp-theme (library, no HTTP, database or runtime)"]
+        check["check::check_zip<br/>limits, no-JS rule, sample renders"]
+        theme["theme<br/>load, options, render, samples"]
+        archive["archive<br/>safe zip reader"]
+        csp["csp<br/>public, asset, sandbox"]
+        report["folder, pack, report<br/>walk, deterministic zip, text and JSON"]
+    end
+
+    services --> check
+    services --> theme
+    web --> theme
+    web --> csp
+    cli --> report
+    kcheck --> report
+    pack --> report
+    dev --> report
+    dev --> theme
+    dev --> csp
+    new --> theme
+    report --> check
+    check --> archive
+    check --> theme
+```
+
+The server turns on the library's `builtin` feature (the embedded default theme); the kit does not. The Docker image contains only the server.

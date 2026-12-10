@@ -36,8 +36,8 @@ impl From<ServiceError> for AppError {
     }
 }
 
-impl From<crate::render::theme::ThemeError> for AppError {
-    fn from(err: crate::render::theme::ThemeError) -> Self {
+impl From<fp_theme::ThemeError> for AppError {
+    fn from(err: fp_theme::ThemeError) -> Self {
         Self::Internal(err.into())
     }
 }

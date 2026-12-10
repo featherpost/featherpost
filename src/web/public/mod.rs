@@ -25,11 +25,11 @@ use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::page_cache::CachedPage;
-use crate::render::theme::{Theme, ThemeSource};
 use crate::services;
 use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
 use crate::services::site_images::Branding;
+use fp_theme::{Theme, ThemeSource};
 
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on

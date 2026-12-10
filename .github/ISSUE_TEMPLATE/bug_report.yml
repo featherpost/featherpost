@@ -13,7 +13,7 @@ body:
     id: version
     attributes:
       label: Featherpost version
-      placeholder: "0.1.0 (from `featherpost --version` or the image tag)"
+      placeholder: "0.1.0 (from `fpost --version` or the image tag)"
     validations:
       required: true
   - type: dropdown

@@ -15,7 +15,7 @@ flowchart LR
             caddy["Caddy<br/>:80, :443 TCP/UDP<br/>TLS, HSTS, compression"]
         end
         subgraph appc["container: featherpost (distroless, non-root, read-only)"]
-            app["featherpost serve<br/>:3000, memory 256 MB"]
+            app["fpost serve<br/>:3000, memory 256 MB"]
         end
         subgraph data["volume: /srv/featherpost/data"]
             dbf[("featherpost.db<br/>SQLite WAL")]

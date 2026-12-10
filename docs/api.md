@@ -197,16 +197,26 @@ A change is **breaking** and needs `v{N+1}` when it removes or renames an endpoi
 ## 7. CLI
 
 ```
-featherpost [serve]                 run the server (default)
-featherpost migrate                 apply migrations and exit                       (impl.)
-featherpost healthcheck             exit 0 if GET /healthz on BIND_ADDR returns 200 (impl.)
-featherpost create-admin --username U [--name N]
+fpost [serve]                       run the server (default)
+fpost migrate                       apply migrations and exit                       (impl.)
+fpost healthcheck                   exit 0 if GET /healthz on BIND_ADDR returns 200 (impl.)
+fpost create-admin --username U [--name N]
                                     create the administrator, or reset its password  (impl.)
                                     and end its sessions; password on stdin
-featherpost restore-check           verify the latest backup                         (planned)
-featherpost theme check|dev|pack    theme author tools                               (planned)
-featherpost --version | --help
+fpost restore-check                 verify the latest backup                         (planned)
+fpost theme check <dir|zip> [--json] [--strict]
+                                    the admin upload's checks on a theme folder or   (impl.)
+                                    zip; exit 0 pass, 1 refused, 2 usage
+fpost --version | --help
 ```
+
+`fpost theme check` runs before the configuration is read: it needs no
+environment, opens no database and writes nothing, so it also works in the
+Docker image (`docker run --rm -v "$PWD/my-theme:/theme:ro" IMAGE theme check /theme`).
+Its output is the same as `fpost-theme check`'s. Creating, previewing and packing a
+theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
+`check`, `pack`): see the [theme authoring guide](theme-authoring.md) and
+[themes §11](themes.md#11-tools).
 
 ## 8. Configuration
 

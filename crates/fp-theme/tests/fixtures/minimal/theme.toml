@@ -1,0 +1,10 @@
+name = "minimal"
+version = "1.0.0"
+featherpost = "1"
+license = "MIT-0"
+
+[[options]]
+key = "flag"
+type = "boolean"
+default = false
+label = { en = "Flag", vi = "Cờ" }

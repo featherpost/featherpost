@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, a theme kit for theme authors, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -43,7 +43,7 @@ While no account exists, Featherpost prints a one-time link in its log:
 first-run setup: open /admin/setup?token=… on the admin host
 ```
 
-Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `featherpost create-admin --username you` and type the password (see [CLI](#cli)).
+Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `fpost create-admin --username you` and type the password (see [CLI](#cli)).
 
 ## Deploying on a server
 
@@ -83,17 +83,38 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 ## CLI
 
 ```
-featherpost serve         # run the server (default)
-featherpost migrate       # apply database migrations and exit
-featherpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
-featherpost create-admin --username you [--name "Your name"]
-                          # create the administrator, or reset its password and sign out
-                          # its sessions; reads the password from stdin
+fpost serve         # run the server (default)
+fpost migrate       # apply database migrations and exit
+fpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
+fpost create-admin --username you [--name "Your name"]
+                    # create the administrator, or reset its password and sign out
+                    # its sessions; reads the password from stdin
+fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
 ```
 
-In Docker: `docker compose exec featherpost featherpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost featherpost create-admin --username you`.
+In Docker: `docker compose exec featherpost fpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
+
+`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
+
+## Theme kit
+
+Making a theme? The theme kit, `fpost-theme`, starts one from a commented starter theme, previews it with sample posts while you edit, runs the admin's own checks and packs the zip to upload. It is a separate binary, installed from a checkout (prebuilt binaries come in v0.3):
+
+```
+cargo install --locked --path crates/fp-theme-kit
+fpost-theme new <dir> [--name N]      # a new theme folder from the starter theme
+fpost-theme dev <dir> [--bind A]      # preview with sample data at http://127.0.0.1:4000/
+fpost-theme check <dir|zip> [--json] [--strict]
+fpost-theme pack <dir> [--out P] [--force]   # <name>-<version>.zip that the admin accepts
+```
+
+The workflow, the preview's pages and the common errors: [theme authoring guide](docs/theme-authoring.md). The theme contract: [docs/themes.md](docs/themes.md).
+
+## Repository layout
+
+A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations/`, `templates/`, `assets/`, `themes/default/`, and the admin JavaScript in `web/`), and `crates/` holds the theme library `fp-theme` and the theme kit `fp-theme-kit` (with the starter theme). Engineering docs are in [docs/](docs/README.md).
 
 ## Roadmap
 

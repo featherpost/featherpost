@@ -20,7 +20,7 @@ On shutdown the app runs `PRAGMA wal_checkpoint(TRUNCATE)` and closes both pools
 ## 2. Migrations
 
 - Files in `migrations/`, named `NNNN_description.sql` (four digits, increasing), embedded at compile time with `sqlx::migrate!`.
-- Applied automatically at startup and by `featherpost migrate`.
+- Applied automatically at startup and by `fpost migrate`.
 - **Released migrations are never edited.** Fix mistakes with a new migration.
 - Migrations only move forward; there are no down migrations. Instead, before applying pending migrations to an existing database, the app writes a consistent copy with `VACUUM INTO` to `$DATA_DIR/backups/pre-migrate-<applied>-to-<known>-<unix-time>.db`.
 - CI runs an upgrade test (`tests/upgrade.rs`): every database in `tests/fixtures/upgrade/`, one per release, is copied, migrated to the current version and checked (content renders, counts match); the fixture file itself must stay byte for byte unchanged. Each release adds its fixture with `cargo run --example upgrade_fixture`; existing fixtures are never edited (see the README there).
@@ -191,4 +191,4 @@ settings · fonts · notifications · posts_fts (FTS5)
 - Before migrations: automatic `VACUUM INTO` copy (implemented).
 - Continuous: Litestream replica to S3-compatible storage (planned, optional).
 - Manual: `sqlite3 featherpost.db ".backup backup.db"`. Never copy the live `.db` file while the app is writing.
-- Restore check (planned): `featherpost restore-check` downloads a replica, runs `PRAGMA integrity_check` and counts posts.
+- Restore check (planned): `fpost restore-check` downloads a replica, runs `PRAGMA integrity_check` and counts posts.

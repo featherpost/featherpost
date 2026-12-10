@@ -1,0 +1,41 @@
+{
+  "errors": [
+    {
+      "code": "theme_invalid",
+      "line": 2,
+      "message": "undefined value: `nope` is undefined",
+      "path": "templates/tags.html",
+      "sample": "all tags, en"
+    }
+  ],
+  "format": 1,
+  "input": "undefined-var",
+  "kind": "folder",
+  "ok": false,
+  "skipped": [],
+  "stats": {
+    "files": 13,
+    "limits": {
+      "files": 500,
+      "ratio": 100,
+      "unpacked_bytes": 52428800,
+      "zip_bytes": 20971520
+    },
+    "sample_renders": null,
+    "unpacked_bytes": 1562,
+    "zip_bytes": 0
+  },
+  "theme": {
+    "contract": "1",
+    "name": "minimal",
+    "options": 1,
+    "version": "1.0.0"
+  },
+  "warnings": [
+    {
+      "code": "no_screenshot",
+      "message": "no screenshot; the theme's card in the admin shows no picture",
+      "path": "assets/screenshot.png"
+    }
+  ]
+}

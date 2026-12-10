@@ -1,0 +1,34 @@
+{#- search.html: the search form and its results (/search?q=…).
+
+    Reads (besides what base.html reads):
+      query   what the reader typed; empty when the form is first opened
+      total   how many posts match
+      posts   the PostItems of this page, each with title_marks and
+              summary_marks (_post_item.html prints them)
+      page    number, total_pages, newer_url?, older_url? (_paging.html)
+    `query` exists on this page only. -#}
+{% extends "base.html" %}
+{% block title %}{{ t('search.title') }} · {{ site.title }}{% endblock %}
+{% block content %}
+<h1>{{ t('search.title') }}</h1>
+{#- A plain GET form: no script needed. #}
+<form class="search-form" action="{{ nav.search }}" method="get" role="search">
+<label for="q">{{ t('search.label') }}</label>
+<div class="search-row">
+<input id="q" type="search" name="q" value="{{ query }}" enterkeyhint="search">
+<button type="submit">{{ t('search.button') }}</button>
+</div>
+</form>
+{% if not query %}
+<p class="search-status">{{ t('search.start') }}</p>
+{% elif total %}
+<p class="search-status" role="status">{% if total == 1 %}{{ t('search.result_one', q=query) }}{% else %}{{ t('search.results', n=total, q=query) }}{% endif %}</p>
+{% set row_level = 2 %}
+{% for item in posts %}{% include "_post_item.html" %}
+{% endfor %}
+{% include "_paging.html" %}
+{% else %}
+<p class="search-status" role="status">{{ t('search.none', q=query) }}</p>
+<p>{{ t('search.hint') }}</p>
+{% endif %}
+{% endblock %}

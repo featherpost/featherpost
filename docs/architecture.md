@@ -2,7 +2,7 @@
 
 ## 1. Principles
 
-1. **One process, one binary.** No Redis, no external database, no message queue.
+1. **One process, one binary.** No Redis, no external database, no message queue. (The theme kit `fpost-theme` is a second binary, but it is an author's tool and never part of a running blog.)
 2. **Read-mostly.** Public pages are cached as rendered HTML; a page view should cost almost no CPU.
 3. **Never lose data.** Soft delete, revisions, backups before migrations.
 4. **Nothing compiles on the server.** CI builds images; servers pull them.
@@ -10,22 +10,25 @@
 
 ## 2. Code layout
 
-Implemented (M0–M9) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented (M0–M10) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+
+The repository is a Cargo workspace with one `Cargo.lock`: the server is the root package (`featherpost`), and `crates/` holds the theme library and the theme kit (see "Crates" below).
 
 ```
+Cargo.toml             [workspace] (members crates/fp-theme, crates/fp-theme-kit), shared [workspace.dependencies], the server [package]
 src/
-├── main.rs            CLI (serve | migrate | healthcheck | create-admin), tokio runtime, graceful shutdown, logging
+├── main.rs            CLI (serve | migrate | healthcheck | create-admin | theme check), tokio runtime, graceful shutdown, logging; `theme check` runs before config, logging and the runtime
 ├── lib.rs             module exports (integration tests use the library)
 ├── config.rs          Config from environment; DeployMode; host classification (Site); redacted Secret
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup, timestamp format
 ├── app.rs             AppState; host-aware router; security headers; request tracing
-├── healthcheck.rs     tiny HTTP client for `featherpost healthcheck` (image has no curl)
+├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
 ├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
-│                      archive (safe zip reading), themes (install, list, activate, delete, options, preview, startup load; takes `ThemeParts`, not `AppState`),
+│                      themes (install through `fp_theme::check::check_zip`, list, activate, delete, options, preview, startup load, catalog keys for the library's error codes; takes `ThemeParts`, not `AppState`),
 │                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
@@ -41,10 +44,8 @@ src/
 │   ├── media_url.rs   the exact `/media/<aa>/<sha256>.<ext>` URL form (pure)
 │   ├── sanitize.rs    second pass with ammonia
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
-│   ├── theme/         theme engine: mod.rs (render, t(), asset_url(), date and iso filters, fuel limit, hashed assets), load.rs (built-in or installed themes from files, manifest and source checks),
-│   │                  options.rs (`[[options]]` declarations, saved values), samples.rs (sample data to render every template)
-│   ├── dates.rs       public dates in the site time zone and language; RFC 2822 and RFC 3339
 │   └── xml.rs         escaping XML writer for the feed and sitemap
+│                      (the theme engine, public dates and the safe zip reader moved to the `fp-theme` library in M10)
 ├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; maintenance.rs: hourly sessions purge, orphaned `.tmp-*` sweep, WAL checkpoint, daily optimize, weekly integrity check
 └── web/
     ├── mod.rs         module list
@@ -73,14 +74,33 @@ src/
 └── jobs/              storage monitor (the scheduler and maintenance exist)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
-themes/default/       the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
+themes/default/        the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 assets/pages/          resize.js, added to every served page of an HTML post, embedded in the binary
 tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
+crates/
+├── fp-theme/          library `fp_theme` (0.1.0): the theme core, no HTTP, database or runtime
+│   ├── src/           theme/ (mod.rs: render, t(), asset_url(), date and iso filters, fuel limit, hashed assets; load.rs: themes from entries or a folder,
+│   │                  manifest and source checks; options.rs; samples.rs: sample pages, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
+│   │                  archive.rs (safe zip reading), check.rs (`check_zip`, the upload limits), csp.rs (public, asset and sandbox policies), folder.rs (walk, skip list,
+│   │                  fingerprint), pack.rs (deterministic zip), report.rs (check of a folder or zip, text and JSON)
+│   └── tests/         dependency allowlist, folder, pack, report goldens (shared by both binaries' CLI tests), fixtures/minimal
+└── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
+    ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: routes, reload by polling, host check; pages.rs: kit and error pages)
+    ├── starter/       the starter theme (MIT-0), embedded in the binary
+    ├── assets/        logo and icon placeholders for `fpost-theme dev`
+    └── tests/         cli, pack, starter, dev
 ```
+
+### Crates
+
+- `fp-theme` depends on no other crate of the workspace. Its dependencies are on an allowlist (`crates/fp-theme/tests/deps.rs`): no axum, tower, sqlx or tokio. The `builtin` feature embeds `themes/default/`.
+- `featherpost` (the server) depends on `fp-theme` with `builtin`. It keeps what needs HTTP, SQL or its admin catalog: upload, install, preview, activation, options, the public routes, and `render::doc` with ammonia (the library holds the "every block type" sample pre-rendered, kept true by `tests/theme_sample_doc.rs`).
+- `fp-theme-kit` depends on `fp-theme` without `builtin`, plus axum and tokio for `fpost-theme dev`. Nothing depends on it, and the Docker image does not contain it.
+- Upload, `fpost theme check` and `fpost-theme check` all call `fp_theme::check::check_zip`, so they cannot disagree. Versions: the server keeps `vX.Y.Z` tags; the kit is tagged `fp-theme-kit-vX.Y.Z`; the library is versioned in its `Cargo.toml` only ([conventions §7](conventions.md#7-versioning-and-releases)).
 
 ## 3. Layers
 
@@ -154,7 +174,7 @@ Conversion notes: the mapping from Markdown to editor nodes is the table in the 
 Known limits: remote images and links are never fetched, so an `http(s)` image keeps loading from its original host (or breaks if that host goes away); on a case-insensitive file system (macOS by default) a zip holding both `A` and `a/b` can still fail with a server error instead of the clear refusal (Linux, and so Docker, is not affected); stored images keep their metadata until the v0.3 image pipeline.
 
 ### 6.3 Theme activation (impl.)
-Upload (≤ 20 MiB) → safe zip read (limits, path rules, top folder stripped) → allowed-file and no-script checks → manifest, catalogs, templates and options → render every template with sample data in `en` and `vi` → move into `DATA_DIR/themes/<name>/<version>/` and insert the `themes` row → optional preview (signed token, cookie on the public host; one preview theme in memory) → activate: store `settings.active_theme`, swap the active theme in `AppState`, clear the page cache, audit. Roll back = activate an older version. At startup `services::themes::load_active` loads the active theme and falls back to the built-in one (logged, setting kept) when it fails; at run time a page that fails with an uploaded theme is rendered by the built-in theme instead. See [themes §10](themes.md#10-uploading-installing-and-switching).
+Upload (≤ 20 MiB) → `fp_theme::check::check_zip` (the same function `fpost theme check` and `fpost-theme check` run): safe zip read (limits, path rules, top folder stripped) → allowed-file and no-script checks → manifest, catalogs, templates and options → render every template with sample data in `en` and `vi` → move into `DATA_DIR/themes/<name>/<version>/` and insert the `themes` row → optional preview (signed token, cookie on the public host; one preview theme in memory) → activate: store `settings.active_theme`, swap the active theme in `AppState`, clear the page cache, audit. Roll back = activate an older version. At startup `services::themes::load_active` loads the active theme and falls back to the built-in one (logged, setting kept) when it fails; at run time a page that fails with an uploaded theme is rendered by the built-in theme instead. See [themes §10](themes.md#10-uploading-installing-and-switching).
 
 ### 6.4 HTML posts (impl.)
 Upload (`.html` ≤ 10 MiB, or `.zip` ≤ 100 MiB; one heavy upload at a time, app-wide, the slot held until the unpacking ends) → on a blocking thread, the safe zip reader streams each file straight to `DATA_DIR/pages/.tmp-<random>/` (allowed extensions only, others skipped and listed; HTML files ≤ 10 MiB) → entry page found and read back → page text scan (title, first 100 000 characters of text → search body, word count, excerpt) → in one write transaction: post row (new post: draft, title from `<title>` or the file name), version row, set current, rename to `pages/<id>/v<n>/`, search index, audit → commit (any failure removes the files). A new version adds `v<n+1>` the same way; rollback only switches the current version (and the search text); nothing is ever deleted except by purge, which removes `pages/<id>/` after the commit. Serving: `web::pages` checks `public_version` (published, not trashed, current) or a page token, resolves the path inside the version folder, injects `resize.js` into HTML files and streams the rest. Showing: `web::public::posts` builds the frame (`web::frame`) as `post.body_html` for the theme, or the bare full-screen page, with the extended CSP.
@@ -176,4 +196,5 @@ Upload (`.html` ≤ 10 MiB, or `.zip` ≤ 100 MiB; one heavy upload at a time, a
 
 - Multi-stage Dockerfile: cargo-chef dependency cache → release build → distroless `cc-debian12:nonroot` (≈30–40 MB image).
 - Toolchain pinned in `rust-toolchain.toml` (Rust 1.100); keep `Cargo.toml` `rust-version` and the Dockerfile tag in sync.
-- CI: fmt, clippy (`-D warnings`), tests, cargo-deny, Docker smoke test. Release: multi-arch image on native runners → GHCR.
+- The image builds and ships only the server (`-p featherpost`); `fpost theme check` works in it. The theme kit is installed with `cargo install --locked --path crates/fp-theme-kit` (prebuilt binaries in v0.3).
+- CI: fmt, clippy (`-D warnings`, the whole workspace, then the library and kit alone, without `builtin`), tests of the workspace, both binaries' `check --strict` on the starter theme, cargo-deny (`--workspace`), Docker smoke test (deployment modes, then `theme check` of the starter and of a copy with a script). Release: multi-arch image on native runners → GHCR.

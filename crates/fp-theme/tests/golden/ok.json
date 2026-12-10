@@ -1,0 +1,33 @@
+{
+  "errors": [],
+  "format": 1,
+  "input": "minimal",
+  "kind": "folder",
+  "ok": true,
+  "skipped": [],
+  "stats": {
+    "files": 13,
+    "limits": {
+      "files": 500,
+      "ratio": 100,
+      "unpacked_bytes": 52428800,
+      "zip_bytes": 20971520
+    },
+    "sample_renders": 88,
+    "unpacked_bytes": 1567,
+    "zip_bytes": 0
+  },
+  "theme": {
+    "contract": "1",
+    "name": "minimal",
+    "options": 1,
+    "version": "1.0.0"
+  },
+  "warnings": [
+    {
+      "code": "no_screenshot",
+      "message": "no screenshot; the theme's card in the admin shows no picture",
+      "path": "assets/screenshot.png"
+    }
+  ]
+}

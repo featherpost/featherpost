@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="{{ site.language }}"><!-- minimal:base.html -->
+<head><meta charset="utf-8"><title>{{ site.title }}</title><link rel="stylesheet" href="{{ asset_url('style.css') }}"></head>
+<body{% if options.flag %} class="flag"{% endif %}><a href="{{ nav.home }}">{{ t("home") }}</a>
+{% block content %}{% endblock %}
+</body>
+</html>

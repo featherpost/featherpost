@@ -34,6 +34,9 @@ exceptions = [
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
+# Path dependencies between the workspace's own crates (fp-theme,
+# fp-theme-kit) carry no version; every crate is `publish = false`.
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

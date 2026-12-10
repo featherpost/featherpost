@@ -19,8 +19,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - Markdown becomes ordinary rich text: CommonMark with tables, strikethrough, task lists, footnotes, GitHub alerts (as callouts) and Obsidian wikilinks and `![[image]]` embeds; front matter (YAML or TOML) gives the title, slug, tags (at most 20; a tag over 50 characters is cut, with a warning), summary and a past `date` kept as the publish date. The title falls back to the leading heading, then to the upload's file name. Raw HTML is dropped except `<img>` and `<br>`. A missing image becomes a "Missing image" box in the draft. Remote images and links are never downloaded.
 - HTML pages and bundles imported this way become HTML posts (same rules as an HTML post upload); a bundle without `index.html` can be imported once an entry page is chosen. The report lists missing local files and external resources the page loads.
 - Media store: images of imported Markdown posts (PNG, JPEG, GIF, WebP, checked by their bytes; at most 20 MiB, 16 384 px a side, 100 megapixels, 500 per import; never SVG) are stored once per content under `DATA_DIR/media/` and served by the app at `/media/…` with long-lived caching, `nosniff` and a sandboxing Content-Security-Policy. An image is removed when the last post using it is purged. A crash between storing an image file and the commit of its import can leave a file that no post uses; it stays until the cleanup tool of the v0.3 media library. Images are stored byte for byte until v0.3: camera data such as GPS location is kept, and the import report warns about JPEGs that carry a location. Migration `0009_media.sql`.
+- `fpost theme check <dir|zip> [--json] [--strict]`: the admin upload's checks on a theme folder or zip, without configuration or a database (also from the Docker image), with `path:line` messages, a JSON report and exit codes 0 pass, 1 refused, 2 usage.
+- The theme kit `fp-theme-kit`, a separate binary `fpost-theme` for theme authors: `new` (a theme from the starter), `dev` (a local preview with sample posts that reloads on change and shows errors in the browser), `check` (the same check and output as the server's) and `pack` (a deterministic `<name>-<version>.zip` the admin accepts). Install it with `cargo install --locked --path crates/fp-theme-kit`; it has its own version, changelog and `fp-theme-kit-vX.Y.Z` tags, and is not in the Docker image.
+- A starter theme (`crates/fp-theme-kit/starter/`, MIT-0): every template commented, one option of each type, light and dark, no web fonts or script; CI checks it with `--strict` with both binaries.
+- The theme author guide, `docs/theme-authoring.md`.
+- Theme checks also render an "every block type" sample page, at upload and whenever an installed theme is loaded (startup, preview, activation): a theme that fails on any block the editor makes is refused at upload and cannot be activated or previewed, and an active theme already installed that fails on it falls back to the built-in theme at startup (the setting is kept and the Themes page warns).
 
 ### Changed
+- The server command is now `fpost` (it was `featherpost` on main before this change); scripts that run `featherpost …` must run `fpost …`. The theme kit command is `fpost-theme`.
 - Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.
 - A theme that fails to load at startup is logged and the built-in theme is served (the setting is kept, the Themes page warns); a page that fails with an uploaded theme is rendered by the built-in theme.
 - The mobile "More" page describes Themes as "Upload, preview and switch themes".
@@ -33,6 +39,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Purging a post also counts the stored images it removed (`media_removed` in the audit log); posts list the images they use in `post_media`.
 - Development note: on a case-insensitive file system (macOS by default) a zip (theme, HTML post or import) holding both `A` and `a/b` can still fail with a server error rather than the clear refusal; Linux (Docker) is not affected.
 - Development note: migration `0008_html_posts.sql` changed while this release was being built. A database created by an earlier build of this work fails the migration check; delete it (or the dev data directory) and start again. Released databases are not affected.
+- The repository is a Cargo workspace: the server stays the root package, and the theme core moved into the library `crates/fp-theme`, shared with the theme kit `crates/fp-theme-kit`. Behaviour, admin messages and security headers are unchanged.
+- A theme error about TOML syntax in `theme.toml` or a catalog names the line.
 
 ### Fixed
 - A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
@@ -44,7 +52,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Server skeleton: axum on tokio, graceful shutdown, structured logging.
 - Host-aware routing for the `split`, `single` and `local` deployment modes; unknown hosts get `421`.
 - SQLite with WAL, separate read/write pools, migrations, automatic backup before migrating an existing database.
-- `/healthz` endpoint and `featherpost healthcheck` command.
+- `/healthz` endpoint and `fpost healthcheck` command.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose files and Caddyfiles for `split` and `single`.
 - CI (fmt, clippy, tests, cargo-deny, Docker smoke test) and multi-arch image release workflow.
 - Admin layout shell: desktop sidebar fixed at the screen height, mobile tab bar and "More" page, light and dark styles that follow the system.
@@ -58,7 +66,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
 - Settings: change username and change password behind folding rows (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
-- `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
+- `fpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
 - Post core (no editor yet): posts, revisions, tags and an FTS5 search index.
 - Rich text rendered on the server from TipTap JSON through an allow-list of nodes, marks and attributes, then sanitised again with ammonia; YouTube and Vimeo embeds from a video ID only.
 - Drafts with autosave (one autosave per post that never changes published content), a revision history and restoring an older revision.

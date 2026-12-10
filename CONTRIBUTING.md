@@ -8,9 +8,9 @@ Requirements: Rust 1.100 (pinned in `rust-toolchain.toml`; rustup installs it au
 
 ```bash
 cargo run                    # starts on http://localhost:3000 (DEPLOY_MODE=local, data in ./data)
-cargo test                   # unit + HTTP integration tests
 cargo fmt --all
-cargo clippy --all-targets -- -D warnings
+# the full chain, every crate of the workspace (unit + HTTP integration tests):
+cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked
 docker build -t featherpost:dev .
 ```
 

@@ -1043,3 +1043,63 @@ async fn exit_clears_the_preview_cookie() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_cleared(&headers);
 }
+
+#[test]
+fn check_zip_gives_the_upload_verdict_without_installing() {
+    use fp_theme::archive::ArchiveError;
+    use fp_theme::check::{ZipCheckError, check_zip};
+
+    let err = check_zip(&vec![0; themes::THEME_ZIP_MAX + 1]).unwrap_err();
+    assert!(matches!(err, ZipCheckError::TooLarge), "{err:?}");
+    assert_eq!(err.code(), "theme_too_large");
+
+    let err = check_zip(b"not a zip").unwrap_err();
+    assert!(
+        matches!(err, ZipCheckError::Archive(ArchiveError::NotZip)),
+        "{err:?}"
+    );
+    assert_eq!(err.code(), "zip_not_zip");
+
+    let files: Vec<_> = theme_files("paper", "1.0.0")
+        .into_iter()
+        .filter(|(path, _)| path != "templates/404.html")
+        .collect();
+    let err = check_zip(&zip_of(&files)).unwrap_err();
+    match &err {
+        ZipCheckError::Theme(e) => {
+            assert_eq!(e.path.as_deref(), Some("templates/404.html"), "{e}")
+        }
+        other => panic!("expected a theme error, got {other:?}"),
+    }
+    assert_eq!(err.code(), "theme_invalid");
+
+    let zip = theme_zip("paper", "1.0.0");
+    let checked = check_zip(&zip).unwrap();
+    assert_eq!(checked.theme.key(), "paper@1.0.0");
+    assert_eq!(checked.files.len(), builtin_files().len());
+    assert_eq!(checked.sha256.len(), 64);
+}
+
+#[tokio::test]
+async fn check_zip_hashes_the_zip_as_install_stores_it() {
+    use fp_theme::check::check_zip;
+
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let zip = theme_zip("paper", "1.0.0");
+    let checked = check_zip(&zip).unwrap();
+    let installed = themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &zip,
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
+    assert_eq!(installed.sha256, checked.sha256);
+    let row = repo::themes::find(&app.db.read, "paper", "1.0.0")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.sha256, checked.sha256);
+}

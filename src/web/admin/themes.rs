@@ -13,10 +13,10 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
-use crate::render::theme::{BUILTIN_NAME, OptionDecl, OptionKind};
 use crate::services::ServiceError;
 use crate::services::themes::{self, InstalledTheme, THEME_ZIP_MAX};
 use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, PathParams, ThemeUpload};
+use fp_theme::{BUILTIN_NAME, OptionDecl, OptionKind};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -418,7 +418,7 @@ fn option_ctx(
     sent: Option<&[(String, String)]>,
     error: Option<&(String, String)>,
 ) -> Value {
-    let label = |l: &crate::render::theme::OptionLabel| match locale {
+    let label = |l: &fp_theme::OptionLabel| match locale {
         Locale::Vi => l.vi.clone(),
         Locale::En => l.en.clone(),
     };
@@ -457,7 +457,7 @@ fn option_ctx(
         choices => choices,
         value => value,
         error => error,
-        max_chars => crate::render::theme::MAX_TEXT_CHARS,
+        max_chars => fp_theme::MAX_TEXT_CHARS,
     }
 }
 

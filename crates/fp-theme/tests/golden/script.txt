@@ -1,0 +1,8 @@
+Checking script (folder)
+  theme     minimal 1.0.0, contract 1, 1 option
+  files     13, 1.6 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       <n> KiB (limit 20 MiB)
+error: templates/base.html:3: <script> is not allowed; themes may not run scripts
+    3 | <head><meta charset="utf-8"><title>{{ site.title }}</title><link rel="stylesheet" href="{{ asset_url('style.css') }}"><script>alert(1)</script></head>
+warning: assets/screenshot.png: no screenshot; the theme's card in the admin shows no picture
+FAILED: the admin would refuse this theme

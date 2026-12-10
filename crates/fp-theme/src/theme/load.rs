@@ -12,9 +12,11 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 use serde::Deserialize;
 
+#[cfg(any(test, feature = "builtin"))]
+use super::BUILTIN;
 use super::options::{self, OptionDecl};
 use super::{
-    BUILTIN, CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
+    CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
     date_filter, iso_filter,
 };
 
@@ -33,13 +35,18 @@ pub enum ThemeSource {
     Uploaded,
 }
 
-/// Why a theme was refused: the file at fault, when there is one, and a
-/// message for the admin (shown as `path: message`).
+/// Why a theme was refused: the file at fault and the line, when known, a
+/// message for the admin and the sample render that failed, if any (shown
+/// as `path: line N: message [sample: …]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeLoadError {
     /// Path inside the theme, e.g. `templates/post.html`.
     pub path: Option<String>,
+    /// 1-based line in `path`.
+    pub line: Option<u32>,
     pub message: String,
+    /// The sample render that failed: `<label>, <lang>[, options: …]`.
+    pub sample: Option<String>,
 }
 
 impl ThemeLoadError {
@@ -47,7 +54,9 @@ impl ThemeLoadError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             path: None,
+            line: None,
             message: message.into(),
+            sample: None,
         }
     }
 
@@ -55,17 +64,48 @@ impl ThemeLoadError {
     pub fn at(path: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             path: Some(path.into()),
-            message: message.into(),
+            ..Self::new(message)
         }
+    }
+
+    /// An error about line `line` of the file at `path`.
+    pub(super) fn at_line(
+        path: impl Into<String>,
+        line: Option<u32>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            line,
+            ..Self::at(path, message)
+        }
+    }
+
+    /// A TOML error in the file at `path` (source `src`), with the line of
+    /// the parser's span when it has one. A missing field of the top table
+    /// is reported over the whole document (`0..len`) or, by `toml` 1.x, as
+    /// the empty span `0..0`: neither points at a line, so there is none.
+    pub(super) fn toml(path: &str, src: &str, err: &toml::de::Error) -> Self {
+        let line = err
+            .span()
+            .filter(|span| span.start != 0 || (span.end != 0 && span.end != src.len()))
+            .map(|span| line_of(src, span.start.min(src.len())));
+        Self::at_line(path, line, err.message())
     }
 }
 
 impl std::fmt::Display for ThemeLoadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.path {
-            Some(path) => write!(f, "{path}: {}", self.message),
-            None => f.write_str(&self.message),
+        if let Some(path) = &self.path {
+            write!(f, "{path}: ")?;
         }
+        if let Some(line) = self.line {
+            write!(f, "line {line}: ")?;
+        }
+        f.write_str(&self.message)?;
+        if let Some(sample) = &self.sample {
+            write!(f, " [sample: {sample}]")?;
+        }
+        Ok(())
     }
 }
 
@@ -95,15 +135,13 @@ pub(super) fn jinja_error(err: &Error, fallback: &str) -> ThemeLoadError {
         Some(detail) => format!("{}: {detail}", err.kind()),
         None => err.kind().to_string(),
     };
-    if let Some(line) = err.line() {
-        message = format!("line {line}: {message}");
-    }
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {
         message.push_str(&format!(" ({cause})"));
         source = cause.source();
     }
-    ThemeLoadError::at(path, message)
+    let line = err.line().and_then(|line| u32::try_from(line).ok());
+    ThemeLoadError::at_line(path, line, message)
 }
 
 /// `theme.toml` as written. Unknown top-level keys are ignored, so later
@@ -210,8 +248,9 @@ fn content_type(path: &str) -> Option<&'static str> {
 }
 
 /// The 1-based line of byte offset `at` in `src`.
-fn line_of(src: &str, at: usize) -> usize {
-    src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count() + 1
+fn line_of(src: &str, at: usize) -> u32 {
+    let lines = src.as_bytes()[..at].iter().filter(|&&b| b == b'\n').count();
+    u32::try_from(lines + 1).unwrap_or(u32::MAX)
 }
 
 /// Find an event-handler attribute such as `onclick=` in template source;
@@ -224,7 +263,7 @@ fn line_of(src: &str, at: usize) -> usize {
 /// odd templates can trip it (a `<` in text opens a "tag" until the next
 /// `>`); a normal `onclick="…"`, `ONLOAD = x` or `"x"onerror=y` is always
 /// caught.
-pub(super) fn event_handler(src: &str) -> Option<(usize, &str)> {
+pub(super) fn event_handler(src: &str) -> Option<(u32, &str)> {
     let b = src.as_bytes();
     let mut in_tag = false;
     for (i, &c) in b.iter().enumerate() {
@@ -262,16 +301,20 @@ pub(super) fn event_handler(src: &str) -> Option<(usize, &str)> {
 
 /// Refuse template source that could run a script: a `<script` element
 /// (ASCII case ignored) or an event-handler attribute ([`event_handler`]).
-fn check_template_source(src: &str) -> Result<(), String> {
+/// The error carries the line and the reason.
+fn check_template_source(src: &str) -> Result<(), (u32, String)> {
     if let Some(at) = src.to_ascii_lowercase().find("<script") {
-        return Err(format!(
-            "line {}: <script> is not allowed; themes may not run scripts",
-            line_of(src, at)
+        return Err((
+            line_of(src, at),
+            "<script> is not allowed; themes may not run scripts".into(),
         ));
     }
     if let Some((line, name)) = event_handler(src) {
-        return Err(format!(
-            "line {line}: the event-handler attribute {name}= is not allowed; themes may not run scripts"
+        return Err((
+            line,
+            format!(
+                "the event-handler attribute {name}= is not allowed; themes may not run scripts"
+            ),
         ));
     }
     Ok(())
@@ -304,7 +347,8 @@ fn utf8(path: &str, bytes: &Bytes) -> Result<String, ThemeLoadError> {
 
 fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadError> {
     let err = |message: String| ThemeLoadError::at("theme.toml", message);
-    let manifest: RawManifest = toml::from_str(src).map_err(|e| err(e.message().to_string()))?;
+    let manifest: RawManifest =
+        toml::from_str(src).map_err(|e| ThemeLoadError::toml("theme.toml", src, &e))?;
     if manifest.license.trim().is_empty() {
         return Err(err("license is empty".into()));
     }
@@ -343,7 +387,18 @@ fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadE
     })
 }
 
+/// Name, version and number of options of the `theme.toml` among
+/// `files`, when it parses and passes the manifest checks of an upload;
+/// `None` otherwise. For a report on a theme refused after its manifest.
+pub(crate) fn manifest_summary(files: &[(String, Bytes)]) -> Option<(String, String, usize)> {
+    let (_, bytes) = files.iter().find(|(path, _)| path == "theme.toml")?;
+    let src = std::str::from_utf8(bytes).ok()?;
+    let manifest = parse_manifest(src, ThemeSource::Uploaded).ok()?;
+    Some((manifest.name, manifest.version, manifest.options.len()))
+}
+
 /// The built-in theme's files, borrowed from the binary (no copy).
+#[cfg(any(test, feature = "builtin"))]
 pub(super) fn builtin_entries() -> Vec<(String, Bytes)> {
     BUILTIN
         .iter()
@@ -394,6 +449,8 @@ fn read_dir_files(root: &Path) -> Result<Vec<(String, Bytes)>, ThemeLoadError> {
 
 impl Theme {
     /// Load the embedded default theme. A failure is a programming error.
+    /// Only with the `builtin` feature.
+    #[cfg(any(test, feature = "builtin"))]
     pub fn load_builtin() -> Result<Theme, ThemeLoadError> {
         Self::from_entries(builtin_entries(), ThemeSource::Builtin)
     }
@@ -440,7 +497,9 @@ impl Theme {
                 }
                 Kind::Template(name) => {
                     let src = utf8(&path, &bytes)?;
-                    check_template_source(&src).map_err(|m| ThemeLoadError::at(&path, m))?;
+                    check_template_source(&src).map_err(|(line, message)| {
+                        ThemeLoadError::at_line(&path, Some(line), message)
+                    })?;
                     templates.push((name, src));
                 }
                 Kind::Asset(path, content_type) => assets.push((path, content_type, bytes)),
@@ -486,8 +545,9 @@ impl Theme {
             env.add_template_owned(name, src)
                 .map_err(|err| jinja_error(&err, &path))?;
         }
+        let strings = catalogs.clone();
         env.add_function("t", move |state: &State, key: &str, args: Kwargs| {
-            catalogs.t(state, key, args)
+            strings.t(state, key, args)
         });
         env.add_function("asset_url", move |path: &str| -> Result<Value, Error> {
             urls.get(path)
@@ -510,6 +570,7 @@ impl Theme {
             env,
             assets,
             options: manifest.options,
+            catalogs,
         })
     }
 }
@@ -842,7 +903,88 @@ mod tests {
             "{% extends \"base.html\" %}\n{% block content %}\n{% if %}\n{% endblock %}",
         ));
         assert_eq!(err.path.as_deref(), Some("templates/post.html"), "{err}");
-        assert!(err.message.contains("line 3"), "{err}");
+        assert_eq!(err.line, Some(3), "{err}");
+    }
+
+    #[test]
+    fn a_jinja_error_keeps_its_display_and_carries_the_line() {
+        let err = load_err(with(uploaded(), "templates/post.html", "{% if %}"));
+        assert!(
+            err.to_string()
+                .starts_with("templates/post.html: line 1: syntax error"),
+            "{err}"
+        );
+        assert_eq!(err.line, Some(1), "{err}");
+        assert!(err.message.starts_with("syntax error"), "{err:?}");
+        assert!(!err.message.contains("line"), "{err:?}");
+        assert_eq!(err.sample, None);
+    }
+
+    #[test]
+    fn a_script_carries_its_line() {
+        let template = "{% extends \"base.html\" %}\n{% block content %}\n<p><script>x</script>\n{% endblock %}";
+        let err = load_err(with(uploaded(), "templates/404.html", template));
+        assert_eq!(err.line, Some(3), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "templates/404.html: line 3: <script> is not allowed; themes may not run scripts"
+        );
+        let template =
+            "{% extends \"base.html\" %}{% block content %}\n<a onclick=\"x\">{% endblock %}";
+        let err = load_err(with(uploaded(), "templates/404.html", template));
+        assert_eq!(err.line, Some(2), "{err}");
+        assert!(err.message.starts_with("the event-handler"), "{err:?}");
+    }
+
+    #[test]
+    fn a_toml_syntax_error_carries_its_line() {
+        let manifest = format!("{MANIFEST}oops = = 1\n");
+        let err = load_err(with(uploaded(), "theme.toml", &manifest));
+        assert_eq!(err.path.as_deref(), Some("theme.toml"), "{err}");
+        assert_eq!(err.line, Some(5), "{err}");
+        let manifest = "name = \"paper\"\nversion = \"1.2.3\"\nfeatherpost = \"1\"\nlicense = [\n";
+        let err = load_err(with(uploaded(), "theme.toml", manifest));
+        assert_eq!(err.line, Some(4), "{err}");
+        assert!(err.to_string().starts_with("theme.toml: line 4: "), "{err}");
+
+        let vi = include_str!("../../../../themes/default/locales/vi.toml");
+        let mut lines: Vec<&str> = vi.lines().collect();
+        lines[3] = "broken = \"no end";
+        let err = load_err(with(uploaded(), "locales/vi.toml", &lines.join("\n")));
+        assert_eq!(err.path.as_deref(), Some("locales/vi.toml"), "{err}");
+        assert_eq!(err.line, Some(4), "{err}");
+    }
+
+    #[test]
+    fn a_toml_missing_field_has_no_line() {
+        // The parser's span covers the whole document: there is no line to
+        // point at, so the admin sees the message alone, as before M10.
+        let manifest = "name = \"paper\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n";
+        let err = load_err(with(uploaded(), "theme.toml", manifest));
+        assert_eq!(err.path.as_deref(), Some("theme.toml"), "{err}");
+        assert_eq!(err.line, None, "{err}");
+        assert_eq!(err.to_string(), "theme.toml: missing field `version`");
+    }
+
+    #[test]
+    fn display_puts_line_and_sample_around_the_message() {
+        let err = ThemeLoadError {
+            path: Some("templates/a.html".into()),
+            line: Some(7),
+            message: "boom".into(),
+            sample: Some("tag page, vi".into()),
+        };
+        assert_eq!(
+            err.to_string(),
+            "templates/a.html: line 7: boom [sample: tag page, vi]"
+        );
+        let err = ThemeLoadError {
+            path: None,
+            line: Some(2),
+            message: "boom".into(),
+            sample: None,
+        };
+        assert_eq!(err.to_string(), "line 2: boom");
     }
 
     #[test]

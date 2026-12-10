@@ -28,7 +28,7 @@ jobs:
           tags: featherpost:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Deployment modes (split, single, local)
+      - name: Deployment modes (split, single, local) and theme check
         run: sh scripts/smoke-modes.sh --image featherpost:ci
       - name: Container healthcheck
         run: |
@@ -37,5 +37,5 @@ jobs:
             if curl -fsS http://127.0.0.1:3000/healthz; then echo; break; fi
             sleep 1
           done
-          docker exec fp /usr/local/bin/featherpost healthcheck
+          docker exec fp /usr/local/bin/fpost healthcheck
           docker stop fp

@@ -183,6 +183,30 @@ fn sql_stays_in_repo() {
     );
 }
 
+/// The theme library is below `render`: storage, security and the jobs
+/// never name it (docs/conventions.md §2.2).
+#[test]
+fn theme_lib_stays_out_of_storage() {
+    let mut errors = Vec::new();
+    for path in all_files() {
+        let rel = relative(&path);
+        let storage = ["repo/", "security/", "jobs/"]
+            .iter()
+            .any(|p| rel.starts_with(p))
+            || ["db.rs", "page_cache.rs"]
+                .iter()
+                .any(|f| rel == *f || rel.ends_with(&format!("/{f}")));
+        if storage && production_code(&path).contains("fp_theme") {
+            errors.push(rel);
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "fp_theme named outside render, services and web:\n{}",
+        errors.join("\n")
+    );
+}
+
 #[test]
 fn parser_reads_grouped_imports() {
     let found = crate_modules(
@@ -190,4 +214,23 @@ fn parser_reads_grouped_imports() {
     );
     let names: Vec<_> = found.into_iter().collect();
     assert_eq!(names, ["db", "repo", "security"]);
+}
+
+/// The server never depends on the theme kit: the kit is an author's tool
+/// and must stay out of the server build and the image.
+#[test]
+fn server_does_not_depend_on_the_kit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
+    for section in ["dependencies", "dev-dependencies"] {
+        let table = manifest
+            .get(section)
+            .and_then(|value| value.as_table())
+            .unwrap_or_else(|| panic!("[{section}] missing in Cargo.toml"));
+        assert!(
+            !table.contains_key("fp-theme-kit"),
+            "[{section}] names fp-theme-kit"
+        );
+        assert!(table.contains_key("fp-theme") || section == "dev-dependencies");
+    }
 }

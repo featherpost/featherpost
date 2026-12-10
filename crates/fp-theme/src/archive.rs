@@ -1,4 +1,4 @@
-//! Safe zip extraction, shared by theme uploads and later by bundle imports.
+//! Safe zip extraction, shared by theme uploads, imports and HTML posts.
 //!
 //! Nothing is written to disk here, so a hostile archive cannot escape a
 //! directory: every path is checked and handed out as data, with the bytes
@@ -53,17 +53,18 @@ pub enum ArchiveError {
 }
 
 impl ArchiveError {
-    /// Catalog key of the message to show.
-    pub fn key(&self) -> &'static str {
+    /// Stable code of the error, e.g. `zip_not_zip`. The server maps it
+    /// to the admin catalog key `error.<code>`.
+    pub fn code(&self) -> &'static str {
         match self {
-            Self::NotZip => "error.zip_not_zip",
-            Self::TooManyEntries => "error.zip_too_many",
-            Self::TooLarge => "error.zip_too_large",
-            Self::Ratio(_) => "error.zip_ratio",
-            Self::UnsafePath(_) => "error.zip_unsafe_path",
-            Self::Link(_) => "error.zip_link",
-            Self::Duplicate(_) => "error.zip_duplicate",
-            Self::FileFolder(_) => "error.zip_file_folder",
+            Self::NotZip => "zip_not_zip",
+            Self::TooManyEntries => "zip_too_many",
+            Self::TooLarge => "zip_too_large",
+            Self::Ratio(_) => "zip_ratio",
+            Self::UnsafePath(_) => "zip_unsafe_path",
+            Self::Link(_) => "zip_link",
+            Self::Duplicate(_) => "zip_duplicate",
+            Self::FileFolder(_) => "zip_file_folder",
         }
     }
 
@@ -374,7 +375,7 @@ mod tests {
         let z = build(&[("../evil", b"x")]);
         let e = err(&z, &LIMITS);
         assert_eq!(e.path(), Some("../evil"));
-        assert_eq!(e.key(), "error.zip_unsafe_path");
+        assert_eq!(e.code(), "zip_unsafe_path");
     }
 
     /// Rewrites the Unix mode of the central-directory entry named `name`.
@@ -598,7 +599,7 @@ mod tests {
             );
         }
         let e = err(&build(&[("a", b"1"), ("a/b", b"2")]), &LIMITS);
-        assert_eq!(e.key(), "error.zip_file_folder");
+        assert_eq!(e.code(), "zip_file_folder");
         assert_eq!(e.path(), Some("a"));
         // A folder entry next to files inside it is no clash.
         let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));

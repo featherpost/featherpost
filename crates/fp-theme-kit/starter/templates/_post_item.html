@@ -1,0 +1,29 @@
+{#- _post_item.html: one row in a list of posts. Included by index.html,
+    tag.html and search.html inside `{% for item in posts %}`.
+
+    Reads:
+      item        a PostItem: title, summary, url, published_at,
+                  reading_minutes, tags [name, url]; on the search page also
+                  title_marks and summary_marks ([text, marked] pieces)
+      row_level   the heading level of the row title: 2 under the page's
+                  h1, 3 (the default) under an h2 such as "Latest posts"
+      options     show_reading_time
+    Timestamps are UTC strings: print them through |date and |iso. -#}
+{% set level = row_level|default(3) %}
+<article class="entry">
+<p class="entry-meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time>
+{%- if options.show_reading_time %} · {{ t('post.minutes', n=item.reading_minutes) }}{% endif %}</p>
+<h{{ level }} class="entry-title"><a href="{{ item.url }}">
+{#- Search results come in pieces: print each one, so each is escaped,
+    and wrap the matching ones in <mark>. Never join them with |safe. -#}
+{%- if item.title_marks is defined %}{% for piece in item.title_marks %}{% if piece.marked %}<mark>{{ piece.text }}</mark>{% else %}{{ piece.text }}{% endif %}{% endfor %}
+{%- else %}{{ item.title }}{% endif -%}
+</a></h{{ level }}>
+{% if item.summary %}<p class="entry-summary">
+{%- if item.summary_marks is defined %}{% for piece in item.summary_marks %}{% if piece.marked %}<mark>{{ piece.text }}</mark>{% else %}{{ piece.text }}{% endif %}{% endfor %}
+{%- else %}{{ item.summary }}{% endif -%}
+</p>
+{% endif %}{% if item.tags %}<ul class="tag-list">
+{% for tag in item.tags %}<li><a href="{{ tag.url }}">{{ tag.name }}</a></li>
+{% endfor %}</ul>
+{% endif %}</article>

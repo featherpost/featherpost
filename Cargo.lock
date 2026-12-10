@@ -531,6 +531,7 @@ dependencies = [
  "base64",
  "bytes",
  "clap",
+ "fp-theme",
  "getrandom",
  "hmac",
  "http-body",
@@ -597,6 +598,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fp-theme"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "jiff",
+ "minijinja",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "toml",
+ "tracing",
+ "unicode-normalization",
+ "zip",
+]
+
+[[package]]
+name = "fp-theme-kit"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "clap",
+ "fp-theme",
+ "getrandom",
+ "http-body-util",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tower",
 ]
 
 [[package]]

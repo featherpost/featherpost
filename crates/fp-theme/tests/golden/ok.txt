@@ -1,0 +1,7 @@
+Checking minimal (folder)
+  theme     minimal 1.0.0, contract 1, 1 option
+  files     13, 1.5 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       <n> KiB (limit 20 MiB)
+  samples   11 pages x 2 option sets x 2 languages x 2 brandings = 88 renders
+warning: assets/screenshot.png: no screenshot; the theme's card in the admin shows no picture
+OK: the admin will accept this theme (1 warning)

@@ -1,6 +1,7 @@
 //! Business rules, transactions and permission checks.
 
-pub mod archive;
+use fp_theme::archive::ArchiveError;
+
 pub mod auth;
 pub mod dashboard;
 pub mod html_posts;
@@ -54,12 +55,28 @@ pub enum ServiceError {
     Internal(#[from] anyhow::Error),
 }
 
-impl From<archive::ArchiveError> for ServiceError {
+/// The admin catalog key of an archive error. The theme library reports
+/// codes without the `error.` prefix; this is the one place that maps them,
+/// and the `match` breaks the build when the library adds a variant.
+pub(crate) fn archive_key(err: &ArchiveError) -> &'static str {
+    match err {
+        ArchiveError::NotZip => "error.zip_not_zip",
+        ArchiveError::TooManyEntries => "error.zip_too_many",
+        ArchiveError::TooLarge => "error.zip_too_large",
+        ArchiveError::Ratio(_) => "error.zip_ratio",
+        ArchiveError::UnsafePath(_) => "error.zip_unsafe_path",
+        ArchiveError::Link(_) => "error.zip_link",
+        ArchiveError::Duplicate(_) => "error.zip_duplicate",
+        ArchiveError::FileFolder(_) => "error.zip_file_folder",
+    }
+}
+
+impl From<ArchiveError> for ServiceError {
     /// An unsafe or oversized zip is refused with its catalog key; the
     /// offending path, if any, fills `{detail}`.
-    fn from(err: archive::ArchiveError) -> Self {
+    fn from(err: ArchiveError) -> Self {
         Self::Refused {
-            key: err.key(),
+            key: archive_key(&err),
             detail: err.path().map(str::to_string),
         }
     }
