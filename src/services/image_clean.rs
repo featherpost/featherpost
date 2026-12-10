@@ -12,10 +12,12 @@
 //! - **GIF:** drops comment extensions; application extensions (looping)
 //!   stay.
 //!
-//! Everything else is copied byte for byte, the image data included. A
-//! file whose structure is cut short or does not parse is
-//! [`CleanError::Malformed`]; a file that simply ends at a block boundary
-//! (no trailer) is accepted as it is.
+//! Everything else is copied byte for byte, the image data included.
+//! Bytes after the image's end (JPEG EOI, PNG IEND, GIF trailer, RIFF
+//! size) are dropped: phones append videos, second pictures and vendor
+//! blocks there. A file whose structure is cut short or does not parse is
+//! [`CleanError::Malformed`], a JPEG without EOI included; a PNG, GIF or
+//! WebP that ends at a block boundary without its end marker is accepted.
 
 use crate::services::images::ImageFormat;
 
@@ -209,6 +211,47 @@ fn orientation_segment(orientation: u16) -> Vec<u8> {
     s
 }
 
+/// The end of a JPEG's image (just after its EOI marker), reading from
+/// `i`, the first SOS or EOI marker: marker segments are skipped by their
+/// length, entropy-coded data up to the next marker (`FF 00` byte
+/// stuffing, `FF D0`–`FF D7` restart markers and `FF` fill bytes are
+/// data). Whatever follows EOI (a motion-photo video, a second picture,
+/// vendor trailers) is not part of the image.
+fn jpeg_image_end(bytes: &[u8], mut i: usize) -> Result<usize, CleanError> {
+    loop {
+        if bytes.get(i) != Some(&0xFF) {
+            // Entropy-coded data, up to the next marker.
+            loop {
+                match (bytes.get(i), bytes.get(i + 1)) {
+                    (Some(0xFF), Some(0x00 | 0xD0..=0xD7)) => i += 2,
+                    (Some(0xFF), Some(0xFF)) => i += 1,
+                    (Some(0xFF), Some(_)) => break,
+                    (Some(_), _) => i += 1,
+                    (None, _) => return Err(CleanError::Malformed),
+                }
+            }
+        }
+        while bytes.get(i) == Some(&0xFF) && bytes.get(i + 1) == Some(&0xFF) {
+            i += 1;
+        }
+        let marker = *bytes.get(i + 1).ok_or(CleanError::Malformed)?;
+        match marker {
+            0xD9 => return Ok(i + 2),
+            0x01 | 0xD0..=0xD8 => i += 2,
+            _ => {
+                let len = bytes
+                    .get(i + 2..i + 4)
+                    .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+                    .ok_or(CleanError::Malformed)?;
+                if len < 2 || i + 2 + len > bytes.len() {
+                    return Err(CleanError::Malformed);
+                }
+                i += 2 + len;
+            }
+        }
+    }
+}
+
 fn clean_jpeg(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
     let (segments, scan) = jpeg_segments(bytes)?;
     let mut out = Vec::with_capacity(bytes.len());
@@ -232,7 +275,7 @@ fn clean_jpeg(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
             }
         }
     }
-    out.extend_from_slice(&bytes[scan..]);
+    out.extend_from_slice(&bytes[scan..jpeg_image_end(bytes, scan)?]);
     Ok(out)
 }
 
@@ -258,7 +301,6 @@ fn clean_png(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
             out.extend_from_slice(&bytes[i..end]);
         }
         if kind == b"IEND" {
-            out.extend_from_slice(&bytes[end..]);
             break;
         }
         i = end;
@@ -287,9 +329,12 @@ fn clean_webp(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
             .and_then(|s| (i + 8).checked_add(s))
             .filter(|&e| e <= limit)
             .ok_or(CleanError::Malformed)?;
-        // Chunks are padded to an even size; the last pad byte may be
-        // missing at the very end.
-        let end = (data_end + (data_end - i) % 2).min(limit);
+        // Chunks are padded to an even size, the pad byte inside the
+        // RIFF size.
+        let end = data_end + (data_end - i) % 2;
+        if end > limit {
+            return Err(CleanError::Malformed);
+        }
         match &head[..4] {
             b"EXIF" | b"XMP " => {}
             b"VP8X" => {
@@ -360,7 +405,7 @@ fn clean_gif(bytes: &[u8]) -> Result<Vec<u8>, CleanError> {
                 i = end;
             }
             0x3B => {
-                out.extend_from_slice(&bytes[i..]);
+                out.push(0x3B);
                 break;
             }
             _ => return Err(CleanError::Malformed),
@@ -812,6 +857,94 @@ pub(crate) mod tests {
                 "cut at {cut}"
             );
         }
+    }
+
+    /// Bytes a phone may append after the image (a motion-photo MP4).
+    fn trailer() -> Vec<u8> {
+        b"\0\0\0\x18ftypmp42\0\0\0\0GPS-48.8584N SECRET-VIDEO\xFF\xD9".to_vec()
+    }
+
+    #[test]
+    fn data_after_the_jpeg_end_is_dropped() {
+        let input = [&all_metadata_jpeg(false)[..], &trailer()].concat();
+        let out = clean(ImageFormat::Jpeg, &input).unwrap();
+        assert_no_secrets(&out);
+        assert!(out.ends_with(&[0xFF, 0xD9]));
+        assert_eq!(scan(&out), scan(samples::JPEG));
+        let plain = [samples::JPEG, &trailer()].concat();
+        assert_eq!(clean(ImageFormat::Jpeg, &plain).unwrap(), samples::JPEG);
+    }
+
+    #[test]
+    fn jpeg_scan_data_is_read_to_the_real_end_marker() {
+        // The sample up to the end of its SOS segment.
+        let sos = samples::JPEG
+            .windows(2)
+            .position(|w| w == [0xFF, 0xDA])
+            .unwrap();
+        let sos_len = usize::from(u16::from_be_bytes([
+            samples::JPEG[sos + 2],
+            samples::JPEG[sos + 3],
+        ]));
+        let header = &samples::JPEG[..sos + 2 + sos_len];
+        let image = [
+            header,
+            // Byte stuffing, restart markers and fill bytes are data.
+            b"\x12\xFF\x00\x34\xFF\xD3\x56\xFF\xFF\xD4\x00",
+            // A second scan, after a table whose bytes hold FF D9.
+            b"\xFF\xC4\x00\x06\x10\x00\xFF\xD9",
+            &header[sos..],
+            b"\x77\xFF\x00\xFF\xD9",
+        ]
+        .concat();
+        assert_eq!(clean(ImageFormat::Jpeg, &image).unwrap(), image);
+        let with_trailer = [&image[..], &trailer()].concat();
+        assert_eq!(clean(ImageFormat::Jpeg, &with_trailer).unwrap(), image);
+    }
+
+    #[test]
+    fn jpeg_without_an_end_marker_is_malformed() {
+        let cut = &samples::JPEG[..samples::JPEG.len() - 2];
+        assert_eq!(clean(ImageFormat::Jpeg, cut), Err(CleanError::Malformed));
+        let stuffed_end = [cut, b"\xFF\x00"].concat();
+        assert_eq!(
+            clean(ImageFormat::Jpeg, &stuffed_end),
+            Err(CleanError::Malformed)
+        );
+        // A marker segment in the scan that runs past the end.
+        let long = [cut, b"\xFF\xC4\x00\x40\x00"].concat();
+        assert_eq!(clean(ImageFormat::Jpeg, &long), Err(CleanError::Malformed));
+    }
+
+    #[test]
+    fn data_after_the_png_gif_and_webp_end_is_dropped() {
+        for (format, base) in [
+            (ImageFormat::Png, samples::PNG),
+            (ImageFormat::Gif, samples::GIF),
+            (ImageFormat::Webp, samples::WEBP),
+        ] {
+            let input = [base, &trailer()].concat();
+            let out = clean(format, &input).unwrap();
+            assert_eq!(out, base, "{format:?}");
+        }
+    }
+
+    #[test]
+    fn webp_padding_past_the_riff_size_is_malformed() {
+        // An odd-sized last chunk whose pad byte the RIFF size leaves out.
+        let mut body = samples::WEBP[12..].to_vec();
+        body.extend_from_slice(b"ICCP\x03\x00\x00\x00abc");
+        let mut input = b"RIFF".to_vec();
+        input.extend_from_slice(&((body.len() + 4) as u32).to_le_bytes());
+        input.extend_from_slice(b"WEBP");
+        input.extend(body);
+        assert_eq!(clean(ImageFormat::Webp, &input), Err(CleanError::Malformed));
+        // With the pad byte (and the size counting it) it is fine.
+        let mut padded = input.clone();
+        padded.push(0);
+        let size = (padded.len() - 8) as u32;
+        padded[4..8].copy_from_slice(&size.to_le_bytes());
+        assert_eq!(clean(ImageFormat::Webp, &padded).unwrap(), padded);
     }
 
     #[test]

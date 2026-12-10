@@ -131,9 +131,9 @@ pub(crate) struct Stored {
 /// copying: to `media/.tmp-<random>/` first, cleaned of its metadata
 /// there, then linked to its final path unless a file is already there
 /// (then the copy is dropped). An existing file is never overwritten. A
-/// file whose blocks cannot be parsed is refused (`cannot clean`). Blocking: call it on a blocking
-/// thread. A caller that fails after this may remove the file only when
-/// `created_file` is true.
+/// file whose blocks cannot be parsed is refused (`cannot clean`).
+/// Blocking: call it on a blocking thread. A caller that fails after this
+/// may remove the file only when `created_file` is true.
 pub(crate) fn store_file(
     media_dir: &Path,
     source: &Path,
