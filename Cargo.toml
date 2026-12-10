@@ -45,6 +45,11 @@ readme = "README.md"
 keywords = ["blog", "cms", "self-hosted", "sqlite"]
 categories = ["web-programming"]
 
+# The server command. The package keeps the project's name.
+[[bin]]
+name = "fpost"
+path = "src/main.rs"
+
 [dependencies]
 fp-theme = { workspace = true, features = ["builtin"] }
 ammonia = "4.2.6"

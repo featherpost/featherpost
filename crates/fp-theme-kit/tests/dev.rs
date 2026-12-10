@@ -1,4 +1,4 @@
-//! `fptk dev`: the preview router, in process. Every route, the headers,
+//! `fpost-theme dev`: the preview router, in process. Every route, the headers,
 //! the kit page and its settings, the host check, reload after an edit,
 //! the error page and its escaping, and that nothing is written.
 

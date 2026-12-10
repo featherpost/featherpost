@@ -41,7 +41,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | Directory | Contents |
 |-----------|----------|
 | `src/` | the server crate (`featherpost`), the root package of the Cargo workspace |
-| `crates/` | the other workspace crates: `fp-theme` (the theme library) and `fp-theme-kit` (the `fptk` binary, with the starter theme in `starter/`); each has its own `README.md` and `CHANGELOG.md` |
+| `crates/` | the other workspace crates: `fp-theme` (the theme library) and `fp-theme-kit` (the `fpost-theme` binary, with the starter theme in `starter/`); each has its own `README.md` and `CHANGELOG.md` |
 | `migrations/` | numbered SQL migrations, embedded at compile time |
 | `tests/` | integration tests; shared helpers in `tests/common/`; sample inputs in `tests/fixtures/<area>/` |
 | `templates/admin/` | admin minijinja templates and string catalogs (`locales/en.toml`, `locales/vi.toml`, same keys), embedded in the binary |

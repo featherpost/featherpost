@@ -109,9 +109,9 @@ flowchart TB
     subgraph server["featherpost (root package)"]
         services["services::themes<br/>install, activate, options, preview"]
         web["web<br/>public site, admin, CSP headers"]
-        cli["main.rs<br/>featherpost theme check"]
+        cli["main.rs<br/>fpost theme check"]
     end
-    subgraph kit["fp-theme-kit (binary fptk)"]
+    subgraph kit["fp-theme-kit (binary fpost-theme)"]
         new["new<br/>embedded starter/"]
         dev["dev<br/>axum preview, sample data"]
         kcheck["check"]

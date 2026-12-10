@@ -1,4 +1,4 @@
-//! `fptk`: the Featherpost theme kit. Parses arguments and maps results to
+//! `fpost-theme`: the Featherpost theme kit. Parses arguments and maps results to
 //! exit codes; the work is in the library (`fp_theme_kit`, `fp_theme`).
 //!
 //! Exit codes for every command: `0` pass (warnings allowed unless
@@ -18,7 +18,7 @@ use fp_theme_kit::pack::{PackError, pack, size};
 use fp_theme_kit::starter::new_theme;
 
 #[derive(Parser)]
-#[command(name = "fp-theme-kit", bin_name = "fptk", version = VERSION)]
+#[command(name = "fpost-theme", version = VERSION)]
 #[command(about = "Start, check and pack Featherpost themes with the admin's own rules")]
 struct Cli {
     #[command(subcommand)]
@@ -185,7 +185,8 @@ fn new_command(dir: PathBuf, name: Option<String>) -> u8 {
             } else {
                 format!("  cd {shown}\n")
             };
-            let text = format!("Created the theme {name} in {shown}\n\nNext:\n{cd}  fptk dev .\n");
+            let text =
+                format!("Created the theme {name} in {shown}\n\nNext:\n{cd}  fpost-theme dev .\n");
             match write_quietly(text.as_bytes()) {
                 Ok(()) => 0,
                 Err(err) => {

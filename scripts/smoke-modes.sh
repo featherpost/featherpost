@@ -1,10 +1,10 @@
 #!/bin/sh
 # Smoke test of the three deployment modes (local, split, single), then
-# `featherpost theme check` on the starter theme (passes) and on a copy with
+# `fpost theme check` on the starter theme (passes) and on a copy with
 # a script added (refused).
 #
 #   sh scripts/smoke-modes.sh --image featherpost:ci            (docker run; CI)
-#   sh scripts/smoke-modes.sh --binary target/debug/featherpost  (no docker; local)
+#   sh scripts/smoke-modes.sh --binary target/debug/fpost  (no docker; local)
 #
 # Each mode is started with a fresh, empty data directory and the same checks
 # run for both targets. Requests go to 127.0.0.1 with a `Host:` header, so no

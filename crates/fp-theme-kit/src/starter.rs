@@ -1,4 +1,4 @@
-//! `fptk new`: the starter theme (`crates/fp-theme-kit/starter/`), embedded
+//! `fpost-theme new`: the starter theme (`crates/fp-theme-kit/starter/`), embedded
 //! in the binary, written into a new folder under a name of the author's
 //! choosing.
 

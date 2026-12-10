@@ -12,8 +12,8 @@ theme is and what makes the admin accept one:
   of every sample page);
 - checking a theme folder as the zip it would pack to: `folder::walk`,
   `pack::pack_bytes` (deterministic) and `report::check_path`, which
-  formats the verdict as text or JSON for `featherpost theme check` and
-  `fptk check` (golden files in `tests/golden/`, `UPDATE_GOLDEN=1`
+  formats the verdict as text or JSON for `fpost theme check` and
+  `fpost-theme check` (golden files in `tests/golden/`, `UPDATE_GOLDEN=1`
   rewrites them);
 - the sample pages (`Theme::sample_pages`, `Theme::render_sample`);
 - the Content Security Policies theme pages and assets are served under
@@ -23,11 +23,11 @@ theme is and what makes the admin accept one:
 
 - The Featherpost server: upload, preview, activation, options and the
   public site.
-- The theme kit (`crates/fp-theme-kit`, binary `fptk`), so an author's
-  check gives the admin's verdict and `fptk dev` previews with the same
+- The theme kit (`crates/fp-theme-kit`, binary `fpost-theme`), so an author's
+  check gives the admin's verdict and `fpost-theme dev` previews with the same
   rendering and policies.
 
-Both `featherpost theme check` and `fptk check` are a few lines around
+Both `fpost theme check` and `fpost-theme check` are a few lines around
 `report::check_path`; the upload calls `check::check_zip` directly. There is
 no second validator.
 

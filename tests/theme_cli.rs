@@ -1,4 +1,4 @@
-//! `featherpost theme check`: exit codes 0/1/2 and stdout equal to the
+//! `fpost theme check`: exit codes 0/1/2 and stdout equal to the
 //! library's golden files. It runs before any configuration is read, so
 //! `DEPLOY_MODE=split` without hosts does not stop it.
 
@@ -19,10 +19,10 @@ fn golden(name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-/// `featherpost theme check <args>` in `dir`, with no environment but
+/// `fpost theme check <args>` in `dir`, with no environment but
 /// `DEPLOY_MODE=split` (and no hosts, which the server would refuse).
 fn check(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_featherpost"))
+    Command::new(env!("CARGO_BIN_EXE_fpost"))
         .args(["theme", "check"])
         .args(args)
         .current_dir(dir)
@@ -145,9 +145,9 @@ fn a_closed_pipe_is_not_a_panic() {
     use std::io::Read;
     use std::process::Stdio;
 
-    // Like `featherpost theme check minimal | head -c 1`: the reader takes
+    // Like `fpost theme check minimal | head -c 1`: the reader takes
     // one byte and goes away.
-    let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fpost"))
         .args(["theme", "check", "minimal"])
         .current_dir(fixtures())
         .env_clear()

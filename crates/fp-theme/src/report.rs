@@ -1,4 +1,4 @@
-//! The check report of `featherpost theme check` and `fptk check`: decide
+//! The check report of `fpost theme check` and `fpost-theme check`: decide
 //! what the input is, walk and pack a folder (or read a zip), run
 //! [`check_zip`] on the bytes, and format the verdict as text or JSON.
 //!

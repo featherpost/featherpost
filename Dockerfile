@@ -24,9 +24,9 @@ COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json -p featherpost
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --locked -p featherpost --bin featherpost \
+RUN cargo build --release --locked -p featherpost --bin fpost \
     && mkdir -p /out/data \
-    && cp target/release/featherpost /out/featherpost
+    && cp target/release/fpost /out/fpost
 
 # ---- 3. Runtime: distroless, no shell, runs as non-root (uid 65532) ----
 FROM gcr.io/distroless/cc-debian12:nonroot
@@ -35,7 +35,7 @@ LABEL org.opencontainers.image.title="Featherpost" \
       org.opencontainers.image.source="https://github.com/featherpost/featherpost" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
-COPY --from=builder /out/featherpost /usr/local/bin/featherpost
+COPY --from=builder /out/fpost /usr/local/bin/fpost
 COPY --from=builder --chown=65532:65532 /out/data /data
 
 ENV DATA_DIR=/data \
@@ -47,6 +47,6 @@ EXPOSE 3000
 VOLUME ["/data"]
 USER nonroot
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/featherpost", "healthcheck"]
-ENTRYPOINT ["/usr/local/bin/featherpost"]
+    CMD ["/usr/local/bin/fpost", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/fpost"]
 CMD ["serve"]

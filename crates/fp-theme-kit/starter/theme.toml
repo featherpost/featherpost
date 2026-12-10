@@ -1,5 +1,5 @@
 # The manifest: the four fields below are required (docs/themes.md §2).
-# `fptk new` sets your name and version 0.1.0. Change `license` (and the
+# `fpost-theme new` sets your name and version 0.1.0. Change `license` (and the
 # LICENSE file) to the licence you want to publish your theme under.
 name = "starter"         # 1-40 lowercase letters, digits or '-'; "default" is taken
 version = "1.0.0"        # MAJOR.MINOR.PATCH; raise it before each upload

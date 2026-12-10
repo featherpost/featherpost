@@ -5,7 +5,7 @@
 //! pages are served under.
 //!
 //! The Featherpost server and the theme kit (`fp-theme-kit`, binary
-//! `fptk`) both use it, so an
+//! `fpost-theme`) both use it, so an
 //! author's check and the admin's upload give the same verdict. The crate
 //! has no HTTP, database or async runtime, and knows nothing of the admin's
 //! message catalog: errors carry stable codes (`zip_not_zip`,
@@ -13,7 +13,7 @@
 //!
 //! A theme folder is checked as the zip [`pack::pack_bytes`] makes of it
 //! ([`folder::walk`], then [`check::check_zip`]); [`report`] formats the
-//! verdict for `featherpost theme check` and `fptk check`.
+//! verdict for `fpost theme check` and `fpost-theme check`.
 //!
 //! With the `builtin` feature, the built-in default theme is embedded
 //! ([`Theme::load_builtin`]).

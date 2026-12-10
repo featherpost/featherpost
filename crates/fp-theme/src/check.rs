@@ -1,6 +1,6 @@
 //! The verdict of a theme upload: [`check_zip`] runs every check the admin
 //! runs on an uploaded theme zip, in the same order, and writes nothing.
-//! The server's upload, `featherpost theme check` and the theme kit all
+//! The server's upload, `fpost theme check` and the theme kit all
 //! call it, so they cannot disagree.
 
 use bytes::Bytes;

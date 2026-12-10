@@ -1,4 +1,4 @@
-//! `fptk pack`: check a theme folder exactly as `fptk check` does, then
+//! `fpost-theme pack`: check a theme folder exactly as `fpost-theme check` does, then
 //! write the zip that was checked as `<name>-<version>.zip`, atomically.
 
 use std::fs::{self, OpenOptions};

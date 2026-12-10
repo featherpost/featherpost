@@ -7,7 +7,7 @@ reader's device.
 
 ## Make it yours
 
-1. Change `name` (`fptk new` already did) and `license` in `theme.toml`,
+1. Change `name` (`fpost-theme new` already did) and `license` in `theme.toml`,
    and replace `LICENSE` with the licence you publish under. The starter
    itself is MIT-0: copy it, change it and relicense it, no attribution
    needed.
@@ -36,17 +36,17 @@ reader's device.
 | `README.md`, `LICENSE` | This file and the licence. They go into the zip but are never served. |
 
 Replace `assets/screenshot.png` with a picture of your own theme, 1280 × 800
-(take it from `fptk dev`). Without it the admin card shows no picture and
-`fptk check` warns.
+(take it from `fpost-theme dev`). Without it the admin card shows no picture and
+`fpost-theme check` warns.
 
 ## Workflow
 
 ```sh
-fptk new my-theme        # this starter, renamed, in a new folder
+fpost-theme new my-theme        # this starter, renamed, in a new folder
 cd my-theme
-fptk dev .               # preview at http://127.0.0.1:4000/ with sample posts
-fptk check .             # the admin's own checks; exit 0 means it would install
-fptk pack .              # writes my-theme-0.1.0.zip
+fpost-theme dev .               # preview at http://127.0.0.1:4000/ with sample posts
+fpost-theme check .             # the admin's own checks; exit 0 means it would install
+fpost-theme pack .              # writes my-theme-0.1.0.zip
 ```
 
 Then upload the zip in the admin under Themes, preview it and activate it.

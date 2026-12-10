@@ -1,10 +1,10 @@
 # fp-theme-kit
 
-The Featherpost theme kit: a command-line tool, `fptk`, for theme authors.
+The Featherpost theme kit: a command-line tool, `fpost-theme`, for theme authors.
 It starts a new theme from a small starter theme, checks a theme with the
 same code the admin runs on an upload (the `fp-theme` library), so a theme
-that passes `fptk check` is a theme the admin accepts, and it packs a theme
-folder into the zip you upload. `fptk dev` previews a theme folder in the
+that passes `fpost-theme check` is a theme the admin accepts, and it packs a theme
+folder into the zip you upload. `fpost-theme dev` previews a theme folder in the
 browser while you edit it.
 
 It needs no database, no server and no configuration. The full workflow,
@@ -19,20 +19,20 @@ From a checkout of the Featherpost repository:
 cargo install --locked --path crates/fp-theme-kit
 ```
 
-This installs the `fptk` binary. Prebuilt binaries come in v0.3; until
-then, this is the way to install it. `fptk --version` prints the kit's version
+This installs the `fpost-theme` binary. Prebuilt binaries come in v0.3; until
+then, this is the way to install it. `fpost-theme --version` prints the kit's version
 and the theme contract it checks against:
 
 ```
-fp-theme-kit 0.1.0 (theme contract 1)
+fpost-theme 0.1.0 (theme contract 1)
 ```
 
 ## Commands
 
-### `fptk new <DIR> [--name <NAME>]`
+### `fpost-theme new <DIR> [--name <NAME>]`
 
 Writes the starter theme into `<DIR>`, which is created (or may exist if
-it is empty), then prints the next steps (`cd <DIR>`, `fptk dev .`).
+it is empty), then prints the next steps (`cd <DIR>`, `fpost-theme dev .`).
 
 - The theme's name is `--name`, or else the folder's own name. Either way
   it must be a valid theme name (1-40 lowercase letters, digits or `-`),
@@ -43,10 +43,10 @@ it is empty), then prints the next steps (`cd <DIR>`, `fptk dev .`).
   dark styles, no web fonts and no script. It is licensed MIT-0: copy and
   relicense it freely.
 
-### `fptk check <PATH> [--json] [--strict]`
+### `fpost-theme check <PATH> [--json] [--strict]`
 
 Checks a theme folder or a `.zip` file as the admin upload would. A folder
-is packed in memory first, exactly as `fptk pack` would pack it, and that
+is packed in memory first, exactly as `fpost-theme pack` would pack it, and that
 zip is checked. The check stops at the first error, like the upload, and
 lists every warning.
 
@@ -55,9 +55,9 @@ lists every warning.
 - `--strict` treats warnings (no screenshot, no licence, no readme, a
   missing string, a zip near the size limit) as errors.
 
-The output is byte for byte the output of `featherpost theme check`.
+The output is byte for byte the output of `fpost theme check`.
 
-### `fptk pack <DIR> [--out <PATH>] [--force]`
+### `fpost-theme pack <DIR> [--out <PATH>] [--force]`
 
 Checks the folder, then writes the zip that was checked as
 `<name>-<version>.zip` (from `theme.toml`) and prints
@@ -79,7 +79,7 @@ Files the folder walk skips: any name starting with `.` (`.git/`,
 `.DS_Store`), `__MACOSX`, `Thumbs.db`, `desktop.ini`, `node_modules`,
 names ending in `~`, and `.zip` files at the top level (earlier packs).
 
-### `fptk dev <DIR> [--bind <ADDR>] [--lang en|vi]`
+### `fpost-theme dev <DIR> [--bind <ADDR>] [--lang en|vi]`
 
 A local preview: every sample page the check renders, at the path it
 stands for on a blog, with the public site's security headers. It prints
@@ -98,7 +98,7 @@ Ctrl+C.
 
 - The pages show sample data only: no database, nothing is written.
 - Save a file and reload the page: the folder is checked again, with the
-  same rules as `fptk check`. When the theme does not pass, every page
+  same rules as `fpost-theme check`. When the theme does not pass, every page
   shows the error with the lines around it, and refreshes itself every 2
   seconds until it is fixed. The terminal prints
   `reloaded <name> <version> (<n> ms)` or the error.

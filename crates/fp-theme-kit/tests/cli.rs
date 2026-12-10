@@ -1,5 +1,5 @@
-//! `fptk check` and `fptk pack`: exit codes 0/1/2, and `check` prints the
-//! same bytes as `featherpost theme check` (the library's golden files).
+//! `fpost-theme check` and `fpost-theme pack`: exit codes 0/1/2, and `check` prints the
+//! same bytes as `fpost theme check` (the library's golden files).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,9 +20,9 @@ fn golden(name: &str) -> String {
     fs::read_to_string(path).unwrap()
 }
 
-/// `fptk <args>` in `dir`, with no environment.
-fn fptk(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fptk"))
+/// `fpost-theme <args>` in `dir`, with no environment.
+fn kit(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_fpost-theme"))
         .args(args)
         .current_dir(dir)
         .env_clear()
@@ -76,7 +76,7 @@ fn broken(dir: &Path) -> PathBuf {
 
 #[test]
 fn check_passes_with_the_golden_report() {
-    let out = fptk(&fixtures(), &["check", "minimal"]);
+    let out = kit(&fixtures(), &["check", "minimal"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(normalise_text(&stdout(&out)), golden("ok.txt"));
     assert!(out.stderr.is_empty());
@@ -84,7 +84,7 @@ fn check_passes_with_the_golden_report() {
 
 #[test]
 fn check_json_equals_the_golden_file() {
-    let out = fptk(&fixtures(), &["check", "minimal", "--json"]);
+    let out = kit(&fixtures(), &["check", "minimal", "--json"]);
     assert_eq!(out.status.code(), Some(0));
     let text = stdout(&out);
     assert!(text.ends_with("}\n"));
@@ -97,7 +97,7 @@ fn check_json_equals_the_golden_file() {
 
 #[test]
 fn check_strict_fails_on_a_warning() {
-    let out = fptk(&fixtures(), &["check", "minimal", "--strict"]);
+    let out = kit(&fixtures(), &["check", "minimal", "--strict"]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stdout(&out).contains("warning: assets/screenshot.png"));
 }
@@ -106,7 +106,7 @@ fn check_strict_fails_on_a_warning() {
 fn check_a_broken_theme_exits_1() {
     let dir = tempfile::tempdir().unwrap();
     broken(dir.path());
-    let out = fptk(dir.path(), &["check", "broken"]);
+    let out = kit(dir.path(), &["check", "broken"]);
     assert_eq!(out.status.code(), Some(1));
     let text = stdout(&out);
     assert!(text.contains("error: templates/404.html: missing; every theme needs it\n"));
@@ -116,7 +116,7 @@ fn check_a_broken_theme_exits_1() {
 #[test]
 fn check_a_missing_path_exits_2() {
     let dir = tempfile::tempdir().unwrap();
-    let out = fptk(dir.path(), &["check", "nope"]);
+    let out = kit(dir.path(), &["check", "nope"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     let err = stderr(&out);
@@ -128,7 +128,7 @@ fn check_a_packed_zip_passes() {
     let dir = tempfile::tempdir().unwrap();
     let zip = pack_bytes(&walk(&fixtures().join("minimal")).unwrap().files);
     fs::write(dir.path().join("x.zip"), zip).unwrap();
-    let out = fptk(dir.path(), &["check", "x.zip"]);
+    let out = kit(dir.path(), &["check", "x.zip"]);
     assert_eq!(out.status.code(), Some(0));
     assert!(stdout(&out).starts_with("Checking x.zip (zip)\n"));
 }
@@ -139,7 +139,7 @@ fn pack_writes_refuses_to_overwrite_and_forces() {
     let theme = fixtures().join("minimal");
     let theme = theme.to_str().unwrap();
 
-    let out = fptk(dir.path(), &["pack", theme]);
+    let out = kit(dir.path(), &["pack", theme]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
     assert!(text.starts_with("Wrote minimal-1.0.0.zip ("), "{text}");
@@ -147,7 +147,7 @@ fn pack_writes_refuses_to_overwrite_and_forces() {
     let sha = fp_theme::check::check_zip(&bytes).unwrap().sha256;
     assert!(text.ends_with(&format!(", sha256 {sha})\n")), "{text}");
 
-    let again = fptk(dir.path(), &["pack", theme]);
+    let again = kit(dir.path(), &["pack", theme]);
     assert_eq!(again.status.code(), Some(2));
     assert!(again.stdout.is_empty());
     let err = stderr(&again);
@@ -156,7 +156,7 @@ fn pack_writes_refuses_to_overwrite_and_forces() {
         "{err}"
     );
 
-    let forced = fptk(dir.path(), &["pack", theme, "--force"]);
+    let forced = kit(dir.path(), &["pack", theme, "--force"]);
     assert_eq!(forced.status.code(), Some(0), "{}", stderr(&forced));
     assert!(stdout(&forced).starts_with("Wrote "));
 }
@@ -168,11 +168,11 @@ fn pack_out_names_a_folder_or_a_file() {
     let theme = fixtures().join("minimal");
     let theme = theme.to_str().unwrap();
 
-    let out = fptk(dir.path(), &["pack", theme, "--out", "dist"]);
+    let out = kit(dir.path(), &["pack", theme, "--out", "dist"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(dir.path().join("dist/minimal-1.0.0.zip").is_file());
 
-    let out = fptk(dir.path(), &["pack", theme, "--out", "dist/x.zip"]);
+    let out = kit(dir.path(), &["pack", theme, "--out", "dist/x.zip"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(stdout(&out).starts_with("Wrote dist/x.zip ("));
     assert!(dir.path().join("dist/x.zip").is_file());
@@ -182,7 +182,7 @@ fn pack_out_names_a_folder_or_a_file() {
 fn pack_a_broken_theme_prints_the_report_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     broken(dir.path());
-    let out = fptk(dir.path(), &["pack", "broken"]);
+    let out = kit(dir.path(), &["pack", "broken"]);
     assert_eq!(out.status.code(), Some(1));
     let text = stdout(&out);
     assert!(text.starts_with("Checking broken (folder)\n"), "{text}");
@@ -198,19 +198,19 @@ fn pack_a_broken_theme_prints_the_report_and_writes_nothing() {
 #[test]
 fn pack_a_missing_folder_exits_2() {
     let dir = tempfile::tempdir().unwrap();
-    let out = fptk(dir.path(), &["pack", "nope"]);
+    let out = kit(dir.path(), &["pack", "nope"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).starts_with("error: "));
 }
 
 #[test]
 fn version_names_the_theme_contract() {
-    let out = fptk(&fixtures(), &["--version"]);
+    let out = kit(&fixtures(), &["--version"]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         stdout(&out),
         format!(
-            "fp-theme-kit {} (theme contract {CONTRACT_VERSION})\n",
+            "fpost-theme {} (theme contract {CONTRACT_VERSION})\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -222,7 +222,7 @@ fn a_closed_pipe_is_not_a_panic() {
     use std::io::Read;
     use std::process::Stdio;
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_fptk"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fpost-theme"))
         .args(["check", "minimal"])
         .current_dir(fixtures())
         .env_clear()
@@ -242,16 +242,16 @@ fn a_closed_pipe_is_not_a_panic() {
 #[test]
 fn new_writes_the_starter_and_prints_the_next_steps() {
     let dir = tempfile::tempdir().unwrap();
-    let out = fptk(dir.path(), &["new", "x"]);
+    let out = kit(dir.path(), &["new", "x"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
     assert!(text.contains("cd x\n"), "{text}");
-    assert!(text.contains("fptk dev .\n"), "{text}");
+    assert!(text.contains("fpost-theme dev .\n"), "{text}");
     assert!(out.stderr.is_empty());
     let manifest = fs::read_to_string(dir.path().join("x/theme.toml")).unwrap();
     assert!(manifest.contains("name = \"x\""), "{manifest}");
 
-    let out = fptk(dir.path(), &["check", "x"]);
+    let out = kit(dir.path(), &["check", "x"]);
     assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
 }
 
@@ -259,7 +259,7 @@ fn new_writes_the_starter_and_prints_the_next_steps() {
 fn new_takes_a_name_and_an_absolute_folder() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("My Theme");
-    let out = fptk(
+    let out = kit(
         dir.path(),
         &["new", target.to_str().unwrap(), "--name", "paper"],
     );
@@ -273,21 +273,21 @@ fn new_refuses_a_folder_that_is_not_empty_or_a_bad_name() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("x")).unwrap();
     fs::write(dir.path().join("x/a.txt"), "a").unwrap();
-    let out = fptk(dir.path(), &["new", "x"]);
+    let out = kit(dir.path(), &["new", "x"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
     assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
 
-    let out = fptk(dir.path(), &["new", "Bad Name"]);
+    let out = kit(dir.path(), &["new", "Bad Name"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("--name"), "{}", stderr(&out));
 
-    let out = fptk(dir.path(), &["new", "y", "--name", "default"]);
+    let out = kit(dir.path(), &["new", "y", "--name", "default"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(!dir.path().join("y").exists());
 }
 
-/// A running `fptk dev`, killed when dropped.
+/// A running `fpost-theme dev`, killed when dropped.
 struct Running(std::process::Child);
 
 impl Drop for Running {
@@ -312,7 +312,7 @@ fn first_line(read: impl std::io::Read + Send + 'static) -> String {
 
 fn dev(dir: &Path, bind: &str) -> Running {
     Running(
-        Command::new(env!("CARGO_BIN_EXE_fptk"))
+        Command::new(env!("CARGO_BIN_EXE_fpost-theme"))
             .args(["dev", dir.to_str().unwrap(), "--bind", bind])
             .env_clear()
             .stdin(std::process::Stdio::null())
@@ -384,16 +384,16 @@ fn dev_on_loopback_does_not_warn() {
 #[test]
 fn dev_refuses_a_missing_folder_or_a_zip() {
     let dir = tempfile::tempdir().unwrap();
-    let out = fptk(dir.path(), &["dev", "nope", "--bind", "127.0.0.1:0"]);
+    let out = kit(dir.path(), &["dev", "nope", "--bind", "127.0.0.1:0"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
     assert!(out.stdout.is_empty());
 
     fs::write(dir.path().join("t.zip"), "PK").unwrap();
-    let out = fptk(dir.path(), &["dev", "t.zip", "--bind", "127.0.0.1:0"]);
+    let out = kit(dir.path(), &["dev", "t.zip", "--bind", "127.0.0.1:0"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
 
-    let out = fptk(dir.path(), &["dev", ".", "--bind", "not an address"]);
+    let out = kit(dir.path(), &["dev", ".", "--bind", "not an address"]);
     assert_eq!(out.status.code(), Some(2));
 }

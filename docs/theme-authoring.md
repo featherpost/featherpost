@@ -1,11 +1,11 @@
 # Theme authoring guide
 
-How to make a Featherpost theme with the theme kit, `fptk`: start from the
+How to make a Featherpost theme with the theme kit, `fpost-theme`: start from the
 starter theme, preview it with sample posts while you edit, check it with
 the admin's own checks, pack it and upload it.
 
 ```
-fptk new my-theme  →  fptk dev my-theme  →  fptk check my-theme  →  fptk pack my-theme  →  upload in the admin
+fpost-theme new my-theme  →  fpost-theme dev my-theme  →  fpost-theme check my-theme  →  fpost-theme pack my-theme  →  upload in the admin
 ```
 
 The rules a theme must follow (templates, variables, helpers, options,
@@ -14,16 +14,16 @@ workflow around it.
 
 ## 1. Install
 
-`fptk` is built from a checkout of the Featherpost repository (Rust 1.100 or
+`fpost-theme` is built from a checkout of the Featherpost repository (Rust 1.100 or
 later):
 
 ```bash
 cargo install --locked --path crates/fp-theme-kit
-fptk --version
-# fp-theme-kit 0.1.0 (theme contract 1)
+fpost-theme --version
+# fpost-theme 0.1.0 (theme contract 1)
 ```
 
-Prebuilt `fptk` binaries arrive in v0.3; until then, install it this way.
+Prebuilt `fpost-theme` binaries arrive in v0.3; until then, install it this way.
 The Docker image contains only the server, which can check a theme but not
 create, preview or pack one (§6).
 
@@ -31,18 +31,18 @@ create, preview or pack one (§6).
 |--------------|----------------|-------------|
 | 0.1.x | 1 | 0.2.x |
 
-`fptk` needs no database, no running blog and no configuration. It writes
+`fpost-theme` needs no database, no running blog and no configuration. It writes
 only where you tell it to: `new` writes into the new folder and `pack`
 writes the zip. `dev` and `check` write nothing.
 
-## 2. Start a theme: `fptk new`
+## 2. Start a theme: `fpost-theme new`
 
 ```bash
-fptk new my-theme              # the name comes from the folder
-fptk new themes/x --name paper # or is given
+fpost-theme new my-theme              # the name comes from the folder
+fpost-theme new themes/x --name paper # or is given
 ```
 
-`fptk new` copies the starter theme into the folder. The folder must be new
+`fpost-theme new` copies the starter theme into the folder. The folder must be new
 or empty. In `theme.toml` it sets `name` to the theme's name and `version`
 to `0.1.0`, and changes nothing else. A theme name is 1-40 lowercase
 letters, digits or `-`. `default` is taken by the built-in theme. When the
@@ -79,10 +79,10 @@ fonts, loads nothing from another site and runs no script. It is licensed
 MIT-0: copy it, change it and relicense it, with no attribution needed.
 Change `license` in `theme.toml` and replace `LICENSE` with yours.
 
-## 3. Preview while you edit: `fptk dev`
+## 3. Preview while you edit: `fpost-theme dev`
 
 ```bash
-fptk dev my-theme
+fpost-theme dev my-theme
 # Serving my-theme 0.1.0 at http://127.0.0.1:4000/
 ```
 
@@ -111,14 +111,14 @@ the blog serves them.
 whether the site has a logo and icon (placeholders), and a value for each
 of the theme's options. A bad value gets an error naming the option, using
 the admin's own validation. Settings live in memory only. They survive
-reloads and are lost when `fptk dev` stops. `--lang vi` starts in
+reloads and are lost when `fpost-theme dev` stops. `--lang vi` starts in
 Vietnamese. The form sends a `GET` to `/_kit/set`. It can change only these
 in-memory preview settings, never a file.
 
 **Reload.** Save a file, then reload the page in the browser. Before
-answering a request, `fptk dev` looks at the folder (at most every 250 ms).
+answering a request, `fpost-theme dev` looks at the folder (at most every 250 ms).
 When a file changed, it checks the theme again with the same rules as
-`fptk check`. The terminal prints `reloaded my-theme 0.1.0 (14 ms)`, or
+`fpost-theme check`. The terminal prints `reloaded my-theme 0.1.0 (14 ms)`, or
 the error. Theme pages run no script, so the browser does not reload on its
 own.
 
@@ -157,18 +157,18 @@ Everything a template may use is in [themes.md](themes.md):
   rule: [§9](themes.md#9-limits-rendering);
 - the upload's zip rules: [§10](themes.md#zip-rules).
 
-## 5. Check: `fptk check`
+## 5. Check: `fpost-theme check`
 
 ```bash
-fptk check my-theme            # a folder
-fptk check my-theme-0.1.0.zip  # or a zip
+fpost-theme check my-theme            # a folder
+fpost-theme check my-theme-0.1.0.zip  # or a zip
 ```
 
-`fptk check` runs the admin upload's checks. A folder is packed in memory,
-exactly as `fptk pack` would pack it, and that zip is checked. A theme that
+`fpost-theme check` runs the admin upload's checks. A folder is packed in memory,
+exactly as `fpost-theme pack` would pack it, and that zip is checked. A theme that
 passes is a theme the admin accepts. Like the upload, the check stops at the
 first error. It lists every warning. For example, for a theme made with
-`fptk new` (sizes depend on your files):
+`fpost-theme new` (sizes depend on your files):
 
 ```
 Checking my-theme (folder)
@@ -252,8 +252,8 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
 }
 ```
 
-**Exit codes**, the same for every `fptk` command and for
-`featherpost theme check`:
+**Exit codes**, the same for every `fpost-theme` command and for
+`fpost theme check`:
 
 | Code | Meaning |
 |------|---------|
@@ -264,7 +264,7 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
 Reports go to stdout. I/O problems print `error: …` on stderr.
 
 **In CI.** A GitHub Actions workflow for a theme repository. It installs
-`fptk` from a second checkout of the Featherpost repository:
+`fpost-theme` from a second checkout of the Featherpost repository:
 
 ```yaml
 name: Theme
@@ -287,11 +287,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
-      - name: Install fptk
+      - name: Install fpost-theme
         working-directory: featherpost
         run: cargo install --locked --path crates/fp-theme-kit
       - name: Check the theme
-        run: fptk check --strict theme
+        run: fpost-theme check --strict theme
 ```
 
 - `ref: main` follows the newest kit. Once `fp-theme-kit-vX.Y.Z` tags are
@@ -308,7 +308,7 @@ jobs:
 The server runs the same check, with the same code and output:
 
 ```bash
-featherpost theme check my-theme [--json] [--strict]
+fpost theme check my-theme [--json] [--strict]
 docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme   # image 0.2 or later
 ```
 
@@ -318,14 +318,14 @@ It reads no configuration and opens no database, so it works on any
 machine with the binary or the image. A blog owner can use it to check a
 theme zip before uploading it.
 
-## 7. Pack: `fptk pack`
+## 7. Pack: `fpost-theme pack`
 
 ```bash
-fptk pack my-theme
+fpost-theme pack my-theme
 # Wrote my-theme-0.1.0.zip (68.0 KiB, sha256 152dc660…)
 ```
 
-`fptk pack` checks the folder, then writes the zip it checked as
+`fpost-theme pack` checks the folder, then writes the zip it checked as
 `<name>-<version>.zip`, with the name and version from `theme.toml`. The
 hash is the one the admin lists for the installed version. If the theme
 would be refused, the check report is printed, nothing is written, and the
@@ -341,20 +341,20 @@ exit code is 1.
   the file times. It has no top folder, and the files are sorted. The zip
   is written to a temporary file next to the target and then renamed, so a
   half-written zip never exists.
-- Packing inside the theme folder (`fptk pack .`) is fine. Top-level
+- Packing inside the theme folder (`fpost-theme pack .`) is fine. Top-level
   `.zip` files are skipped, so an earlier pack never ends up inside the
   next one.
 
 ## 8. Upload, preview, activate, roll back
 
 In the admin, open **Themes** and choose **Upload theme .zip**. The upload
-runs the same checks as `fptk check`. If the theme is refused, the page says
+runs the same checks as `fpost-theme check`. If the theme is refused, the page says
 why, naming the file and line. Installing changes nothing on the blog yet.
 
 - **Preview** opens the public site in the new theme for your browser only,
   with your real posts and the theme's saved options, for 30 minutes. A bar
   at the bottom has an exit link. Visitors keep seeing the active theme.
-  Compare it with what `fptk dev` showed: real posts may be longer, have no
+  Compare it with what `fpost-theme dev` showed: real posts may be longer, have no
   tags, or have no summary.
 - **Activate** makes it live at once, without a restart. The theme's
   options then appear in the Options panel. Values are kept per theme name,
@@ -373,7 +373,7 @@ version in theme.toml to upload a new one." (`error.theme_exists`). For
 each change you want to upload:
 
 1. raise `version` in `theme.toml` (`MAJOR.MINOR.PATCH`, digits only);
-2. `fptk pack my-theme` writes the new `my-theme-0.1.1.zip`;
+2. `fpost-theme pack my-theme` writes the new `my-theme-0.1.1.zip`;
 3. upload it, preview it and activate it. The old version stays installed
    for a roll back.
 

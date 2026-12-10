@@ -40,7 +40,7 @@ Khi chưa có tài khoản nào, Featherpost in ra log một link dùng một l�
 first-run setup: open /admin/setup?token=… on the admin host
 ```
 
-Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/admin/setup?token=…`) để tạo tài khoản quản trị và đặt tên site. Link hết hiệu lực khi đã có tài khoản. Muốn dùng dòng lệnh: `featherpost create-admin --email you@example.com` rồi nhập mật khẩu; lệnh này cũng dùng để đặt lại mật khẩu khi quên.
+Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/admin/setup?token=…`) để tạo tài khoản quản trị và đặt tên site. Link hết hiệu lực khi đã có tài khoản. Muốn dùng dòng lệnh: `fpost create-admin --email you@example.com` rồi nhập mật khẩu; lệnh này cũng dùng để đặt lại mật khẩu khi quên.
 
 ## Triển khai lên server
 
@@ -63,18 +63,18 @@ docker compose logs featherpost | grep setup   # link /admin/setup?token=… dù
 
 Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml`.
 
-Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md). Lệnh mới `featherpost theme check <thư mục|zip> [--json] [--strict]` chạy đúng các bước kiểm tra của admin khi tải theme lên (thoát với mã 0 nếu đạt, 1 nếu bị từ chối, 2 nếu sai cú pháp hoặc lỗi đọc file); lệnh này không cần cấu hình hay cơ sở dữ liệu nên chạy được cả trong image Docker.
+Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md). Lệnh mới `fpost theme check <thư mục|zip> [--json] [--strict]` chạy đúng các bước kiểm tra của admin khi tải theme lên (thoát với mã 0 nếu đạt, 1 nếu bị từ chối, 2 nếu sai cú pháp hoặc lỗi đọc file); lệnh này không cần cấu hình hay cơ sở dữ liệu nên chạy được cả trong image Docker.
 
 ## Bộ công cụ theme
 
-Muốn tự làm theme? Bộ công cụ theme `fptk` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (từ v0.3 sẽ có bản dựng sẵn):
+Muốn tự làm theme? Bộ công cụ theme `fpost-theme` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (từ v0.3 sẽ có bản dựng sẵn):
 
 ```
 cargo install --locked --path crates/fp-theme-kit
-fptk new <thư-mục> [--name N]   # thư mục theme mới từ theme khởi đầu
-fptk dev <thư-mục> [--bind A]   # xem trước với dữ liệu mẫu tại http://127.0.0.1:4000/
-fptk check <thư-mục|zip> [--json] [--strict]
-fptk pack <thư-mục> [--out P] [--force]   # <name>-<version>.zip mà admin nhận
+fpost-theme new <thư-mục> [--name N]   # thư mục theme mới từ theme khởi đầu
+fpost-theme dev <thư-mục> [--bind A]   # xem trước với dữ liệu mẫu tại http://127.0.0.1:4000/
+fpost-theme check <thư-mục|zip> [--json] [--strict]
+fpost-theme pack <thư-mục> [--out P] [--force]   # <name>-<version>.zip mà admin nhận
 ```
 
 Hướng dẫn chi tiết (tiếng Anh): [docs/theme-authoring.md](docs/theme-authoring.md).

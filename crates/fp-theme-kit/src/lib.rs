@@ -1,4 +1,4 @@
-//! The Featherpost theme kit (`fptk`): start a theme from the starter,
+//! The Featherpost theme kit (`fpost-theme`): start a theme from the starter,
 //! preview it locally ([`dev`]), and check and pack a theme folder with the
 //! admin's own rules. Every verdict
 //! comes from the `fp-theme` library (`fp_theme::check::check_zip`), the

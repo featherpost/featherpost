@@ -37,5 +37,5 @@ jobs:
             if curl -fsS http://127.0.0.1:3000/healthz; then echo; break; fi
             sleep 1
           done
-          docker exec fp /usr/local/bin/featherpost healthcheck
+          docker exec fp /usr/local/bin/fpost healthcheck
           docker stop fp

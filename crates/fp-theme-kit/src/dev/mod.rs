@@ -1,4 +1,4 @@
-//! `fptk dev`: a local preview of a theme folder. Every sample page of the
+//! `fpost-theme dev`: a local preview of a theme folder. Every sample page of the
 //! check is served at the path it stands for, with the public site's
 //! headers, and the theme reloads when its files change.
 //!
@@ -8,7 +8,7 @@
 //!   than [`DevOptions::poll`], the folder's fingerprint (path, size and
 //!   modification time of every file) is taken again; on a change the
 //!   theme is checked again with [`check_path`], the same function as
-//!   `fptk check`. Walks and checks run in `spawn_blocking`.
+//!   `fpost-theme check`. Walks and checks run in `spawn_blocking`.
 //! - **Errors in the browser.** While the theme does not load, every theme
 //!   page answers `500` with a kit-built page naming the file and line.
 //! - **Host check.** Only `localhost`, `127.0.0.1`, `[::1]` (any port) or
@@ -56,7 +56,7 @@ const KIT_CSP: &str =
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo.png");
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 
-/// How `fptk dev` runs.
+/// How `fpost-theme dev` runs.
 #[derive(Debug, Clone)]
 pub struct DevOptions {
     /// The theme folder.
@@ -71,7 +71,7 @@ pub struct DevOptions {
     pub bound: SocketAddr,
 }
 
-/// What `fptk dev` prints first: `Serving <name> <version> at
+/// What `fpost-theme dev` prints first: `Serving <name> <version> at
 /// http://<addr>/`, or `Serving <dir> at …` when the theme does not load,
 /// then that error.
 #[derive(Debug, Clone)]
@@ -156,7 +156,7 @@ struct Shared {
 
 /// The preview's router and the line to print first. It checks the theme
 /// once, synchronously (walk, pack, every sample render): call it before
-/// the runtime starts, or from blocking code; `fptk dev` does the former.
+/// the runtime starts, or from blocking code; `fpost-theme dev` does the former.
 pub fn router(opts: DevOptions) -> (Router, Banner) {
     let print = take_fingerprint(&opts.dir);
     let loaded = load(&opts.dir);
@@ -239,7 +239,7 @@ fn take_fingerprint(dir: &FsPath) -> Fingerprint {
     fingerprint(dir).map_err(|err| err.to_string())
 }
 
-/// Check the folder as `fptk check` does; a theme that passes is loaded.
+/// Check the folder as `fpost-theme check` does; a theme that passes is loaded.
 fn load(dir: &FsPath) -> Loading {
     let label = dir.display().to_string();
     match check_path(&Input::Folder(dir.to_path_buf()), &label) {
@@ -390,7 +390,7 @@ async fn host_check(State(shared): State<Shared>, request: Request, next: Next) 
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         format!(
-            "421 Misdirected Request: fptk dev answers only to localhost, 127.0.0.1, [::1] or {}\n",
+            "421 Misdirected Request: fpost-theme dev answers only to localhost, 127.0.0.1, [::1] or {}\n",
             shared.bound
         ),
     )

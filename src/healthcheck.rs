@@ -1,4 +1,4 @@
-//! `featherpost healthcheck`: a tiny HTTP client for container health checks.
+//! `fpost healthcheck`: a tiny HTTP client for container health checks.
 //!
 //! The runtime image is distroless (no shell, no curl), so the binary checks
 //! itself by calling `GET /healthz` on the local listener.

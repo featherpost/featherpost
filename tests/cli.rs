@@ -2,7 +2,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn create_admin(dir: &std::path::Path, stdin: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fpost"))
         .args(["create-admin", "--username", "a@b.test"])
         .env("DATA_DIR", dir)
         .env("DEPLOY_MODE", "local")
@@ -53,7 +53,7 @@ fn create_admin_refuses_a_mistyped_username() {
             .status
             .success()
     );
-    let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fpost"))
         .args(["create-admin", "--username", "a@b.tset"])
         .env("DATA_DIR", dir.path())
         .env("DEPLOY_MODE", "local")

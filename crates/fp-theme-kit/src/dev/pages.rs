@@ -1,4 +1,4 @@
-//! The pages `fptk dev` builds itself, not from the theme: the kit page,
+//! The pages `fpost-theme dev` builds itself, not from the theme: the kit page,
 //! the error page and the placeholder in the HTML post's frame. They are
 //! plain `format!` strings; everything they print from the theme or the
 //! request goes through [`escape_html`].
@@ -168,13 +168,13 @@ pub fn kit_page(
         Ok(theme) => {
             let _ = writeln!(
                 body,
-                "<h1>fptk dev: {} {}</h1>",
+                "<h1>fpost-theme dev: {} {}</h1>",
                 escape_html(theme.name()),
                 escape_html(theme.version())
             );
         }
         Err(problem) => {
-            body.push_str("<h1>fptk dev</h1>\n");
+            body.push_str("<h1>fpost-theme dev</h1>\n");
             let _ = writeln!(
                 body,
                 "<p class=\"error\">The theme did not load: <code>{}</code></p>",
@@ -278,7 +278,7 @@ pub fn kit_page(
         "<p class=\"muted\">Settings live in memory only and survive reloads. \
          Pages show sample data; nothing is written.</p>\n",
     );
-    document("fptk dev", "", &body)
+    document("fpost-theme dev", "", &body)
 }
 
 fn option_tag(value: &str, label: &str, selected: bool) -> String {

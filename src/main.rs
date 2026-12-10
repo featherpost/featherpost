@@ -14,7 +14,7 @@ use fp_theme::report::{Input, check_path, write_report};
 
 /// Featherpost: a lightweight, self-hosted blog engine.
 #[derive(Parser)]
-#[command(version, about)]
+#[command(name = "fpost", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
