@@ -43,8 +43,10 @@ use crate::render::doc::{self, LinkKind, link_kind};
 use crate::render::front_matter::{self, FrontMatter};
 use crate::render::media_url::parse_media_url;
 
-/// Largest Markdown file converted.
-pub const MD_FILE_MAX: usize = 1024 * 1024;
+/// Largest Markdown file converted. pulldown-cmark builds its whole event
+/// tree first (about 48 bytes a node, in a doubling `Vec`): at 512 KiB of
+/// dense inline markup that peaks near 72 MiB.
+pub const MD_FILE_MAX: usize = 512 * 1024;
 /// Deepest container nesting (quotes, callouts, lists and their items,
 /// tables, rows and cells each count one).
 pub const MAX_BLOCK_DEPTH: usize = 20;
@@ -2036,7 +2038,7 @@ mod tests {
         // (the href is shared, not compared or copied per run).
         let md = format!(
             "[{}](https://x.y/{})",
-            "*a* ".repeat(80_000),
+            "*a* ".repeat(40_000),
             "b".repeat(300_000)
         );
         let started = std::time::Instant::now();

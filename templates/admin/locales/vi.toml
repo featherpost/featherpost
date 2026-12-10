@@ -340,7 +340,7 @@
 "error.import_type" = "Hãy chọn tệp .md, .markdown, .html, .htm hoặc .zip."
 "error.import_add_type" = "Hãy chọn ảnh (.png, .jpg, .gif, .webp) hoặc tệp .zip chứa ảnh."
 "error.import_too_large" = "Tệp tải lên lớn hơn 100 MB."
-"error.import_md_too_large" = "Tệp Markdown lớn hơn 1 MB."
+"error.import_md_too_large" = "Tệp Markdown lớn hơn 512 KB."
 "error.import_no_entry" = "Tệp zip không có tệp Markdown (.md) hay HTML (.html) nào để nhập."
 "error.import_too_long" = "Bài viết sẽ quá dài sau khi chuyển đổi. Hãy tách tệp và nhập từng phần."
 "error.import_too_many_images" = "Bài viết dùng hơn 500 ảnh; mỗi lần nhập tối đa 500 ảnh."

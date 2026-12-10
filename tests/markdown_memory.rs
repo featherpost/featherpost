@@ -1,7 +1,8 @@
 //! Working memory of the Markdown converter. A counting allocator records
-//! the peak heap of one `convert` call on 1 MiB inputs that make many small
-//! nodes, next to the peak of pulldown-cmark alone on the same input (its
-//! event tree for the whole file is built before the first event). The
+//! the peak heap of one `convert` call on inputs of the largest accepted
+//! size (`MD_FILE_MAX`) that make many small nodes, next to the peak of
+//! pulldown-cmark alone on the same input (its event tree for the whole
+//! file is built before the first event). The
 //! converter's own share must stay small: a long paragraph is refused while
 //! it is buffered, not after it is held whole and turned into JSON values.
 //! This file holds one test: the allocator is global to the binary, and a
@@ -86,7 +87,7 @@ fn convert_peak(md: &[u8]) -> (usize, bool) {
 }
 
 #[test]
-fn one_mebibyte_input_stays_under_the_limit() {
+fn largest_input_stays_close_to_the_parser() {
     let cases: &[(&str, Vec<u8>)] = &[
         ("plain paragraph", fill("a")),
         ("emphasis runs", fill("*a* ")),
@@ -124,7 +125,7 @@ fn one_mebibyte_input_stays_under_the_limit() {
             over.push(*name);
         }
         if *name == "emphasis runs" {
-            assert!(!ok, "a 1 MiB paragraph of `*a* ` is too long");
+            assert!(!ok, "a paragraph of `*a* ` at the size limit is too long");
         }
     }
     eprintln!("{report}");

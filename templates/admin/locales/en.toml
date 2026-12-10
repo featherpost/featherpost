@@ -340,7 +340,7 @@
 "error.import_type" = "Choose a .md, .markdown, .html, .htm or .zip file."
 "error.import_add_type" = "Choose images (.png, .jpg, .gif, .webp) or a .zip of images."
 "error.import_too_large" = "The upload is larger than 100 MB."
-"error.import_md_too_large" = "The Markdown file is larger than 1 MB."
+"error.import_md_too_large" = "The Markdown file is larger than 512 KB."
 "error.import_no_entry" = "The zip holds no Markdown (.md) or HTML (.html) file to import."
 "error.import_too_long" = "The post would be too long once converted. Split the file and import the parts separately."
 "error.import_too_many_images" = "The post uses more than 500 images; at most 500 can be imported at once."
