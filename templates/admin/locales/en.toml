@@ -67,7 +67,7 @@
 "settings.color_light" = "Light"
 "settings.color_dark" = "Dark"
 "settings.color_system" = "System"
-"settings.color_hint" = "Saved to your account and applied on every device."
+"settings.color_hint" = "Shown at once; Save keeps it for your account on every device."
 "settings.save" = "Save changes"
 "settings.site" = "Site"
 "settings.site_desc" = "Name, description, language and time zone of the blog."
