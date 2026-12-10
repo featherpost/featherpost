@@ -15,6 +15,7 @@ use axum::extract::{Request as HttpRequest, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
+use minijinja::value::Serde;
 use minijinja::{Value, context};
 
 use crate::app::AppState;
@@ -146,8 +147,8 @@ pub fn section(path: &str) -> &'static str {
 }
 
 /// The context every theme template receives (`site`, `nav`, `section`,
-/// `canonical`, `theme_name`, `year`); page handlers add their own variables
-/// to it.
+/// `canonical`, `theme_name`, `year`, `options`); page handlers add their
+/// own variables to it.
 pub fn base_ctx(
     state: &AppState,
     site: &Site,
@@ -185,6 +186,8 @@ pub fn base_ctx(
         canonical => url(format!("{base_url}{path}")),
         theme_name => state.theme.name(),
         year => year,
+        // No saved values yet: every option has its default.
+        options => Value::from(Serde(state.theme.resolve_options(&serde_json::Value::Null))),
     }
 }
 

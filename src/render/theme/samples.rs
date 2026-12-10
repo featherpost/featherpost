@@ -4,10 +4,11 @@
 //! undefined a theme that uses anything else (a typo, a variable from
 //! another engine) fails before it goes live.
 
+use minijinja::value::Serde;
 use minijinja::{Value, context};
 
-use super::Theme;
 use super::load::{ThemeLoadError, jinja_error};
+use super::{Theme, options};
 use crate::render::dates::SiteLanguage;
 
 /// One page to render: a contract template and its own variables.
@@ -24,8 +25,14 @@ pub(super) struct Sample {
 
 impl Sample {
     /// The full render context: the variables every template receives,
-    /// then the sample's own. `branding` gives the site a logo and icon.
-    pub(super) fn ctx(&self, language: SiteLanguage, branding: bool) -> Value {
+    /// then the sample's own. `branding` gives the site a logo and icon;
+    /// `options` is the resolved `options` map.
+    pub(super) fn ctx(
+        &self,
+        language: SiteLanguage,
+        branding: bool,
+        options: &serde_json::Value,
+    ) -> Value {
         let logo = branding
             .then(|| context! { url => "/site/logo-1a2b3c4d.png", width => 160, height => 32 });
         let icon =
@@ -51,6 +58,7 @@ impl Sample {
             canonical => format!("https://blog.example.com{}", self.path),
             theme_name => self.theme_name.as_str(),
             year => 2026,
+            options => Value::from(Serde(options)),
         };
         context! { ..self.vars.clone(), ..base }
     }
@@ -247,25 +255,34 @@ pub(super) fn samples(theme_name: &str) -> Vec<Sample> {
 
 impl Theme {
     /// Render every contract template with the sample contexts, in both site
-    /// languages, with and without a site logo and icon. The first failure
-    /// names the template at fault and the line.
+    /// languages, with and without a site logo and icon, with the default
+    /// options and with the variants of [`options::sample_variants`]. The
+    /// first failure names the template at fault and the line.
     pub fn check_samples(&self) -> Result<(), ThemeLoadError> {
+        let variants = options::sample_variants(&self.options);
         for sample in samples(&self.name) {
-            for language in [SiteLanguage::En, SiteLanguage::Vi] {
-                for branding in [false, true] {
-                    let fallback = format!("templates/{}", sample.template);
-                    let rendered = self
-                        .env
-                        .get_template(sample.template)
-                        .and_then(|t| t.render(sample.ctx(language, branding)));
-                    if let Err(err) = rendered {
-                        let mut err = jinja_error(&err, &fallback);
-                        err.message.push_str(&format!(
-                            " [sample: {}, {}]",
-                            sample.label,
-                            language.code()
-                        ));
-                        return Err(err);
+            for (changed, values) in &variants {
+                for language in [SiteLanguage::En, SiteLanguage::Vi] {
+                    for branding in [false, true] {
+                        let fallback = format!("templates/{}", sample.template);
+                        let rendered = self
+                            .env
+                            .get_template(sample.template)
+                            .and_then(|t| t.render(sample.ctx(language, branding, values)));
+                        if let Err(err) = rendered {
+                            let mut err = jinja_error(&err, &fallback);
+                            let options = if changed.is_empty() {
+                                String::new()
+                            } else {
+                                format!(", options: {changed}")
+                            };
+                            err.message.push_str(&format!(
+                                " [sample: {}, {}{options}]",
+                                sample.label,
+                                language.code()
+                            ));
+                            return Err(err);
+                        }
                     }
                 }
             }
@@ -284,19 +301,105 @@ mod tests {
     use crate::render::theme::load::builtin_entries;
     use crate::render::theme::{Theme, ThemeSource};
 
-    fn theme_with(path: &str, content: &str) -> Theme {
+    /// The built-in theme's `theme.toml` renamed `paper`, options kept.
+    fn paper_manifest() -> String {
+        let builtin = include_str!("../../../themes/default/theme.toml");
+        builtin.replacen("name = \"default\"", "name = \"paper\"", 1)
+    }
+
+    fn theme_with_files(changes: &[(&str, &str)]) -> Theme {
         let mut files: Vec<(String, Bytes)> = builtin_entries()
             .into_iter()
-            .filter(|(p, _)| p != path && p != "theme.toml")
+            .filter(|(p, _)| !changes.iter().any(|(c, _)| c == p))
             .collect();
-        files.push((
-            "theme.toml".to_string(),
-            Bytes::from_static(
-                b"name = \"paper\"\nversion = \"1.0.0\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n",
-            ),
-        ));
-        files.push((path.to_string(), Bytes::from(content.to_string())));
+        for (path, content) in changes {
+            files.push((path.to_string(), Bytes::from(content.to_string())));
+        }
+        if !changes.iter().any(|(p, _)| *p == "theme.toml") {
+            files.retain(|(p, _)| p != "theme.toml");
+            files.push(("theme.toml".to_string(), Bytes::from(paper_manifest())));
+        }
         Theme::from_entries(files, ThemeSource::Uploaded).unwrap()
+    }
+
+    fn theme_with(path: &str, content: &str) -> Theme {
+        theme_with_files(&[(path, content)])
+    }
+
+    fn defaults() -> serde_json::Value {
+        Theme::load_builtin()
+            .unwrap()
+            .resolve_options(&serde_json::Value::Null)
+    }
+
+    fn render_sample(theme: &Theme, label: &str, options: &serde_json::Value) -> String {
+        let sample = samples(theme.name())
+            .into_iter()
+            .find(|s| s.label == label)
+            .unwrap();
+        theme
+            .render(
+                sample.template,
+                sample.ctx(SiteLanguage::En, false, options),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn show_toc_false_hides_the_table_of_contents() {
+        let theme = Theme::load_builtin().unwrap();
+        let label = "post with outline, tags and neighbours";
+        let shown = render_sample(&theme, label, &defaults());
+        assert!(shown.contains("class=\"sidebar toc\""), "{shown}");
+        let mut options = defaults();
+        options["show_toc"] = serde_json::Value::Bool(false);
+        let hidden = render_sample(&theme, label, &options);
+        assert!(!hidden.contains("class=\"sidebar toc\""), "{hidden}");
+        assert!(hidden.contains("h-mo-dau"), "the body keeps its headings");
+    }
+
+    #[test]
+    fn accent_is_emitted_as_a_css_variable() {
+        let theme = Theme::load_builtin().unwrap();
+        let out = render_sample(&theme, "page not found", &defaults());
+        assert!(
+            out.contains("<style>:root{--accent:#15171c}</style>"),
+            "{out}"
+        );
+        let mut options = defaults();
+        options["accent"] = serde_json::Value::from("#2448a8");
+        let out = render_sample(&theme, "page not found", &options);
+        assert!(
+            out.contains("<style>:root{--accent:#2448a8}</style>"),
+            "{out}"
+        );
+        let css = include_str!("../../../themes/default/assets/style.css");
+        assert!(
+            css.contains("--accent: #15171c;"),
+            "a default in the stylesheet"
+        );
+        assert!(
+            css.contains("var(--accent)"),
+            "the stylesheet uses the accent"
+        );
+    }
+
+    #[test]
+    fn a_branch_only_a_non_default_option_reaches_is_checked() {
+        let theme = theme_with(
+            "templates/404.html",
+            "{% extends \"base.html\" %}{% block content %}\n{% if not options.show_toc %}{{ nope }}{% endif %}{% endblock %}",
+        );
+        let err = theme.check_samples().unwrap_err();
+        assert_eq!(err.path.as_deref(), Some("templates/404.html"), "{err}");
+        assert!(err.message.contains("show_toc=false"), "{err}");
+    }
+
+    #[test]
+    fn an_undeclared_option_fails_the_samples() {
+        let theme = theme_with("templates/_paging.html", "{{ options.layout }}");
+        let err = theme.check_samples().unwrap_err();
+        assert_eq!(err.path.as_deref(), Some("templates/_paging.html"), "{err}");
     }
 
     #[test]
@@ -346,7 +449,15 @@ mod tests {
     /// The samples carry exactly the variables of docs/themes.md §5.
     #[test]
     fn samples_match_the_contract() {
-        let common = ["site", "nav", "section", "canonical", "theme_name", "year"];
+        let common = [
+            "site",
+            "nav",
+            "section",
+            "canonical",
+            "theme_name",
+            "year",
+            "options",
+        ];
         let per_template: &[(&str, &[&str])] = &[
             ("index.html", &["posts", "lead", "page", "tags"]),
             ("post.html", &["post", "older", "newer", "preview"]),
@@ -377,8 +488,12 @@ mod tests {
                 .chain(extra.iter())
                 .map(|s| s.to_string())
                 .collect();
-            let ctx = sample.ctx(SiteLanguage::En, true);
+            let ctx = sample.ctx(SiteLanguage::En, true, &defaults());
             assert_eq!(keys(&ctx), expected, "{}", sample.label);
+            assert_eq!(
+                keys(&ctx.get_attr("options").unwrap()),
+                set(&["accent", "show_toc"])
+            );
 
             let site = ctx.get_attr("site").unwrap();
             assert_eq!(
@@ -399,7 +514,7 @@ mod tests {
             );
             assert_eq!(keys(&site.get_attr("icon").unwrap()), set(&["url", "type"]));
             let plain = sample
-                .ctx(SiteLanguage::Vi, false)
+                .ctx(SiteLanguage::Vi, false, &defaults())
                 .get_attr("site")
                 .unwrap();
             assert!(plain.get_attr("logo").unwrap().is_none());
@@ -456,7 +571,7 @@ mod tests {
         let has = |template: &str, test: &dyn Fn(&Value) -> bool| {
             all.iter()
                 .filter(|s| s.template == template)
-                .any(|s| test(&s.ctx(SiteLanguage::En, false)))
+                .any(|s| test(&s.ctx(SiteLanguage::En, false, &defaults())))
         };
         let attr = |v: &Value, name: &str| v.get_attr(name).unwrap();
         assert!(has("search.html", &|c| attr(c, "query").as_str() == Some("")));

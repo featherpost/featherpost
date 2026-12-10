@@ -319,3 +319,6 @@
 "error.icon_not_square" = "“{name}” có kích thước {width} × {height}; icon cần là ảnh vuông."
 "error.icon_too_small" = "“{name}” có kích thước {width} × {height}; icon cần ít nhất 180 × 180."
 "error.upload_too_large" = "Tệp lớn hơn 2 MB."
+"error.theme_option_color" = "Nhập màu dạng # và sáu chữ số hệ 16, ví dụ #15171c."
+"error.theme_option_choice" = "Hãy chọn một giá trị trong danh sách."
+"error.theme_option_text" = "Chỉ một dòng, tối đa 200 ký tự."

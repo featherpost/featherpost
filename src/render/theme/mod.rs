@@ -21,9 +21,11 @@ use sha2::{Digest, Sha256};
 use crate::render::dates::{SiteLanguage, public_date};
 
 mod load;
+mod options;
 mod samples;
 
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource};
+pub use options::{OptionChoice, OptionDecl, OptionKind, OptionLabel};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -141,6 +143,7 @@ pub struct Theme {
     source: ThemeSource,
     env: Environment<'static>,
     assets: Vec<ThemeAsset>,
+    options: Vec<OptionDecl>,
 }
 
 impl std::fmt::Debug for Theme {
@@ -180,6 +183,28 @@ impl Theme {
     /// Whether the theme ships `assets/screenshot.png`.
     pub fn has_screenshot(&self) -> bool {
         self.assets.iter().any(|a| a.path == "screenshot.png")
+    }
+
+    /// The options the theme declares, in manifest order.
+    pub fn options(&self) -> &[OptionDecl] {
+        &self.options
+    }
+
+    /// The `options` template variable: every declared option's saved
+    /// value when it is still valid, else its default. Saved keys the theme
+    /// no longer declares are dropped.
+    pub fn resolve_options(&self, saved: &serde_json::Value) -> serde_json::Value {
+        options::resolve(&self.options, saved)
+    }
+
+    /// Check the admin options form (field name = option key; an unchecked
+    /// checkbox, which sends nothing, is `false`) into values to save. The
+    /// error names the option and an admin catalog key.
+    pub fn validate_options(
+        &self,
+        form: &[(String, String)],
+    ) -> Result<serde_json::Value, (String, &'static str)> {
+        options::validate(&self.options, form)
     }
 
     /// Render a contract template with `ctx` (which must hold `site`).
@@ -425,6 +450,7 @@ mod tests {
             canonical => "https://blog.example.com/",
             theme_name => "default",
             year => 2026,
+            options => context! { accent => "#15171c", show_toc => true },
         }
     }
 

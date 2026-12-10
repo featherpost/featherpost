@@ -38,11 +38,60 @@ featherpost = "1"         # theme contract version
 license = "MIT OR Apache-2.0"
 ```
 
-All four fields are required; other keys are ignored. The name `default` is
-reserved for the built-in theme. A theme whose `featherpost` is not `"1"` is
-refused. Loading also checks that both catalogs parse and have the same keys,
-that every template in §1 exists and that every template compiles. For the
-built-in theme any failure stops the server at startup.
+All four fields are required; other top-level keys are ignored, except
+`[[options]]` (below). The name `default` is reserved for the built-in theme.
+A theme whose `featherpost` is not `"1"` is refused. Loading also checks that
+both catalogs parse and have the same keys, that every template in §1 exists
+and that every template compiles. For the built-in theme any failure stops
+the server at startup.
+
+### Options
+
+A theme may declare up to 30 options that the site owner changes from the
+admin. Each is an `[[options]]` table:
+
+```toml
+[[options]]
+key = "accent"            # a-z first, then a-z, 0-9, '_'; at most 40; unique
+type = "color"            # color | select | boolean | text
+default = "#15171c"
+label = { en = "Accent colour", vi = "Màu nhấn" }
+
+[[options]]
+key = "layout"
+type = "select"
+default = "list"
+label = { en = "Layout", vi = "Bố cục" }
+choices = [
+  { value = "list", label = { en = "List", vi = "Danh sách" } },
+  { value = "grid", label = { en = "Grid", vi = "Lưới" } },
+]
+```
+
+| Type | Value |
+|------|-------|
+| `color` | `#rrggbb` (stored lowercase) |
+| `select` | one of the `value`s of `choices` (2 to 20 choices, values unique, one line of at most 200 characters) |
+| `boolean` | `true` or `false` |
+| `text` | one line (no control characters) of at most 200 characters; may be empty |
+
+`key`, `type`, `default` and `label` are required, and `label` (and every
+choice's label) needs a non-empty `en` and `vi`. `choices` is for `select`
+only. Any other field, or a bad declaration, refuses the theme.
+
+Templates read the values as `options.<key>` (§5). A saved value that is no
+longer valid, or that a newer version of the theme no longer declares, is
+replaced by the default. When a theme is checked with sample data, every
+template renders with the defaults and again with every boolean flipped,
+every text empty and every select's other choices, so a branch only a
+non-default value reaches is checked too.
+
+Values are escaped like any other text, which is not enough inside `<style>`
+or a `style` attribute: only put a `color` option there (its value is always
+a checked `#rrggbb`), never a `text` option. The built-in theme sets
+`<style>:root{--accent:{{ options.accent }}}</style>` and uses
+`var(--accent)` for links and accents; its `show_toc` option hides the table
+of contents on posts.
 
 ## 3. Strings
 
@@ -81,6 +130,7 @@ Every template receives:
 | `canonical` | Absolute URL of the current page. The built-in theme leaves out `<link rel="canonical">` and `og:url` on the 404 page and on previews (`preview` is true); other themes should do the same. |
 | `theme_name` | The theme's `name`. |
 | `year` | The current year in the site time zone (for the footer). |
+| `options` | The theme's options (§2): `{ key: value }` for every option the theme declares, with the saved value or the default. |
 
 Optional values (marked `?`) are always present and are `none` when absent,
 so test them with `{% if x %}`.

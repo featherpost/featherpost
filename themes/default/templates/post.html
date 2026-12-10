@@ -28,7 +28,7 @@
 {% endif %}{% if newer %}<a class="neighbour neighbour-newer" href="{{ newer.url }}"><span class="neighbour-label">{{ t('post.next') }} →</span><span class="neighbour-title">{{ newer.title }}</span></a>
 {% endif %}</nav>
 {% endif %}</article>
-{% if post.outline|length >= 2 %}<aside class="sidebar toc">
+{% if options.show_toc and post.outline|length >= 2 %}<aside class="sidebar toc">
 <h2 class="sidebar-title">{{ t('post.toc') }}</h2>
 <ol>
 {% for heading in post.outline %}<li class="toc-level-{{ heading.level }}"><a href="#{{ heading.id }}">{{ heading.text }}</a></li>

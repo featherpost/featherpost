@@ -12,6 +12,7 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 use serde::Deserialize;
 
+use super::options::{self, OptionDecl};
 use super::{
     BUILTIN, CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
     date_filter, iso_filter,
@@ -105,14 +106,23 @@ pub(super) fn jinja_error(err: &Error, fallback: &str) -> ThemeLoadError {
     ThemeLoadError::at(path, message)
 }
 
-/// `theme.toml`. Unknown keys are ignored, so later contract additions
-/// (such as theme options) do not break older builds' parsing.
+/// `theme.toml` as written. Unknown top-level keys are ignored, so later
+/// contract additions do not break older builds' parsing; `[[options]]`
+/// entries are checked strictly by [`options::parse`].
 #[derive(Deserialize)]
-struct Manifest {
+struct RawManifest {
     name: String,
     version: String,
     featherpost: String,
     license: String,
+    options: Option<toml::Value>,
+}
+
+/// A checked `theme.toml`.
+struct Manifest {
+    name: String,
+    version: String,
+    options: Vec<OptionDecl>,
 }
 
 /// What a theme file is, by its path.
@@ -285,7 +295,7 @@ fn utf8(path: &str, bytes: &Bytes) -> Result<String, ThemeLoadError> {
 
 fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadError> {
     let err = |message: String| ThemeLoadError::at("theme.toml", message);
-    let manifest: Manifest = toml::from_str(src).map_err(|e| err(e.message().to_string()))?;
+    let manifest: RawManifest = toml::from_str(src).map_err(|e| err(e.message().to_string()))?;
     if manifest.license.trim().is_empty() {
         return Err(err("license is empty".into()));
     }
@@ -312,7 +322,16 @@ fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadE
             manifest.featherpost
         )));
     }
-    Ok(manifest)
+    let options = match manifest.options {
+        None => Vec::new(),
+        Some(toml::Value::Array(list)) => options::parse(list)?,
+        Some(_) => return Err(err("options must be a list of [[options]] tables".into())),
+    };
+    Ok(Manifest {
+        name: manifest.name,
+        version: manifest.version,
+        options,
+    })
 }
 
 /// The built-in theme's files, borrowed from the binary (no copy).
@@ -468,6 +487,7 @@ impl Theme {
             source,
             env,
             assets,
+            options: manifest.options,
         })
     }
 }
@@ -735,7 +755,7 @@ mod tests {
 
     #[test]
     fn unknown_manifest_keys_are_ignored() {
-        let manifest = format!("{MANIFEST}\n[[options]]\nkey = \"accent\"\n");
+        let manifest = format!("{MANIFEST}homepage = \"https://example.com\"\n[extra]\nx = 1\n");
         assert!(
             Theme::from_entries(
                 with(uploaded(), "theme.toml", &manifest),

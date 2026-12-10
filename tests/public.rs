@@ -99,6 +99,18 @@ async fn home_uses_site_language() {
     assert!(body.contains("Bài viết"));
 }
 
+#[tokio::test]
+async fn pages_get_the_default_theme_options() {
+    let app = app_with(&[]).await;
+    for path in ["/", "/tags", "/search", "/missing"] {
+        let (_, _, body) = get(&app, "localhost", path).await;
+        assert!(
+            body.contains("<style>:root{--accent:#15171c}</style>"),
+            "{path}: {body}"
+        );
+    }
+}
+
 // ---- Home, paging and post pages ----
 
 use featherpost::repo;
