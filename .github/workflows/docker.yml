@@ -1,24 +1,9 @@
-# Docker image build and smoke test: the slowest job, so only when the
-# image's recipe changes, weekly on main, by hand, and before every release
-# (release-image.yml calls it and publishes only if it passes).
+# Docker image build and smoke test: the slowest job, so for now only
+# before a release (release-image.yml calls it on a version tag and publishes
+# only if it passes) or by hand. Not on pull requests or pushes to main.
 name: Docker
 
 on:
-  pull_request:
-    paths:
-      - "Dockerfile"
-      - ".dockerignore"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - "build.rs"
-      - "scripts/**"
-      - "deploy/**"
-      - "web/package.json"
-      - "web/package-lock.json"
-      - ".github/workflows/docker.yml"
-  schedule:
-    - cron: "37 3 * * 1"
   workflow_dispatch:
   workflow_call:
 
