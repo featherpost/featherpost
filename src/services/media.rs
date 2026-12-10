@@ -35,6 +35,8 @@ pub const IMAGE_MAX: u64 = 20 * 1024 * 1024;
 pub const MAX_SIDE: u32 = 16_384;
 /// Most pixels (width × height).
 pub const MAX_AREA: u64 = 100_000_000;
+/// Most distinct images one import may store.
+pub const MAX_IMAGES: usize = 500;
 
 /// What [`check_image`] found in an accepted image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,10 +112,6 @@ pub fn check_image(name: &str, bytes_head: &[u8], size: u64) -> Result<Checked, 
 }
 
 /// A file in the media store.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the import service stores images through it")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stored {
     /// SHA-256 of the bytes, lowercase hex.
@@ -132,10 +130,6 @@ pub(crate) struct Stored {
 /// existing file is never overwritten. Blocking: call it on a blocking
 /// thread. A caller that fails after this may remove the file only when
 /// `created_file` is true.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the import service stores images through it")
-)]
 pub(crate) fn store_file(
     media_dir: &Path,
     source: &Path,
@@ -148,10 +142,6 @@ pub(crate) fn store_file(
     result
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the import service stores images through it")
-)]
 fn copy_into_place(
     media_dir: &Path,
     tmp: &Path,
@@ -222,10 +212,6 @@ fn copy_into_place(
 
 /// Insert the media row of a stored file, or find the row of the same
 /// bytes (which is kept as it is); returns its ID.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the import service stores images through it")
-)]
 pub(crate) async fn upsert(
     tx: &mut SqliteConnection,
     stored: &Stored,

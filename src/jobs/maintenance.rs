@@ -1,5 +1,6 @@
 //! Hourly housekeeping: expired sessions, WAL checkpoint, orphaned
-//! temporary folders, and the daily and weekly database checks.
+//! temporary folders, expired import sessions, and the daily and weekly
+//! database checks.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -57,6 +58,8 @@ pub struct Report {
     pub sessions_removed: u64,
     /// Orphaned `.tmp-*` folders removed.
     pub temp_removed: u64,
+    /// Expired import sessions removed.
+    pub imports_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -70,7 +73,7 @@ fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedD
 }
 
 /// One maintenance pass at `now`: purge sessions, sweep temporary folders
-/// older than an hour and checkpoint every time, optimize daily, check
+/// older than an hour and expired import sessions, and checkpoint every time, optimize daily, check
 /// integrity weekly. A failing step is logged and counted; the remaining
 /// steps still run.
 pub async fn run(
@@ -99,6 +102,7 @@ pub async fn run(
             report.failures += 1;
         }
     }
+    report.imports_removed = services::import::sweep(&dirs.tmp, now).await;
     match db.checkpoint().await {
         Ok(()) => report.checkpointed = true,
         Err(err) => {

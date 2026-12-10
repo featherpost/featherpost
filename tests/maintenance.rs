@@ -175,3 +175,26 @@ async fn maintenance_removes_old_temp_folders() {
     assert!(fresh.join("files/a.txt").exists());
     assert_eq!(report.failures, 0);
 }
+
+#[tokio::test]
+async fn maintenance_removes_expired_import_sessions() {
+    let app = app_with(&[]).await;
+    let tmp = app.state.cfg.data_dir.join("tmp");
+    let session = |id: &str, created: jiff::Timestamp| {
+        let dir = tmp.join(format!("import-{id}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta = serde_json::json!({
+            "owner": 1, "created_at": created.to_string(), "state": "open",
+        });
+        std::fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+        dir
+    };
+    let old = session("0123456789abcdef0123456789abcdef", later(-25));
+    let fresh = session("fedcba9876543210fedcba9876543210", later(-23));
+
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
+    assert_eq!(report.imports_removed, 1, "{report:?}");
+    assert!(!old.exists());
+    assert!(fresh.join("meta.json").exists());
+    assert_eq!(report.failures, 0);
+}

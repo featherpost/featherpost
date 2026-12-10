@@ -26,7 +26,8 @@ pub use crate::repo::tags::Tag;
 pub(crate) const MAX_TITLE_CHARS: usize = 200;
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_TAGS: usize = 20;
-const MAX_TAG_CHARS: usize = 50;
+/// Most characters in a tag name.
+pub(crate) const MAX_TAG_CHARS: usize = 50;
 
 /// What the editor sends on a manual save.
 #[derive(Clone, Debug)]
@@ -79,6 +80,89 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
     // Dropping `tx` on an error rolls the insert back.
     save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
+/// A draft built by an import (see `services::import`).
+pub(crate) struct Imported<'a> {
+    /// At most [`MAX_TITLE_CHARS`] characters.
+    pub title: &'a str,
+    /// At most 300 characters.
+    pub summary: &'a str,
+    /// A slug the import asks for (front matter); used when it is valid and
+    /// free, else one is derived from the title.
+    pub slug: Option<&'a str>,
+    pub tags: &'a [&'a str],
+    pub content_json: &'a str,
+    /// When the post was first published elsewhere (RFC 3339, UTC); kept
+    /// so publishing the draft keeps that date.
+    pub published_at: Option<&'a str>,
+    /// Stored on the revision, e.g. `bundle.zip:post.md`.
+    pub import_source: &'a str,
+}
+
+/// Create a draft from an import inside `tx` (not committed): the post,
+/// its first revision (with `import_source`), title, summary, slug, tags,
+/// search index and, when given, `published_at`. Media references and the
+/// audit row are the caller's, in the same transaction. Returns the ID.
+pub(crate) async fn create_imported(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    imported: &Imported<'_>,
+) -> Result<i64, ServiceError> {
+    let id = repo::posts::insert(&mut *tx, actor.id).await?;
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+    let slug = match imported.slug {
+        Some(slug)
+            if valid_slug(slug) && !repo::posts::slug_taken(&mut *tx, slug, Some(id)).await? =>
+        {
+            Some(slug)
+        }
+        _ => None,
+    };
+    let meta = check_meta(
+        tx,
+        &post,
+        &Meta {
+            title: imported.title,
+            summary: imported.summary,
+            slug,
+            tags: Some(imported.tags),
+        },
+    )
+    .await?;
+    let rendered = render(imported.content_json)?;
+    let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
+    let revision = repo::revisions::insert_with_source(
+        &mut *tx,
+        &new_revision(
+            id,
+            &meta.title,
+            imported.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
+        Some(imported.import_source),
+    )
+    .await?;
+    repo::posts::set_current_revision(&mut *tx, id, revision).await?;
+    write_meta(tx, id, &meta).await?;
+    if let Some(at) = imported.published_at {
+        repo::posts::set_status(&mut *tx, id, "draft", Some(at)).await?;
+    }
+    repo::posts::index(
+        &mut *tx,
+        id,
+        &fold_d(&meta.title),
+        &fold_d(&meta.summary),
+        &fold_d(&rendered.text),
+    )
+    .await?;
     Ok(id)
 }
 

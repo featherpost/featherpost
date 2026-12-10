@@ -5,6 +5,7 @@ pub mod auth;
 pub mod dashboard;
 pub mod html_posts;
 pub mod images;
+pub mod import;
 pub mod media;
 pub mod posts;
 pub mod search;

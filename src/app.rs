@@ -115,6 +115,22 @@ impl AppState {
         }
     }
 
+    /// The parts of the state the import service works on, with the site's
+    /// time zone (from the settings) for front matter dates.
+    pub fn import_parts(
+        &self,
+        site_tz: jiff::tz::TimeZone,
+    ) -> crate::services::import::ImportParts<'_> {
+        crate::services::import::ImportParts {
+            db: &self.db,
+            tmp_dir: self.cfg.tmp_dir(),
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            pages: self.pages.as_ref(),
+            site_tz,
+        }
+    }
+
     /// The data folders the maintenance job sweeps.
     pub fn data_dirs(&self) -> crate::jobs::maintenance::DataDirs {
         crate::jobs::maintenance::DataDirs {
