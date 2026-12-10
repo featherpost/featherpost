@@ -1,6 +1,7 @@
 //! Application state and the host-aware router.
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Context;
 use axum::Router;
@@ -19,6 +20,7 @@ use crate::render::admin::AdminTemplates;
 use crate::render::theme::Theme;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
+use crate::services::themes::{self, ClearPages, ThemeParts};
 use crate::web;
 
 #[derive(Clone)]
@@ -26,8 +28,17 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,
     pub admin: Arc<AdminTemplates>,
-    /// The public theme (the built-in default theme in M5).
-    pub theme: Arc<Theme>,
+    /// The active public theme; read it with [`AppState::theme`]. Swapped
+    /// at runtime when the admin activates another theme.
+    pub theme: Arc<RwLock<Arc<Theme>>>,
+    /// The built-in theme, always loaded: the fallback when an uploaded
+    /// theme fails, and its assets always resolve.
+    pub builtin_theme: Arc<Theme>,
+    /// The one theme kept loaded for previews (at most one), if any.
+    pub preview_theme: Arc<RwLock<Option<Arc<Theme>>>>,
+    /// `(theme key, template)` pairs whose render failure was already
+    /// logged, so a broken template logs once, not on every request.
+    pub theme_failures: Arc<Mutex<HashSet<(String, String)>>>,
     pub limiter: Arc<RateLimiter>,
     /// One-time first-run setup token, while no account exists.
     pub setup_token: Arc<Mutex<Option<String>>>,
@@ -39,10 +50,11 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Build the shared state, compiling the embedded admin templates.
+    /// Build the shared state, compiling the embedded admin templates. The
+    /// built-in theme is active; [`AppState::start`] loads the chosen one.
     pub fn new(cfg: Config, db: Db) -> anyhow::Result<Self> {
         let admin = AdminTemplates::new().context("cannot compile admin templates")?;
-        let theme = Theme::load_builtin().context("cannot load the built-in theme")?;
+        let builtin = Arc::new(Theme::load_builtin().context("cannot load the built-in theme")?);
         let preview_key = match &cfg.session_secret {
             Some(secret) => preview::derive_key(secret.expose()),
             None => preview::random_key(),
@@ -51,7 +63,10 @@ impl AppState {
             cfg: Arc::new(cfg),
             db,
             admin: Arc::new(admin),
-            theme: Arc::new(theme),
+            theme: Arc::new(RwLock::new(builtin.clone())),
+            builtin_theme: builtin,
+            preview_theme: Arc::new(RwLock::new(None)),
+            theme_failures: Arc::new(Mutex::new(HashSet::new())),
             limiter: Arc::new(RateLimiter::default()),
             setup_token: Arc::new(Mutex::new(None)),
             preview_key: Arc::new(preview_key),
@@ -61,6 +76,48 @@ impl AppState {
 }
 
 impl AppState {
+    /// [`AppState::new`], then load the active theme (the built-in one when
+    /// the chosen theme fails to load; the failure is logged).
+    pub async fn start(cfg: Config, db: Db) -> anyhow::Result<Self> {
+        let state = Self::new(cfg, db)?;
+        let parts = state.theme_parts();
+        let theme = themes::load_active(&parts)
+            .await
+            .context("cannot read the active theme setting")?;
+        parts.set_active(theme);
+        Ok(state)
+    }
+
+    /// The parts of the state the theme services work on.
+    pub fn theme_parts(&self) -> ThemeParts<'_> {
+        ThemeParts {
+            db: &self.db,
+            themes_dir: self.cfg.themes_dir(),
+            active: &self.theme,
+            builtin: &self.builtin_theme,
+            preview: &self.preview_theme,
+            pages: self.pages.as_ref(),
+        }
+    }
+
+    /// The active public theme.
+    pub fn theme(&self) -> Arc<Theme> {
+        self.theme_parts().active()
+    }
+
+    /// The theme kept loaded for previews, if any.
+    pub fn preview_theme(&self) -> Option<Arc<Theme>> {
+        self.theme_parts().preview()
+    }
+
+    /// Remember that `template` of theme `key` failed; `true` the first time.
+    pub fn first_theme_failure(&self, key: &str, template: &str) -> bool {
+        self.theme_failures
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert((key.to_string(), template.to_string()))
+    }
+
     /// Make a new one-time setup token and remember it (first run only).
     pub fn issue_setup_token(&self) -> String {
         let token = crate::security::tokens::random_hex();
@@ -83,6 +140,12 @@ impl AppState {
     fn setup_token_slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         // The slot holds a plain string; a poisoned lock still holds a usable value.
         self.setup_token.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl ClearPages for PageCache {
+    fn clear_pages(&self) {
+        self.clear();
     }
 }
 

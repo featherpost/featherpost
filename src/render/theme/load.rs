@@ -271,7 +271,7 @@ fn check_template_source(src: &str) -> Result<(), String> {
 }
 
 /// `true` for 1 to [`MAX_NAME_CHARS`] lowercase ASCII letters, digits or `-`.
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     (1..=MAX_NAME_CHARS).contains(&name.len())
         && name
             .bytes()
@@ -279,7 +279,7 @@ fn valid_name(name: &str) -> bool {
 }
 
 /// `true` for `MAJOR.MINOR.PATCH`, ASCII digits only.
-fn valid_version(version: &str) -> bool {
+pub fn valid_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     parts.len() == 3
         && parts

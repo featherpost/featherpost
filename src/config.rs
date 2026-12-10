@@ -174,6 +174,12 @@ impl Config {
         Ok(())
     }
 
+    /// Where uploaded themes are installed: `DATA_DIR/themes`, one folder
+    /// per name, one sub-folder per version.
+    pub fn themes_dir(&self) -> PathBuf {
+        self.data_dir.join("themes")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);

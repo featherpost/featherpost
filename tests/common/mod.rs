@@ -28,6 +28,7 @@ pub struct TestApp {
     pub db: db::Db,
     pub state: AppState,
     pub mode: DeployMode,
+    vars: HashMap<String, String>,
     _dir: tempfile::TempDir,
 }
 
@@ -42,20 +43,39 @@ pub async fn app_with(vars: &[(&str, &str)]) -> TestApp {
     map.insert("DATA_DIR".into(), dir.path().to_string_lossy().into_owned());
     map.entry("SESSION_SECRET".into())
         .or_insert_with(|| SECRET.into());
+    app_in(dir, map).await
+}
+
+/// Start the app on an existing data directory, as the binary does.
+async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp {
     let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
     let mode = cfg.mode;
     let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
         .await
         .unwrap();
-    let state = AppState::new(cfg, database.clone()).unwrap();
+    let state = AppState::start(cfg, database.clone()).await.unwrap();
     let router = app::router(state.clone());
     TestApp {
         router,
         db: database,
         state,
         mode,
+        vars: map,
         _dir: dir,
     }
+}
+
+/// Stop the app and start a new one on the same data directory and
+/// configuration: a server restart.
+pub async fn restart(app: TestApp) -> TestApp {
+    let TestApp { db, vars, _dir, .. } = app;
+    db.close().await;
+    app_in(_dir, vars).await
+}
+
+/// The data directory of the app.
+pub fn data_dir(app: &TestApp) -> &std::path::Path {
+    app._dir.path()
 }
 
 pub async fn split_app() -> TestApp {

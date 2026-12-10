@@ -24,7 +24,7 @@ mod load;
 mod options;
 mod samples;
 
-pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource};
+pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
 pub use options::{OptionChoice, OptionDecl, OptionKind, OptionLabel};
 
 /// The theme contract version this build understands.

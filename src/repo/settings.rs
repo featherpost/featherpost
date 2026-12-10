@@ -66,6 +66,16 @@ pub async fn set<T: Serialize + ?Sized>(
     Ok(())
 }
 
+/// Delete a setting; missing keys are fine.
+pub async fn delete(pool: impl SqliteExecutor<'_>, key: &str) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM settings WHERE key = ?")
+        .bind(key)
+        .execute(pool)
+        .await
+        .with_context(|| format!("cannot delete setting {key}"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +113,15 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found["a"], "one");
         assert_eq!(found["site_title"], "Featherpost");
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_key() {
+        let (_dir, db) = test_db().await;
+        set(&db.write, "a", "one").await.unwrap();
+        delete(&db.write, "a").await.unwrap();
+        delete(&db.write, "a").await.unwrap();
+        assert!(get::<String>(&db.read, "a").await.unwrap().is_none());
     }
 
     #[tokio::test]

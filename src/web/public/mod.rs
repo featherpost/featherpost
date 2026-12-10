@@ -10,6 +10,8 @@ mod tags;
 
 pub(crate) use posts::render_preview;
 
+use std::sync::Arc;
+
 use axum::Router;
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
@@ -22,6 +24,7 @@ use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::page_cache::CachedPage;
+use crate::render::theme::{Theme, ThemeSource};
 use crate::services;
 use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
@@ -148,9 +151,11 @@ pub fn section(path: &str) -> &'static str {
 
 /// The context every theme template receives (`site`, `nav`, `section`,
 /// `canonical`, `theme_name`, `year`, `options`); page handlers add their
-/// own variables to it.
+/// own variables to it. `saved_options` are the saved options of `theme`'s
+/// name (`null` for none).
 pub fn base_ctx(
-    state: &AppState,
+    theme: &Theme,
+    saved_options: &serde_json::Value,
     site: &Site,
     branding: &Branding,
     base_url: &str,
@@ -184,11 +189,40 @@ pub fn base_ctx(
         },
         section => section(path.split('?').next().unwrap_or(path)),
         canonical => url(format!("{base_url}{path}")),
-        theme_name => state.theme.name(),
+        theme_name => theme.name(),
         year => year,
-        // No saved values yet: every option has its default.
-        options => Value::from(Serde(state.theme.resolve_options(&serde_json::Value::Null))),
+        options => Value::from(Serde(theme.resolve_options(saved_options))),
     }
+}
+
+/// Render `template` with the request's theme. When an uploaded theme
+/// fails on a real page (it passed the sample renders, so real data must
+/// differ), the failure is logged once per theme and template and the same
+/// template is rendered with the built-in theme and its default options:
+/// saved options belong to the other theme. Built-in failures are errors.
+fn render(state: &AppState, req: &Request, template: &str, ctx: Value) -> Result<String, AppError> {
+    let theme = &req.theme;
+    let err = match theme.render(template, ctx.clone()) {
+        Ok(html) => return Ok(html),
+        Err(err) if theme.source() == ThemeSource::Uploaded => err,
+        Err(err) => return Err(err.into()),
+    };
+    let key = theme.key();
+    if state.first_theme_failure(&key, template) {
+        tracing::error!(
+            theme = %key,
+            template,
+            error = ?err,
+            "theme template failed on a real page; rendering it with the built-in theme"
+        );
+    }
+    let builtin = &state.builtin_theme;
+    let ctx = context! {
+        theme_name => builtin.name(),
+        options => Value::from(Serde(builtin.resolve_options(&serde_json::Value::Null))),
+        ..ctx
+    };
+    Ok(builtin.render(template, ctx)?)
 }
 
 /// A URL for an `href`. Callers must pass server-built paths and URLs only
@@ -232,11 +266,15 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
     }
 }
 
-/// The site settings and base URL of one request.
+/// The site settings, base URL and theme of one request. The theme is
+/// taken once, so a concurrent activation cannot mix two themes in a page.
 struct Request {
     site: Site,
     branding: Branding,
     base: String,
+    theme: Arc<Theme>,
+    /// The saved options of `theme`'s name.
+    options: serde_json::Value,
 }
 
 impl Request {
@@ -245,16 +283,32 @@ impl Request {
         let branding = services::site_images::branding(&state.db).await?;
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
         let base = base_url(&state.cfg, host);
+        let theme = state.theme();
+        let options = services::themes::saved_options(&state.db.read, theme.name()).await?;
         Ok(Self {
             site,
             branding,
             base,
+            theme,
+            options,
         })
     }
 
     /// [`base_ctx`] for the page at `path`.
-    fn ctx(&self, state: &AppState, path: &str) -> Value {
-        base_ctx(state, &self.site, &self.branding, &self.base, path)
+    fn ctx(&self, path: &str) -> Value {
+        base_ctx(
+            &self.theme,
+            &self.options,
+            &self.site,
+            &self.branding,
+            &self.base,
+            path,
+        )
+    }
+
+    /// Render `template` with this request's theme (see [`render`]).
+    fn render(&self, state: &AppState, template: &str, ctx: Value) -> Result<String, AppError> {
+        render(state, self, template, ctx)
     }
 }
 
@@ -304,7 +358,7 @@ async fn finish(
 async fn not_found(state: &AppState, headers: &HeaderMap, path: &str) -> Response {
     let render = async {
         let req = Request::load(state, headers).await?;
-        Ok::<_, AppError>(state.theme.render("404.html", req.ctx(state, path))?)
+        req.render(state, "404.html", req.ctx(path))
     };
     match render.await {
         Ok(html) => headers::uncached(StatusCode::NOT_FOUND, html),

@@ -35,8 +35,8 @@ async fn render_index(state: &AppState, req_headers: &HeaderMap) -> Result<Respo
         .map(|tag| tag_count(&tag.name, &tag.slug, tag.count))
         .collect();
     let req = Request::load(state, req_headers).await?;
-    let ctx = context! { tags => tags, ..req.ctx(state, "/tags") };
-    let html = state.theme.render("tags.html", ctx)?;
+    let ctx = context! { tags => tags, ..req.ctx("/tags") };
+    let html = req.render(state, "tags.html", ctx)?;
     Ok(headers::page(req_headers, html))
 }
 
@@ -116,8 +116,8 @@ async fn page(
         tag => context! { name => tag.name.as_str(), slug => tag.slug.as_str() },
         posts => listed.items.iter().map(post_item).collect::<Vec<_>>(),
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
-        ..req.ctx(state, &page_path(slug, number))
+        ..req.ctx(&page_path(slug, number))
     };
-    let html = state.theme.render("tag.html", ctx)?;
+    let html = req.render(state, "tag.html", ctx)?;
     Ok(headers::page(req_headers, html))
 }

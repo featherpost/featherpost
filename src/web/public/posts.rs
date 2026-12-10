@@ -58,9 +58,9 @@ async fn render(
         older => older.map(link),
         newer => newer.map(link),
         preview => false,
-        ..req.ctx(state, path)
+        ..req.ctx(path)
     };
-    let html = state.theme.render("post.html", ctx)?;
+    let html = req.render(state, "post.html", ctx)?;
     Ok(headers::page(req_headers, html))
 }
 
@@ -93,9 +93,9 @@ pub(crate) async fn render_preview(
         older => Value::from(()),
         newer => Value::from(()),
         preview => true,
-        ..req.ctx(state, &path)
+        ..req.ctx(&path)
     };
-    Ok(state.theme.render("post.html", ctx)?)
+    req.render(state, "post.html", ctx)
 }
 
 /// `PostLink` of the contract.

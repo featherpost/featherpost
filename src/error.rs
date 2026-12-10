@@ -12,6 +12,9 @@ pub enum AppError {
     BadRequest,
     /// The change conflicts with the current state (HTTP 409).
     Conflict,
+    /// The request was understood but refused (HTTP 422), e.g. a theme
+    /// that fails its checks; pages show the reason themselves.
+    Unprocessable,
     Internal(anyhow::Error),
 }
 
@@ -21,6 +24,7 @@ impl From<ServiceError> for AppError {
             ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
             ServiceError::Conflict(_) => Self::Conflict,
+            ServiceError::Theme { .. } => Self::Unprocessable,
             // Handlers show these on their forms; reaching here means a form
             // forgot to, so answer without detail.
             ServiceError::InvalidCredentials
@@ -52,6 +56,10 @@ impl IntoResponse for AppError {
             Self::Conflict => (
                 StatusCode::CONFLICT,
                 "This changed in the meantime. Reload and try again.",
+            ),
+            Self::Unprocessable => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "This was refused. Go back and check the form.",
             ),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "request failed");
@@ -97,6 +105,17 @@ mod tests {
         let (status, text) = body(AppError::NotFound).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(text, "Not found");
+    }
+
+    #[tokio::test]
+    async fn refused_theme_is_422() {
+        let err = AppError::from(ServiceError::Theme {
+            key: "error.theme_invalid",
+            detail: Some("templates/post.html: secret".into()),
+        });
+        let (status, text) = body(err).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(!text.contains("secret"));
     }
 
     #[tokio::test]
