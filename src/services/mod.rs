@@ -9,6 +9,7 @@ pub mod image_clean;
 pub mod images;
 pub mod import;
 pub mod media;
+pub(crate) mod media_html;
 pub mod posts;
 pub mod search;
 pub mod settings;

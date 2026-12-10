@@ -58,7 +58,10 @@ async fn render(
             frame::embedded_html(src, &post.title),
             html_value(view, src),
         ),
-        None => (post.body_html, Value::from(())),
+        None => (
+            services::media_html::enrich_body(&state.db, post.body_html).await?,
+            Value::from(()),
+        ),
     };
     let (older, newer) = services::posts::neighbours(&state.db, post.id).await?;
     let req = Request::load(state, req_headers).await?;
@@ -151,7 +154,11 @@ pub(crate) async fn render_preview(
             html_value(view, src),
             Framed::WithListener,
         ),
-        None => (post.body_html, Value::from(()), Framed::Nothing),
+        None => (
+            services::media_html::enrich_body(&state.db, post.body_html).await?,
+            Value::from(()),
+            Framed::Nothing,
+        ),
     };
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {

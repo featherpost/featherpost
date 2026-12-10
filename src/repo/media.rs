@@ -209,3 +209,35 @@ pub async fn set_clean(
     .with_context(|| format!("cannot mark media {id} clean"))?;
     Ok(done.rows_affected() > 0)
 }
+
+/// What the public pages need of a media row to write `<img>` attributes.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct MediaRow {
+    pub path: String,
+    /// Displayed (oriented) size.
+    pub width: i64,
+    pub height: i64,
+    /// JSON `[{"w":…,"h":…,"bytes":…}]`; NULL until processed.
+    pub variants: Option<String>,
+}
+
+/// The rows stored at `paths`, by path; paths without a row are absent.
+pub async fn by_paths(
+    db: impl sqlx::SqliteExecutor<'_>,
+    paths: &[String],
+) -> anyhow::Result<std::collections::HashMap<String, MediaRow>> {
+    if paths.is_empty() {
+        return Ok(Default::default());
+    }
+    let json = serde_json::to_string(paths).context("cannot list media paths")?;
+    let query = sqlx::query_as::<_, MediaRow>(
+        "SELECT path, width, height, variants FROM media \
+         WHERE path IN (SELECT value FROM json_each(?))",
+    )
+    .bind(json);
+    let rows = query
+        .fetch_all(db)
+        .await
+        .context("cannot read media by path")?;
+    Ok(rows.into_iter().map(|r| (r.path.clone(), r)).collect())
+}
