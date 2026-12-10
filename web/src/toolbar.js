@@ -54,7 +54,11 @@ export function linkAllowed(href) {
   return linkKind(href) !== null;
 }
 
-/** Image addresses `render::doc` keeps: http:// or https:// only. */
+/**
+ * Image addresses the editor lets a writer insert: http:// or https://.
+ * `render::doc` also keeps `/media/…` URLs, which only an import puts in a
+ * post until the v0.3 media library.
+ */
 export function imageAllowed(src) {
   return linkKind(src) === "external";
 }

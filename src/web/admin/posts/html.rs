@@ -5,9 +5,8 @@
 //! uses.
 
 use axum::Extension;
-use axum::extract::{Query, Request, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use bytes::Bytes;
 use minijinja::value::Serde;
@@ -30,15 +29,6 @@ use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, HtmlUplo
 /// refused, but the rest of the body is read and dropped up to this limit
 /// so the browser shows the size message rather than a reset connection.
 pub(super) const UPLOAD_LIMIT: usize = HTML_ZIP_MAX + 1024 * 1024;
-
-/// Layer of the two upload routes: one HTML upload at a time, holding the
-/// slot from before the body is read until the answer is ready, so at most
-/// one upload body and one unpacking are in memory (see
-/// [`html_posts::upload_permit`]). A second upload waits.
-pub(super) async fn one_upload_at_a_time(req: Request, next: Next) -> Response {
-    let _permit = html_posts::upload_permit().await;
-    next.run(req).await
-}
 
 /// What the file inputs accept.
 const ACCEPT: &str = ".html,.htm,.zip";
@@ -106,7 +96,7 @@ pub(crate) async fn create(
     Extension(current): Extension<CurrentUser>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    upload: CsrfUpload<HtmlUpload>,
+    mut upload: CsrfUpload<HtmlUpload>,
 ) -> Result<Response, AppError> {
     let ctx = Ctx {
         state: &state,
@@ -114,12 +104,13 @@ pub(crate) async fn create(
         current: &current,
         csrf: &csrf,
     };
+    let permit = upload.take_permit().await;
     let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
         Ok(bytes) => {
             let bytes = Bytes::from(bytes);
-            match html_posts::create(&state.html_parts(), &current.user, &upload.name, bytes).await
-            {
+            let parts = state.html_parts();
+            match html_posts::create(&parts, &current.user, &upload.name, bytes, permit).await {
                 Ok(id) => return Ok(to_page(id, "?saved=created")),
                 Err(ServiceError::Refused { key, detail }) => {
                     message(ctx.locale(), key, detail.as_deref())
@@ -242,7 +233,7 @@ pub(crate) async fn upload_version(
     PathParams(id): PathParams<i64>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    upload: CsrfUpload<HtmlUpload>,
+    mut upload: CsrfUpload<HtmlUpload>,
 ) -> Result<Response, AppError> {
     let ctx = Ctx {
         state: &state,
@@ -250,6 +241,7 @@ pub(crate) async fn upload_version(
         current: &current,
         csrf: &csrf,
     };
+    let permit = upload.take_permit().await;
     let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
         Ok(bytes) => match html_posts::add_version(
@@ -258,6 +250,7 @@ pub(crate) async fn upload_version(
             id,
             &upload.name,
             Bytes::from(bytes),
+            permit,
         )
         .await
         {
@@ -303,6 +296,7 @@ fn page_saved_key(value: &str) -> Option<&'static str> {
         "created" => Some("html.saved_created"),
         "version" => Some("html.saved_version"),
         "rolled_back" => Some("html.saved_rolled_back"),
+        "imported" => Some("import.notice_imported_html"),
         other => saved_key(other),
     }
 }

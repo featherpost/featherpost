@@ -40,14 +40,14 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
  Readers ──HTTPS──► blog.example.com ─┐
                                       │            ┌──────────────── VPS / Docker ─────────────────┐
  Admins  ──HTTPS──► admin.example.com ├──► Caddy ──┤ featherpost (Rust, axum/tokio) ── SQLite (WAL) │
-                                      │   (TLS,    │        │                          media/      │
- Iframes ──HTTPS──► pages.example.com ┘   static)  │        │                          pages/      │
+                                      │   (TLS)    │        │                          media/      │
+ Iframes ──HTTPS──► pages.example.com ┘            │        │                          pages/      │
                                                    │   Litestream ──► S3 / R2 / B2   themes/     │
                                                    └───────────────────────────────────────────────┘
                                          Notifications: SMTP · Telegram/Discord/Slack webhooks
 ```
 
-- **Caddy** terminates TLS (automatic certificates), compresses responses and serves static files (`/media/*`); everything else, the pages host and `/p/` included, is proxied to the app. The app serves the files of HTML posts itself so that drafts, older versions and trashed posts stay private (only the current version of a published post is public; previews use a signed token) and every response gets its isolation headers.
+- **Caddy** terminates TLS (automatic certificates) and compresses responses; everything, the pages host, `/p/` and `/media/` included, is proxied to the app, and Caddy has no access to the data folder. The app serves the files of HTML posts itself so that drafts, older versions and trashed posts stay private (only the current version of a published post is public; previews use a signed token) and every response gets its isolation headers ([decision 44](decisions.md)); it serves stored images too, so their `nosniff` and sandbox headers come from one place in every mode ([decision 49](decisions.md)).
 - **featherpost** is a single binary: public site, admin, rendering, imports, background jobs.
 - **SQLite** in WAL mode is the only database. **Litestream** (optional) replicates it continuously off-site.
 
@@ -71,15 +71,15 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 | Theme JavaScript vs. admin | Admin lives on its own origin; the session cookie (`__Host-session`) is host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
 | Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
-| Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names |
+| Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names; one heavy upload at a time; imports never fetch a URL; stored images served with `nosniff` and a sandbox CSP |
 | Accounts | argon2id passwords, optional Google sign-in (OIDC + PKCE) restricted to pre-approved users, login rate limiting, audit log |
 | Container | Distroless image, non-root user, read-only root filesystem, memory limit; only `/data` is writable |
 
 ## 6. Content model
 
 - **Rich-text post** (`kind = text`): edited with TipTap; stored as ProseMirror JSON plus rendered HTML and plain text; every save creates a revision.
-- **HTML post** (`kind = html`, impl.): an uploaded `.html` file or `.zip` stored as an immutable version under `pages/<post_id>/v<n>/`, shown inside the theme's frame through an auto-resizing iframe (`embedded`) or on a bare page with a thin bar (`fullscreen`). A new upload adds a version; rollback makes an older one current again. Lists, search, tags, the feed and the sitemap show it like a text post (excerpt and reading time from the page's text). Folder upload and the import report come with the import (v0.2).
-- **Import** (`.md`, `.html`, folder or zip): a two-step flow. The upload is analysed into a report (entry file, images found or missing, external links, skipped files), then the admin confirms and a draft is created. Markdown images are imported into the media library at the position they appear; HTML bundles keep their folder structure.
+- **HTML post** (`kind = html`, impl.): an uploaded `.html` file or `.zip` stored as an immutable version under `pages/<post_id>/v<n>/`, shown inside the theme's frame through an auto-resizing iframe (`embedded`) or on a bare page with a thin bar (`fullscreen`). A new upload adds a version; rollback makes an older one current again. Lists, search, tags, the feed and the sitemap show it like a text post (excerpt and reading time from the page's text). A folder, or a zip with a report and a choice of entry page, goes through the import.
+- **Import** (`.md`, `.html`, folder or zip; impl.): three steps. (1) Upload: a file, several files or a folder (desktop), files or a `.zip` (phones); folders and several files are zipped in the browser, keeping sub-folders. (2) Report: kind and entry file (changeable), images matched, missing (they can be added) or external, skipped files, front matter used, links removed, warnings such as JPEGs carrying a GPS location. (3) Confirm: a **draft** is created and opened. One import is one post. Markdown (at most 512 KiB a file) becomes ordinary rich text (pulldown-cmark, mapped onto the editor's nodes; raw HTML dropped except `<img>` and `<br>`); its images go into the media store at the place they appear; a missing image becomes a visible "missing image" box; remote images stay remote and are never fetched. Front matter gives the title (else the leading h1, else the upload's file name), slug, tags (at most 20, each cut to 50 characters with a warning), summary and a past date kept as `published_at`. HTML bundles become HTML posts through M8's code, keeping their folder structure. Sessions are kept on disk for 24 hours.
 
 ## 7. Themes
 
@@ -91,6 +91,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 - Never auto-delete: soft delete to trash, explicit purge with confirmation and audit entry.
 - Revisions for text posts; immutable versions for HTML posts.
+- **Media store (impl., minimal until v0.3).** Images of imported posts are stored once per content (`media/<aa>/<sha256>.<ext>`, a `media` row, `post_media` references), byte for byte: no resizing, re-encoding or metadata stripping yet, so camera data such as GPS location stays in the file (the import report warns). A file is removed only when the last post using it is purged. The media library screen, editor uploads, variants, stripping and the unused-media cleanup tool come with v0.3.
 - Pre-migration backup with `VACUUM INTO`. Off-site backup goes through a storage adapter: any S3-compatible endpoint (Cloudflare R2, Backblaze B2, AWS S3, MinIO...) or local only. Litestream replicates the database; media and pages are synced through the same adapter. The provider recommended in the install guide is not decided yet.
 - Storage monitor every 10 minutes and before every upload: warning at 80 %, critical at 90 %, uploads blocked at 95 % or below 500 MB free (text editing keeps working). Alerts in the admin plus email and Telegram; generic webhooks later. The SMTP server and the Telegram bot token are set at install time through environment variables; admin Settings only hold the recipients (email addresses, Telegram chat ID and optional thread ID).
 - Cleanup tools (admin-triggered, with a "frees about X MB" preview): largest files, unreferenced media, old revisions, trash, image recompression, `VACUUM`.

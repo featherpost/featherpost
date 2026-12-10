@@ -1,9 +1,15 @@
 {% extends "layout.html" if signed_in else "auth_layout.html" %}
-{% block title %}{{ t("errors." ~ status ~ ".title") }}{% endblock %}
+{#- A page may give its own copy and way back (title_key, body_key,
+    back_href, back_key); back_href is a literal path. -#}
+{% block title %}{{ t(title_key if title_key is defined else "errors." ~ status ~ ".title") }}{% endblock %}
 {% block content %}
 <div class="page-head">
-<h1>{{ t("errors." ~ status ~ ".title") }}</h1>
+<h1>{{ t(title_key if title_key is defined else "errors." ~ status ~ ".title") }}</h1>
 </div>
-<p class="muted">{{ t("errors." ~ status ~ ".body") }}</p>
+<p class="muted">{{ t(body_key if body_key is defined else "errors." ~ status ~ ".body") }}</p>
+{%- if back_href is defined %}
+<p><a class="button button-primary" href="{{ back_href|safe }}">{{ t(back_key) }}</a></p>
+{%- else %}
 <p><a class="button button-primary" href="{{ ('/admin' if signed_in else '/admin/login')|safe }}">{{ t("errors.back" if signed_in else "login.submit") }}</a></p>
+{%- endif %}
 {% endblock %}

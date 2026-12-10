@@ -97,12 +97,13 @@ async fn upload(
     Extension(current): Extension<CurrentUser>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    upload: CsrfUpload<ThemeUpload>,
+    mut upload: CsrfUpload<ThemeUpload>,
 ) -> Result<Response, AppError> {
     let locale = super::locale_for(&headers, Some(&current));
+    let permit = upload.take_permit().await;
     let error = match &upload.bytes {
         Err(key) => message(locale, key, None),
-        Ok(zip) => match themes::install(&state.theme_parts(), &current.user, zip).await {
+        Ok(zip) => match themes::install(&state.theme_parts(), &current.user, zip, permit).await {
             Ok(installed) => return Ok(saved("installed", &installed.key)),
             Err(ServiceError::Refused { key, detail }) => message(locale, key, detail.as_deref()),
             Err(err) => return Err(err.into()),

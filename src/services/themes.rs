@@ -14,6 +14,7 @@ use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::SqliteExecutor;
+use tokio::sync::SemaphorePermit;
 
 use crate::db::Db;
 use crate::render::theme::{
@@ -282,10 +283,11 @@ fn check_upload(zip: &[u8]) -> Result<Checked, ServiceError> {
     })
 }
 
-/// Write the files of `checked` to `themes/<name>/.tmp-<random>/`. On
-/// failure the temporary folder is removed.
+/// Write the files of `checked` to `themes/.tmp-<random>/` (directly in
+/// `themes/`, where the maintenance sweep finds a leftover). On failure the
+/// temporary folder is removed.
 fn write_staged(themes_dir: &Path, checked: Checked) -> anyhow::Result<Staged> {
-    let tmp = staging::temp_dir_in(&themes_dir.join(&checked.name));
+    let tmp = staging::temp_dir_in(themes_dir);
     let size_bytes = staging::write_files(
         &tmp,
         checked
@@ -311,18 +313,28 @@ fn write_staged(themes_dir: &Path, checked: Checked) -> anyhow::Result<Staged> {
 /// and the folder renamed to `<version>/` inside one transaction. The
 /// write pool has one connection, so two uploads of the same version are
 /// serialised there: the second insert finds the row and is refused.
+///
+/// `permit` is the heavy upload slot ([`staging::upload_permit`]): it
+/// moves into each blocking step (unpack and check, write) and comes back
+/// with its result, so it stays taken until that work ends even when the
+/// caller's future is dropped, and is held until the install is done.
 pub async fn install(
     parts: &ThemeParts<'_>,
     actor: &User,
     zip: &[u8],
+    permit: SemaphorePermit<'static>,
 ) -> Result<InstalledTheme, ServiceError> {
     if zip.len() > THEME_ZIP_MAX {
         return Err(refused("error.theme_too_large", None));
     }
     let zip = Bytes::copy_from_slice(zip);
-    let checked = tokio::task::spawn_blocking(move || check_upload(&zip))
-        .await
-        .map_err(internal)??;
+    let (checked, permit) = tokio::task::spawn_blocking(move || {
+        staging::blocking_hook();
+        (check_upload(&zip), permit)
+    })
+    .await
+    .map_err(internal)?;
+    let checked = checked?;
     let exists = |name: &str, version: &str| {
         refused("error.theme_exists", Some(format!("{name} {version}")))
     };
@@ -334,9 +346,11 @@ pub async fn install(
     }
 
     let themes_dir = parts.themes_dir.clone();
-    let staged = tokio::task::spawn_blocking(move || write_staged(&themes_dir, checked))
-        .await
-        .map_err(internal)??;
+    let (staged, _permit) =
+        tokio::task::spawn_blocking(move || (write_staged(&themes_dir, checked), permit))
+            .await
+            .map_err(internal)?;
+    let staged = staged?;
     let result = commit_install(parts, actor, &staged).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
@@ -699,6 +713,7 @@ mod tests {
             "error.zip_unsafe_path",
             "error.zip_link",
             "error.zip_duplicate",
+            "error.zip_file_folder",
             "error.theme_too_large",
             "error.theme_invalid",
             "error.theme_exists",

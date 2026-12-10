@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 pub(crate) mod dashboard;
 mod errors;
+mod import;
 mod more;
 mod posts;
 mod settings;
@@ -37,6 +38,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(dashboard::routes())
         .merge(more::routes())
         .merge(posts::routes())
+        .merge(import::routes())
         .merge(settings::routes())
         .merge(themes::routes())
         .merge(auth::protected_routes())

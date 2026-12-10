@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 
 use ammonia::Builder;
 
+use crate::render::media_url::parse_media_url;
+
 static CLEANER: LazyLock<Builder<'static>> = LazyLock::new(|| {
     let tag_attributes: HashMap<&str, HashSet<&str>> = [
         ("a", &["href", "rel"][..]),
@@ -84,7 +86,8 @@ pub fn clean(html: &str) -> String {
     CLEANER.clean(html).to_string()
 }
 
-/// Keep only the class values and iframe sources the renderer produces.
+/// Keep only the class values, image and iframe sources the renderer
+/// produces.
 fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Option<Cow<'u, str>> {
     match attribute {
         "class"
@@ -95,6 +98,13 @@ fn filter_attribute<'u>(element: &str, attribute: &str, value: &'u str) -> Optio
             None
         }
         "id" if !valid_heading_id(value) => None,
+        // Remote images, or the exact URL of a stored one: nothing else
+        // relative (the scheme allow-list does not cover relative URLs).
+        "src" if element == "img" => {
+            let lower = value.get(..8).unwrap_or(value).to_ascii_lowercase();
+            let remote = lower.starts_with("http://") || lower.starts_with("https://");
+            (remote || parse_media_url(value).is_some()).then_some(Cow::Borrowed(value))
+        }
         "src" if element == "iframe" => {
             let embed = value.starts_with("https://www.youtube-nocookie.com/embed/")
                 || value.starts_with("https://player.vimeo.com/video/");
@@ -180,6 +190,27 @@ mod tests {
             "{embed}"
         );
         assert_eq!(clean(&embed), embed);
+    }
+
+    #[test]
+    fn image_sources_are_remote_or_stored_media() {
+        let sha = "ab".to_string() + &"0".repeat(62);
+        let media = format!(r#"<img src="/media/ab/{sha}.png" alt="a" loading="lazy">"#);
+        assert_eq!(clean(&media), media);
+        for bad in [
+            "/other.png",
+            "x.png",
+            "/media/../x.png",
+            "//evil.example/x.png",
+        ] {
+            let html = clean(&format!(r#"<img src="{bad}">"#));
+            assert!(!html.contains("src="), "{bad}: {html}");
+        }
+        // Links keep their relative paths.
+        assert_eq!(
+            clean(r#"<a href="/posts/a">x</a>"#),
+            r#"<a href="/posts/a">x</a>"#
+        );
     }
 
     #[test]

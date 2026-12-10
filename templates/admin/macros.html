@@ -29,10 +29,38 @@
   "eye": "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   "close": "M18 6 6 18M6 6l12 12",
   "save": "M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2zM17 21v-8H7v8M7 3v5h8",
+  "folder": "M3 6a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  "folder-upload": "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13l3-3 3 3",
+  "file": "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6",
+  "file-plus": "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M12 12v6M9 15h6",
+  "image-plus": "M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7M21 15l-5-5L5 21M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM19 2v6M16 5h6",
+  "arrow": "M5 12h14M12 5l7 7-7 7",
+  "check": "M20 6 9 17l-5-5",
 } -%}
 <svg class="icon" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
 {%- endmacro %}
 
 {% macro bell() -%}
 <a class="bell" href="/admin/notifications" aria-label="{{ t('nav.notifications') }}">{{ icon("bell", 20) }}</a>
+{%- endmacro %}
+
+{#- The import steps: 1 Upload, 2 Check, 3 Create draft. Wide screens show
+    the three; phones show "Step n/3". -#}
+{% macro stepper(current) -%}
+<ol class="stepper" aria-label="{{ t('import.steps_label') }}">
+{%- for key in ["upload", "check", "create"] %}
+<li class="step{% if loop.index < current %} is-done{% endif %}"{% if loop.index == current %} aria-current="step"{% endif %}>{% if loop.index < current %}{{ icon("check", 14) }}{% endif %}{{ t("import.step_" ~ key) }}</li>
+{%- endfor %}
+</ol>
+<p class="step-count" aria-hidden="true">{{ t("import.step_count", n=current) }}</p>
+{%- endmacro %}
+
+{#- "…and n more" under a list cut to its first rows. -#}
+{% macro more(n) -%}
+{%- if n %}<p class="hint">{{ t("import.truncated", n=n) }}</p>{% endif %}
+{%- endmacro %}
+
+{#- A path that may wrap after each slash rather than inside a name. -#}
+{% macro path(p) -%}
+{%- for part in p|split("/") %}{% if not loop.first %}/<wbr>{% endif %}{{ part }}{% endfor %}
 {%- endmacro %}

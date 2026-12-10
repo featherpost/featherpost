@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod html_pages;
+pub mod media;
 pub mod posts;
 pub mod revisions;
 pub mod sessions;

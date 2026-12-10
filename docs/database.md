@@ -116,11 +116,40 @@ CREATE TABLE html_page_versions (
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     UNIQUE (post_id, version)
 ) STRICT;
+
+-- 0009_media.sql: stored images (pulled forward from v0.3 for import).
+-- Files live in DATA_DIR/media/<path>; the same bytes are one file and one
+-- row (content-addressed by sha256), and a file is never rewritten.
+CREATE TABLE media (
+    id            INTEGER PRIMARY KEY,
+    sha256        TEXT NOT NULL UNIQUE,            -- lowercase hex of the bytes
+    path          TEXT NOT NULL UNIQUE,            -- 'aa/<sha256>.<ext>' under DATA_DIR/media
+    kind          TEXT NOT NULL DEFAULT 'image' CHECK (kind IN ('image')),
+    mime          TEXT NOT NULL CHECK (mime IN ('image/png', 'image/jpeg', 'image/gif', 'image/webp')),
+    size_bytes    INTEGER NOT NULL,
+    width         INTEGER NOT NULL,
+    height        INTEGER NOT NULL,
+    original_name TEXT NOT NULL,
+    alt           TEXT NOT NULL DEFAULT '',
+    uploaded_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+
+-- Which posts use which file. Rows are only added while a post exists
+-- (older revisions can be restored); they go with the post on purge.
+CREATE TABLE post_media (
+    post_id  INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE RESTRICT,
+    PRIMARY KEY (post_id, media_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX post_media_media ON post_media (media_id, post_id);
 ```
 
 HTML post version rows are never updated; a rollback only changes `posts.current_html_version_id`. `word_count` and `excerpt` are computed once from the first 100 000 characters of the entry page's text (outside `script`, `style`, `noscript`, `template` and `title`), so lists and feeds never read the files. Purging the post deletes its rows (cascade) and then its `pages/<post_id>/` folder.
 
-Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). HTML posts (target `post:<id>`): `post.created` (`{kind: "html", version, sha256}`), `post.html_version_added` (`{version, sha256}`), `post.html_rolled_back` (`{version, previous}`), `post.display_mode_changed` (`{mode}`) and `post.meta_saved` (`{slug}`); `post.purged` also names the `kind`. Details never hold passwords or tokens.
+`media` rows are inserted by an import's confirm (`INSERT … ON CONFLICT(sha256) DO NOTHING`, so a second import of the same bytes reuses the row and keeps its first `original_name`) and never updated. `post_media` rows are added on every create, save, autosave and revision restore of a text post for each `/media/…` URL in its JSON (image `src` and link `href`; unknown paths are ignored) and never removed while the post exists. A purge deletes the post's `post_media` rows, then every `media` row that no other `post_media` row uses (`RESTRICT` keeps a used row from going by accident), all in the purge transaction; the files go after the commit, each only if no `media` row names its path again by then (checked and removed under the write connection). Imported text posts record `post_revisions.import_source` as `<upload name>:<entry file>`.
+
+Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). HTML posts (target `post:<id>`): `post.created` (`{kind: "html", version, sha256}`), `post.html_version_added` (`{version, sha256}`), `post.html_rolled_back` (`{version, previous}`), `post.display_mode_changed` (`{mode}`) and `post.meta_saved` (`{slug}`); `post.purged` also names the `kind` and counts `media_removed`. Imports (target `post:<id>`): `post.created` with `{kind: "text"|"html", import: {name, entry, sha256, images_stored, images_missing, images_external}}` (an HTML import keeps M8's `version` and `sha256` too); `images_stored` counts distinct files. Analysing, adding images and cancelling an import are not audited (nothing durable changes); import sessions live on disk, not in the database ([decision 51](decisions.md)). Details never hold passwords or tokens.
 
 `_sqlx_migrations` is managed by sqlx.
 
@@ -147,9 +176,9 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `posts` (impl. in 0003) | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL`. `id` is `AUTOINCREMENT` so a purged post's ID is never reused (audit rows name posts by ID). `slug` is NULL while a draft has no title. `cover_media_id` (v0.3) is added by its milestone; `display_mode` (default `embedded`) and `current_html_version_id` (HTML posts, no foreign key, kept by services) by 0008. `current_revision_id` has no foreign key (circular); services keep it. `published_at`: now on first publish, the chosen time on schedule, kept on unpublish (a republish keeps the original date), NULL on unschedule, unchanged by edits |
 | `post_revisions` (impl. in 0003, 0004) | `post_id`, `title`, `content_json`, `body_html`, `body_text`, `fonts_used` (JSON), `word_count`, `outline_json`, `is_autosave`, `import_source`, `author_id` | `content_json` is the source of truth; `body_html`/`body_text` are derived on save. `fonts_used` is a JSON array of font names. `word_count` (reading time) and `outline_json` (JSON array of `{level, id, text}` for the h2/h3 headings, whose `id`s are the `h-*` anchors in `body_html`) are computed on save (migration 0004 backfills `word_count` approximately from `body_text`). At most one `is_autosave = 1` row per post (unique partial index), overwritten in place and deleted by the next manual save |
 | `html_page_versions` (impl. in 0008) | see §4 | files under `DATA_DIR/pages/<post_id>/v<version>/`, derived from the row (no stored path); immutable rows, no soft delete: they go with the post on purge |
-| `media` | `path` UNIQUE, `kind`, `original_name`, `mime`, `size_bytes`, `sha256` UNIQUE, `width`, `height`, `alt`, `variants` (JSON), `uploaded_by`, `deleted_at` | `sha256` deduplicates uploads |
+| `media` (impl. in 0009, minimal) | see §4; v0.3 adds `variants` (JSON) and `deleted_at` with the media library | `sha256` deduplicates uploads; `path` is `aa/<sha256>.<ext>` under `DATA_DIR/media`; `kind` is `image` only for now; `alt` stays empty until the library edits it |
 | `tags`, `post_tags` (impl. in 0003) | `slug` UNIQUE, `name` | an existing tag keeps the spelling it was created with; unused tags are kept |
-| `post_media` | (`post_id`, `media_id`) | maintained on save; drives "unused media" cleanup |
+| `post_media` (impl. in 0009) | (`post_id`, `media_id`), index `(media_id, post_id)` | added on create, save, autosave and restore, never removed while the post exists; purge removes media no other post uses; drives the planned "unused media" cleanup (v0.3) |
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
 | `themes` (impl. in 0007) | `name`, `version` (UNIQUE together), `size_bytes`, `file_count`, `sha256` (of the zip), `installed_at`, `installed_by` | one row per uploaded version, files under `DATA_DIR/themes/<name>/<version>/`; the built-in `default` theme has no row; rows are never edited, only deleted (not the active one) |
 | `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage.*`, `notify.*`, `auth.google.*` |

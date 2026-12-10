@@ -35,6 +35,9 @@
 {%- if notice %}
 <p class="notice">{{ t(notice) }}</p>
 {%- endif %}
+{%- if imported %}
+<p class="notice" role="status">{% if imported.missing %}{{ t("import.notice_imported_missing", stored=imported.stored, missing=imported.missing) }}{% else %}{{ t("import.notice_imported", stored=imported.stored) }}{% endif %}</p>
+{%- endif %}
 {%- if errors.form %}
 <p class="alert" role="alert">{{ t(errors.form) }}</p>
 {%- endif %}

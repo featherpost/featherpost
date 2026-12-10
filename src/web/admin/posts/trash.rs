@@ -134,7 +134,15 @@ pub(crate) async fn purge(
     PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
-    match posts::purge(&state.db, &state.cfg.pages_dir(), &current.user, id).await {
+    match posts::purge(
+        &state.db,
+        &state.cfg.pages_dir(),
+        &state.cfg.media_dir(),
+        &current.user,
+        id,
+    )
+    .await
+    {
         Ok(()) => Ok(Redirect::to("/admin/posts?status=trash&notice=purged")),
         Err(err) => conflict_redirect(err),
     }

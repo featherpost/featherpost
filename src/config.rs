@@ -188,6 +188,16 @@ impl Config {
         self.data_dir.join("pages")
     }
 
+    /// Where uploaded images live: `DATA_DIR/media`.
+    pub fn media_dir(&self) -> PathBuf {
+        self.data_dir.join("media")
+    }
+
+    /// Working space of uploads in progress: `DATA_DIR/tmp`.
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.data_dir.join("tmp")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);

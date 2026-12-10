@@ -20,8 +20,7 @@ flowchart TB
     end
     jobs["jobs/<br/>scheduler, maintenance (impl.); storage monitor (planned)"]
     subgraph domain["Domain layer"]
-        services["services/"]
-        import["import/ (planned)"]
+        services["services/<br/>incl. media, import (impl.)"]
     end
     repo["repo/<br/>SQL per aggregate"]
     subgraph blocks["Building blocks"]
@@ -43,13 +42,10 @@ flowchart TB
     web -.-> security
     jobs --> services
     services --> repo
-    import -.-> repo
     services -.-> render
     services -.-> storage
     services -.-> security
     services -.-> notify
-    import -.-> storage
-    import -.-> render
     repo --> db
 ```
 
@@ -68,20 +64,38 @@ flowchart LR
     admin -.-> apiv1["web::api::v1::routes (planned)"]
     both -.-> apiv1
     public --> pubmods["home, posts, tags, search, feeds, assets (impl.)"]
-    admin --> admmods["posts, media, themes, storage, settings (planned)"]
+    public --> media["web::media<br/>GET /media/{aa}/{file} (impl.)"]
+    admin --> media
+    admin --> admmods["posts, themes, settings, import (impl.); media library, storage (planned)"]
 ```
 
-## 3. Rendering pipeline (partly impl.)
+## 3. Rendering pipeline (impl.)
 
-Components involved in turning stored content into a page. Everything exists except Markdown import (planned).
+Components involved in turning stored content into a page. Imported Markdown becomes editor JSON first, so it goes through the same allow-list and sanitiser as text typed in the editor.
 
 ```mermaid
 flowchart LR
     tiptap["TipTap JSON<br/>post_revisions.content_json"] --> doc["render::doc<br/>allow-list (impl.)"]
-    md["Markdown import"] --> markdown["render::markdown<br/>comrak"] --> doc
+    md["Markdown import<br/>services::import"] --> markdown["render::markdown<br/>pulldown-cmark, front_matter (impl.)"] --> tiptap
     doc --> sanitize["render::sanitize<br/>ammonia (impl.)"]
     sanitize --> stored["body_html, body_text"]
     stored --> theme["render::theme<br/>minijinja, built-in default theme (impl.)"]
     theme --> cache["page_cache<br/>in-memory, 32 MiB (impl.)"]
     cache --> response["HTTP response"]
+```
+
+## 4. Media store (impl., minimal until v0.3)
+
+Who writes, references, serves and removes stored images. Files are content-addressed under `DATA_DIR/media/`; rows live in `media` and `post_media`.
+
+```mermaid
+flowchart LR
+    confirm["services::import<br/>confirm"] -->|"check_image, store_file<br/>(.tmp-*, hard link)"| files[("DATA_DIR/media/<br/>aa/sha256.ext")]
+    confirm -->|"upsert, in the draft's transaction"| repo["repo::media<br/>media, post_media"]
+    posts["services::posts<br/>create, save, autosave, restore"] -->|"sync_refs: add post_media"| repo
+    purge["services::posts::purge"] -->|"release_for_purge (in tx)"| repo
+    purge -->|"remove_unused_files<br/>(after commit, under the write connection)"| files
+    serve["web::media<br/>exact names, nosniff, sandbox CSP"] -->|"FileBody (web::files)"| files
+    doc["render::doc + sanitize"] -->|"accepts src = media_url only"| url["render::media_url"]
+    serve --> url
 ```

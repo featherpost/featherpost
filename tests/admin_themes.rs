@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use featherpost::repo;
-use featherpost::services::themes;
+use featherpost::services::{staging, themes};
 
 const HOST: &str = "localhost";
 
@@ -55,9 +55,14 @@ fn card<'a>(body: &'a str, key: &str) -> &'a str {
 
 async fn install(app: &TestApp, name: &str, version: &str) {
     let user = admin_user(app).await;
-    themes::install(&app.state.theme_parts(), &user, &theme_zip(name, version))
-        .await
-        .unwrap();
+    themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &theme_zip(name, version),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
 }
 
 async fn admin_user(app: &TestApp) -> featherpost::services::users::User {
@@ -502,9 +507,14 @@ async fn screenshots_are_served_for_installed_themes() {
     let mut files = files;
     files.push(("assets/screenshot.png".into(), png.clone()));
     let user = admin_user(&app).await;
-    themes::install(&app.state.theme_parts(), &user, &zip_of(&files))
-        .await
-        .unwrap();
+    themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &zip_of(&files),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
     let (_, body) = page(&app, &cookie, "").await;
     let paper = card(&body, "paper@1.0.0");
     let start = paper
@@ -528,4 +538,20 @@ async fn screenshots_are_served_for_installed_themes() {
         let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
         assert_eq!(status, 404, "{path}");
     }
+}
+
+#[tokio::test]
+async fn theme_uploads_wait_for_the_upload_slot() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let held = staging::upload_permit().await;
+    let zip = theme_zip("paper", "1.0.0");
+    let pending = upload(&app, &cookie, &zip);
+    tokio::pin!(pending);
+    // The upload waits while another heavy upload holds the slot.
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut pending).await;
+    assert!(early.is_err(), "answered while another upload ran");
+    drop(held);
+    let reply = pending.await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
 }

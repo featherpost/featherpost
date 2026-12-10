@@ -59,7 +59,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `main.rs`, `lib.rs`, `app.rs`, `config.rs`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
 | `web/` | HTTP: routes, handlers, extractors, middleware | `services`, `render`, `security`, and `app`, `config`, `error` |
 | `jobs/` | background tasks | `services` |
-| `services/`, `import/` | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
+| `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
 | `repo/` | SQL, one file per aggregate | `db` |
 | `render/`, `storage/`, `security/`, `notify/` | self-contained building blocks (HTML rendering, files, crypto, email/webhooks) | external crates only |
 

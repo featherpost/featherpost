@@ -11,7 +11,7 @@ use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::SemaphorePermit;
 
 use crate::db::Db;
 use crate::repo;
@@ -250,41 +250,82 @@ fn is_html(path: &str) -> bool {
 /// Check an upload and write the files it keeps to `dir` (created here): a
 /// single `.html`/`.htm` file (stored as `index.html`) or a `.zip` bundle
 /// (unpacked safely one file at a time, straight to disk; files of other
-/// types skipped). The entry page is `index.html` (or `index.htm`) at the
-/// root, else the only `.html`/`.htm` file at the root; it is the only file
-/// read back into memory. Every HTML file is at most [`HTML_FILE_MAX`].
-/// Refusals are `ServiceError::Refused` with an admin catalog key
-/// (`error.html_*`, `error.zip_*`). On any error `dir` is removed.
-pub fn unpack(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, ServiceError> {
-    unpack_into(upload_name, bytes, dir).inspect_err(|_| staging::remove_dir(dir))
+/// types skipped). The entry page is `entry` when given (it must be one of
+/// the stored `.html`/`.htm` files), else `index.html` (or `index.htm`) at
+/// the root, else the only `.html`/`.htm` file at the root; it is the only
+/// file read back into memory. Every HTML file is at most
+/// [`HTML_FILE_MAX`]. Refusals are `ServiceError::Refused` with an admin
+/// catalog key (`error.html_*`, `error.zip_*`). On any error `dir` is
+/// removed.
+pub fn unpack(
+    upload_name: &str,
+    bytes: &[u8],
+    dir: &Path,
+    entry: Option<&str>,
+) -> Result<Bundle, ServiceError> {
+    unpack_from(
+        upload_name,
+        std::io::Cursor::new(bytes),
+        bytes.len() as u64,
+        dir,
+        entry,
+    )
+    .inspect_err(|_| staging::remove_dir(dir))
 }
 
-fn unpack_into(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, ServiceError> {
+/// [`unpack`] reading the upload from the file at `path` (a zip is read
+/// through the file, never whole into memory).
+pub fn unpack_file(
+    upload_name: &str,
+    path: &Path,
+    dir: &Path,
+    entry: Option<&str>,
+) -> Result<Bundle, ServiceError> {
+    let result = (|| {
+        let file =
+            std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+        let len = file
+            .metadata()
+            .with_context(|| format!("cannot read {}", path.display()))?
+            .len();
+        unpack_from(upload_name, std::io::BufReader::new(file), len, dir, entry)
+    })();
+    result.inspect_err(|_| staging::remove_dir(dir))
+}
+
+fn unpack_from<R: std::io::Read + std::io::Seek>(
+    upload_name: &str,
+    mut source: R,
+    len: u64,
+    dir: &Path,
+    entry: Option<&str>,
+) -> Result<Bundle, ServiceError> {
     let name = base_name(upload_name);
-    match extension(name).as_str() {
+    let (files, skipped, size_bytes) = match extension(name).as_str() {
         "html" | "htm" => {
+            if len > HTML_FILE_MAX as u64 {
+                return Err(refused("error.html_file_too_large"));
+            }
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(&mut source, HTML_FILE_MAX as u64 + 1),
+                &mut bytes,
+            )
+            .context("cannot read the upload")?;
             if bytes.len() > HTML_FILE_MAX {
                 return Err(refused("error.html_file_too_large"));
             }
-            let size_bytes = staging::write_files(dir, [(SINGLE_ENTRY, bytes)])?;
-            let PageText { title, text } = page_text(bytes);
-            Ok(Bundle {
-                entry: SINGLE_ENTRY.to_string(),
-                files: vec![SINGLE_ENTRY.to_string()],
-                size_bytes,
-                skipped: Vec::new(),
-                title,
-                text,
-            })
+            let size_bytes = staging::write_files(dir, [(SINGLE_ENTRY, &bytes[..])])?;
+            (vec![SINGLE_ENTRY.to_string()], Vec::new(), size_bytes)
         }
         "zip" => {
-            if bytes.len() > HTML_ZIP_MAX {
+            if len > HTML_ZIP_MAX as u64 {
                 return Err(refused("error.html_too_large"));
             }
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("cannot create {}", dir.display()))?;
             let (mut files, mut skipped, mut size_bytes) = (Vec::new(), Vec::new(), 0);
-            archive::visit_zip(bytes, &HTML_ZIP_LIMITS, |path, reader| {
+            archive::visit_zip(source, &HTML_ZIP_LIMITS, |path, reader| {
                 if !ALLOWED_EXTENSIONS.contains(&extension(path).as_str()) {
                     skipped.push(path.to_string());
                     return Ok(());
@@ -307,22 +348,27 @@ fn unpack_into(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, Se
                 Ok(())
             })?;
             skipped.sort();
-            let entry = find_entry(&files).ok_or_else(|| refused("error.html_no_entry"))?;
-            let page_path = dir.join(&entry);
-            let page = std::fs::read(&page_path)
-                .with_context(|| format!("cannot read {}", page_path.display()))?;
-            let PageText { title, text } = page_text(&page);
-            Ok(Bundle {
-                entry,
-                files,
-                size_bytes,
-                skipped,
-                title,
-                text,
-            })
+            (files, skipped, size_bytes)
         }
-        _ => Err(refused("error.html_type")),
-    }
+        _ => return Err(refused("error.html_type")),
+    };
+    let entry = match entry {
+        Some(chosen) if is_html(chosen) && files.iter().any(|f| f == chosen) => chosen.to_string(),
+        Some(_) => return Err(refused("error.html_no_entry")),
+        None => find_entry(&files).ok_or_else(|| refused("error.html_no_entry"))?,
+    };
+    let page_path = dir.join(&entry);
+    let page = std::fs::read(&page_path)
+        .with_context(|| format!("cannot read {}", page_path.display()))?;
+    let PageText { title, text } = page_text(&page);
+    Ok(Bundle {
+        entry,
+        files,
+        size_bytes,
+        skipped,
+        title,
+        text,
+    })
 }
 
 /// Write one file of a bundle at `path` (checked by `archive`: relative,
@@ -566,47 +612,95 @@ struct Staged {
     excerpt: String,
 }
 
-/// One HTML upload is unpacked at a time: each may hold a 100 MiB body and
-/// write up to 200 MiB, so two at once would double the memory and disk
-/// churn. A second upload waits for the first.
-static UPLOADS: Semaphore = Semaphore::const_new(1);
-
-/// Wait for the HTML upload slot. The admin upload routes hold it from
-/// before the request body is read until the answer is ready.
-pub async fn upload_permit() -> SemaphorePermit<'static> {
-    // The semaphore is never closed.
-    UPLOADS
-        .acquire()
-        .await
-        .expect("upload semaphore is never closed")
+/// Where an upload's bytes are.
+enum Source {
+    /// In memory (the HTML post upload routes).
+    Bytes(Bytes),
+    /// In a file (an import session's stored upload).
+    File(PathBuf),
 }
 
 /// Check the upload and write its files to `pages/.tmp-<random>/`, off
 /// the async threads. Nothing is left on disk when the check fails.
-async fn stage(pages_dir: &Path, upload_name: &str, bytes: Bytes) -> Result<Staged, ServiceError> {
+///
+/// `permit` (the heavy upload slot) moves into the blocking work and comes
+/// back with its result: when the caller's future is dropped mid-way (the
+/// client went away), the slot stays taken until the unpacking ends.
+async fn stage(
+    pages_dir: &Path,
+    upload_name: &str,
+    source: Source,
+    entry: Option<&str>,
+    permit: SemaphorePermit<'static>,
+) -> Result<(Staged, SemaphorePermit<'static>), ServiceError> {
     let (pages_dir, name) = (pages_dir.to_path_buf(), upload_name.to_string());
-    tokio::task::spawn_blocking(move || {
-        let tmp = staging::temp_dir_in(&pages_dir);
-        let bundle = unpack(&name, &bytes, &tmp)?;
-        let sha256 = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        Ok(Staged {
-            tmp,
-            entry: bundle.entry,
-            size_bytes: bundle.size_bytes,
-            file_count: bundle.files.len() as u64,
-            sha256,
-            skipped: bundle.skipped,
-            title: bundle.title,
-            word_count: word_count(&bundle.text),
-            excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
-            text: bundle.text,
-        })
+    let entry = entry.map(str::to_string);
+    let (staged, permit) = tokio::task::spawn_blocking(move || {
+        staging::blocking_hook();
+        let staged = stage_blocking(&pages_dir, &name, &source, entry.as_deref());
+        (staged, permit)
     })
     .await
-    .map_err(internal)?
+    .map_err(internal)?;
+    Ok((staged?, permit))
+}
+
+fn stage_blocking(
+    pages_dir: &Path,
+    name: &str,
+    source: &Source,
+    entry: Option<&str>,
+) -> Result<Staged, ServiceError> {
+    let tmp = staging::temp_dir_in(pages_dir);
+    let (bundle, sha256) = match source {
+        Source::Bytes(bytes) => (
+            unpack(name, bytes, &tmp, entry)?,
+            hex(&Sha256::digest(bytes)),
+        ),
+        Source::File(path) => {
+            let bundle = unpack_file(name, path, &tmp, entry)?;
+            match file_sha256(path) {
+                Ok(sha256) => (bundle, sha256),
+                Err(err) => {
+                    staging::remove_dir(&tmp);
+                    return Err(err.into());
+                }
+            }
+        }
+    };
+    Ok(Staged {
+        tmp,
+        entry: bundle.entry,
+        size_bytes: bundle.size_bytes,
+        file_count: bundle.files.len() as u64,
+        sha256,
+        skipped: bundle.skipped,
+        title: bundle.title,
+        word_count: word_count(&bundle.text),
+        excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
+        text: bundle.text,
+    })
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The SHA-256 of a file's bytes (lowercase hex), read in chunks.
+fn file_sha256(path: &Path) -> anyhow::Result<String> {
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = std::io::Read::read(&mut file, &mut buf)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex(&hasher.finalize()))
 }
 
 /// Record the staged files as the next version of `post` and make it
@@ -687,18 +781,71 @@ fn title_from_name(upload_name: &str) -> String {
 /// Create a draft HTML post from an upload, with the upload as version 1.
 /// The title is the page's `<title>`, else the file name; the slug comes
 /// from the title like a text post's. Returns the post ID.
+///
+/// `permit` is the heavy upload slot ([`staging::upload_permit`]), held
+/// until the post is stored and moved into the unpacking work.
 pub async fn create(
     parts: &HtmlParts<'_>,
     actor: &User,
     upload_name: &str,
     bytes: Bytes,
+    permit: SemaphorePermit<'static>,
 ) -> Result<i64, ServiceError> {
-    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
-    let result = create_staged(parts, actor, upload_name, &staged).await;
+    create_from(
+        parts,
+        actor,
+        upload_name,
+        Source::Bytes(bytes),
+        None,
+        None,
+        permit,
+    )
+    .await
+    .map(|(id, _permit)| id)
+}
+
+/// [`create`] from an upload stored in the file at `path` (an import
+/// session's), with the entry page `entry` when given (any stored
+/// `.html`/`.htm` of the bundle; else the automatic rule). `import`, when
+/// given, is added to the `post.created` audit detail under `import`.
+/// The upload slot `permit` comes back with the post ID, so the caller
+/// can hold it until its own bookkeeping is done.
+pub async fn create_from_path(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    permit: SemaphorePermit<'static>,
+    upload_name: &str,
+    path: &Path,
+    entry: Option<&str>,
+    import: Option<serde_json::Value>,
+) -> Result<(i64, SemaphorePermit<'static>), ServiceError> {
+    create_from(
+        parts,
+        actor,
+        upload_name,
+        Source::File(path.to_path_buf()),
+        entry,
+        import,
+        permit,
+    )
+    .await
+}
+
+async fn create_from(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    upload_name: &str,
+    source: Source,
+    entry: Option<&str>,
+    import: Option<serde_json::Value>,
+    permit: SemaphorePermit<'static>,
+) -> Result<(i64, SemaphorePermit<'static>), ServiceError> {
+    let (staged, permit) = stage(&parts.pages_dir, upload_name, source, entry, permit).await?;
+    let result = create_staged(parts, actor, upload_name, &staged, import).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
     }
-    result
+    result.map(|id| (id, permit))
 }
 
 async fn create_staged(
@@ -706,6 +853,7 @@ async fn create_staged(
     actor: &User,
     upload_name: &str,
     staged: &Staged,
+    import: Option<serde_json::Value>,
 ) -> Result<i64, ServiceError> {
     let title = staged
         .title
@@ -720,14 +868,11 @@ async fn create_staged(
     let (version, _) = add_staged(&mut tx, &parts.pages_dir, actor, id, staged).await?;
     // From here a failure leaves no post, so its whole folder goes.
     let dir = post_dir(&parts.pages_dir, id);
-    let audit = posts::audit(
-        &mut tx,
-        Some(actor.id),
-        "post.created",
-        id,
-        json!({ "kind": "html", "version": version, "sha256": staged.sha256 }),
-    )
-    .await;
+    let mut detail = json!({ "kind": "html", "version": version, "sha256": staged.sha256 });
+    if let Some(import) = import {
+        detail["import"] = import;
+    }
+    let audit = posts::audit(&mut tx, Some(actor.id), "post.created", id, detail).await;
     if let Err(err) = audit {
         staging::remove_dir(&dir);
         return Err(err);
@@ -738,18 +883,27 @@ async fn create_staged(
 
 /// Add an upload as the next version of an HTML post and make it current.
 /// The post's title, slug and summary stay; its search text is the new
-/// page's. A trashed post is `Conflict("in_trash")`.
+/// page's. A trashed post is `Conflict("in_trash")`. `permit` is the heavy
+/// upload slot, as for [`create`].
 pub async fn add_version(
     parts: &HtmlParts<'_>,
     actor: &User,
     post_id: i64,
     upload_name: &str,
     bytes: Bytes,
+    permit: SemaphorePermit<'static>,
 ) -> Result<(), ServiceError> {
     // Checked first so a refused post costs no unpacking; checked again
     // inside the transaction.
     editable(repo::posts::find(&parts.db.read, post_id).await?)?;
-    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
+    let (staged, _permit) = stage(
+        &parts.pages_dir,
+        upload_name,
+        Source::Bytes(bytes),
+        None,
+        permit,
+    )
+    .await?;
     let result = add_version_staged(parts, actor, post_id, &staged).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
@@ -1053,7 +1207,7 @@ mod tests {
     /// Unpack into a fresh folder that is dropped with the test.
     fn check_bundle(name: &str, bytes: &[u8]) -> Result<Bundle, ServiceError> {
         let root = tempfile::tempdir().unwrap();
-        unpack(name, bytes, &root.path().join("v"))
+        unpack(name, bytes, &root.path().join("v"), None)
     }
 
     fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -1115,6 +1269,46 @@ mod tests {
         assert_eq!(check_bundle("b.ZIP", &zip).unwrap().entry, "index.htm");
         let zip = zip_of(&[("Index.HTML", b"x"), ("a.html", b"y")]);
         assert_eq!(check_bundle("b.zip", &zip).unwrap().entry, "Index.HTML");
+    }
+
+    #[test]
+    fn a_chosen_entry_overrides_the_rule() {
+        let zip = zip_of(&[
+            ("a.html", b"<title>A</title>"),
+            ("b.html", b"<title>B</title>"),
+            ("pages/c.htm", b"<title>C</title>"),
+            ("x.css", b"p{}"),
+        ]);
+        let root = tempfile::tempdir().unwrap();
+        for (entry, title) in [("b.html", "B"), ("pages/c.htm", "C")] {
+            let bundle = unpack("b.zip", &zip, &root.path().join(entry), Some(entry)).unwrap();
+            assert_eq!(bundle.entry, entry);
+            assert_eq!(bundle.title.as_deref(), Some(title));
+        }
+        // Only a stored HTML file can be the entry.
+        for entry in ["x.css", "nope.html", "../a.html"] {
+            let dir = root.path().join("refused");
+            assert_eq!(
+                key(unpack("b.zip", &zip, &dir, Some(entry))),
+                "error.html_no_entry",
+                "{entry}"
+            );
+            assert!(!dir.exists());
+        }
+        // A single page is stored as index.html.
+        let page = b"<title>S</title>".as_slice();
+        let dir = root.path().join("single");
+        assert_eq!(
+            unpack("s.html", page, &dir, Some("index.html"))
+                .unwrap()
+                .entry,
+            "index.html"
+        );
+        // From a file, the same.
+        let file = root.path().join("up.zip");
+        std::fs::write(&file, &zip).unwrap();
+        let bundle = unpack_file("up.zip", &file, &root.path().join("f"), Some("b.html")).unwrap();
+        assert_eq!(bundle.entry, "b.html");
     }
 
     #[test]
@@ -1189,7 +1383,7 @@ mod tests {
             ("site/css/a.css", b"p{}"),
             ("site/tool.exe", b"MZ"),
         ]);
-        let bundle = unpack("b.zip", &zip, &dir).unwrap();
+        let bundle = unpack("b.zip", &zip, &dir, None).unwrap();
         assert_eq!(bundle.entry, "index.html");
         assert_eq!(bundle.size_bytes, 28 + 3);
         assert_eq!(bundle.title.as_deref(), Some("T"));
@@ -1209,7 +1403,7 @@ mod tests {
             } else {
                 stored_zip(&[("a.css", b"p{}"), ("index.html", b"x"), (path, &big)])
             };
-            match unpack("b.zip", &zip, &dir) {
+            match unpack("b.zip", &zip, &dir, None) {
                 Err(ServiceError::Refused { key, detail }) => {
                     assert_eq!(key, "error.html_entry_too_large");
                     assert_eq!(detail.as_deref(), Some(path));
@@ -1230,12 +1424,18 @@ mod tests {
         let dir = root.path().join("v");
         // The first file is written before the ratio bomb is found.
         let zip = zip_of(&[("index.html", b"x"), ("zeros.css", &vec![0u8; 1024 * 1024])]);
-        assert_eq!(key(unpack("b.zip", &zip, &dir)), "error.zip_ratio");
+        assert_eq!(key(unpack("b.zip", &zip, &dir, None)), "error.zip_ratio");
         assert!(!dir.exists());
-        assert_eq!(key(unpack("b.zip", b"nope", &dir)), "error.zip_not_zip");
+        assert_eq!(
+            key(unpack("b.zip", b"nope", &dir, None)),
+            "error.zip_not_zip"
+        );
         assert!(!dir.exists());
         let zip = zip_of(&[("a.html", b"a"), ("b.html", b"b")]);
-        assert_eq!(key(unpack("b.zip", &zip, &dir)), "error.html_no_entry");
+        assert_eq!(
+            key(unpack("b.zip", &zip, &dir, None)),
+            "error.html_no_entry"
+        );
         assert!(!dir.exists());
     }
 
@@ -1339,6 +1539,79 @@ mod tests {
                 assert!(translate(locale, key).is_some(), "{key} {locale:?}");
             }
         }
+    }
+
+    struct NoPages;
+
+    impl ClearPages for NoPages {
+        fn clear_pages(&self) {}
+    }
+
+    /// The upload slot is the blocking work's: dropping the request future
+    /// (a client that disconnects) while the bundle is being unpacked does
+    /// not free it; it is free again once the unpacking ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_upload_slot_is_held_until_the_blocking_work_ends() {
+        use std::sync::{Arc, Mutex, mpsc};
+
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::db::open(&root.path().join("db.sqlite"), &root.path().join("backups"))
+            .await
+            .unwrap();
+        let pages_dir = root.path().join("pages");
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+        staging::set_blocking_hook(Some(Arc::new(move || {
+            started_tx.lock().unwrap().send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        })));
+
+        let permit = staging::upload_permit().await;
+        let request = tokio::spawn({
+            let pages_dir = pages_dir.clone();
+            async move {
+                let parts = HtmlParts {
+                    db: &db,
+                    pages_dir,
+                    pages: &NoPages,
+                };
+                let actor = User {
+                    id: 1,
+                    username: "admin".into(),
+                    display_name: "Admin".into(),
+                    password_hash: None,
+                    role: "admin".into(),
+                    locale: None,
+                    color_mode: "system".into(),
+                    disabled_at: None,
+                };
+                create(
+                    &parts,
+                    &actor,
+                    "p.html",
+                    Bytes::from_static(b"<p>x</p>"),
+                    permit,
+                )
+                .await
+            }
+        });
+        // The blocking work has started; now the client goes away.
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+
+        // The request future is gone, the unpacking still runs: no slot.
+        assert!(staging::try_upload_permit().is_none());
+        release_tx.send(()).unwrap();
+        // It ends, and the slot comes back.
+        let back =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        staging::set_blocking_hook(None);
+        assert!(back.is_ok(), "the slot was not freed after the work ended");
     }
 
     #[test]

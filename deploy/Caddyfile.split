@@ -11,13 +11,9 @@
 	}
 }
 
-# Public blog and themes.
+# Public blog, themes and stored images (/media/, headers set by the app).
 {$PUBLIC_HOST} {
 	import common
-	handle_path /media/* {
-		root * /srv/featherpost/media
-		file_server
-	}
 	reverse_proxy featherpost:3000
 }
 

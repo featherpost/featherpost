@@ -148,7 +148,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     let scheduler =
         featherpost::jobs::scheduler::spawn(database.clone(), state.pages.clone(), stop_rx.clone());
-    let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), stop_rx);
+    let dirs = state.data_dirs();
+    let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
         listener,
         app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),

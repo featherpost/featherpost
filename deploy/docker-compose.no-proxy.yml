@@ -8,7 +8,8 @@
 #     trusts the last X-Forwarded-For entry; a client-supplied one would bypass the IP lock;
 #   - forward PAGES_HOST (split) or /p/ (single) to the app like the other routes: the app
 #     serves HTML posts itself, with their isolation headers (no static serving for pages);
-#   - serve /media/ as static files from $DATA_PATH/media.
+#   - forward /media/ to the app like the rest: it serves stored images with their headers
+#     (no static file serving from $DATA_PATH).
 
 services:
   featherpost:

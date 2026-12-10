@@ -12,6 +12,7 @@ use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
 use crate::services::html_posts::{self, HtmlView};
+use crate::services::media;
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
@@ -25,7 +26,8 @@ pub use crate::repo::tags::Tag;
 pub(crate) const MAX_TITLE_CHARS: usize = 200;
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_TAGS: usize = 20;
-const MAX_TAG_CHARS: usize = 50;
+/// Most characters in a tag name.
+pub(crate) const MAX_TAG_CHARS: usize = 50;
 
 /// What the editor sends on a manual save.
 #[derive(Clone, Debug)]
@@ -81,6 +83,89 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
     Ok(id)
 }
 
+/// A draft built by an import (see `services::import`).
+pub(crate) struct Imported<'a> {
+    /// At most [`MAX_TITLE_CHARS`] characters.
+    pub title: &'a str,
+    /// At most 300 characters.
+    pub summary: &'a str,
+    /// A slug the import asks for (front matter); used when it is valid and
+    /// free, else one is derived from the title.
+    pub slug: Option<&'a str>,
+    pub tags: &'a [&'a str],
+    pub content_json: &'a str,
+    /// When the post was first published elsewhere (RFC 3339, UTC); kept
+    /// so publishing the draft keeps that date.
+    pub published_at: Option<&'a str>,
+    /// Stored on the revision, e.g. `bundle.zip:post.md`.
+    pub import_source: &'a str,
+}
+
+/// Create a draft from an import inside `tx` (not committed): the post,
+/// its first revision (with `import_source`), title, summary, slug, tags,
+/// search index and, when given, `published_at`. Media references and the
+/// audit row are the caller's, in the same transaction. Returns the ID.
+pub(crate) async fn create_imported(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    imported: &Imported<'_>,
+) -> Result<i64, ServiceError> {
+    let id = repo::posts::insert(&mut *tx, actor.id).await?;
+    let post = repo::posts::find(&mut *tx, id)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
+    let slug = match imported.slug {
+        Some(slug)
+            if valid_slug(slug) && !repo::posts::slug_taken(&mut *tx, slug, Some(id)).await? =>
+        {
+            Some(slug)
+        }
+        _ => None,
+    };
+    let meta = check_meta(
+        tx,
+        &post,
+        &Meta {
+            title: imported.title,
+            summary: imported.summary,
+            slug,
+            tags: Some(imported.tags),
+        },
+    )
+    .await?;
+    let rendered = render(imported.content_json)?;
+    let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
+    let revision = repo::revisions::insert_with_source(
+        &mut *tx,
+        &new_revision(
+            id,
+            &meta.title,
+            imported.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
+        Some(imported.import_source),
+    )
+    .await?;
+    repo::posts::set_current_revision(&mut *tx, id, revision).await?;
+    write_meta(tx, id, &meta).await?;
+    if let Some(at) = imported.published_at {
+        repo::posts::set_status(&mut *tx, id, "draft", Some(at)).await?;
+    }
+    repo::posts::index(
+        &mut *tx,
+        id,
+        &fold_d(&meta.title),
+        &fold_d(&meta.summary),
+        &fold_d(&rendered.text),
+    )
+    .await?;
+    Ok(id)
+}
+
 /// Save the editor's content as a new revision. An HTML post is
 /// `NotFound`: its content is its uploaded versions.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
@@ -112,6 +197,7 @@ pub async fn autosave(
         &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
     )
     .await?;
+    media::sync_refs(&mut tx, id, content_json).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(saved_at)
 }
@@ -410,24 +496,40 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 
 /// Delete a trashed post for good, with its revisions and tag links. An
 /// HTML post also loses its versions and, once the rows are gone, its
-/// files in `pages_dir` (`DATA_DIR/pages`).
-pub async fn purge(db: &Db, pages_dir: &Path, actor: &User, id: i64) -> Result<(), ServiceError> {
+/// files in `pages_dir` (`DATA_DIR/pages`). Media the post used that no
+/// other post uses (in any revision) are deleted too, their files in
+/// `media_dir` (`DATA_DIR/media`) after the commit, unless a media row
+/// names the file again by then (an import stored the same bytes).
+pub async fn purge(
+    db: &Db,
+    pages_dir: &Path,
+    media_dir: &Path,
+    actor: &User,
+    id: i64,
+) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
+    let unused_media = media::release_for_purge(&mut tx, id).await?;
     repo::posts::delete(&mut *tx, id).await?;
     audit(
         &mut tx,
         Some(actor.id),
         "post.purged",
         id,
-        json!({ "title": post.title, "slug": post.slug, "kind": post.kind }),
+        json!({
+            "title": post.title,
+            "slug": post.slug,
+            "kind": post.kind,
+            "media_removed": unused_media.len(),
+        }),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     if post.kind == "html" {
         html_posts::remove_files(pages_dir, id).await;
     }
+    media::remove_unused_files(db, media_dir, unused_media).await;
     Ok(())
 }
 
@@ -940,6 +1042,7 @@ async fn save_in(
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
     repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
+    media::sync_refs(tx, post.id, draft.content_json).await?;
     write_meta(tx, post.id, &meta).await?;
     repo::posts::index(
         &mut *tx,

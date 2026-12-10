@@ -563,13 +563,28 @@ async fn purge_requires_trash_and_removes_everything() {
         .await
         .unwrap();
     assert_eq!(
-        conflict(posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id).await),
+        conflict(
+            posts::purge(
+                &e.db,
+                &e._dir.path().join("pages"),
+                &e._dir.path().join("media"),
+                &e.user,
+                id
+            )
+            .await
+        ),
         "not_in_trash"
     );
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id)
-        .await
-        .unwrap();
+    posts::purge(
+        &e.db,
+        &e._dir.path().join("pages"),
+        &e._dir.path().join("media"),
+        &e.user,
+        id,
+    )
+    .await
+    .unwrap();
     assert!(repo::posts::find(&e.db.read, id).await.unwrap().is_none());
     let revisions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM post_revisions WHERE post_id = ?")
@@ -595,7 +610,14 @@ async fn purge_requires_trash_and_removes_everything() {
         "{detail}"
     );
     assert!(matches!(
-        posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id).await,
+        posts::purge(
+            &e.db,
+            &e._dir.path().join("pages"),
+            &e._dir.path().join("media"),
+            &e.user,
+            id
+        )
+        .await,
         Err(ServiceError::NotFound)
     ));
 }
@@ -832,9 +854,15 @@ async fn purged_post_ids_are_not_reused() {
     let e = env().await;
     let id = saved(&e, "T", "x").await;
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id)
-        .await
-        .unwrap();
+    posts::purge(
+        &e.db,
+        &e._dir.path().join("pages"),
+        &e._dir.path().join("media"),
+        &e.user,
+        id,
+    )
+    .await
+    .unwrap();
     let next = posts::create(&e.db, &e.user).await.unwrap();
     assert!(next > id, "{next} reuses {id}");
 }
@@ -1267,4 +1295,227 @@ async fn corrupt_stored_outline_gives_an_empty_outline() {
             .outline
             .is_empty()
     );
+}
+
+// ---- Media references (post_media) and purge ----
+
+/// Store `bytes` as a media file and row the way the media service does
+/// (file under `media/<aa>/<sha>.png`, one `media` row); returns its URL.
+async fn stored_media(e: &Env, bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let sha: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let path = format!("{}/{sha}.png", &sha[..2]);
+    let file = e._dir.path().join("media").join(&path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, bytes).unwrap();
+    sqlx::query(
+        "INSERT INTO media (sha256, path, mime, size_bytes, width, height, original_name, uploaded_by) \
+         VALUES (?, ?, 'image/png', ?, 1, 1, 'a.png', ?)",
+    )
+    .bind(&sha)
+    .bind(&path)
+    .bind(bytes.len() as i64)
+    .bind(e.user.id)
+    .execute(&e.db.write)
+    .await
+    .unwrap();
+    format!("/media/{path}")
+}
+
+fn media_file(e: &Env, url: &str) -> std::path::PathBuf {
+    e._dir
+        .path()
+        .join("media")
+        .join(url.strip_prefix("/media/").unwrap())
+}
+
+/// A document with an image node for `src` and a link to `href`.
+fn doc_with_media(src: Option<&str>, href: Option<&str>) -> String {
+    let mut content = vec![];
+    if let Some(src) = src {
+        content.push(serde_json::json!({"type": "image", "attrs": {"src": src, "alt": ""}}));
+    }
+    if let Some(href) = href {
+        content.push(serde_json::json!({"type": "paragraph", "content": [
+            {"type": "text", "text": "file",
+             "marks": [{"type": "link", "attrs": {"href": href}}]}
+        ]}));
+    }
+    serde_json::json!({"type": "doc", "content": content}).to_string()
+}
+
+async fn refs(e: &Env, post_id: i64) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT m.path FROM post_media pm JOIN media m ON m.id = pm.media_id \
+         WHERE pm.post_id = ? ORDER BY m.path",
+    )
+    .bind(post_id)
+    .fetch_all(&e.db.read)
+    .await
+    .unwrap()
+}
+
+async fn media_rows(e: &Env) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM media")
+        .fetch_one(&e.db.read)
+        .await
+        .unwrap()
+}
+
+fn path_of(url: &str) -> String {
+    url.strip_prefix("/media/").unwrap().to_string()
+}
+
+#[tokio::test]
+async fn saving_records_media_references_and_keeps_them() {
+    let e = env().await;
+    let a = stored_media(&e, b"image a").await;
+    let b = stored_media(&e, b"image b").await;
+    let unknown = format!("/media/ab/ab{}.png", "0".repeat(62));
+    let id = posts::create(&e.db, &e.user).await.unwrap();
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft("T", &doc_with_media(Some(&a), Some(&unknown)), &[]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(refs(&e, id).await, [path_of(&a)]);
+    // Removing the image keeps the reference: an older revision can come back.
+    posts::save(
+        &e.db,
+        &e.user,
+        id,
+        &draft("T", &doc_with_media(None, Some(&b)), &[]),
+    )
+    .await
+    .unwrap();
+    let mut both = vec![path_of(&a), path_of(&b)];
+    both.sort();
+    assert_eq!(refs(&e, id).await, both);
+}
+
+#[tokio::test]
+async fn create_autosave_and_restore_record_media_references() {
+    let e = env().await;
+    let a = stored_media(&e, b"image a").await;
+    let b = stored_media(&e, b"image b").await;
+    let id = posts::create_with(
+        &e.db,
+        &e.user,
+        &draft("T", &doc_with_media(Some(&a), None), &[]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(refs(&e, id).await, [path_of(&a)]);
+    let first = post(&e, id).await.current_revision_id.unwrap();
+
+    posts::autosave(&e.db, &e.user, id, "T", &doc_with_media(Some(&b), None))
+        .await
+        .unwrap();
+    assert!(refs(&e, id).await.contains(&path_of(&b)));
+
+    // Restoring a revision adds the references of its content (dropped
+    // here by hand to see them come back).
+    posts::save(&e.db, &e.user, id, &draft("T", &doc_with("plain"), &[]))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM post_media WHERE post_id = ?")
+        .bind(id)
+        .execute(&e.db.write)
+        .await
+        .unwrap();
+    posts::restore_revision(&e.db, &e.user, id, first)
+        .await
+        .unwrap();
+    assert_eq!(refs(&e, id).await, [path_of(&a)]);
+}
+
+#[tokio::test]
+async fn purge_removes_only_media_no_other_post_uses() {
+    let e = env().await;
+    let only_a = stored_media(&e, b"only a").await;
+    let shared = stored_media(&e, b"shared").await;
+    let a = posts::create_with(
+        &e.db,
+        &e.user,
+        &draft("A", &doc_with_media(Some(&only_a), Some(&shared)), &[]),
+    )
+    .await
+    .unwrap();
+    // B used `shared` in an older revision only.
+    let b = posts::create_with(
+        &e.db,
+        &e.user,
+        &draft("B", &doc_with_media(Some(&shared), None), &[]),
+    )
+    .await
+    .unwrap();
+    posts::save(&e.db, &e.user, b, &draft("B", &doc_with("no image"), &[]))
+        .await
+        .unwrap();
+
+    posts::trash(&e.db, &e.user, a).await.unwrap();
+    posts::purge(
+        &e.db,
+        &e._dir.path().join("pages"),
+        &e._dir.path().join("media"),
+        &e.user,
+        a,
+    )
+    .await
+    .unwrap();
+    assert!(!media_file(&e, &only_a).exists());
+    assert!(media_file(&e, &shared).exists());
+    assert_eq!(media_rows(&e).await, 1);
+    assert_eq!(refs(&e, b).await, [path_of(&shared)]);
+    let detail: String =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'post.purged'")
+            .fetch_one(&e.db.read)
+            .await
+            .unwrap();
+    assert!(detail.contains(r#""media_removed":1"#), "{detail}");
+
+    // Purging B too removes the last one.
+    posts::trash(&e.db, &e.user, b).await.unwrap();
+    posts::purge(
+        &e.db,
+        &e._dir.path().join("pages"),
+        &e._dir.path().join("media"),
+        &e.user,
+        b,
+    )
+    .await
+    .unwrap();
+    assert!(!media_file(&e, &shared).exists());
+    assert_eq!(media_rows(&e).await, 0);
+}
+
+#[tokio::test]
+async fn purge_succeeds_when_a_media_file_is_already_gone() {
+    let e = env().await;
+    let url = stored_media(&e, b"gone").await;
+    let id = posts::create_with(
+        &e.db,
+        &e.user,
+        &draft("A", &doc_with_media(Some(&url), None), &[]),
+    )
+    .await
+    .unwrap();
+    std::fs::remove_file(media_file(&e, &url)).unwrap();
+    posts::trash(&e.db, &e.user, id).await.unwrap();
+    posts::purge(
+        &e.db,
+        &e._dir.path().join("pages"),
+        &e._dir.path().join("media"),
+        &e.user,
+        id,
+    )
+    .await
+    .unwrap();
+    assert_eq!(media_rows(&e).await, 0);
 }

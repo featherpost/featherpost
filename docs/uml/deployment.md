@@ -32,8 +32,7 @@ flowchart LR
     reader -- "https blog.example.com" --> caddy
     reader -- "https pages.example.com" --> caddy
     admin -- "https admin.example.com" --> caddy
-    caddy -- "http :3000 (blog, admin, pages host)" --> app
-    caddy -- "read-only: /media" --> files
+    caddy -- "http :3000 (blog, admin, pages host, /media included)" --> app
     app --> dbf
     app --> files
     app -.-> smtp
@@ -44,7 +43,7 @@ flowchart LR
     vps -. "docker compose pull" .-> ghcr
 ```
 
-Only Caddy publishes ports. The app is reachable only inside the Docker network.
+Only Caddy publishes ports. The app is reachable only inside the Docker network. Caddy has no access to the data volume: the app serves stored images (`/media/…`) and HTML post files itself, with their headers.
 
 ## 2. `single` mode
 
@@ -60,8 +59,8 @@ flowchart LR
     end
     browser -- "https /, /posts/…, /admin…" --> caddy
     browser -- "https /p/… (CSP sandbox)" --> caddy
-    caddy -- "/, /admin, /api, /p/" --> app
-    caddy -- "/media" --> files
+    caddy -- "/, /admin, /api, /p/, /media" --> app
+    app --> files
 ```
 
 ## 3. Behind an existing reverse proxy
@@ -77,8 +76,7 @@ flowchart LR
         files["data volume"]
     end
     browser --> proxy
-    proxy -- "blog, admin and pages hosts (or /p/)" --> app
-    proxy -- "/media, static" --> files
+    proxy -- "blog, admin and pages hosts (or /p/), /media included" --> app
     app --> files
 ```
 

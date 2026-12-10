@@ -50,10 +50,20 @@ const COLUMNS: &str = "id, post_id, title, content_json, body_html, body_text, f
 
 /// Insert a manual revision; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, rev: &NewRevision<'_>) -> anyhow::Result<i64> {
+    insert_with_source(db, rev, None).await
+}
+
+/// Insert a manual revision noting where its content was imported from
+/// (`import_source`, e.g. `bundle.zip:post.md`); returns its ID.
+pub async fn insert_with_source(
+    db: impl SqliteExecutor<'_>,
+    rev: &NewRevision<'_>,
+    import_source: Option<&str>,
+) -> anyhow::Result<i64> {
     let done = sqlx::query(
         "INSERT INTO post_revisions \
-         (post_id, title, content_json, body_html, body_text, fonts_used, word_count, outline_json, author_id) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (post_id, title, content_json, body_html, body_text, fonts_used, word_count, outline_json, author_id, import_source) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(rev.post_id)
     .bind(rev.title)
@@ -64,6 +74,7 @@ pub async fn insert(db: impl SqliteExecutor<'_>, rev: &NewRevision<'_>) -> anyho
     .bind(rev.word_count)
     .bind(rev.outline_json)
     .bind(rev.author_id)
+    .bind(import_source)
     .execute(db)
     .await?;
     Ok(done.last_insert_rowid())

@@ -3,11 +3,11 @@
 //! Nothing is written to disk here, so a hostile archive cannot escape a
 //! directory: every path is checked and handed out as data, with the bytes
 //! either collected in memory (`read_zip`) or streamed to a visitor one file
-//! at a time (`visit_zip`). Sizes are counted while inflating, never taken
-//! from the headers alone.
+//! at a time (`visit_zip`); `list_zip` only names the files. Sizes are
+//! counted while inflating, never taken from the headers alone.
 
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{Read, Seek};
 
 use bytes::Bytes;
 use unicode_normalization::UnicodeNormalization;
@@ -47,6 +47,9 @@ pub enum ArchiveError {
     Link(String),
     #[error("duplicate path: {0}")]
     Duplicate(String),
+    /// A file whose path is also the folder of another file (`a` and `a/b`).
+    #[error("both a file and a folder: {0}")]
+    FileFolder(String),
 }
 
 impl ArchiveError {
@@ -60,13 +63,18 @@ impl ArchiveError {
             Self::UnsafePath(_) => "error.zip_unsafe_path",
             Self::Link(_) => "error.zip_link",
             Self::Duplicate(_) => "error.zip_duplicate",
+            Self::FileFolder(_) => "error.zip_file_folder",
         }
     }
 
     /// The offending path, when the error names one.
     pub fn path(&self) -> Option<&str> {
         match self {
-            Self::Ratio(p) | Self::UnsafePath(p) | Self::Link(p) | Self::Duplicate(p) => Some(p),
+            Self::Ratio(p)
+            | Self::UnsafePath(p)
+            | Self::Link(p)
+            | Self::Duplicate(p)
+            | Self::FileFolder(p) => Some(p),
             _ => None,
         }
     }
@@ -76,7 +84,7 @@ impl ArchiveError {
 /// with a visitor that keeps each file's bytes.
 pub fn read_zip(zip: &[u8], limits: &Limits) -> Result<Vec<Entry>, ArchiveError> {
     let mut files = Vec::new();
-    visit_zip(zip, limits, |path, reader| {
+    visit_zip(std::io::Cursor::new(zip), limits, |path, reader| {
         let mut data = Vec::new();
         // A read error is reported by `visit_zip` itself (cap hit or broken
         // data), so it is ignored here.
@@ -90,13 +98,28 @@ pub fn read_zip(zip: &[u8], limits: &Limits) -> Result<Vec<Entry>, ArchiveError>
     Ok(files)
 }
 
+/// The paths of the files a zip holds, as [`visit_zip`] would hand them
+/// out (same checks, junk dropped, shared top folder stripped, archive
+/// order), read from the central directory only: nothing is inflated, so
+/// the size and ratio caps are not checked here.
+pub fn list_zip<R: Read + Seek>(source: R, limits: &Limits) -> Result<Vec<String>, ArchiveError> {
+    let mut archive = open(source, limits)?;
+    let (files, strip) = scan(&mut archive)?;
+    Ok(files
+        .into_iter()
+        .map(|(_, p)| p[strip..].to_string())
+        .collect())
+}
+
 /// Walks the files of a zip one at a time, enforcing `limits`, and hands
 /// each to `visit` with a reader of its inflated bytes. Nothing but the
 /// current read buffer is held, so the caller decides where the bytes go.
+/// `source` is the whole zip: bytes in memory (`Cursor`) or a file.
 ///
 /// Refused: paths that are absolute, hold `..`, `.`, empty segments, `\\`,
 /// NUL or a drive letter; symlinks and other special files; paths that
-/// collide after NFC normalisation. `__MACOSX/` and `.DS_Store` entries are
+/// collide after NFC normalisation; a file whose path is also the folder of
+/// another file (`a` and `a/b`). `__MACOSX/` and `.DS_Store` entries are
 /// dropped. Folders are skipped. When every remaining file sits under one
 /// top-level folder, that folder is stripped. Paths are checked from the
 /// central directory before any file is inflated.
@@ -106,49 +129,14 @@ pub fn read_zip(zip: &[u8], limits: &Limits) -> Result<Vec<Entry>, ArchiveError>
 /// [`ArchiveError::Ratio`] or [`ArchiveError::TooLarge`] (even if `visit`
 /// returned an error of its own). A file `visit` does not read to the end
 /// is still inflated and counted. An error from `visit` stops the walk.
-pub fn visit_zip<E, F>(zip: &[u8], limits: &Limits, mut visit: F) -> Result<(), E>
+pub fn visit_zip<R, E, F>(source: R, limits: &Limits, mut visit: F) -> Result<(), E>
 where
+    R: Read + Seek,
     E: From<ArchiveError>,
     F: FnMut(&str, &mut dyn Read) -> Result<(), E>,
 {
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|_| ArchiveError::NotZip)?;
-    if archive.len() > limits.max_entries {
-        return Err(ArchiveError::TooManyEntries.into());
-    }
-
-    // Pass 1, from the central directory: check every path, keep the files.
-    let mut seen = HashSet::new();
-    let mut files: Vec<(usize, String)> = Vec::new();
-    for i in 0..archive.len() {
-        let file = archive.by_index_raw(i).map_err(|_| ArchiveError::NotZip)?;
-        let raw = file
-            .name()
-            .map_err(|_| ArchiveError::UnsafePath(format!("entry {i}")))?
-            .into_owned();
-        let is_dir = file.is_dir();
-        let name = raw.strip_suffix('/').unwrap_or(&raw);
-        check_path(name).map_err(|()| ArchiveError::UnsafePath(raw.clone()))?;
-        let path: String = name.nfc().collect();
-
-        if is_junk(&path) {
-            continue;
-        }
-        // Only regular files and folders: no symlinks, devices, sockets.
-        if let Some(mode) = file.unix_mode()
-            && !matches!(mode & 0o170000, 0 | 0o100000 | 0o040000)
-        {
-            return Err(ArchiveError::Link(path).into());
-        }
-        if is_dir {
-            continue;
-        }
-        if !seen.insert(path.clone()) {
-            return Err(ArchiveError::Duplicate(path).into());
-        }
-        files.push((i, path));
-    }
-    let strip = top_folder(files.iter().map(|(_, p)| p.as_str()));
+    let mut archive = open(source, limits)?;
+    let (files, strip) = scan(&mut archive)?;
 
     // Pass 2: inflate each file into `visit`, counting what really comes out.
     let mut total: u64 = 0;
@@ -186,6 +174,63 @@ where
         total += n;
     }
     Ok(())
+}
+
+/// Open a zip and check its entry count.
+fn open<R: Read + Seek>(source: R, limits: &Limits) -> Result<zip::ZipArchive<R>, ArchiveError> {
+    let archive = zip::ZipArchive::new(source).map_err(|_| ArchiveError::NotZip)?;
+    if archive.len() > limits.max_entries {
+        return Err(ArchiveError::TooManyEntries);
+    }
+    Ok(archive)
+}
+
+/// Pass 1, from the central directory: check every path and keep the
+/// files, as `(index, NFC path)`, with how many leading bytes of each path
+/// to strip (a shared top folder).
+fn scan<R: Read + Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> Result<(Vec<(usize, String)>, usize), ArchiveError> {
+    let mut seen = HashSet::new();
+    let mut files: Vec<(usize, String)> = Vec::new();
+    for i in 0..archive.len() {
+        let file = archive.by_index_raw(i).map_err(|_| ArchiveError::NotZip)?;
+        let raw = file
+            .name()
+            .map_err(|_| ArchiveError::UnsafePath(format!("entry {i}")))?
+            .into_owned();
+        let is_dir = file.is_dir();
+        let name = raw.strip_suffix('/').unwrap_or(&raw);
+        check_path(name).map_err(|()| ArchiveError::UnsafePath(raw.clone()))?;
+        let path: String = name.nfc().collect();
+
+        if is_junk(&path) {
+            continue;
+        }
+        // Only regular files and folders: no symlinks, devices, sockets.
+        if let Some(mode) = file.unix_mode()
+            && !matches!(mode & 0o170000, 0 | 0o100000 | 0o040000)
+        {
+            return Err(ArchiveError::Link(path));
+        }
+        if is_dir {
+            continue;
+        }
+        if !seen.insert(path.clone()) {
+            return Err(ArchiveError::Duplicate(path));
+        }
+        files.push((i, path));
+    }
+    // A file cannot also be a folder on disk: refuse `a` next to `a/b`
+    // here, before anything is written.
+    for (_, path) in &files {
+        let mut folders = path.match_indices('/').map(|(at, _)| &path[..at]);
+        if let Some(clash) = folders.find(|folder| seen.contains(*folder)) {
+            return Err(ArchiveError::FileFolder(clash.to_string()));
+        }
+    }
+    let strip = top_folder(files.iter().map(|(_, p)| p.as_str()));
+    Ok((files, strip))
 }
 
 /// The reader `visit_zip` hands out: counts inflated bytes, gives at most
@@ -443,7 +488,7 @@ mod tests {
     /// What a visitor saw, and how the walk ended.
     fn visit_all(zip: &[u8], limits: &Limits) -> (Seen, Result<(), ArchiveError>) {
         let mut seen = Vec::new();
-        let result = visit_zip(zip, limits, |path, reader| {
+        let result = visit_zip(std::io::Cursor::new(zip), limits, |path, reader| {
             let mut data = Vec::new();
             let _ = reader.read_to_end(&mut data);
             seen.push((path.to_string(), data));
@@ -506,7 +551,7 @@ mod tests {
     fn visit_stops_a_ratio_bomb_mid_stream() {
         let z = build(&[("zeros.txt", &vec![0u8; 1024 * 1024])]);
         let mut read = 0;
-        let result = visit_zip(&z, &LIMITS, |_, reader| {
+        let result = visit_zip(std::io::Cursor::new(&z), &LIMITS, |_, reader| {
             let mut buf = [0u8; 4096];
             loop {
                 match reader.read(&mut buf) {
@@ -527,8 +572,107 @@ mod tests {
             ..LIMITS
         };
         let z = build(&[("a.bin", &noise(600)), ("b.bin", &noise(600))]);
-        let result = visit_zip(&z, &limits, |_, _| Ok::<(), ArchiveError>(()));
+        let result = visit_zip(std::io::Cursor::new(&z), &limits, |_, _| {
+            Ok::<(), ArchiveError>(())
+        });
         assert!(matches!(result, Err(ArchiveError::TooLarge)), "{result:?}");
+    }
+
+    #[test]
+    fn a_file_that_is_also_a_folder_is_refused() {
+        for files in [
+            &[("a", &b"1"[..]), ("a/b", &b"2"[..])][..],
+            &[("x/a/b/c.txt", &b"2"[..]), ("x/a/b", &b"1"[..])][..],
+        ] {
+            let z = build(files);
+            let (seen, result) = visit_all(&z, &LIMITS);
+            assert!(
+                matches!(result, Err(ArchiveError::FileFolder(_))),
+                "{files:?}: {result:?}"
+            );
+            assert!(seen.is_empty(), "nothing is visited: {seen:?}");
+            let listed = list_zip(std::io::Cursor::new(&z), &LIMITS);
+            assert!(
+                matches!(listed, Err(ArchiveError::FileFolder(_))),
+                "{listed:?}"
+            );
+        }
+        let e = err(&build(&[("a", b"1"), ("a/b", b"2")]), &LIMITS);
+        assert_eq!(e.key(), "error.zip_file_folder");
+        assert_eq!(e.path(), Some("a"));
+        // A folder entry next to files inside it is no clash.
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        w.add_directory("a/", opts()).unwrap();
+        w.start_file("a/b", opts()).unwrap();
+        w.write_all(b"x").unwrap();
+        w.start_file("ab", opts()).unwrap();
+        w.write_all(b"y").unwrap();
+        let z = w.finish().unwrap().into_inner();
+        assert_eq!(paths(&read_zip(&z, &LIMITS).unwrap()), ["a/b", "ab"]);
+    }
+
+    #[test]
+    fn list_gives_the_paths_visit_visits() {
+        for files in [
+            &[
+                ("site/index.html", &b"<p>x</p>"[..]),
+                ("__MACOSX/site/._index.html", &b"j"[..]),
+                ("site/.DS_Store", &b"j"[..]),
+                ("site/img/a/b.png", &b"png"[..]),
+            ][..],
+            &[("a/x.txt", &b"1"[..]), ("b/y.txt", &b"2"[..])][..],
+            &[("cafe\u{301}.txt", &b"1"[..])][..],
+        ] {
+            let z = build(files);
+            let (seen, result) = visit_all(&z, &LIMITS);
+            result.unwrap();
+            let visited: Vec<String> = seen.into_iter().map(|(p, _)| p).collect();
+            assert_eq!(
+                list_zip(std::io::Cursor::new(&z), &LIMITS).unwrap(),
+                visited
+            );
+        }
+    }
+
+    #[test]
+    fn list_does_not_inflate() {
+        // A ratio bomb is only caught while inflating, so listing passes.
+        let z = build(&[("zeros.txt", &vec![0u8; 1024 * 1024])]);
+        assert_eq!(
+            list_zip(std::io::Cursor::new(&z), &LIMITS).unwrap(),
+            ["zeros.txt"]
+        );
+        assert!(matches!(
+            list_zip(std::io::Cursor::new(b"nope"), &LIMITS),
+            Err(ArchiveError::NotZip)
+        ));
+        let z = build(&[("ok.txt", b"1"), ("../evil", b"x")]);
+        assert!(matches!(
+            list_zip(std::io::Cursor::new(&z), &LIMITS),
+            Err(ArchiveError::UnsafePath(_))
+        ));
+    }
+
+    #[test]
+    fn visit_reads_from_a_file() {
+        let z = build(&[("t/a.txt", b"one"), ("t/b/c.txt", b"two")]);
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&z).unwrap();
+        let mut seen = Vec::new();
+        visit_zip(file, &LIMITS, |path, reader| {
+            let mut data = String::new();
+            reader.read_to_string(&mut data).unwrap();
+            seen.push((path.to_string(), data));
+            Ok::<(), ArchiveError>(())
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            [
+                ("a.txt".to_string(), "one".to_string()),
+                ("b/c.txt".to_string(), "two".to_string()),
+            ]
+        );
     }
 
     #[test]
@@ -545,7 +689,7 @@ mod tests {
         }
         let z = build(&[("a.txt", b"1"), ("b.txt", b"2"), ("c.txt", b"3")]);
         let mut calls = 0;
-        let result = visit_zip(&z, &LIMITS, |path, _| {
+        let result = visit_zip(std::io::Cursor::new(&z), &LIMITS, |path, _| {
             calls += 1;
             if path == "b.txt" {
                 return Err(Mine::Stop(path.to_string()));
@@ -555,7 +699,11 @@ mod tests {
         assert_eq!(result, Err(Mine::Stop("b.txt".to_string())));
         assert_eq!(calls, 2);
         assert_eq!(
-            visit_zip(b"nope", &LIMITS, |_, _| Ok::<(), Mine>(())),
+            visit_zip(
+                std::io::Cursor::new(b"nope"),
+                &LIMITS,
+                |_, _| Ok::<(), Mine>(())
+            ),
             Err(Mine::Archive)
         );
     }

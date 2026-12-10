@@ -1,15 +1,137 @@
 //! Writing uploaded files to disk safely: into a temporary `.tmp-<random>`
 //! folder first, then renamed into place in one step, so a reader never
-//! sees half an upload. Shared by theme uploads and HTML posts.
+//! sees half an upload. Shared by theme uploads and HTML posts. Also the
+//! app-wide slot of heavy uploads and the sweep of orphaned temporary
+//! folders.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
+use tokio::sync::{Semaphore, SemaphorePermit};
+
+/// One heavy upload (a theme, an HTML post or version, an import) is read
+/// and unpacked at a time, app-wide: each may hold a 100 MiB body and write
+/// up to 200 MiB, so two at once would double the memory and disk churn.
+static UPLOADS: Semaphore = Semaphore::const_new(1);
+
+/// Wait for the heavy upload slot. The upload extractor takes it before
+/// the request body is read; the service moves it into the blocking work
+/// that unpacks, so it stays taken until that work ends, even when the
+/// client disconnects and the request future is dropped.
+pub async fn upload_permit() -> SemaphorePermit<'static> {
+    // The semaphore is never closed.
+    UPLOADS
+        .acquire()
+        .await
+        .expect("upload semaphore is never closed")
+}
+
+/// The heavy upload slot if it is free now, else `None`.
+pub fn try_upload_permit() -> Option<SemaphorePermit<'static>> {
+    UPLOADS.try_acquire().ok()
+}
+
+/// Prefix of every temporary folder.
+const TEMP_PREFIX: &str = ".tmp-";
+
+/// Age after which a temporary folder is an orphan of an interrupted
+/// upload: no upload takes that long.
+pub const TEMP_MAX_AGE: Duration = Duration::from_secs(3600);
+
+#[cfg(test)]
+type Hook = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+static BLOCKING_HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
+
+/// Test seam: run `hook` first in the blocking work of every heavy upload.
+#[cfg(test)]
+pub(crate) fn set_blocking_hook(hook: Option<Hook>) {
+    *BLOCKING_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+}
+
+/// Called first in the blocking work of a heavy upload: does nothing
+/// outside unit tests.
+pub(crate) fn blocking_hook() {
+    #[cfg(test)]
+    {
+        let hook = BLOCKING_HOOK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
+/// Remove the `.tmp-*` folders directly inside each of `dirs` whose
+/// modification time is more than [`TEMP_MAX_AGE`] before `now`: what an
+/// interrupted upload left behind. Links are never followed and only
+/// folders are removed; a missing folder in `dirs` is skipped. Errors are
+/// logged and the sweep goes on. Returns the number of folders removed.
+pub fn sweep_temp(dirs: &[PathBuf], now: SystemTime) -> u64 {
+    let mut removed = 0;
+    for dir in dirs {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                tracing::warn!(dir = %dir.display(), error = %err, "sweep: cannot list folder");
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    tracing::warn!(dir = %dir.display(), error = %err, "sweep: cannot list folder");
+                    break;
+                }
+            };
+            let is_temp = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with(TEMP_PREFIX));
+            if !is_temp {
+                continue;
+            }
+            let path = entry.path();
+            // `symlink_metadata`: a link is never followed, nor removed.
+            let old = match path.symlink_metadata() {
+                Ok(meta) if meta.is_dir() => meta
+                    .modified()
+                    .ok()
+                    .and_then(|mtime| now.duration_since(mtime).ok())
+                    .is_some_and(|age| age > TEMP_MAX_AGE),
+                Ok(_) => false,
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "sweep: cannot read folder");
+                    false
+                }
+            };
+            if !old {
+                continue;
+            }
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => {
+                    tracing::info!(path = %path.display(), "removed an orphaned temporary folder");
+                    removed += 1;
+                }
+                Err(err) => {
+                    tracing::warn!(path = %path.display(), error = %err, "sweep: cannot remove folder");
+                }
+            }
+        }
+    }
+    removed
+}
 
 /// A fresh temporary folder name inside `parent` (not created yet).
 pub(crate) fn temp_dir_in(parent: &Path) -> PathBuf {
     let random = crate::security::tokens::random_hex();
-    parent.join(format!(".tmp-{}", &random[..16]))
+    parent.join(format!("{TEMP_PREFIX}{}", &random[..16]))
 }
 
 /// Create `dir` and write `files` (relative `/`-separated paths from
@@ -89,6 +211,60 @@ mod tests {
         remove_dir(&target);
         assert!(!target.exists());
         remove_dir(&target);
+    }
+
+    fn set_age(path: &Path, age: Duration) {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn sweep_removes_only_old_temp_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let (pages, themes) = (root.path().join("pages"), root.path().join("themes"));
+        let old = pages.join(".tmp-old");
+        let fresh = pages.join(".tmp-fresh");
+        let theme_old = themes.join(".tmp-x");
+        let kept = pages.join("12");
+        let nested = pages.join("12/.tmp-nested");
+        for dir in [&old, &fresh, &theme_old, &kept, &nested] {
+            std::fs::create_dir_all(dir.join("sub")).unwrap();
+            std::fs::write(dir.join("sub/f.txt"), b"x").unwrap();
+        }
+        let file = pages.join(".tmp-file");
+        std::fs::write(&file, b"x").unwrap();
+        let hours = |n: u64| Duration::from_secs(n * 3600);
+        for path in [&old, &theme_old, &kept, &nested, &file] {
+            set_age(path, hours(2));
+        }
+        set_age(&fresh, Duration::from_secs(50 * 60));
+        let missing = root.path().join("media");
+
+        let removed = sweep_temp(&[pages.clone(), themes, missing], SystemTime::now());
+        assert_eq!(removed, 2);
+        assert!(!old.exists() && !theme_old.exists());
+        // Fresh, not `.tmp-`, not directly under a listed folder, not a folder.
+        for path in [&fresh, &kept, &nested, &file] {
+            assert!(path.exists(), "{}", path.display());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sweep_does_not_follow_links() {
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path().join("pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        let target = root.path().join("elsewhere");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("keep.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(&target, pages.join(".tmp-link")).unwrap();
+        let later = SystemTime::now() + Duration::from_secs(24 * 3600);
+        assert_eq!(sweep_temp(std::slice::from_ref(&pages), later), 0);
+        assert!(target.join("keep.txt").exists());
+        assert!(pages.join(".tmp-link").symlink_metadata().is_ok());
     }
 
     #[test]

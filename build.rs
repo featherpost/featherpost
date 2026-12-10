@@ -1,5 +1,5 @@
-//! Copies the editor bundle (built by `npm --prefix web run build`) into
-//! `OUT_DIR` so it can be embedded. Without Node the build still works: a
+//! Copies the admin bundles (built by `npm --prefix web run build`) into
+//! `OUT_DIR` so they can be embedded. Without Node the build still works: a
 //! stub that says the bundle is missing is embedded instead.
 
 use std::env;
@@ -7,7 +7,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-const FILES: [&str; 3] = ["admin.js", "editor.js", "editor.css"];
+const FILES: [&str; 4] = ["admin.js", "editor.js", "editor.css", "import.js"];
 
 fn main() {
     let out = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("web");

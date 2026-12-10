@@ -9,6 +9,7 @@ use featherpost::db::{self, Db};
 use featherpost::repo;
 use featherpost::services::html_posts::{self, DisplayMode, HtmlParts};
 use featherpost::services::posts;
+use featherpost::services::staging;
 use featherpost::services::users::User;
 use featherpost::services::{ClearPages, ServiceError};
 
@@ -129,6 +130,7 @@ async fn create_from_a_single_file_makes_a_draft_with_version_one() {
         &e.user,
         "page.html",
         Bytes::copy_from_slice(PAGE),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -180,6 +182,7 @@ async fn create_from_a_zip_lists_skipped_files() {
         &e.user,
         "My Site.zip",
         Bytes::copy_from_slice(&zip),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -204,6 +207,7 @@ async fn refused_uploads_store_nothing() {
         &e.user,
         "a.pdf",
         Bytes::copy_from_slice(b"%PDF"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap_err();
@@ -218,9 +222,15 @@ async fn refused_uploads_store_nothing() {
         "{err:?}"
     );
     let zip = zip_of(&[("a.html", b"a"), ("b.html", b"b")]);
-    let err = html_posts::create(&e.parts(), &e.user, "x.zip", Bytes::copy_from_slice(&zip))
-        .await
-        .unwrap_err();
+    let err = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "x.zip",
+        Bytes::copy_from_slice(&zip),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(
             err,
@@ -247,6 +257,7 @@ async fn add_version_and_rollback_keep_every_version() {
         &e.user,
         "p.html",
         Bytes::copy_from_slice(b"<p>first wombat</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -260,6 +271,7 @@ async fn add_version_and_rollback_keep_every_version() {
             ("index.html", b"<p>second numbat</p>"),
             ("app.js", b"1"),
         ])),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -323,6 +335,7 @@ async fn a_refused_version_changes_nothing() {
         &e.user,
         "p.html",
         Bytes::copy_from_slice(b"<p>x</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -332,6 +345,7 @@ async fn a_refused_version_changes_nothing() {
         id,
         "p.txt",
         Bytes::copy_from_slice(b"x"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap_err();
@@ -359,7 +373,8 @@ async fn text_posts_are_not_html_posts() {
             &e.user,
             id,
             "p.html",
-            Bytes::copy_from_slice(b"x")
+            Bytes::copy_from_slice(b"x"),
+            staging::upload_permit().await
         )
         .await,
         Err(ServiceError::NotFound)
@@ -382,6 +397,7 @@ async fn display_mode_is_saved() {
         &e.user,
         "p.html",
         Bytes::copy_from_slice(b"<p>x</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -405,6 +421,7 @@ async fn public_version_is_only_the_current_version_of_a_published_post() {
         &e.user,
         "p.html",
         Bytes::copy_from_slice(b"<title>T</title>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -414,6 +431,7 @@ async fn public_version_is_only_the_current_version_of_a_published_post() {
         id,
         "p.html",
         Bytes::copy_from_slice(b"<p>2</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -472,6 +490,7 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
         &e.user,
         "p.html",
         Bytes::copy_from_slice(b"<p>x</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -481,6 +500,7 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
         id,
         "p.html",
         Bytes::copy_from_slice(b"<p>y</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -489,6 +509,7 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
         &e.user,
         "q.html",
         Bytes::copy_from_slice(b"<p>z</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -502,7 +523,8 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
             &e.user,
             id,
             "p.html",
-            Bytes::copy_from_slice(b"z")
+            Bytes::copy_from_slice(b"z"),
+            staging::upload_permit().await
         )
         .await,
         Err(ServiceError::Conflict("in_trash"))
@@ -510,9 +532,15 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
     posts::restore(&e.db, &e.user, id).await.unwrap();
     assert_eq!(files_under(&dir).len(), 2);
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e.pages_dir(), &e.user, id)
-        .await
-        .unwrap();
+    posts::purge(
+        &e.db,
+        &e.pages_dir(),
+        &e.dir.path().join("media"),
+        &e.user,
+        id,
+    )
+    .await
+    .unwrap();
     assert!(!dir.exists());
     let versions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM html_page_versions WHERE post_id = ?")

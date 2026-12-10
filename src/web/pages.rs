@@ -20,17 +20,14 @@
 
 use std::io;
 use std::path::{Component, Path as FsPath, PathBuf};
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use tokio::io::{AsyncRead, ReadBuf};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
@@ -38,6 +35,7 @@ use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services::{self, ServiceError, html_posts};
+use crate::web::files::FileBody;
 
 /// The resize script, embedded in the binary.
 const RESIZE_JS: &str = include_str!("../../assets/pages/resize.js");
@@ -53,9 +51,6 @@ const SANDBOX_CSP: &str = "sandbox allow-scripts allow-popups allow-forms; frame
 
 /// A published current version never changes: a new upload is a new `v{n}`.
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
-
-/// How much of a file is read per body chunk when streaming.
-const CHUNK: usize = 64 * 1024;
 
 /// The path prefix of the pages routes: none on the pages host (`split`),
 /// `/p` on the one host otherwise.
@@ -301,6 +296,10 @@ fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
+/// Most HTML pages read whole into memory (to inject the resize script) at
+/// once; other files are streamed.
+static HTML_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 /// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
 /// are always sent whole (`Accept-Ranges: none`).
 async fn serve(
@@ -322,26 +321,20 @@ async fn serve(
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     let content_type = content_type(&extension);
-    let body = if matches!(extension.as_str(), "html" | "htm") {
+    if !matches!(extension.as_str(), "html" | "htm") {
+        return match FileBody::open(&file).await {
+            Ok(body) => body.into_response(content_type, cache_control),
+            Err(err) => read_failed(&file, err),
+        };
+    }
+    // Up to 10 MiB each, read whole: a few at a time.
+    let body = {
+        let _read = HTML_READS
+            .acquire()
+            .await
+            .expect("HTML read semaphore is never closed");
         match tokio::fs::read(&file).await {
             Ok(html) => Body::from(inject(html, &script_tag(state.cfg.mode))),
-            Err(err) => return read_failed(&file, err),
-        }
-    } else {
-        match FileBody::open(&file).await {
-            Ok(body) => {
-                let len = body.remaining;
-                let mut res = Body::new(body).into_response();
-                let headers = res.headers_mut();
-                headers.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
-                headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("none"));
-                headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-                headers.insert(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static(cache_control),
-                );
-                return res;
-            }
             Err(err) => return read_failed(&file, err),
         }
     };
@@ -417,68 +410,6 @@ fn content_type(extension: &str) -> &'static str {
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",
         _ => "application/octet-stream",
-    }
-}
-
-/// A response body that streams a file from disk in [`CHUNK`]-sized
-/// pieces, so a large media file is never held in memory whole.
-struct FileBody {
-    file: tokio::fs::File,
-    /// Bytes still to send; the file's length when opened.
-    remaining: u64,
-    buf: Box<[u8]>,
-}
-
-impl FileBody {
-    async fn open(path: &FsPath) -> io::Result<Self> {
-        let file = tokio::fs::File::open(path).await?;
-        let remaining = file.metadata().await?.len();
-        Ok(Self {
-            file,
-            remaining,
-            buf: vec![0; CHUNK].into_boxed_slice(),
-        })
-    }
-}
-
-impl http_body::Body for FileBody {
-    type Data = Bytes;
-    type Error = io::Error;
-
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<http_body::Frame<Bytes>, io::Error>>> {
-        let this = self.get_mut();
-        if this.remaining == 0 {
-            return Poll::Ready(None);
-        }
-        let want = usize::try_from(this.remaining).map_or(CHUNK, |r| r.min(CHUNK));
-        let mut buf = ReadBuf::new(&mut this.buf[..want]);
-        match Pin::new(&mut this.file).poll_read(cx, &mut buf) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(Err(err)) => Poll::Ready(Some(Err(err))),
-            Poll::Ready(Ok(())) => {
-                let read = buf.filled();
-                if read.is_empty() {
-                    // Shorter than when opened: versions never change, so
-                    // this is a broken disk, not a new file.
-                    return Poll::Ready(Some(Err(io::ErrorKind::UnexpectedEof.into())));
-                }
-                this.remaining -= read.len() as u64;
-                Poll::Ready(Some(Ok(http_body::Frame::data(Bytes::copy_from_slice(
-                    read,
-                )))))
-            }
-        }
-    }
-
-    fn is_end_stream(&self) -> bool {
-        self.remaining == 0
-    }
-
-    fn size_hint(&self) -> http_body::SizeHint {
-        http_body::SizeHint::with_exact(self.remaining)
     }
 }
 

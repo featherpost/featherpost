@@ -81,6 +81,10 @@ impl AppState {
     /// [`AppState::new`], then load the active theme (the built-in one when
     /// the chosen theme fails to load; the failure is logged).
     pub async fn start(cfg: Config, db: Db) -> anyhow::Result<Self> {
+        let tmp = cfg.tmp_dir();
+        tokio::fs::create_dir_all(&tmp)
+            .await
+            .with_context(|| format!("cannot create {}", tmp.display()))?;
         let state = Self::new(cfg, db)?;
         let parts = state.theme_parts();
         let theme = themes::load_active(&parts)
@@ -108,6 +112,32 @@ impl AppState {
             db: &self.db,
             pages_dir: self.cfg.pages_dir(),
             pages: self.pages.as_ref(),
+        }
+    }
+
+    /// The parts of the state the import service works on, with the site's
+    /// time zone (from the settings) for front matter dates.
+    pub fn import_parts(
+        &self,
+        site_tz: jiff::tz::TimeZone,
+    ) -> crate::services::import::ImportParts<'_> {
+        crate::services::import::ImportParts {
+            db: &self.db,
+            tmp_dir: self.cfg.tmp_dir(),
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            pages: self.pages.as_ref(),
+            site_tz,
+        }
+    }
+
+    /// The data folders the maintenance job sweeps.
+    pub fn data_dirs(&self) -> crate::jobs::maintenance::DataDirs {
+        crate::jobs::maintenance::DataDirs {
+            pages: self.cfg.pages_dir(),
+            themes: self.cfg.themes_dir(),
+            media: self.cfg.media_dir(),
+            tmp: self.cfg.tmp_dir(),
         }
     }
 
@@ -177,17 +207,27 @@ struct Sites {
 ///   only, pages host → the files of HTML posts only;
 /// - single/local mode: one host serves all three, admin under `/admin`,
 ///   HTML post files under `/p/`;
+/// - stored images (`/media/…`) answer on the public, admin and one host,
+///   never on the pages host;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
+    // Stored images carry their own headers. Nested as one service on the
+    // public, admin and combined hosts (never the pages host), they own
+    // every path below `/media` and sit outside the public layers (page
+    // cache, theme preview, public CSP) and the admin ones (session, CSRF).
+    let media = web::media::routes().with_state(state.clone());
     let public_routes = || web::public::routes(&state).merge(web::preview::routes());
-    let public = public_routes().with_state(state.clone());
+    let public = public_routes()
+        .with_state(state.clone())
+        .nest_service(web::media::BASE_PATH, media.clone());
     // The public routes serve the site images on the combined host; the
     // admin host gets them here, outside the admin's `no-store` layer.
     let admin = web::admin::routes(&state, true)
         .merge(web::api::routes(&state))
         .merge(web::site_images::routes())
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .nest_service(web::media::BASE_PATH, media.clone());
     // The pages routes carry their own isolation headers. Nested as one
     // service, they own every path below `/p` and sit outside the public
     // layers (page cache, theme preview, public CSP).
@@ -199,7 +239,8 @@ pub fn router(state: AppState) -> Router {
                 .merge(web::api::routes(&state))
                 .with_state(state.clone()),
         )
-        .nest_service(web::pages::base_path(DeployMode::Single), pages.clone());
+        .nest_service(web::pages::base_path(DeployMode::Single), pages.clone())
+        .nest_service(web::media::BASE_PATH, media);
 
     let sites = Sites {
         cfg: state.cfg.clone(),

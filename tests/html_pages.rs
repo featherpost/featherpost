@@ -10,6 +10,7 @@ use featherpost::repo;
 use featherpost::security::preview;
 use featherpost::services::html_posts;
 use featherpost::services::posts;
+use featherpost::services::staging;
 use featherpost::services::users::User;
 use featherpost::web::pages;
 
@@ -67,6 +68,7 @@ async fn draft(app: &TestApp, user: &User) -> i64 {
         user,
         "site.zip",
         Bytes::from(bundle()),
+        staging::upload_permit().await,
     )
     .await
     .unwrap()
@@ -287,6 +289,7 @@ async fn only_the_current_version_of_a_published_live_post_is_public() {
         id,
         "p.html",
         Bytes::copy_from_slice(b"<p>2</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -337,6 +340,7 @@ async fn a_preview_token_serves_any_version_of_a_live_post() {
         id,
         "p.html",
         Bytes::copy_from_slice(b"<p>2</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();

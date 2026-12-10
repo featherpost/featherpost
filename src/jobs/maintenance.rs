@@ -1,6 +1,8 @@
-//! Hourly housekeeping: expired sessions, WAL checkpoint, and the daily and
-//! weekly database checks.
+//! Hourly housekeeping: expired sessions, WAL checkpoint, orphaned
+//! temporary folders, expired import sessions, and the daily and weekly
+//! database checks.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
@@ -24,10 +26,40 @@ pub struct Schedule {
     pub last_weekly: Option<jiff::Timestamp>,
 }
 
+/// The data folders an interrupted upload can leave `.tmp-*` folders in
+/// (see `AppState::data_dirs`).
+#[derive(Clone, Debug)]
+pub struct DataDirs {
+    /// `DATA_DIR/pages`.
+    pub pages: PathBuf,
+    /// `DATA_DIR/themes`.
+    pub themes: PathBuf,
+    /// `DATA_DIR/media`.
+    pub media: PathBuf,
+    /// `DATA_DIR/tmp`.
+    pub tmp: PathBuf,
+}
+
+impl DataDirs {
+    /// The folders whose direct `.tmp-*` children are swept.
+    fn swept(&self) -> Vec<PathBuf> {
+        vec![
+            self.pages.clone(),
+            self.themes.clone(),
+            self.media.clone(),
+            self.tmp.clone(),
+        ]
+    }
+}
+
 /// What one run did.
 #[derive(Debug, Default, PartialEq)]
 pub struct Report {
     pub sessions_removed: u64,
+    /// Orphaned `.tmp-*` folders removed.
+    pub temp_removed: u64,
+    /// Expired import sessions removed.
+    pub imports_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -40,10 +72,16 @@ fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedD
     last.is_none_or(|last| now.duration_since(last) >= every)
 }
 
-/// One maintenance pass at `now`: purge sessions and checkpoint every time,
-/// optimize daily, check integrity weekly. A failing step is logged and
-/// counted; the remaining steps still run.
-pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Report {
+/// One maintenance pass at `now`: purge sessions, sweep temporary folders
+/// older than an hour and expired import sessions, and checkpoint every time, optimize daily, check
+/// integrity weekly. A failing step is logged and counted; the remaining
+/// steps still run.
+pub async fn run(
+    db: &Db,
+    dirs: &DataDirs,
+    now: jiff::Timestamp,
+    schedule: &mut Schedule,
+) -> Report {
     let mut report = Report::default();
 
     match services::auth::purge_expired_sessions(db, now).await {
@@ -53,6 +91,18 @@ pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Repo
             report.failures += 1;
         }
     }
+    let swept = dirs.swept();
+    let since_epoch = now.duration_since(jiff::Timestamp::UNIX_EPOCH);
+    let at = std::time::UNIX_EPOCH + Duration::try_from(since_epoch).unwrap_or_default();
+    // Each folder is logged by the sweep itself; only a crash counts here.
+    match tokio::task::spawn_blocking(move || services::staging::sweep_temp(&swept, at)).await {
+        Ok(n) => report.temp_removed = n,
+        Err(err) => {
+            tracing::warn!(%err, "maintenance: sweeping temporary folders failed");
+            report.failures += 1;
+        }
+    }
+    report.imports_removed = services::import::sweep(&dirs.tmp, now).await;
     match db.checkpoint().await {
         Ok(()) => report.checkpointed = true,
         Err(err) => {
@@ -100,6 +150,7 @@ pub async fn run(db: &Db, now: jiff::Timestamp, schedule: &mut Schedule) -> Repo
 /// (or its sender is dropped).
 pub fn spawn(
     db: Db,
+    dirs: DataDirs,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -109,7 +160,7 @@ pub fn spawn(
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    run(&db, jiff::Timestamp::now(), &mut schedule).await;
+                    run(&db, &dirs, jiff::Timestamp::now(), &mut schedule).await;
                 }
                 changed = shutdown.changed() => {
                     if changed.is_err() || *shutdown.borrow() { break; }
