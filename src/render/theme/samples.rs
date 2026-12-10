@@ -3,6 +3,9 @@
 //! docs/themes.md §5, in the shapes `web::public` builds, so with strict
 //! undefined a theme that uses anything else (a typo, a variable from
 //! another engine) fails before it goes live.
+//!
+//! Each sample page has an id and a path, so a page can be rendered on its
+//! own ([`Theme::render_sample`]) exactly as the check renders it.
 
 use minijinja::value::Serde;
 use minijinja::{Value, context};
@@ -10,14 +13,122 @@ use minijinja::{Value, context};
 use super::load::{ThemeLoadError, jinja_error};
 use super::{Theme, options};
 use crate::render::dates::SiteLanguage;
+use crate::render::doc;
 
-/// One page to render: a contract template and its own variables.
-pub(super) struct Sample {
-    pub(super) template: &'static str,
+/// The origin of the sample HTML post's frame when themes are checked.
+pub const CHECK_FRAME_BASE: &str = "https://pages.example.com";
+
+/// A sample page: what it is called, the contract template it renders and
+/// the path it stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SamplePage {
+    /// Stable id, e.g. `post-html`.
+    pub id: &'static str,
+    /// The contract template, e.g. `post.html`.
+    pub template: &'static str,
     /// What the sample shows, for error messages.
-    pub(super) label: &'static str,
+    pub label: &'static str,
     /// Path of the page, for `section` and `canonical`.
+    pub path: &'static str,
+}
+
+/// Every sample page, in the order the check renders them, with the
+/// `section` of each.
+const PAGES: &[(SamplePage, &str)] = &[
+    (
+        page_of("home", "index.html", "front page with a lead post", "/"),
+        "home",
+    ),
+    (
+        page_of(
+            "page-2",
+            "index.html",
+            "page 2 without a lead post",
+            "/page/2",
+        ),
+        "posts",
+    ),
+    (
+        page_of(
+            "post",
+            "post.html",
+            "post with outline, tags and neighbours",
+            "/posts/mot-ngay",
+        ),
+        "posts",
+    ),
+    (
+        page_of(
+            "post-all-blocks",
+            "post.html",
+            "post with every block type",
+            "/posts/kitchen-sink",
+        ),
+        "posts",
+    ),
+    (
+        page_of(
+            "post-html",
+            "post.html",
+            "embedded HTML post",
+            "/posts/trang-html",
+        ),
+        "posts",
+    ),
+    (
+        page_of("post-preview", "post.html", "post preview", "/preview/42"),
+        "home",
+    ),
+    (
+        page_of("tag", "tag.html", "tag page", "/tags/ha-noi"),
+        "tags",
+    ),
+    (page_of("tags", "tags.html", "all tags", "/tags"), "tags"),
+    (
+        page_of(
+            "search",
+            "search.html",
+            "search with a query",
+            "/search?q=ha+noi",
+        ),
+        "search",
+    ),
+    (
+        page_of(
+            "search-empty",
+            "search.html",
+            "search without a query",
+            "/search",
+        ),
+        "search",
+    ),
+    (
+        page_of("not-found", "404.html", "page not found", "/missing"),
+        "home",
+    ),
+];
+
+const fn page_of(
+    id: &'static str,
+    template: &'static str,
+    label: &'static str,
     path: &'static str,
+) -> SamplePage {
+    SamplePage {
+        id,
+        template,
+        label,
+        path,
+    }
+}
+
+/// The body of the "every block type" sample: an editor document using
+/// every node, mark and font `render::doc` supports.
+const SAMPLE_DOC: &str = include_str!("sample_doc.json");
+
+/// One page to render: a sample page and its own variables.
+pub(super) struct Sample {
+    pub(super) page: SamplePage,
     section: &'static str,
     theme_name: String,
     vars: Value,
@@ -55,7 +166,7 @@ impl Sample {
                 feed => "/feed.xml",
             },
             section => self.section,
-            canonical => format!("https://blog.example.com{}", self.path),
+            canonical => format!("https://blog.example.com{}", self.page.path),
             theme_name => self.theme_name.as_str(),
             year => 2026,
             options => Value::from(Serde(options)),
@@ -72,13 +183,13 @@ fn tag_count(name: &str, slug: &str, count: i64) -> Value {
     context! { name => name, slug => slug, url => format!("/tags/{slug}"), count => count }
 }
 
-/// `post.html` / `PostItem.html` of an HTML post.
-fn html_ref(n: u32, mode: &str) -> Value {
-    context! { url => format!("https://pages.example.com/{n}/v2/index.html"), mode => mode }
+/// `post.html` / `PostItem.html` of an HTML post, framed from `frame_base`.
+fn html_ref(n: u32, mode: &str, frame_base: &str) -> Value {
+    context! { url => format!("{frame_base}/{n}/v2/index.html"), mode => mode }
 }
 
 /// A `PostItem`; number 3 is an HTML post.
-fn post_item(n: u32) -> Value {
+fn post_item(n: u32, frame_base: &str) -> Value {
     let html = n == 3;
     context! {
         title => format!("Bài viết <số {n}>"),
@@ -92,12 +203,12 @@ fn post_item(n: u32) -> Value {
             vec![tag_ref("Hà Nội", "ha-noi"), tag_ref("rust", "rust")]
         },
         kind => if html { "html" } else { "text" },
-        html => html.then(|| html_ref(n, "embedded")),
+        html => html.then(|| html_ref(n, "embedded", frame_base)),
     }
 }
 
 /// A `PostItem` of the search page, with its marked pieces.
-fn search_item(n: u32) -> Value {
+fn search_item(n: u32, frame_base: &str) -> Value {
     let marks = |pieces: &[(&str, bool)]| -> Vec<Value> {
         pieces
             .iter()
@@ -107,7 +218,7 @@ fn search_item(n: u32) -> Value {
     context! {
         title_marks => marks(&[("Bài viết về ", false), ("Hà Nội", true)]),
         summary_marks => marks(&[("Một ngày ở ", false), ("ha noi", true), (" <mùa đông>", false)]),
-        ..post_item(n)
+        ..post_item(n, frame_base)
     }
 }
 
@@ -148,181 +259,198 @@ fn post(preview: bool) -> Value {
     }
 }
 
+/// The `post` whose body uses every block type, rendered from
+/// [`SAMPLE_DOC`] by `render::doc` as a saved post is.
+fn all_blocks_post() -> Value {
+    // Embedded and covered by a test: it always renders.
+    let doc = doc::render(SAMPLE_DOC).unwrap_or_else(|err| panic!("sample_doc.json: {err}"));
+    context! {
+        title => "Mọi khối <trong> một bài",
+        summary => "Tiêu đề, danh sách, bảng, ảnh, video và mọi kiểu chữ",
+        slug => "kitchen-sink",
+        url => "/posts/kitchen-sink",
+        published_at => "2026-12-01T23:30:00Z",
+        body_html => doc.html,
+        tags => vec![tag_ref("Hà Nội", "ha-noi"), tag_ref("rust", "rust")],
+        outline => Value::from(Serde(&doc.outline)),
+        reading_minutes => 3,
+        kind => "text",
+        html => Value::from(()),
+    }
+}
+
 /// The `post` of an embedded HTML post: `body_html` is the server's frame
 /// markup (shape only; the real listener script is left out).
-fn html_post() -> Value {
+fn html_post(frame_base: &str) -> Value {
     context! {
         title => "Trang <HTML> tự làm",
         summary => "",
         slug => "trang-html",
         url => "/posts/trang-html",
         published_at => "2026-12-01T23:30:00Z",
-        body_html => "<div class=\"fp-html-frame\"><iframe src=\"https://pages.example.com/7/v2/index.html\" sandbox=\"allow-scripts allow-popups allow-forms\" loading=\"lazy\" referrerpolicy=\"no-referrer\" title=\"Trang HTML\"></iframe></div>",
+        body_html => format!("<div class=\"fp-html-frame\"><iframe src=\"{frame_base}/7/v2/index.html\" sandbox=\"allow-scripts allow-popups allow-forms\" loading=\"lazy\" referrerpolicy=\"no-referrer\" title=\"Trang HTML\"></iframe></div>"),
         tags => vec![tag_ref("rust", "rust")],
         outline => Vec::<Value>::new(),
         reading_minutes => 2,
         kind => "html",
-        html => html_ref(7, "embedded"),
+        html => html_ref(7, "embedded", frame_base),
     }
 }
 
-/// Every sample page for a theme named `theme_name`.
-pub(super) fn samples(theme_name: &str) -> Vec<Sample> {
-    let sidebar = vec![
+fn sidebar() -> Vec<Value> {
+    vec![
         tag_count("Hà Nội", "ha-noi", 3),
         tag_count("rust", "rust", 1),
-    ];
-    let sample = |template, label, path, section, vars| Sample {
-        template,
-        label,
-        path,
-        section,
-        theme_name: theme_name.to_string(),
-        vars,
-    };
-    vec![
-        sample(
-            "index.html",
-            "front page with a lead post",
-            "/",
-            "home",
-            context! {
-                posts => vec![post_item(2), post_item(3)],
-                lead => post_item(1),
-                page => page(1, 2, None, Some("/page/2")),
-                tags => sidebar.clone(),
-            },
-        ),
-        sample(
-            "index.html",
-            "page 2 without a lead post",
-            "/page/2",
-            "posts",
-            context! {
-                posts => vec![post_item(4)],
-                lead => Value::from(()),
-                page => page(2, 2, Some("/posts"), None),
-                tags => Vec::<Value>::new(),
-            },
-        ),
-        sample(
-            "post.html",
-            "post with outline, tags and neighbours",
-            "/posts/mot-ngay",
-            "posts",
-            context! {
-                post => post(false),
-                older => post_link("Bài cũ", "bai-cu"),
-                newer => post_link("Bài mới", "bai-moi"),
-                preview => false,
-            },
-        ),
-        sample(
-            "post.html",
-            "embedded HTML post",
-            "/posts/trang-html",
-            "posts",
-            context! {
-                post => html_post(),
-                older => Value::from(()),
-                newer => post_link("Bài mới", "bai-moi"),
-                preview => false,
-            },
-        ),
-        sample(
-            "post.html",
-            "post preview",
-            "/preview/42",
-            "home",
-            context! {
-                post => post(true),
-                older => Value::from(()),
-                newer => Value::from(()),
-                preview => true,
-            },
-        ),
-        sample(
-            "tag.html",
-            "tag page",
-            "/tags/ha-noi",
-            "tags",
-            context! {
-                tag => context! { name => "Hà Nội", slug => "ha-noi" },
-                posts => vec![post_item(1), post_item(2)],
-                page => page(1, 3, None, Some("/tags/ha-noi/page/2")),
-            },
-        ),
-        sample(
-            "tags.html",
-            "all tags",
-            "/tags",
-            "tags",
-            context! { tags => sidebar },
-        ),
-        sample(
-            "search.html",
-            "search with a query",
-            "/search?q=ha+noi",
-            "search",
-            context! {
-                query => "ha noi",
-                posts => vec![search_item(1), search_item(2)],
-                page => page(1, 2, None, Some("/search?q=ha+noi&page=2")),
-                total => 12,
-            },
-        ),
-        sample(
-            "search.html",
-            "search without a query",
-            "/search",
-            "search",
-            context! {
-                query => "",
-                posts => Vec::<Value>::new(),
-                page => page(1, 1, None, None),
-                total => 0,
-            },
-        ),
-        sample(
-            "404.html",
-            "page not found",
-            "/missing",
-            "home",
-            context! {},
-        ),
     ]
 }
 
+/// The variables of the sample page `id`; `frame_base` is the origin of
+/// HTML post frames.
+fn vars(id: &str, frame_base: &str) -> Value {
+    match id {
+        "home" => context! {
+            posts => vec![post_item(2, frame_base), post_item(3, frame_base)],
+            lead => post_item(1, frame_base),
+            page => page(1, 2, None, Some("/page/2")),
+            tags => sidebar(),
+        },
+        "page-2" => context! {
+            posts => vec![post_item(4, frame_base)],
+            lead => Value::from(()),
+            page => page(2, 2, Some("/posts"), None),
+            tags => Vec::<Value>::new(),
+        },
+        "post" => context! {
+            post => post(false),
+            older => post_link("Bài cũ", "bai-cu"),
+            newer => post_link("Bài mới", "bai-moi"),
+            preview => false,
+        },
+        "post-all-blocks" => context! {
+            post => all_blocks_post(),
+            older => post_link("Bài cũ", "bai-cu"),
+            newer => Value::from(()),
+            preview => false,
+        },
+        "post-html" => context! {
+            post => html_post(frame_base),
+            older => Value::from(()),
+            newer => post_link("Bài mới", "bai-moi"),
+            preview => false,
+        },
+        "post-preview" => context! {
+            post => post(true),
+            older => Value::from(()),
+            newer => Value::from(()),
+            preview => true,
+        },
+        "tag" => context! {
+            tag => context! { name => "Hà Nội", slug => "ha-noi" },
+            posts => vec![post_item(1, frame_base), post_item(2, frame_base)],
+            page => page(1, 3, None, Some("/tags/ha-noi/page/2")),
+        },
+        "tags" => context! { tags => sidebar() },
+        "search" => context! {
+            query => "ha noi",
+            posts => vec![search_item(1, frame_base), search_item(2, frame_base)],
+            page => page(1, 2, None, Some("/search?q=ha+noi&page=2")),
+            total => 12,
+        },
+        "search-empty" => context! {
+            query => "",
+            posts => Vec::<Value>::new(),
+            page => page(1, 1, None, None),
+            total => 0,
+        },
+        _ => context! {},
+    }
+}
+
+/// The sample page `page` for a theme named `theme_name`.
+fn sample(page: SamplePage, section: &'static str, theme_name: &str, frame_base: &str) -> Sample {
+    Sample {
+        page,
+        section,
+        theme_name: theme_name.to_string(),
+        vars: vars(page.id, frame_base),
+    }
+}
+
+/// Every sample page for a theme named `theme_name`, HTML post frames
+/// served from `frame_base`.
+#[cfg(test)]
+pub(super) fn samples(theme_name: &str, frame_base: &str) -> Vec<Sample> {
+    PAGES
+        .iter()
+        .map(|&(page, section)| sample(page, section, theme_name, frame_base))
+        .collect()
+}
+
+/// `<label>, <lang>[, options: <changed>]`: which sample render failed.
+fn sample_name(page: &SamplePage, language: SiteLanguage, changed: &str) -> String {
+    let options = if changed.is_empty() {
+        String::new()
+    } else {
+        format!(", options: {changed}")
+    };
+    format!("{}, {}{options}", page.label, language.code())
+}
+
 impl Theme {
-    /// Render every contract template with the sample contexts, in both site
-    /// languages, with and without a site logo and icon, with the default
-    /// options and with the variants of [`options::sample_variants`]. The
-    /// first failure names the template at fault and the line.
+    /// Every sample page, in the order [`Theme::check_samples`] renders them.
+    pub fn sample_pages(&self) -> Vec<SamplePage> {
+        PAGES.iter().map(|&(page, _)| page).collect()
+    }
+
+    /// The option sets the check renders with: the defaults first (with an
+    /// empty description), then variants that reach every value, each with
+    /// a short description of what differs from the defaults.
+    pub fn sample_option_sets(&self) -> Vec<(String, serde_json::Value)> {
+        options::sample_variants(&self.options)
+    }
+
+    /// Render the sample page `id` in `language`, with or without a site
+    /// logo and icon, with the resolved `options`; HTML post frames point at
+    /// `frame_base` ([`CHECK_FRAME_BASE`] for the check). A failure names
+    /// the template, the line and the sample (`<label>, <lang>`).
+    pub fn render_sample(
+        &self,
+        id: &str,
+        language: SiteLanguage,
+        branding: bool,
+        options: &serde_json::Value,
+        frame_base: &str,
+    ) -> Result<String, ThemeLoadError> {
+        let &(page, section) = PAGES
+            .iter()
+            .find(|(page, _)| page.id == id)
+            .ok_or_else(|| ThemeLoadError::new(format!("no sample page {id:?}")))?;
+        let sample = sample(page, section, &self.name, frame_base);
+        self.env
+            .get_template(page.template)
+            .and_then(|t| t.render(sample.ctx(language, branding, options)))
+            .map_err(|err| {
+                let mut err = jinja_error(&err, &format!("templates/{}", page.template));
+                err.sample = Some(sample_name(&page, language, ""));
+                err
+            })
+    }
+
+    /// Render every sample page in both site languages, with and without a
+    /// site logo and icon, with every set of [`Theme::sample_option_sets`].
+    /// The first failure names the template at fault, the line and the
+    /// sample.
     pub fn check_samples(&self) -> Result<(), ThemeLoadError> {
-        let variants = options::sample_variants(&self.options);
-        for sample in samples(&self.name) {
-            for (changed, values) in &variants {
+        let sets = self.sample_option_sets();
+        for page in self.sample_pages() {
+            for (changed, values) in &sets {
                 for language in [SiteLanguage::En, SiteLanguage::Vi] {
                     for branding in [false, true] {
-                        let fallback = format!("templates/{}", sample.template);
-                        let rendered = self
-                            .env
-                            .get_template(sample.template)
-                            .and_then(|t| t.render(sample.ctx(language, branding, values)));
-                        if let Err(err) = rendered {
-                            let mut err = jinja_error(&err, &fallback);
-                            let options = if changed.is_empty() {
-                                String::new()
-                            } else {
-                                format!(", options: {changed}")
-                            };
-                            err.message.push_str(&format!(
-                                " [sample: {}, {}{options}]",
-                                sample.label,
-                                language.code()
-                            ));
-                            return Err(err);
-                        }
+                        self.render_sample(page.id, language, branding, values, CHECK_FRAME_BASE)
+                            .map_err(|mut err| {
+                                err.sample = Some(sample_name(&page, language, changed));
+                                err
+                            })?;
                     }
                 }
             }
@@ -339,7 +467,7 @@ mod tests {
 
     use super::*;
     use crate::render::theme::load::builtin_entries;
-    use crate::render::theme::{Theme, ThemeSource};
+    use crate::render::theme::{CONTRACT_TEMPLATES, Theme, ThemeSource};
 
     /// The built-in theme's `theme.toml` renamed `paper`, options kept.
     fn paper_manifest() -> String {
@@ -373,13 +501,13 @@ mod tests {
     }
 
     fn render_sample(theme: &Theme, label: &str, options: &serde_json::Value) -> String {
-        let sample = samples(theme.name())
+        let sample = samples(theme.name(), CHECK_FRAME_BASE)
             .into_iter()
-            .find(|s| s.label == label)
+            .find(|s| s.page.label == label)
             .unwrap();
         theme
             .render(
-                sample.template,
+                sample.page.template,
                 sample.ctx(SiteLanguage::En, false, options),
             )
             .unwrap()
@@ -432,7 +560,7 @@ mod tests {
         );
         let err = theme.check_samples().unwrap_err();
         assert_eq!(err.path.as_deref(), Some("templates/404.html"), "{err}");
-        assert!(err.message.contains("show_toc=false"), "{err}");
+        assert!(err.to_string().contains("show_toc=false"), "{err}");
     }
 
     #[test]
@@ -455,7 +583,7 @@ mod tests {
         );
         let err = theme.check_samples().unwrap_err();
         assert_eq!(err.path.as_deref(), Some("templates/post.html"), "{err}");
-        assert!(err.message.contains("line 2"), "{err}");
+        assert_eq!(err.line, Some(2), "{err}");
     }
 
     #[test]
@@ -463,7 +591,7 @@ mod tests {
         let theme = theme_with("templates/_paging.html", "{{ page.number }} {{ author }}");
         let err = theme.check_samples().unwrap_err();
         assert_eq!(err.path.as_deref(), Some("templates/_paging.html"), "{err}");
-        assert!(err.message.starts_with("line 1: "), "{err}");
+        assert_eq!(err.line, Some(1), "{err}");
         assert!(err.message.contains("author"), "{err}");
     }
 
@@ -516,14 +644,17 @@ mod tests {
             "kind",
             "html",
         ]);
-        let all = samples("default");
+        let all = samples("default", CHECK_FRAME_BASE);
         for (template, _) in per_template {
-            assert!(all.iter().any(|s| s.template == *template), "{template}");
+            assert!(
+                all.iter().any(|s| s.page.template == *template),
+                "{template}"
+            );
         }
         for sample in &all {
             let (_, extra) = per_template
                 .iter()
-                .find(|(t, _)| *t == sample.template)
+                .find(|(t, _)| *t == sample.page.template)
                 .unwrap();
             let expected: BTreeSet<String> = common
                 .iter()
@@ -531,7 +662,7 @@ mod tests {
                 .map(|s| s.to_string())
                 .collect();
             let ctx = sample.ctx(SiteLanguage::En, true, &defaults());
-            assert_eq!(keys(&ctx), expected, "{}", sample.label);
+            assert_eq!(keys(&ctx), expected, "{}", sample.page.label);
             assert_eq!(
                 keys(&ctx.get_attr("options").unwrap()),
                 set(&["accent", "show_toc"])
@@ -579,13 +710,13 @@ mod tests {
             {
                 for item in posts.try_iter().unwrap() {
                     let mut want = post_item.clone();
-                    if sample.template == "search.html" {
+                    if sample.page.template == "search.html" {
                         want.extend(set(&["title_marks", "summary_marks"]));
                     }
-                    assert_eq!(keys(&item), want, "{}", sample.label);
+                    assert_eq!(keys(&item), want, "{}", sample.page.label);
                 }
             }
-            if sample.template == "post.html" {
+            if sample.page.template == "post.html" {
                 assert_eq!(
                     keys(&ctx.get_attr("post").unwrap()),
                     set(&[
@@ -603,7 +734,7 @@ mod tests {
                     ])
                 );
             }
-            if sample.template == "tag.html" {
+            if sample.page.template == "tag.html" {
                 assert_eq!(keys(&ctx.get_attr("tag").unwrap()), set(&["name", "slug"]));
             }
         }
@@ -637,10 +768,10 @@ mod tests {
 
     #[test]
     fn samples_cover_the_listed_cases() {
-        let all = samples("default");
+        let all = samples("default", CHECK_FRAME_BASE);
         let has = |template: &str, test: &dyn Fn(&Value) -> bool| {
             all.iter()
-                .filter(|s| s.template == template)
+                .filter(|s| s.page.template == template)
                 .any(|s| test(&s.ctx(SiteLanguage::En, false, &defaults())))
         };
         let attr = |v: &Value, name: &str| v.get_attr(name).unwrap();
@@ -677,5 +808,248 @@ mod tests {
             && !attr(c, "older").is_none()
             && !attr(c, "newer").is_none()
             && attr(&attr(c, "post"), "outline").len() > Some(0)));
+    }
+
+    #[test]
+    fn a_sample_failure_names_the_sample_apart_from_the_message() {
+        let theme = theme_with("templates/tags.html", "{{ nope }}");
+        let err = theme.check_samples().unwrap_err();
+        assert_eq!(err.sample.as_deref(), Some("all tags, en"), "{err}");
+        assert!(!err.message.contains("[sample"), "{err:?}");
+        assert!(
+            err.to_string().ends_with(" [sample: all tags, en]"),
+            "{err}"
+        );
+
+        let theme = theme_with(
+            "templates/404.html",
+            "{% extends \"base.html\" %}{% block content %}{% if not options.show_toc %}{{ nope }}{% endif %}{% endblock %}",
+        );
+        let err = theme.check_samples().unwrap_err();
+        assert_eq!(
+            err.sample.as_deref(),
+            Some("page not found, en, options: show_toc=false"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn sample_pages_match_the_table() {
+        let theme = Theme::load_builtin().unwrap();
+        let pages: Vec<(&str, &str, &str)> = theme
+            .sample_pages()
+            .iter()
+            .map(|p| (p.id, p.template, p.path))
+            .collect();
+        assert_eq!(
+            pages,
+            [
+                ("home", "index.html", "/"),
+                ("page-2", "index.html", "/page/2"),
+                ("post", "post.html", "/posts/mot-ngay"),
+                ("post-all-blocks", "post.html", "/posts/kitchen-sink"),
+                ("post-html", "post.html", "/posts/trang-html"),
+                ("post-preview", "post.html", "/preview/42"),
+                ("tag", "tag.html", "/tags/ha-noi"),
+                ("tags", "tags.html", "/tags"),
+                ("search", "search.html", "/search?q=ha+noi"),
+                ("search-empty", "search.html", "/search"),
+                ("not-found", "404.html", "/missing"),
+            ]
+        );
+        let ids: BTreeSet<&str> = pages.iter().map(|p| p.0).collect();
+        assert_eq!(ids.len(), pages.len(), "ids are unique");
+        // `base.html` is rendered by every page through `extends`.
+        for template in CONTRACT_TEMPLATES.iter().filter(|t| **t != "base.html") {
+            assert!(pages.iter().any(|p| p.1 == *template), "{template}");
+        }
+        let labels: BTreeSet<&str> = theme.sample_pages().iter().map(|p| p.label).collect();
+        assert_eq!(labels.len(), pages.len(), "labels are unique");
+        let kitchen = theme
+            .sample_pages()
+            .into_iter()
+            .find(|p| p.id == "post-all-blocks")
+            .unwrap();
+        assert_eq!(kitchen.label, "post with every block type");
+    }
+
+    #[test]
+    fn render_sample_is_the_render_the_check_makes() {
+        let theme = Theme::load_builtin().unwrap();
+        let all = samples(theme.name(), CHECK_FRAME_BASE);
+        assert_eq!(all.len(), theme.sample_pages().len());
+        for (_, options) in theme.sample_option_sets() {
+            for sample in &all {
+                for language in [SiteLanguage::En, SiteLanguage::Vi] {
+                    for branding in [false, true] {
+                        let direct = theme
+                            .env
+                            .get_template(sample.page.template)
+                            .unwrap()
+                            .render(sample.ctx(language, branding, &options))
+                            .unwrap();
+                        let via = theme
+                            .render_sample(
+                                sample.page.id,
+                                language,
+                                branding,
+                                &options,
+                                CHECK_FRAME_BASE,
+                            )
+                            .unwrap();
+                        assert_eq!(via, direct, "{} {language:?} {branding}", sample.page.id);
+                    }
+                }
+            }
+        }
+        let err = theme
+            .render_sample(
+                "nope",
+                SiteLanguage::En,
+                false,
+                &defaults(),
+                CHECK_FRAME_BASE,
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("nope"), "{err}");
+    }
+
+    #[test]
+    fn render_sample_names_the_sample_on_failure() {
+        let theme = theme_with("templates/tags.html", "{{ nope }}");
+        let err = theme
+            .render_sample(
+                "tags",
+                SiteLanguage::Vi,
+                true,
+                &defaults(),
+                CHECK_FRAME_BASE,
+            )
+            .unwrap_err();
+        assert_eq!(err.path.as_deref(), Some("templates/tags.html"), "{err}");
+        assert_eq!(err.sample.as_deref(), Some("all tags, vi"), "{err}");
+    }
+
+    #[test]
+    fn frame_base_moves_the_html_post_frame() {
+        let theme = Theme::load_builtin().unwrap();
+        let render = |base: &str| {
+            theme
+                .render_sample("post-html", SiteLanguage::En, false, &defaults(), base)
+                .unwrap()
+        };
+        let kit = render("/_kit/pages");
+        assert!(
+            kit.contains(r#"<iframe src="/_kit/pages/7/v2/index.html""#),
+            "{kit}"
+        );
+        assert!(!kit.contains("pages.example.com"), "{kit}");
+        let check = render(CHECK_FRAME_BASE);
+        assert!(
+            check.contains(r#"<iframe src="https://pages.example.com/7/v2/index.html""#),
+            "{check}"
+        );
+        assert_eq!(CHECK_FRAME_BASE, "https://pages.example.com");
+        // List items of HTML posts point at the frame base too.
+        let home = samples("default", "/_kit/pages").remove(0);
+        let ctx = home.ctx(SiteLanguage::En, false, &defaults());
+        let urls: Vec<String> = ctx
+            .get_attr("posts")
+            .unwrap()
+            .try_iter()
+            .unwrap()
+            .filter_map(|item| {
+                let html = item.get_attr("html").unwrap();
+                (!html.is_none()).then(|| html.get_attr("url").unwrap().to_string())
+            })
+            .collect();
+        assert_eq!(urls, ["/_kit/pages/3/v2/index.html"]);
+    }
+
+    /// Every `type` and `fontFamily` in a document.
+    fn collect(
+        value: &serde_json::Value,
+        types: &mut BTreeSet<String>,
+        fonts: &mut BTreeSet<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                if let Some(t) = map.get("type").and_then(|t| t.as_str()) {
+                    types.insert(t.to_string());
+                }
+                if let Some(f) = map.get("fontFamily").and_then(|f| f.as_str()) {
+                    fonts.insert(f.to_string());
+                }
+                map.values().for_each(|v| collect(v, types, fonts));
+            }
+            serde_json::Value::Array(list) => list.iter().for_each(|v| collect(v, types, fonts)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn the_sample_document_uses_every_node_mark_and_font() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("sample_doc.json")).unwrap();
+        let (mut types, mut fonts) = (BTreeSet::new(), BTreeSet::new());
+        collect(&doc, &mut types, &mut fonts);
+        for name in crate::render::doc::NODES
+            .iter()
+            .chain(crate::render::doc::MARKS)
+        {
+            assert!(types.contains(*name), "{name} is not used");
+        }
+        for (font, _) in crate::render::doc::FONTS {
+            assert!(fonts.contains(*font), "{font} is not used");
+        }
+        let rendered = crate::render::doc::render(include_str!("sample_doc.json")).unwrap();
+        for (_, class) in crate::render::doc::FONTS {
+            assert!(rendered.html.contains(class), "{class}");
+        }
+        assert!(rendered.html.contains("<iframe"), "a video embed");
+        assert!(rendered.html.contains("<th"), "a header cell");
+        assert!(!rendered.outline.is_empty());
+    }
+
+    #[test]
+    fn the_builtin_theme_renders_every_block_type() {
+        let theme = Theme::load_builtin().unwrap();
+        let rendered = crate::render::doc::render(include_str!("sample_doc.json")).unwrap();
+        for language in [SiteLanguage::En, SiteLanguage::Vi] {
+            let out = theme
+                .render_sample(
+                    "post-all-blocks",
+                    language,
+                    true,
+                    &defaults(),
+                    CHECK_FRAME_BASE,
+                )
+                .unwrap();
+            assert!(
+                out.contains(&rendered.html),
+                "the body is the rendered document"
+            );
+            assert!(
+                out.contains(&format!("href=\"#{}\"", rendered.outline[0].id)),
+                "{out}"
+            );
+        }
+        theme.check_samples().unwrap();
+    }
+
+    #[test]
+    fn missing_strings_lists_unknown_keys_sorted() {
+        let theme = theme_with(
+            "templates/404.html",
+            "{% extends \"base.html\" %}{% block content %}{{ t('nope') }}{% endblock %}",
+        );
+        assert!(theme.missing_strings().is_empty());
+        theme.check_samples().unwrap();
+        assert_eq!(
+            theme.missing_strings(),
+            [("en", "nope".to_string()), ("vi", "nope".to_string())]
+        );
+        let builtin = Theme::load_builtin().unwrap();
+        builtin.check_samples().unwrap();
+        assert!(builtin.missing_strings().is_empty());
     }
 }

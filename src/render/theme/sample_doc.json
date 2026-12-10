@@ -1,0 +1,82 @@
+{"type":"doc","content":[
+{"type":"paragraph","content":[{"type":"text","text":"Một bài viết dùng mọi loại khối mà trình soạn thảo có, để theme định dạng tất cả."}]},
+{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Tiêu đề cấp hai"}]},
+{"type":"heading","attrs":{"level":3,"textAlign":"center"},"content":[{"type":"text","text":"Tiêu đề cấp ba"}]},
+{"type":"heading","attrs":{"level":4},"content":[{"type":"text","text":"Tiêu đề cấp bốn"}]},
+{"type":"paragraph","content":[
+ {"type":"text","text":"Đậm","marks":[{"type":"bold"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"nghiêng","marks":[{"type":"italic"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"gạch dưới","marks":[{"type":"underline"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"gạch ngang","marks":[{"type":"strike"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"mã","marks":[{"type":"code"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"liên kết","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"liên kết trong trang","marks":[{"type":"link","attrs":{"href":"#h-tieu-de-cap-hai"}}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"tô sáng","marks":[{"type":"highlight"}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"tô màu vàng","marks":[{"type":"highlight","attrs":{"color":"#ffee00"}}]},
+ {"type":"text","text":", "},
+ {"type":"text","text":"chữ màu","marks":[{"type":"textStyle","attrs":{"color":"#aa3300"}}]},
+ {"type":"text","text":" và "},
+ {"type":"text","text":"đậm nghiêng có liên kết","marks":[{"type":"bold"},{"type":"italic"},{"type":"link","attrs":{"href":"https://example.com/a"}}]},
+ {"type":"text","text":"."},
+ {"type":"hardBreak"},
+ {"type":"text","text":"Dòng sau khi xuống dòng."}
+]},
+{"type":"paragraph","attrs":{"textAlign":"center"},"content":[{"type":"text","text":"Đoạn căn giữa."}]},
+{"type":"paragraph","attrs":{"textAlign":"right"},"content":[{"type":"text","text":"Đoạn căn phải."}]},
+{"type":"paragraph","attrs":{"textAlign":"justify"},"content":[{"type":"text","text":"Đoạn căn đều hai bên, đủ dài để thấy khoảng cách giữa các chữ thay đổi khi dòng được kéo giãn cho thẳng mép."}]},
+{"type":"paragraph","content":[
+ {"type":"text","text":"Literata","marks":[{"type":"textStyle","attrs":{"fontFamily":"Literata"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Be Vietnam Pro","marks":[{"type":"textStyle","attrs":{"fontFamily":"Be Vietnam Pro"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Lora","marks":[{"type":"textStyle","attrs":{"fontFamily":"Lora"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Noto Serif","marks":[{"type":"textStyle","attrs":{"fontFamily":"Noto Serif"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Inter","marks":[{"type":"textStyle","attrs":{"fontFamily":"Inter"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Source Serif 4","marks":[{"type":"textStyle","attrs":{"fontFamily":"Source Serif 4","color":"#2448a8"}}]}
+]},
+{"type":"bulletList","content":[
+ {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Mục thứ nhất"}]}]},
+ {"type":"listItem","content":[
+  {"type":"paragraph","content":[{"type":"text","text":"Mục có danh sách con"}]},
+  {"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Mục con"}]}]}]}
+ ]}
+]},
+{"type":"orderedList","attrs":{"start":3},"content":[
+ {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Bước ba"}]}]},
+ {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Bước bốn"}]}]}
+]},
+{"type":"blockquote","content":[{"type":"paragraph","content":[{"type":"text","text":"Một câu trích dẫn, có thể dài hơn một dòng khi màn hình hẹp."}]}]},
+{"type":"codeBlock","attrs":{"language":"rust"},"content":[{"type":"text","text":"fn main() {\n    println!(\"Xin chào <thế giới>\");\n}"}]},
+{"type":"horizontalRule"},
+{"type":"table","content":[
+ {"type":"tableRow","content":[
+  {"type":"tableHeader","content":[{"type":"paragraph","content":[{"type":"text","text":"Cột"}]}]},
+  {"type":"tableHeader","content":[{"type":"paragraph","content":[{"type":"text","text":"Giá trị"}]}]}
+ ]},
+ {"type":"tableRow","content":[
+  {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"Một"}]}]},
+  {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"1"}]}]}
+ ]},
+ {"type":"tableRow","content":[
+  {"type":"tableCell","attrs":{"colspan":2},"content":[{"type":"paragraph","content":[{"type":"text","text":"Ô gộp hai cột"}]}]}
+ ]}
+]},
+{"type":"image","attrs":{"src":"https://example.com/a.png","alt":"Ảnh minh hoạ","title":"Chú thích ảnh"}},
+{"type":"callout","attrs":{"kind":"note"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Ghi chú."}]}]},
+{"type":"callout","attrs":{"kind":"tip"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Mẹo."}]}]},
+{"type":"callout","attrs":{"kind":"warning"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Cảnh báo."}]}]},
+{"type":"embed","attrs":{"provider":"youtube","id":"dQw4w9WgXcQ"}},
+{"type":"embed","attrs":{"provider":"vimeo","id":"76979871"}},
+{"type":"paragraph","content":[{"type":"text","text":"Hết bài."}]}
+]}

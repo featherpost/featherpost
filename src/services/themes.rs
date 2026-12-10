@@ -21,7 +21,7 @@ use crate::render::theme::{
     BUILTIN_NAME, Theme, ThemeLoadError, ThemeSource, valid_name, valid_version,
 };
 use crate::repo;
-use crate::services::archive::{self, Limits};
+use crate::services::archive::{self, ArchiveError, Limits};
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, staging};
 
@@ -254,39 +254,79 @@ struct Staged {
     sha256: String,
 }
 
-/// A checked upload, before anything is written.
-struct Checked {
-    name: String,
-    version: String,
-    files: Vec<(String, Bytes)>,
-    sha256: String,
+/// A theme zip that passed every check of an upload, before anything is
+/// written.
+#[derive(Debug)]
+pub struct CheckedZip {
+    /// The loaded theme.
+    pub theme: Theme,
+    /// Its files, by path inside the theme.
+    pub files: Vec<(String, Bytes)>,
+    /// SHA-256 of the zip, lowercase hex.
+    pub sha256: String,
 }
 
-/// Unpack and check a theme zip: safe paths, the theme loads, every
-/// template renders with the samples.
-fn check_upload(zip: &[u8]) -> Result<Checked, ServiceError> {
-    let entries = archive::read_zip(zip, &THEME_ZIP_LIMITS)
-        .map_err(|err| refused(err.key(), err.path().map(str::to_string)))?;
+/// Why a theme zip would be refused.
+#[derive(Debug)]
+pub enum ZipCheckError {
+    /// Larger than [`THEME_ZIP_MAX`].
+    TooLarge,
+    /// Not a zip, or unsafe or too large once unpacked.
+    Archive(ArchiveError),
+    /// The theme fails a check (layout, manifest, templates, samples).
+    Theme(ThemeLoadError),
+}
+
+impl ZipCheckError {
+    /// The admin catalog key of the refusal, without `error.` (e.g.
+    /// `theme_invalid`).
+    pub fn code(&self) -> &'static str {
+        let key = match self {
+            Self::TooLarge => "error.theme_too_large",
+            Self::Archive(err) => err.key(),
+            Self::Theme(_) => "error.theme_invalid",
+        };
+        key.strip_prefix("error.").unwrap_or(key)
+    }
+}
+
+/// Check a theme zip exactly as an upload is checked: its size, safe
+/// paths and unpacked limits, the theme loads, and every template renders
+/// with the samples. Nothing is written. The first problem found is the
+/// error.
+pub fn check_zip(zip: &[u8]) -> Result<CheckedZip, ZipCheckError> {
+    if zip.len() > THEME_ZIP_MAX {
+        return Err(ZipCheckError::TooLarge);
+    }
+    let entries = archive::read_zip(zip, &THEME_ZIP_LIMITS).map_err(ZipCheckError::Archive)?;
     let files: Vec<(String, Bytes)> = entries.into_iter().map(|e| (e.path, e.bytes)).collect();
     let theme =
-        Theme::from_entries(files.clone(), ThemeSource::Uploaded).map_err(|err| invalid(&err))?;
-    theme.check_samples().map_err(|err| invalid(&err))?;
+        Theme::from_entries(files.clone(), ThemeSource::Uploaded).map_err(ZipCheckError::Theme)?;
+    theme.check_samples().map_err(ZipCheckError::Theme)?;
     let sha256 = Sha256::digest(zip)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    Ok(Checked {
-        name: theme.name().to_string(),
-        version: theme.version().to_string(),
+    Ok(CheckedZip {
+        theme,
         files,
         sha256,
     })
 }
 
+/// A checked zip refused with exactly the key and detail an upload gets.
+fn zip_refused(err: ZipCheckError) -> ServiceError {
+    match err {
+        ZipCheckError::TooLarge => refused("error.theme_too_large", None),
+        ZipCheckError::Archive(err) => refused(err.key(), err.path().map(str::to_string)),
+        ZipCheckError::Theme(err) => invalid(&err),
+    }
+}
+
 /// Write the files of `checked` to `themes/.tmp-<random>/` (directly in
 /// `themes/`, where the maintenance sweep finds a leftover). On failure the
 /// temporary folder is removed.
-fn write_staged(themes_dir: &Path, checked: Checked) -> anyhow::Result<Staged> {
+fn write_staged(themes_dir: &Path, checked: CheckedZip) -> anyhow::Result<Staged> {
     let tmp = staging::temp_dir_in(themes_dir);
     let size_bytes = staging::write_files(
         &tmp,
@@ -296,8 +336,8 @@ fn write_staged(themes_dir: &Path, checked: Checked) -> anyhow::Result<Staged> {
             .map(|(path, bytes)| (path.as_str(), &bytes[..])),
     )?;
     Ok(Staged {
-        name: checked.name,
-        version: checked.version,
+        name: checked.theme.name().to_string(),
+        version: checked.theme.version().to_string(),
         tmp,
         size_bytes,
         file_count: checked.files.len() as u64,
@@ -324,25 +364,23 @@ pub async fn install(
     zip: &[u8],
     permit: SemaphorePermit<'static>,
 ) -> Result<InstalledTheme, ServiceError> {
-    if zip.len() > THEME_ZIP_MAX {
-        return Err(refused("error.theme_too_large", None));
-    }
     let zip = Bytes::copy_from_slice(zip);
     let (checked, permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
-        (check_upload(&zip), permit)
+        (check_zip(&zip), permit)
     })
     .await
     .map_err(internal)?;
-    let checked = checked?;
-    let exists = |name: &str, version: &str| {
-        refused("error.theme_exists", Some(format!("{name} {version}")))
-    };
-    if repo::themes::find(&parts.db.read, &checked.name, &checked.version)
+    let checked = checked.map_err(zip_refused)?;
+    let (name, version) = (checked.theme.name(), checked.theme.version());
+    if repo::themes::find(&parts.db.read, name, version)
         .await?
         .is_some()
     {
-        return Err(exists(&checked.name, &checked.version));
+        return Err(refused(
+            "error.theme_exists",
+            Some(format!("{name} {version}")),
+        ));
     }
 
     let themes_dir = parts.themes_dir.clone();

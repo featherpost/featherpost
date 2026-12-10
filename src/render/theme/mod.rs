@@ -9,7 +9,7 @@
 //! `date` and `iso` read the language and time zone from it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use jiff::Timestamp;
@@ -26,6 +26,7 @@ mod samples;
 
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
 pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
+pub use samples::{CHECK_FRAME_BASE, SamplePage};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -144,6 +145,8 @@ pub struct Theme {
     env: Environment<'static>,
     assets: Vec<ThemeAsset>,
     options: Vec<OptionDecl>,
+    /// The string catalogs `t()` reads, kept for [`Theme::missing_strings`].
+    catalogs: Arc<Catalogs>,
 }
 
 impl std::fmt::Debug for Theme {
@@ -217,6 +220,21 @@ impl Theme {
         Ok(self.env.get_template(template)?.render(ctx)?)
     }
 
+    /// The `(language, key)` pairs `t()` has not found in this theme's
+    /// catalogs so far, sorted by language, then key.
+    pub fn missing_strings(&self) -> Vec<(&'static str, String)> {
+        let mut missing: Vec<(&'static str, String)> = self
+            .catalogs
+            .missing
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .cloned()
+            .collect();
+        missing.sort();
+        missing
+    }
+
     /// The asset at `path`, only when `hash8` is its current hash.
     pub fn asset(&self, hash8: &str, path: &str) -> Option<&ThemeAsset> {
         self.assets
@@ -250,7 +268,7 @@ impl Catalogs {
     fn parse(en: &str, vi: &str) -> Result<Self, ThemeLoadError> {
         let catalog = |path: &str, src: &str| {
             toml::from_str::<HashMap<String, String>>(src)
-                .map_err(|e| ThemeLoadError::at(path, e.message().to_string()))
+                .map_err(|e| ThemeLoadError::toml(path, src, &e))
         };
         let en = catalog("locales/en.toml", en)?;
         let vi = catalog("locales/vi.toml", vi)?;

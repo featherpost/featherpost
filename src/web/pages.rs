@@ -47,7 +47,8 @@ const RESIZE_PATH: &str = "/_featherpost/resize.js";
 const SANDBOX: &str = "sandbox allow-scripts allow-popups allow-forms";
 
 /// The policy of every pages response in `single` and `local` mode.
-const SANDBOX_CSP: &str = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'";
+pub(crate) const SANDBOX_CSP: &str =
+    "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'";
 
 /// A published current version never changes: a new upload is a new `v{n}`.
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
