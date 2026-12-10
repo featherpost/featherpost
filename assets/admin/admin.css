@@ -1605,18 +1605,25 @@ button.button { cursor: pointer; font-family: inherit; }
 .theme-upload-hint { margin: -10px 0 0; }
 /* Its messages are items of the page column, so an empty box takes no gap. */
 .theme-messages { display: contents; }
+/* Narrower screens: the options panel goes below the cards. From 1200 px
+   (cards area about 610 px or more) the panel sits beside three cards per
+   row; without a panel the cards keep three per row. */
 .themes {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 16px;
 }
 .theme-grid {
-  flex: 2 1 460px;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 14px;
+}
+@media (min-width: 1200px) {
+  .themes { grid-template-columns: minmax(0, 1fr) 280px; }
+  .themes-no-options { grid-template-columns: minmax(0, 1fr); }
+  .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .theme-card {
   display: flex;
@@ -1660,12 +1667,13 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 .theme-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
 }
 .theme-title strong { font-size: 15px; overflow-wrap: anywhere; }
-.theme-title .muted { font-size: 13px; white-space: nowrap; }
+.theme-title .muted { font-size: 13px; overflow-wrap: anywhere; }
 .theme-body .chip { align-self: flex-start; }
 .theme-actions {
   display: flex;
@@ -1677,8 +1685,12 @@ button.button { cursor: pointer; font-family: inherit; }
 .theme-actions form { margin: 0; }
 .theme-actions .button {
   min-height: 36px;
-  padding: 0 12px;
+  padding: 4px 12px;
   font-size: 13px;
+  line-height: 1.3;
+  /* Long labels ("Roll back to this version") wrap inside narrow cards. */
+  white-space: normal;
+  text-align: center;
 }
 .theme-delete { margin-left: auto; }
 .theme-delete summary {
@@ -1708,7 +1720,8 @@ button.button { cursor: pointer; font-family: inherit; }
 .theme-delete-body p { margin: 0; overflow-wrap: anywhere; }
 .theme-delete-body .button { align-self: flex-start; }
 .theme-options {
-  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1751,7 +1764,7 @@ button.button { cursor: pointer; font-family: inherit; }
     height: 96px;
     border-radius: 8px;
   }
-  .theme-thumb-name { font-size: 14px; padding: 0 6px; }
+  .theme-thumb-name { font-size: 12px; line-height: 1.25; padding: 0 6px; }
   .theme-body { padding: 0; }
   .theme-actions .button { min-height: 44px; }
   .theme-delete summary { width: 44px; height: 44px; }

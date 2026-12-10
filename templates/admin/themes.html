@@ -18,7 +18,7 @@
 {%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
 {%- if saved %}<p class="notice" role="status">{{ t(saved.key, theme=saved.theme) }}</p>{% endif %}
 </div>
-<div class="themes">
+<div class="themes{% if not options %} themes-no-options{% endif %}">
 <div class="theme-grid">
 {%- for theme in themes %}
 <article class="theme-card{% if theme.state == 'active' %} is-active{% endif %}" data-theme="{{ theme.key }}">
