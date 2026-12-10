@@ -283,6 +283,19 @@ async fn the_post_page_shows_the_cover_above_the_title_and_in_og_image() {
         "{page}"
     );
 
+    // The front page's lead post shows its cover first.
+    let (_, _, home) = get(&app, BLOG, "/").await;
+    assert!(
+        home.contains(&format!(
+            r#"<img class="lead-cover" src="/media/{path}" alt="" width="3000" height="2000" srcset="/media/{stem}-640.webp 640w, "#
+        )),
+        "{home}"
+    );
+    assert!(
+        home.contains(r#"sizes="(max-width: 760px) 100vw, 760px" loading="eager" fetchpriority="high" decoding="async">"#),
+        "{home}"
+    );
+
     // Lists show a small cover, loaded lazily.
     let (_, _, list) = get(&app, BLOG, "/posts").await;
     assert!(
@@ -355,6 +368,12 @@ async fn the_editor_saves_shows_and_removes_the_cover() {
         "{body}"
     );
     assert!(body.contains(r#"name="cover_media_id" value="""#), "{body}");
+    // The slot and "Change" need JavaScript: hidden until it shows them.
+    assert!(
+        body.contains(r#"<button class="cover-slot" type="button" id="cover-slot" hidden"#),
+        "{body}"
+    );
+    assert!(body.contains(r#"id="cover-change" hidden>"#), "{body}");
 
     let media_s = media.to_string();
     let (status, headers, _) = post_form_from(
@@ -522,4 +541,78 @@ async fn without_javascript_the_library_chooses_the_cover() {
     .await;
     assert_eq!(status, 200);
     assert!(!body.contains("/cover\""), "{body}");
+}
+
+#[tokio::test]
+async fn an_upload_while_choosing_stays_in_the_choice_and_html_posts_go_back_home() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = user(&app).await;
+    let id = posts::create_with(&app.db, &user, &draft("Post", EMPTY_DOC, None))
+        .await
+        .unwrap();
+    let (_, _, body) = get_with(
+        &app,
+        LOCAL,
+        &format!("/admin/media?pick=post:{id}"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert!(
+        body.contains(&format!(r#"action="/admin/media?pick=post:{id}" enctype"#)),
+        "{body}"
+    );
+    let (status, headers, _) = post_multipart(
+        &app,
+        LOCAL,
+        &format!("/admin/media?pick=post:{id}"),
+        &cookie,
+        Some(CSRF),
+        "new.jpg",
+        &jpeg(300, 200, 9),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        format!("/admin/media?pick=post%3A{id}")
+    );
+
+    // An HTML post's cover form returns to the HTML post's page.
+    let (media, _) = store(&app, 800, 600, "").await;
+    let page = b"<!doctype html><html><head><title>T</title></head><body>x</body></html>";
+    let html_id = featherpost::services::html_posts::create(
+        &app.state.html_parts(),
+        &user,
+        "demo.html",
+        axum::body::Bytes::from_static(page),
+        featherpost::services::staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
+    let media_s = media.to_string();
+    let (status, headers, _) = post_form_from(
+        &app,
+        LOCAL,
+        &format!("/admin/posts/{html_id}/cover"),
+        &cookie,
+        &form(&[("media_id", &media_s)]),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        format!("/admin/posts/{html_id}/html?saved=cover")
+    );
+    assert_eq!(cover_of(&app, html_id).await, Some(media));
+    let (_, _, page) = get_with(
+        &app,
+        LOCAL,
+        &format!("/admin/posts/{html_id}/html?saved=cover"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert!(page.contains("Cover image saved."), "{page}");
 }

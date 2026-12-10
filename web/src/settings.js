@@ -102,6 +102,11 @@ export function mountSettings({ form, t, chooseCover = null }) {
   const cover = document.getElementById("post-cover");
   const slot = document.getElementById("cover-slot");
   const coverActions = document.getElementById("cover-actions");
+  // The slot and "Change" are hidden in the page: without JavaScript they
+  // could not open the dialog. (A trashed post shows them disabled.)
+  const change = document.getElementById("cover-change");
+  if (slot) slot.hidden = false;
+  if (change) change.hidden = false;
   if (cover && slot && chooseCover) {
     const showCover = (item) => {
       cover.value = item ? String(item.id) : "";
@@ -117,7 +122,7 @@ export function mountSettings({ form, t, chooseCover = null }) {
     };
     const choose = () => chooseCover(showCover);
     slot.addEventListener("click", choose);
-    document.getElementById("cover-change")?.addEventListener("click", choose);
+    change?.addEventListener("click", choose);
     document.getElementById("cover-remove")?.addEventListener("click", (event) => {
       event.preventDefault();
       showCover(null);

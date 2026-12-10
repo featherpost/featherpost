@@ -4,7 +4,9 @@
 <div class="layout">
 <div class="main-column">
 {% if lead %}<article class="lead">
-<p class="eyebrow">{{ t('home.lead') }}{% if lead.tags %} · <a href="{{ lead.tags[0].url }}">{{ lead.tags[0].name }}</a>{% endif %}</p>
+{#- The newest post is above the fold: its cover loads first. #}
+{% if lead.cover %}<img class="lead-cover" src="{{ lead.cover.url }}" alt="" width="{{ lead.cover.width }}" height="{{ lead.cover.height }}"{% if lead.cover.srcset %} srcset="{{ lead.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} loading="eager" fetchpriority="high" decoding="async">
+{% endif %}<p class="eyebrow">{{ t('home.lead') }}{% if lead.tags %} · <a href="{{ lead.tags[0].url }}">{{ lead.tags[0].name }}</a>{% endif %}</p>
 <h2 class="lead-title"><a href="{{ lead.url }}">{{ lead.title }}</a></h2>
 {% if lead.summary %}<p class="lead-summary">{{ lead.summary }}</p>
 {% endif %}<p class="meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time> · {{ t('post.minutes', n=lead.reading_minutes) }}</p>

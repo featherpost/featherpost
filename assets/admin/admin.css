@@ -1355,6 +1355,8 @@ button.button { cursor: pointer; font-family: inherit; }
   overflow: hidden;
 }
 
+.cover-slot[hidden], #cover-change[hidden] { display: none; }
+.cover-preview { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; }
 .cover-slot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .cover-slot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cover-actions { display: flex; flex-wrap: wrap; gap: 8px; }

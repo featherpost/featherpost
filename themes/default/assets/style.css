@@ -877,6 +877,17 @@ main.wrap {
   font-weight: 500;
 }
 
+.lead-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  margin: 0 0 20px;
+  border-radius: 8px;
+  background: var(--chip);
+}
+
 .post-cover {
   display: block;
   width: 100%;

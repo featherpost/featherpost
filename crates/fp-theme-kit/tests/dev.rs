@@ -692,6 +692,14 @@ async fn the_starter_shows_the_sample_cover() {
     assert!(post.body.contains("og:image"), "{}", post.body);
     let home = get(&app, "/").await;
     assert_eq!(home.status, StatusCode::OK);
+    assert!(
+        home.body.contains(&format!(
+            r#"<img class="lead-cover" src="{}""#,
+            esc(fp_theme::SAMPLE_COVER_URL)
+        )),
+        "{}",
+        home.body
+    );
     let page_2 = get(&app, "/page/2").await;
     assert!(
         page_2.body.contains(r#"class="entry-cover""#),

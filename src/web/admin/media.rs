@@ -185,11 +185,13 @@ async fn show(
 }
 
 /// `POST /admin/media`: store each file in turn under the one upload slot.
-/// All stored: back to the page with the last one open. Otherwise the page
+/// All stored: back to the page with the last one open (while choosing a
+/// cover, `?pick=` in the action: back to that choice). Otherwise the page
 /// lists what was refused (the stored ones are kept).
 async fn upload(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
+    Query(place): Query<Place>,
     csrf: CsrfToken,
     headers: HeaderMap,
     mut upload: CsrfUploadToFile<MediaUpload>,
@@ -205,10 +207,19 @@ async fn upload(
     let _ = tokio::task::spawn_blocking(move || staging::remove_dir(&cleanup)).await;
     let (last, errors) = result?;
     drop(permit);
+    let spot = Place {
+        pick: place.pick,
+        ..Place::default()
+    }
+    .spot();
     if errors.is_empty()
         && let Some(id) = last
     {
-        return Ok(Redirect::to(&format!("/admin/media?id={id}")).into_response());
+        let url = match spot.pick {
+            Some(_) => spot.url(1, &[]),
+            None => format!("/admin/media?id={id}"),
+        };
+        return Ok(Redirect::to(&url).into_response());
     }
     let status = if last.is_some() {
         StatusCode::OK
@@ -220,7 +231,6 @@ async fn upload(
         errors,
         ..Extras::default()
     };
-    let spot = Place::default().spot();
     render(&state, &headers, &current, &csrf, &spot, status, extras).await
 }
 

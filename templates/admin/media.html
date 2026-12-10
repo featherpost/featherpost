@@ -6,7 +6,7 @@
 {% block content %}
 <div class="page-head media-head">
 <h1>{{ t("nav.media") }} <span class="muted media-total">{{ t(count_key, n=count) }} · {{ total_size }}</span><span class="muted media-total-short">{{ count }}</span></h1>
-<form class="media-upload" id="media-upload" method="post" action="/admin/media" enctype="multipart/form-data">
+<form class="media-upload" id="media-upload" method="post" action="/admin/media{% if pick %}?pick=post:{{ pick.id }}{% endif %}" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <label class="button button-primary media-upload-button" title="{{ t('media.upload') }}">{{ icon("upload", 18) }}<span class="media-upload-text">{{ t("media.upload") }}</span><input class="visually-hidden" type="file" name="file" multiple required accept="image/png,image/jpeg,image/gif,image/webp" data-auto-submit aria-describedby="media-upload-hint"></label>
 <button class="button" type="submit">{{ t("settings.upload") }}</button>

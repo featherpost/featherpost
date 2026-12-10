@@ -30,7 +30,7 @@
 {% endif %}
 <article class="post">
 {#- Above the fold: loaded first, not lazily. #}
-{% if post.cover %}<img class="post-cover" src="{{ post.cover.url }}" alt="{{ post.cover.alt }}" width="{{ post.cover.width }}" height="{{ post.cover.height }}"{% if post.cover.srcset %} srcset="{{ post.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} fetchpriority="high">
+{% if post.cover %}<img class="post-cover" src="{{ post.cover.url }}" alt="{{ post.cover.alt }}" width="{{ post.cover.width }}" height="{{ post.cover.height }}"{% if post.cover.srcset %} srcset="{{ post.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} fetchpriority="high" decoding="async">
 {% endif %}<header class="post-header">
 <h1>{{ post.title }}</h1>
 <p class="entry-meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time>

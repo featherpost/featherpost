@@ -855,6 +855,15 @@ mod tests {
             )),
             "{post}"
         );
+        let home = render_sample(&theme, "front page with a lead post", &defaults());
+        let lead = home
+            .find("<img class=\"lead-cover\"")
+            .expect("the lead's cover");
+        assert!(lead < home.find("lead-title").unwrap(), "{home}");
+        assert!(
+            home.contains(r#"loading="eager" fetchpriority="high" decoding="async""#),
+            "{home}"
+        );
         let preview = render_sample(&theme, "post preview", &defaults());
         assert!(!preview.contains("post-cover"), "{preview}");
         assert!(!preview.contains("og:image"), "{preview}");

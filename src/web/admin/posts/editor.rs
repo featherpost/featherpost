@@ -304,7 +304,16 @@ pub(crate) async fn set_cover(
         value => Some(value.parse().map_err(|_| AppError::Unprocessable)?),
     };
     match posts::set_cover(&state.db, &current.user, id, cover).await {
-        Ok(()) => Ok(Redirect::to(&format!("/admin/posts/{id}/edit?saved=cover")).into_response()),
+        Ok(()) => {
+            // An HTML post has its own page; the editor would redirect
+            // there and drop the notice.
+            let page = if posts::get(&state.db, id).await?.kind == "html" {
+                "html"
+            } else {
+                "edit"
+            };
+            Ok(Redirect::to(&format!("/admin/posts/{id}/{page}?saved=cover")).into_response())
+        }
         // The edit page explains that the post is in the trash.
         Err(ServiceError::Conflict("in_trash")) => {
             Ok(Redirect::to(&format!("/admin/posts/{id}/edit")).into_response())
