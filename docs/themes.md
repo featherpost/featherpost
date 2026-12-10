@@ -332,6 +332,8 @@ admin to the public host with a signed link valid for 30 minutes
 opens `/`. For that browser only, the whole public site (home, posts, tags,
 search, 404) then renders in the previewed theme with its saved options and a
 banner with an exit link (`/preview/theme/exit`, which clears the cookie).
+Activating a theme ends every preview started before it, so the admin sees
+the theme just activated.
 Preview pages are never cached and carry `no-store` and `noindex`. Other
 visitors keep seeing the active theme. Details: [security](security.md#42-sessions-and-cookies).
 

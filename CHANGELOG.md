@@ -43,6 +43,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A theme error about TOML syntax in `theme.toml` or a catalog names the line.
 
 ### Fixed
+- Activating a theme ends a theme preview started before it, so the browser that previewed another theme sees the theme just activated instead of the preview for up to 30 minutes.
 - A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
 
