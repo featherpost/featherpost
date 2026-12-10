@@ -153,12 +153,14 @@ pub fn convert(
     let mut b = Builder::new(resolve, opts, scan.defined, scan.h1s >= 2, remove_h1);
     for event in Parser::new_ext(body, parse_options()) {
         b.event(event);
-        if b.size > doc::MAX_JSON_BYTES {
+        if b.size + b.pending > doc::MAX_JSON_BYTES {
             return Err(MarkdownError::TooLong);
         }
     }
     let doc = b.finish();
-    if serde_json::to_string(&doc).map_or(true, |s| s.len() > doc::MAX_JSON_BYTES) {
+    if b.size > doc::MAX_JSON_BYTES
+        || serde_json::to_string(&doc).map_or(true, |s| s.len() > doc::MAX_JSON_BYTES)
+    {
         return Err(MarkdownError::TooLong);
     }
     let external = b.links_external;
@@ -173,6 +175,15 @@ pub fn convert(
         raw_html_removed: b.raw_html_removed,
         invalid_utf8,
     })
+}
+
+/// `{"type":"hardBreak"},`
+const HARD_BREAK_LEN: usize = 21;
+
+/// Estimated JSON bytes of a text node: `{"type":"text","text":""},`, the
+/// text and the marks.
+fn text_len(text: &str, marks: &Marks) -> usize {
+    26 + text.len() + marks.json_len()
 }
 
 fn one_line(s: &str) -> String {
@@ -309,6 +320,20 @@ impl Marks {
         }
         out
     }
+
+    /// Bytes `json` adds to a text node: `"marks":[…],` and each mark.
+    fn json_len(&self) -> usize {
+        if self.code {
+            return 26;
+        }
+        let mut n = self.link.as_ref().map_or(0, |l| 37 + l.href.len());
+        for (on, len) in [(self.bold, 16), (self.italic, 18), (self.strike, 18)] {
+            if on {
+                n += len;
+            }
+        }
+        if n > 0 { n + 11 } else { 0 }
+    }
 }
 
 #[derive(Debug)]
@@ -400,8 +425,13 @@ struct Builder<'r, 'o> {
     footnote_defs: HashMap<String, Vec<Value>>,
     /// Labels in definition order.
     footnote_defined_order: Vec<String>,
-    /// A lower bound of the JSON size so far.
+    /// An estimate of the JSON size of the nodes built so far (escapes
+    /// not counted).
     size: usize,
+    /// The same estimate for the inline content buffered in `sink`, not
+    /// yet built: counted as it arrives, so one long paragraph is refused
+    /// before it is held whole.
+    pending: usize,
     links_external: Unique,
     links_dropped: Unique,
     /// The links last listed as external and as lost to a code span, to
@@ -445,6 +475,7 @@ impl<'r, 'o> Builder<'r, 'o> {
             footnote_defs: HashMap::new(),
             footnote_defined_order: Vec::new(),
             size: 0,
+            pending: 0,
             links_external: Unique::default(),
             links_dropped: Unique::default(),
             last_external: None,
@@ -456,22 +487,23 @@ impl<'r, 'o> Builder<'r, 'o> {
     // ---- node construction (counted towards the size bound) ----
 
     fn node(&mut self, ty: &str, attrs: Option<Value>, content: Vec<Value>) -> Value {
-        // `{"type":""}` plus the name; attributes and commas not counted.
-        self.size += 11 + ty.len();
+        // `{"type":""},` plus the name, `"attrs":…,` and `"content":[]`.
+        self.size += 12 + ty.len();
         let mut m = Map::new();
         m.insert("type".into(), ty.into());
         if let Some(a) = attrs {
+            self.size += 9 + a.to_string().len();
             m.insert("attrs".into(), a);
         }
         if !content.is_empty() {
+            self.size += 12;
             m.insert("content".into(), Value::Array(content));
         }
         Value::Object(m)
     }
 
     fn text_node(&mut self, text: String, marks: &Marks) -> Value {
-        // `{"type":"text","text":""}`, plus the link's href when linked.
-        self.size += 25 + text.len() + marks.link.as_ref().map_or(0, |l| l.href.len());
+        self.size += text_len(&text, marks);
         let mut m = Map::new();
         m.insert("type".into(), "text".into());
         m.insert("text".into(), text.into());
@@ -914,15 +946,24 @@ impl<'r, 'o> Builder<'r, 'o> {
         {
             *text = text.trim_start().to_string();
         }
-        match (inlines.last_mut(), inline) {
-            (_, Inline::Text(text, _)) if text.is_empty() => {}
+        let added = match (inlines.last_mut(), inline) {
+            (_, Inline::Text(text, _)) if text.is_empty() => 0,
             (Some(Inline::Text(prev, prev_marks)), Inline::Text(text, marks))
                 if *prev_marks == marks =>
             {
                 prev.push_str(&text);
+                text.len()
             }
-            (_, inline) => inlines.push(inline),
-        }
+            (_, inline) => {
+                let len = match &inline {
+                    Inline::Text(text, marks) => text_len(text, marks),
+                    Inline::Break => HARD_BREAK_LEN,
+                };
+                inlines.push(inline);
+                len
+            }
+        };
+        self.pending += added;
     }
 
     /// Close the open paragraph, heading or code block.
@@ -937,6 +978,7 @@ impl<'r, 'o> Builder<'r, 'o> {
                 after,
                 ..
             }) => {
+                self.pending = 0;
                 if !removed {
                     let content = self.inline_json(inlines);
                     if !content.is_empty() {
@@ -965,6 +1007,7 @@ impl<'r, 'o> Builder<'r, 'o> {
     }
 
     fn emit_paragraph(&mut self, align: Option<&'static str>, inlines: Vec<Inline>) {
+        self.pending = 0;
         let content = self.inline_json(inlines);
         if !content.is_empty() {
             let p = self.paragraph(align, content);
@@ -975,12 +1018,21 @@ impl<'r, 'o> Builder<'r, 'o> {
     /// Link bare URLs, trim the edges, drop empty runs, build the nodes.
     fn inline_json(&mut self, inlines: Vec<Inline>) -> Vec<Value> {
         let mut runs: Vec<Inline> = Vec::with_capacity(inlines.len());
+        // What linking bare URLs adds to the estimate: two more text
+        // nodes and a link mark per URL.
+        let mut linked_len = 0;
         for inline in inlines {
             match inline {
                 Inline::Text(text, marks) if !marks.code && marks.link.is_none() => {
                     let mut last = 0;
                     for (start, end) in bare_urls(&text) {
                         let url = &text[start..end];
+                        linked_len += 2 * 26 + 48 + url.len();
+                        if self.size + linked_len > doc::MAX_JSON_BYTES {
+                            // Too long already: the caller refuses the file.
+                            self.size += linked_len;
+                            return Vec::new();
+                        }
                         runs.push(Inline::Text(text[last..start].to_string(), marks.clone()));
                         let linked = Marks {
                             link: Some(Rc::new(Link {
@@ -1093,7 +1145,6 @@ impl<'r, 'o> Builder<'r, 'o> {
         });
         let node = match resolved {
             Resolved::Src(url) if valid_image_src(&url) => {
-                self.size += url.len() + alt.len() + title.map_or(0, str::len);
                 let mut attrs = json!({"src": url, "alt": alt});
                 if let Some(title) = title {
                     attrs["title"] = title.into();
@@ -2002,6 +2053,25 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(conv_bytes(md.as_bytes()), Err(MarkdownError::TooLong));
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        // One paragraph of short formatted runs: refused while the runs are
+        // buffered, long before the end of the paragraph.
+        let md = "*a* ".repeat(MD_FILE_MAX / 4);
+        let mut resolve = test_resolve;
+        let opts = Options {
+            missing_label: &label,
+        };
+        let mut b = Builder::new(&mut resolve, &opts, HashSet::new(), false, false);
+        let mut events = 0;
+        for event in Parser::new_ext(&md, parse_options()) {
+            b.event(event);
+            events += 1;
+            if b.size + b.pending > doc::MAX_JSON_BYTES {
+                break;
+            }
+        }
+        assert!(b.size + b.pending > doc::MAX_JSON_BYTES);
+        assert!(events < 400_000, "{events} events");
+        assert_eq!(conv_bytes(md.as_bytes()), Err(MarkdownError::TooLong));
         let md: String = (0..5_000).map(|i| format!("[^{i}]:x\n")).collect();
         let c = conv(&md);
         let list = c.doc["content"].as_array().unwrap().last().unwrap().clone();
