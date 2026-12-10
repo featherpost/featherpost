@@ -134,11 +134,16 @@ async fn upload_creates_a_draft_listed_with_an_html_chip() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
 
-    // The posts page offers the upload next to "Write a post".
+    // The posts page has two actions: import (which takes .html and .zip
+    // pages too) and "Write a post"; the upload form has no button of its own.
     let (status, _, body) = page(&app, &cookie, "/admin/posts").await;
     assert_eq!(status, 200);
-    assert!(body.contains(r#"href="/admin/posts/html/new""#), "{body}");
-    assert!(body.contains("New HTML post"));
+    let head = body.split(r#"<div class="actions">"#).nth(1).unwrap();
+    let head = head.split("</div>").next().unwrap();
+    assert_eq!(head.matches("<a ").count(), 2, "{head}");
+    assert!(head.contains(r#"href="/admin/import""#), "{head}");
+    assert!(head.contains(r#"href="/admin/posts/new""#), "{head}");
+    assert!(!body.contains(r#"href="/admin/posts/html/new""#), "{body}");
 
     let (status, _, body) = page(&app, &cookie, "/admin/posts/html/new").await;
     assert_eq!(status, 200, "{body}");
@@ -834,7 +839,8 @@ async fn pages_are_in_vietnamese_for_a_vietnamese_account() {
         .await
         .unwrap();
     let (_, _, list) = page(&app, &cookie, "/admin/posts").await;
-    assert!(list.contains("Bài HTML mới"), "{list}");
+    assert!(list.contains(r#"href="/admin/import""#), "{list}");
+    assert!(list.contains("Nhập .md"), "{list}");
     let (_, _, new) = page(&app, &cookie, "/admin/posts/html/new").await;
     assert!(new.contains("Bài HTML mới"));
     let (_, _, body) = page(&app, &cookie, &format!("/admin/posts/{id}/html")).await;

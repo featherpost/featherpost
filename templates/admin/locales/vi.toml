@@ -494,7 +494,6 @@
 "error.theme_missing" = "Hãy chọn một tệp theme .zip trước."
 
 # HTML posts
-"posts.new_html" = "Bài HTML mới"
 "posts.import" = "Nhập .md / .html"
 "posts.kind_html" = "HTML"
 "html.new_title" = "Bài HTML mới"
