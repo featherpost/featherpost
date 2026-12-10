@@ -876,6 +876,25 @@ main.wrap {
   margin-top: 0;
 }
 
+/* An HTML post: its page in a frame. The default height holds until the
+   page reports its own; the server's listener then sets it. */
+.fp-html-frame iframe {
+  width: 100%;
+  height: 80vh;
+  border: 0;
+  display: block;
+}
+
+.html-fullscreen-link {
+  margin: 16px 0 0;
+  font-family: var(--ui);
+  font-size: 15px;
+}
+
+.html-fullscreen-link a {
+  color: var(--muted);
+}
+
 .prose p,
 .prose ul,
 .prose ol,

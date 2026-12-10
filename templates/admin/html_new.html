@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("html.new_title") }}{% endblock %}
+{% block content %}
+<div class="page-head html-head">
+<div class="html-head-text">
+<a class="back-link" href="/admin/posts">{{ icon("back") }}{{ t("nav.posts") }}</a>
+<h1>{{ t("html.new_title") }}</h1>
+</div>
+</div>
+<div class="html-new">
+<section class="card html-drop" aria-labelledby="html-drop-heading">
+{{ icon("upload", 40) }}
+<h2 id="html-drop-heading">{{ t("html.upload_heading") }}</h2>
+<p class="muted">{{ t("html.upload_text") }}</p>
+{#- Filled by admin.js when the picked file is too large to send. #}
+<div class="html-messages" id="html-upload-alerts">
+{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+</div>
+<form class="html-upload" method="post" action="/admin/posts/html/new" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button button-primary">{{ icon("upload", 18) }}{{ t("html.choose_file") }}<input class="visually-hidden" type="file" name="file" accept="{{ accept }}" required data-auto-submit data-alerts="html-upload-alerts" data-max-bytes="{{ max_bytes }}" data-too-large="{{ t('error.html_upload_too_large') }}"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</section>
+<aside class="card html-accepts" aria-labelledby="html-accepts-heading">
+<h2 id="html-accepts-heading">{{ t("html.accepts_title") }}</h2>
+<ul>
+<li>{{ t("html.accepts_page") }}</li>
+<li>{{ t("html.accepts_zip") }}</li>
+<li class="muted">{{ t("html.accepts_skipped") }}</li>
+<li class="muted">{{ t("html.accepts_draft") }}</li>
+</ul>
+</aside>
+</div>
+{% endblock %}

@@ -11,11 +11,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - Theme options: a theme declares `[[options]]` in `theme.toml` (colour, select, boolean, text); the admin shows a form and templates read `options.<key>`. Values are kept per theme name across versions.
 - Theme preview: the whole public site renders in another theme for one browser only (cookie on the public host, 30 minutes, never cached, banner with an exit link).
 - Optional `assets/screenshot.png` shown on a theme's card.
+- Static HTML posts: upload a `.html` page (at most 10 MB) or a `.zip` of a page with its CSS, JavaScript, images and fonts (at most 100 MB, each HTML file in it at most 10 MB) as a new draft; one upload runs at a time (a second one waits); files of other types are skipped and listed. Each upload is an immutable version; upload a new version or switch back to an older one at any time. Title, link, tags, description and display mode are edited on the post's own admin page; publishing, scheduling, trash and purge work as for text posts.
+- HTML posts are shown inside the theme in a sandboxed frame that grows and shrinks with the page (no inner scroll bar), or full screen under a thin bar with the blog's name. They appear in lists, tags, search, the sitemap and the feed, with an excerpt and reading time taken from the page's text (its first 100 000 characters).
+- HTML post files are served by the app from the pages host (`split`) or under `/p/` (`single`, `local`), each response with its isolation headers (a CSP sandbox in every mode). Pages and text files are served as UTF-8. Only the current version of a published post is public; previews use a signed 30-minute link.
+- Theme contract v1 gains optional `post.kind` and `post.html` (`{ url, mode }`); for an HTML post `post.body_html` is the frame. The built-in theme shows an "Open full screen" link.
 
 ### Changed
 - Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.
 - A theme that fails to load at startup is logged and the built-in theme is served (the setting is kept, the Themes page warns); a page that fails with an uploaded theme is rendered by the built-in theme.
 - The mobile "More" page describes Themes as "Upload, preview and switch themes".
+- Caddy no longer serves the pages host or `/p/` from disk: both are proxied to the app (see `deploy/`). A self-managed proxy must forward them too.
+- The rich-text editor, revisions and autosave refuse HTML posts (the editor link opens the HTML post's page).
+- Development note: migration `0008_html_posts.sql` changed while this release was being built. A database created by an earlier build of this work fails the migration check; delete it (or the dev data directory) and start again. Released databases are not affected.
 
 ## [0.1.0] - UNRELEASED-DATE
 

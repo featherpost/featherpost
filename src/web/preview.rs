@@ -15,8 +15,9 @@ use crate::error::AppError;
 use crate::security::preview;
 use crate::services;
 use crate::web::cookies;
-use crate::web::public;
+use crate::web::frame;
 use crate::web::public::theme_preview::{self, Resolved};
+use crate::web::public::{self, Framed};
 
 /// Nothing runs and nothing is sent anywhere; the theme's styles and fonts,
 /// images and embeds may load.
@@ -89,10 +90,10 @@ async fn show(
     Path(token): Path<String>,
     req_headers: HeaderMap,
 ) -> Response {
-    let mut res = match render(&state, &req_headers, &token).await {
-        Ok(html) => html.into_response(),
+    let (mut res, csp) = match render(&state, &req_headers, &token).await {
+        Ok((html, framed)) => (html.into_response(), preview_csp(&state, &framed)),
         // Expired, tampered, unknown or trashed: the same plain 404.
-        Err(err) => err.into_response(),
+        Err(err) => (err.into_response(), PREVIEW_CSP.to_string()),
     };
     let headers = res.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -106,16 +107,27 @@ async fn show(
     );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(PREVIEW_CSP),
+        HeaderValue::from_str(&csp).unwrap_or_else(|_| HeaderValue::from_static(PREVIEW_CSP)),
     );
     res
+}
+
+/// The preview policy; a preview of an HTML post may also frame the pages
+/// origin and, when embedded, run the height listener.
+fn preview_csp(state: &AppState, framed: &Framed) -> String {
+    let script = match framed {
+        Framed::Nothing => return PREVIEW_CSP.to_string(),
+        Framed::WithListener => Some(frame::listener_hash()),
+        Framed::Bare => None,
+    };
+    frame::extend_csp(PREVIEW_CSP, &frame::frame_source(&state.cfg), script)
 }
 
 async fn render(
     state: &AppState,
     req_headers: &HeaderMap,
     token: &str,
-) -> Result<Html<String>, AppError> {
+) -> Result<(Html<String>, Framed), AppError> {
     let now = jiff::Timestamp::now();
     let id =
         preview::verify(&state.preview_key, token, now.as_second()).ok_or(AppError::NotFound)?;
@@ -125,7 +137,6 @@ async fn render(
             services::ServiceError::Internal(err) => AppError::Internal(err),
             _ => AppError::NotFound,
         })?;
-    Ok(Html(
-        public::render_preview(state, req_headers, post).await?,
-    ))
+    let (html, framed) = public::render_preview(state, req_headers, post).await?;
+    Ok((Html(html), framed))
 }

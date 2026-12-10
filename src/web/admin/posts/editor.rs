@@ -67,7 +67,7 @@ pub(crate) struct EditQuery {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     Save,
     Publish,
     Schedule,
@@ -76,7 +76,7 @@ enum Action {
 }
 
 impl Action {
-    fn parse(value: &str) -> Option<Self> {
+    pub(super) fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "save" => Self::Save,
             "publish" => Self::Publish,
@@ -98,7 +98,7 @@ impl Action {
     }
 
     /// `?saved=` after success.
-    fn saved(self) -> &'static str {
+    pub(super) fn saved(self) -> &'static str {
         match self {
             Self::Save => "draft",
             Self::Publish => "published",
@@ -109,7 +109,7 @@ impl Action {
     }
 
     /// `?notice=` when the post is not in a state the action applies to.
-    fn wrong_status_notice(self) -> &'static str {
+    pub(super) fn wrong_status_notice(self) -> &'static str {
         match self {
             Self::Save | Self::Publish | Self::Schedule => "already_published",
             Self::Unschedule => "not_scheduled",
@@ -120,7 +120,7 @@ impl Action {
 
 /// Catalog keys of the messages shown next to each field.
 #[derive(Default, Serialize)]
-struct FieldErrors {
+pub(super) struct FieldErrors {
     title: Option<&'static str>,
     summary: Option<&'static str>,
     slug: Option<&'static str>,
@@ -133,7 +133,7 @@ struct FieldErrors {
 
 impl FieldErrors {
     /// The message for a service error, or `None` if it is not about the input.
-    fn from_service(err: &ServiceError) -> Option<Self> {
+    pub(super) fn from_service(err: &ServiceError) -> Option<Self> {
         let key = match err {
             ServiceError::Conflict("slug_taken") => "error.post_slug_taken",
             ServiceError::InvalidInput(key) => key,
@@ -153,7 +153,7 @@ impl FieldErrors {
         Some(errors)
     }
 
-    fn publish_at(key: &'static str) -> Self {
+    pub(super) fn publish_at(key: &'static str) -> Self {
         Self {
             publish_at: Some(key),
             ..Self::default()
@@ -182,6 +182,10 @@ pub(crate) async fn edit(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    // An HTML post has no rich text: its own page edits it.
+    if posts::get(&state.db, id).await?.kind == "html" {
+        return Ok(Redirect::to(&format!("/admin/posts/{id}/html")).into_response());
+    }
     let editable = posts::get_for_edit(&state.db, id).await?;
     let revisions = posts::revisions(&state.db, id).await?;
     let mut view = View::stored(&editable, revisions);
@@ -339,7 +343,19 @@ async fn apply(
     action: Action,
     at: Option<jiff::Timestamp>,
 ) -> Result<(), ServiceError> {
-    let (db, actor) = (&ctx.state.db, &ctx.current.user);
+    apply_action(ctx.state, &ctx.current.user, id, action, at).await
+}
+
+/// The status change of `action` on post `id` (text or HTML); `at` is the
+/// time of a `schedule`.
+pub(super) async fn apply_action(
+    state: &AppState,
+    actor: &crate::services::users::User,
+    id: i64,
+    action: Action,
+    at: Option<jiff::Timestamp>,
+) -> Result<(), ServiceError> {
+    let db = &state.db;
     match (action, at) {
         (Action::Save, _) => Ok(()),
         (Action::Publish, _) => posts::publish(db, actor, id).await,
@@ -399,7 +415,7 @@ async fn rerender(
     )
 }
 
-fn saved_key(value: &str) -> Option<&'static str> {
+pub(super) fn saved_key(value: &str) -> Option<&'static str> {
     Some(match value {
         "draft" => "editor.saved_draft",
         "published" => "editor.saved_published",
@@ -411,7 +427,7 @@ fn saved_key(value: &str) -> Option<&'static str> {
     })
 }
 
-fn notice_key(value: &str) -> Option<&'static str> {
+pub(super) fn notice_key(value: &str) -> Option<&'static str> {
     Some(match value {
         "already_published" => "editor.notice_already_published",
         "not_scheduled" => "editor.notice_not_scheduled",

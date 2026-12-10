@@ -32,8 +32,8 @@ flowchart LR
     reader -- "https blog.example.com" --> caddy
     reader -- "https pages.example.com" --> caddy
     admin -- "https admin.example.com" --> caddy
-    caddy -- "http :3000 (blog, admin)" --> app
-    caddy -- "read-only: /media, pages host" --> files
+    caddy -- "http :3000 (blog, admin, pages host)" --> app
+    caddy -- "read-only: /media" --> files
     app --> dbf
     app --> files
     app -.-> smtp
@@ -55,13 +55,13 @@ flowchart LR
     browser([Reader or admin browser])
     subgraph vps["VPS: Docker host"]
         caddy["Caddy<br/>blog.example.com"]
-        app["featherpost<br/>public + admin router"]
+        app["featherpost<br/>public + admin router, pages under /p/"]
         files["data: media/ pages/"]
     end
     browser -- "https /, /posts/…, /admin…" --> caddy
     browser -- "https /p/… (CSP sandbox)" --> caddy
-    caddy -- "/, /admin, /api" --> app
-    caddy -- "/media, /p/" --> files
+    caddy -- "/, /admin, /api, /p/" --> app
+    caddy -- "/media" --> files
 ```
 
 ## 3. Behind an existing reverse proxy
@@ -77,8 +77,8 @@ flowchart LR
         files["data volume"]
     end
     browser --> proxy
-    proxy -- "blog and admin hosts" --> app
-    proxy -- "media and pages hosts, static" --> files
+    proxy -- "blog, admin and pages hosts (or /p/)" --> app
+    proxy -- "/media, static" --> files
     app --> files
 ```
 

@@ -1,6 +1,8 @@
 //! Rich-text posts: drafts, revisions, tags, the life cycle and queries
 //! (docs/uml/states.md §1).
 
+use std::path::Path;
+
 use serde_json::json;
 use sqlx::SqliteConnection;
 
@@ -9,6 +11,7 @@ use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
+use crate::services::html_posts::{self, HtmlView};
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
@@ -18,7 +21,8 @@ pub use crate::repo::posts::TagRef;
 pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
 pub use crate::repo::tags::Tag;
 
-const MAX_TITLE_CHARS: usize = 200;
+/// Most characters in a post title.
+pub(crate) const MAX_TITLE_CHARS: usize = 200;
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_TAGS: usize = 20;
 const MAX_TAG_CHARS: usize = 50;
@@ -77,17 +81,19 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
     Ok(id)
 }
 
-/// Save the editor's content as a new revision.
+/// Save the editor's content as a new revision. An HTML post is
+/// `NotFound`: its content is its uploaded versions.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, id).await?;
     save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
 
 /// Store unsaved work. Readers keep seeing the last manual save.
-/// Returns when it was stored (RFC 3339, UTC).
+/// Returns when it was stored (RFC 3339, UTC). An HTML post is `NotFound`,
+/// as for [`save`]: it has no rich text.
 pub async fn autosave(
     db: &Db,
     actor: &User,
@@ -100,7 +106,7 @@ pub async fn autosave(
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    editable_post(&mut tx, id).await?;
+    editable_text_post(&mut tx, id).await?;
     let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
         &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
@@ -110,9 +116,11 @@ pub async fn autosave(
     Ok(saved_at)
 }
 
+/// A rich-text post for the editor; an HTML post is `NotFound`.
 pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
+        .filter(|post| post.kind != "html")
         .ok_or(ServiceError::NotFound)?;
     let revision_id = post
         .current_revision_id
@@ -131,6 +139,14 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
     })
 }
 
+/// Any post, text or HTML, in the trash or not (for admin pages that only
+/// need its row, such as the delete-forever confirmation).
+pub async fn get(db: &Db, id: i64) -> Result<Post, ServiceError> {
+    repo::posts::find(&db.read, id)
+        .await?
+        .ok_or(ServiceError::NotFound)
+}
+
 /// What a preview link shows.
 #[derive(Clone, Debug)]
 pub struct PreviewPost {
@@ -144,16 +160,38 @@ pub struct PreviewPost {
     pub tags: Vec<Tag>,
     pub outline: Vec<Heading>,
     pub reading_minutes: u32,
+    /// `text` or `html`.
+    pub kind: String,
+    /// For an HTML post: its current version, framed by the web layer
+    /// (`body_html` is then empty).
+    pub html: Option<HtmlView>,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
 /// else the current revision, whatever the status. A trashed post is
-/// `NotFound`. A post without a publish date shows `now` as its date.
+/// `NotFound`. A post without a publish date shows `now` as its date. An
+/// HTML post shows its current version, whatever the status.
 pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPost, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
         .ok_or(ServiceError::NotFound)?;
+    if post.kind == "html" {
+        let row = current_html_version(db, &post).await?;
+        let tags = repo::tags::for_post(&db.read, id).await?;
+        return Ok(PreviewPost {
+            id,
+            html: Some(HtmlView::new(&post, &row)),
+            title: post.title,
+            summary: post.summary,
+            published_at: post.published_at.unwrap_or_else(|| now.to_string()),
+            body_html: String::new(),
+            tags,
+            outline: Vec::new(),
+            reading_minutes: reading_minutes(row.word_count),
+            kind: post.kind,
+        });
+    }
     let revision = match repo::revisions::find_autosave(&db.read, id).await? {
         Some(autosave) => autosave,
         None => {
@@ -175,7 +213,24 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
         tags,
         outline: parse_outline(&revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
+        kind: post.kind,
+        html: None,
     })
+}
+
+/// The live version of an HTML post; a missing one is an internal error
+/// (every HTML post is created with its first version).
+async fn current_html_version(
+    db: &Db,
+    post: &Post,
+) -> Result<repo::html_pages::VersionRow, ServiceError> {
+    let version_id = post
+        .current_html_version_id
+        .ok_or_else(|| anyhow::anyhow!("HTML post {} has no current version", post.id))?;
+    Ok(repo::html_pages::find_by_id(&db.read, version_id)
+        .await?
+        .filter(|row| row.post_id == post.id)
+        .ok_or_else(|| anyhow::anyhow!("HTML version {version_id} missing"))?)
 }
 
 /// `Ok` when a preview link may be made for the post: it exists and is
@@ -214,7 +269,7 @@ pub async fn restore_revision(
     revision_id: i64,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, id).await?;
     let old = repo::revisions::find(&mut *tx, revision_id)
         .await?
         .filter(|rev| rev.post_id == id)
@@ -353,8 +408,10 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
     Ok(())
 }
 
-/// Delete a trashed post for good, with its revisions and tag links.
-pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+/// Delete a trashed post for good, with its revisions and tag links. An
+/// HTML post also loses its versions and, once the rows are gone, its
+/// files in `pages_dir` (`DATA_DIR/pages`).
+pub async fn purge(db: &Db, pages_dir: &Path, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
@@ -364,10 +421,13 @@ pub async fn purge(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
         Some(actor.id),
         "post.purged",
         id,
-        json!({ "title": post.title, "slug": post.slug }),
+        json!({ "title": post.title, "slug": post.slug, "kind": post.kind }),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
+    if post.kind == "html" {
+        html_posts::remove_files(pages_dir, id).await;
+    }
     Ok(())
 }
 
@@ -464,9 +524,11 @@ pub struct PublicPost {
     pub title: String,
     pub summary: String,
     pub published_at: String,
-    /// Sanitised HTML from `render::doc`.
+    /// Sanitised HTML from `render::doc`; empty for an HTML post (the web
+    /// layer frames `html`).
     pub body_html: String,
-    /// Plain text of the body, for the feed's description fallback.
+    /// Plain text of the body, for the feed's description fallback; for an
+    /// HTML post the stored excerpt of its current version.
     #[serde(skip)]
     pub body_text: String,
     pub fonts: Vec<String>,
@@ -475,6 +537,10 @@ pub struct PublicPost {
     pub outline: Vec<Heading>,
     /// Estimated reading time, at least 1.
     pub reading_minutes: u32,
+    /// `text` or `html`.
+    pub kind: String,
+    /// For an HTML post: the current version to frame and the display mode.
+    pub html: Option<HtmlView>,
 }
 
 /// Words read per minute for `reading_minutes`.
@@ -525,6 +591,24 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
 
 /// The theme's view of a published post.
 async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, ServiceError> {
+    if post.kind == "html" {
+        let row = current_html_version(db, &post).await?;
+        let tags = repo::tags::for_post(&db.read, post.id).await?;
+        let html = HtmlView::new(&post, &row);
+        return Ok(html_public_post(
+            PostFields {
+                id: post.id,
+                slug: post.slug,
+                title: post.title,
+                summary: post.summary,
+                published_at: post.published_at,
+            },
+            html,
+            row.excerpt,
+            row.word_count,
+            tags,
+        ));
+    }
     let revision_id = post
         .current_revision_id
         .ok_or_else(|| anyhow::anyhow!("post {} has no current revision", post.id))?;
@@ -586,6 +670,34 @@ fn build_public_post(post: PostFields, revision: RevisionFields<'_>, tags: Vec<T
         tags,
         outline: parse_outline(revision.outline_json, revision.id),
         reading_minutes: reading_minutes(revision.word_count),
+        kind: "text".to_string(),
+        html: None,
+    }
+}
+
+/// The [`PublicPost`] of an HTML post: no body (the web layer frames
+/// `html`), its excerpt as the plain text, no fonts or outline.
+fn html_public_post(
+    post: PostFields,
+    html: HtmlView,
+    excerpt: String,
+    word_count: i64,
+    tags: Vec<Tag>,
+) -> PublicPost {
+    PublicPost {
+        id: post.id,
+        slug: post.slug.unwrap_or_default(),
+        title: post.title,
+        summary: post.summary,
+        published_at: post.published_at.unwrap_or_default(),
+        body_html: String::new(),
+        body_text: excerpt,
+        fonts: Vec::new(),
+        tags,
+        outline: Vec::new(),
+        reading_minutes: reading_minutes(word_count),
+        kind: "html".to_string(),
+        html: Some(html),
     }
 }
 
@@ -626,24 +738,37 @@ pub async fn latest_for_feed(db: &Db, limit: u32) -> Result<Vec<PublicPost>, Ser
     Ok(rows
         .into_iter()
         .map(|row| {
-            build_public_post(
-                PostFields {
-                    id: row.id,
-                    slug: row.slug,
-                    title: row.title,
-                    summary: row.summary,
-                    published_at: row.published_at,
-                },
-                RevisionFields {
-                    id: row.revision_id,
-                    body_html: row.body_html,
-                    body_text: row.body_text,
-                    fonts_used: &row.fonts_used,
-                    outline_json: &row.outline_json,
-                    word_count: row.word_count,
-                },
-                row.tags,
-            )
+            let fields = PostFields {
+                id: row.id,
+                slug: row.slug,
+                title: row.title,
+                summary: row.summary,
+                published_at: row.published_at,
+            };
+            match (row.html_version, row.html_entry) {
+                (Some(version), Some(entry)) if row.kind == "html" => {
+                    let html = HtmlView {
+                        post_id: row.id,
+                        version,
+                        entry,
+                        mode: html_posts::DisplayMode::parse(&row.display_mode)
+                            .unwrap_or(html_posts::DisplayMode::Embedded),
+                    };
+                    html_public_post(fields, html, row.body_text, row.word_count, row.tags)
+                }
+                _ => build_public_post(
+                    fields,
+                    RevisionFields {
+                        id: row.revision_id.unwrap_or_default(),
+                        body_html: row.body_html,
+                        body_text: row.body_text,
+                        fonts_used: &row.fonts_used,
+                        outline_json: &row.outline_json,
+                        word_count: row.word_count,
+                    },
+                    row.tags,
+                ),
+            }
         })
         .collect())
 }
@@ -785,20 +910,87 @@ async fn save_in(
     draft: &Draft<'_>,
     tags: Option<&[&str]>,
 ) -> Result<(), ServiceError> {
-    let title = valid_title(draft.title)?;
+    let meta = check_meta(
+        tx,
+        post,
+        &Meta {
+            title: draft.title,
+            summary: draft.summary,
+            slug: draft.slug,
+            tags,
+        },
+    )
+    .await?;
+    let rendered = render(draft.content_json)?;
+    let fonts = fonts_json(&rendered);
+    let outline = outline_json(&rendered);
+
+    let revision = repo::revisions::insert(
+        &mut *tx,
+        &new_revision(
+            post.id,
+            &meta.title,
+            draft.content_json,
+            &rendered,
+            &fonts,
+            &outline,
+            actor,
+        ),
+    )
+    .await?;
+    repo::revisions::delete_autosave(&mut *tx, post.id).await?;
+    repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
+    write_meta(tx, post.id, &meta).await?;
+    repo::posts::index(
+        &mut *tx,
+        post.id,
+        &fold_d(&meta.title),
+        &fold_d(&meta.summary),
+        &fold_d(&rendered.text),
+    )
+    .await?;
+    Ok(())
+}
+
+/// The details a save may change, as sent. Shared by text posts and HTML
+/// posts so both check them the same way.
+pub(crate) struct Meta<'a> {
+    pub title: &'a str,
+    pub summary: &'a str,
+    /// A slug typed by the admin; `None` keeps the current one (or derives
+    /// one from the title while there is none).
+    pub slug: Option<&'a str>,
+    /// `None` keeps the post's tags.
+    pub tags: Option<&'a [&'a str]>,
+}
+
+/// [`Meta`] once checked: trimmed, the slug chosen, tags as (slug, name).
+pub(crate) struct CheckedMeta {
+    pub title: String,
+    pub summary: String,
+    pub slug: Option<String>,
+    pub tags: Option<Vec<(String, String)>>,
+}
+
+/// Check the details `meta` would give `post`: title length (and a title
+/// at all once the post is not a draft), summary length, tags, and a
+/// typed slug's form and that no other post uses it.
+pub(crate) async fn check_meta(
+    tx: &mut SqliteConnection,
+    post: &Post,
+    meta: &Meta<'_>,
+) -> Result<CheckedMeta, ServiceError> {
+    let title = valid_title(meta.title)?;
     // Readers see published posts and will see scheduled ones: keep a title.
     if title.is_empty() && post.status != "draft" {
         return Err(ServiceError::InvalidInput("error.post_title_required"));
     }
-    let summary = draft.summary.trim();
+    let summary = meta.summary.trim();
     if summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(ServiceError::InvalidInput("error.post_summary"));
     }
-    let tags = tags.map(valid_tags).transpose()?;
-    let rendered = render(draft.content_json)?;
-    let fonts = fonts_json(&rendered);
-    let outline = outline_json(&rendered);
-    let slug = match draft.slug {
+    let tags = meta.tags.map(valid_tags).transpose()?;
+    let slug = match meta.slug {
         Some(slug) => {
             if !valid_slug(slug) {
                 return Err(ServiceError::InvalidInput("error.post_slug"));
@@ -813,44 +1005,41 @@ async fn save_in(
             None => derive_slug(tx, title, post.id).await?,
         },
     };
+    Ok(CheckedMeta {
+        title: title.to_string(),
+        summary: summary.to_string(),
+        slug,
+        tags,
+    })
+}
 
-    let revision = repo::revisions::insert(
+/// Store checked details: title, summary, slug and, when given, the tags.
+pub(crate) async fn write_meta(
+    tx: &mut SqliteConnection,
+    id: i64,
+    meta: &CheckedMeta,
+) -> Result<(), ServiceError> {
+    repo::posts::set_meta(
         &mut *tx,
-        &new_revision(
-            post.id,
-            title,
-            draft.content_json,
-            &rendered,
-            &fonts,
-            &outline,
-            actor,
-        ),
+        id,
+        &meta.title,
+        &meta.summary,
+        meta.slug.as_deref(),
     )
     .await?;
-    repo::revisions::delete_autosave(&mut *tx, post.id).await?;
-    repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
-    repo::posts::set_meta(&mut *tx, post.id, title, summary, slug.as_deref()).await?;
-    if let Some(tags) = tags {
+    if let Some(tags) = &meta.tags {
         let mut ids = Vec::with_capacity(tags.len());
-        for (slug, name) in &tags {
+        for (slug, name) in tags {
             ids.push(repo::tags::upsert(&mut *tx, slug, name).await?);
         }
-        repo::tags::set_for_post(tx, post.id, &ids).await?;
+        repo::tags::set_for_post(tx, id, &ids).await?;
     }
-    repo::posts::index(
-        &mut *tx,
-        post.id,
-        &fold_d(title),
-        &fold_d(summary),
-        &fold_d(&rendered.text),
-    )
-    .await?;
     Ok(())
 }
 
 /// A free slug derived from the title: `base`, `base-2` … `base-99`, then
 /// `base-{id}`. `None` when the title gives no slug.
-async fn derive_slug(
+pub(crate) async fn derive_slug(
     tx: &mut SqliteConnection,
     title: &str,
     id: i64,
@@ -964,7 +1153,19 @@ async fn editable_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, Servi
     Ok(post)
 }
 
-async fn audit(
+/// The post, if it is a rich-text post not in the trash: an HTML post is
+/// `NotFound` (it has no revisions to edit), a trashed one
+/// `Conflict("in_trash")`.
+async fn editable_text_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+    let post = editable_post(tx, id).await?;
+    if post.kind == "html" {
+        return Err(ServiceError::NotFound);
+    }
+    Ok(post)
+}
+
+/// Record `action` on post `id` in the audit log.
+pub(crate) async fn audit(
     tx: &mut SqliteConnection,
     user_id: Option<i64>,
     action: &str,

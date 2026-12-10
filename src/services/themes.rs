@@ -10,7 +10,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use anyhow::Context;
 use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -21,9 +20,9 @@ use crate::render::theme::{
     BUILTIN_NAME, Theme, ThemeLoadError, ThemeSource, valid_name, valid_version,
 };
 use crate::repo;
-use crate::services::ServiceError;
 use crate::services::archive::{self, Limits};
 use crate::services::users::User;
+use crate::services::{ClearPages, ServiceError, staging};
 
 /// Largest theme zip accepted, in bytes (20 MiB).
 pub const THEME_ZIP_MAX: usize = 20 * 1024 * 1024;
@@ -41,12 +40,6 @@ const ACTIVE_SETTING: &str = "active_theme";
 /// The setting holding the saved options of the theme named `name`.
 pub fn options_setting(name: &str) -> String {
     format!("theme_options.{name}")
-}
-
-/// Clears the public page cache after a change to what the site renders.
-/// Implemented by the page cache in `app.rs` (services may not use it).
-pub trait ClearPages: Send + Sync {
-    fn clear_pages(&self);
 }
 
 /// The parts of the application state the theme services work on (see
@@ -177,7 +170,7 @@ pub struct InstalledTheme {
 
 /// A theme operation refused with the catalog `key` and its `{detail}`.
 fn refused(key: &'static str, detail: Option<String>) -> ServiceError {
-    ServiceError::Theme { key, detail }
+    ServiceError::Refused { key, detail }
 }
 
 /// A theme that fails its checks, with the file and reason as the detail.
@@ -292,49 +285,22 @@ fn check_upload(zip: &[u8]) -> Result<Checked, ServiceError> {
 /// Write the files of `checked` to `themes/<name>/.tmp-<random>/`. On
 /// failure the temporary folder is removed.
 fn write_staged(themes_dir: &Path, checked: Checked) -> anyhow::Result<Staged> {
-    let random = crate::security::tokens::random_hex();
-    let tmp = themes_dir
-        .join(&checked.name)
-        .join(format!(".tmp-{}", &random[..16]));
-    let write = || -> anyhow::Result<u64> {
-        let mut size = 0;
-        for (path, bytes) in &checked.files {
-            // Paths come from `archive::read_zip`: relative, no `..`.
-            let target = tmp.join(path);
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("cannot create {}", parent.display()))?;
-            }
-            std::fs::write(&target, bytes)
-                .with_context(|| format!("cannot write {}", target.display()))?;
-            size += bytes.len() as u64;
-        }
-        Ok(size)
-    };
-    std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-    match write() {
-        Ok(size_bytes) => Ok(Staged {
-            name: checked.name,
-            version: checked.version,
-            tmp,
-            size_bytes,
-            file_count: checked.files.len() as u64,
-            sha256: checked.sha256,
-        }),
-        Err(err) => {
-            remove_dir(&tmp);
-            Err(err)
-        }
-    }
-}
-
-/// Remove a folder and everything in it; a failure is logged.
-fn remove_dir(dir: &Path) {
-    if let Err(err) = std::fs::remove_dir_all(dir)
-        && err.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::warn!(dir = %dir.display(), error = %err, "cannot remove theme folder");
-    }
+    let tmp = staging::temp_dir_in(&themes_dir.join(&checked.name));
+    let size_bytes = staging::write_files(
+        &tmp,
+        checked
+            .files
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), &bytes[..])),
+    )?;
+    Ok(Staged {
+        name: checked.name,
+        version: checked.version,
+        tmp,
+        size_bytes,
+        file_count: checked.files.len() as u64,
+        sha256: checked.sha256,
+    })
 }
 
 /// Install a theme from an uploaded zip. Nothing is installed unless every
@@ -373,7 +339,7 @@ pub async fn install(
         .map_err(internal)??;
     let result = commit_install(parts, actor, &staged).await;
     if result.is_err() {
-        remove_dir(&staged.tmp);
+        staging::remove_dir(&staged.tmp);
     }
     result
 }
@@ -407,13 +373,8 @@ async fn commit_install(
     }
     let target = parts.version_dir(name, version);
     // The row did not exist, so a folder already there is left over from an
-    // interrupted install or delete: replace it.
-    if target.exists() {
-        std::fs::remove_dir_all(&target)
-            .with_context(|| format!("cannot replace {}", target.display()))?;
-    }
-    std::fs::rename(&staged.tmp, &target)
-        .with_context(|| format!("cannot move theme files to {}", target.display()))?;
+    // interrupted install or delete: it is replaced.
+    staging::move_into_place(&staged.tmp, &target)?;
     let finish = async {
         repo::audit::insert(
             &mut *tx,
@@ -433,7 +394,7 @@ async fn commit_install(
         Ok::<_, ServiceError>(())
     };
     if let Err(err) = finish.await {
-        remove_dir(&target);
+        staging::remove_dir(&target);
         return Err(err);
     }
     let installed_at = repo::themes::find(&parts.db.read, name, version)
@@ -576,7 +537,7 @@ pub async fn delete(parts: &ThemeParts<'_>, actor: &User, key: &str) -> Result<(
     }
     // The row goes first: a folder left by a failure here is replaced by
     // the next install of this version.
-    remove_dir(&parts.version_dir(name, version));
+    staging::remove_dir(&parts.version_dir(name, version));
     if last {
         // Only when empty; a concurrent upload's temporary folder keeps it.
         let _ = std::fs::remove_dir(parts.themes_dir.clone().join(name));

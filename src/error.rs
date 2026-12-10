@@ -24,7 +24,7 @@ impl From<ServiceError> for AppError {
             ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
             ServiceError::Conflict(_) => Self::Conflict,
-            ServiceError::Theme { .. } => Self::Unprocessable,
+            ServiceError::Refused { .. } => Self::Unprocessable,
             // Handlers show these on their forms; reaching here means a form
             // forgot to, so answer without detail.
             ServiceError::InvalidCredentials
@@ -109,7 +109,7 @@ mod tests {
 
     #[tokio::test]
     async fn refused_theme_is_422() {
-        let err = AppError::from(ServiceError::Theme {
+        let err = AppError::from(ServiceError::Refused {
             key: "error.theme_invalid",
             detail: Some("templates/post.html: secret".into()),
         });

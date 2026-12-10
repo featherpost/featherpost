@@ -23,6 +23,9 @@ pub struct CachedPage {
     pub body: Bytes,
     /// [`etag`] of `body`, kept so a hit costs no hashing.
     pub etag: String,
+    /// The page's own `Content-Security-Policy` when it is not the public
+    /// one (a page framing an HTML post), sent again on every hit.
+    pub csp: Option<String>,
 }
 
 /// The strong `ETag` of a response body: the first 16 hex characters of its
@@ -49,7 +52,7 @@ pub struct PageCache {
 
 /// What one entry counts against the cap.
 fn cost(key: &str, page: &CachedPage) -> usize {
-    key.len() + page.body.len() + page.etag.len()
+    key.len() + page.body.len() + page.etag.len() + page.csp.as_ref().map_or(0, String::len)
 }
 
 impl PageCache {
@@ -108,7 +111,7 @@ impl PageCache {
         inner.generation += 1;
     }
 
-    /// Bytes held (keys, bodies and ETags).
+    /// Bytes held (keys, bodies, ETags and policies).
     pub fn bytes(&self) -> usize {
         self.read().bytes
     }
@@ -144,6 +147,7 @@ mod tests {
             content_type: "text/html; charset=utf-8",
             body: Bytes::from(body.to_string()),
             etag: etag(body.as_bytes()),
+            csp: None,
         }
     }
 
@@ -165,6 +169,19 @@ mod tests {
         cache.insert("k1".into(), page("abcdefghijk"));
         assert_eq!(&cache.get("k1").unwrap().body[..], b"abcdefghij");
         assert_eq!(cache.bytes(), 60);
+    }
+
+    #[test]
+    fn a_page_keeps_its_policy_and_it_counts() {
+        let cache = PageCache::new(PAGE_CACHE_BYTES);
+        let mut with = page("x");
+        with.csp = Some("script-src 'none'".to_string());
+        cache.insert("k".into(), with);
+        assert_eq!(
+            cache.get("k").unwrap().csp.as_deref(),
+            Some("script-src 'none'")
+        );
+        assert_eq!(cache.bytes(), 1 + 1 + 18 + 17);
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub enum Site {
     Admin,
     /// Public blog and admin on the same host (single / local mode).
     Combined,
+    /// The files of HTML posts only (split mode).
+    Pages,
     /// Host is not served by this application.
     Unknown,
 }
@@ -180,6 +182,12 @@ impl Config {
         self.data_dir.join("themes")
     }
 
+    /// Where the files of HTML posts live: `DATA_DIR/pages`, one folder per
+    /// post, one sub-folder per version (`<post_id>/v<n>/`).
+    pub fn pages_dir(&self) -> PathBuf {
+        self.data_dir.join("pages")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);
@@ -195,6 +203,7 @@ impl Config {
             DeployMode::Split => match host.as_deref() {
                 Some(h) if Some(h) == self.public_host.as_deref() => Site::Public,
                 Some(h) if Some(h) == self.admin_host.as_deref() => Site::Admin,
+                Some(h) if Some(h) == self.pages_host.as_deref() => Site::Pages,
                 _ => Site::Unknown,
             },
         }
@@ -259,7 +268,8 @@ mod tests {
         assert_eq!(c.classify(Some("blog.example.com")), Site::Public);
         assert_eq!(c.classify(Some("BLOG.example.com:443")), Site::Public);
         assert_eq!(c.classify(Some("admin.example.com")), Site::Admin);
-        assert_eq!(c.classify(Some("pages.example.com")), Site::Unknown);
+        assert_eq!(c.classify(Some("pages.example.com")), Site::Pages);
+        assert_eq!(c.classify(Some("Pages.Example.com:443")), Site::Pages);
         assert_eq!(c.classify(Some("evil.test")), Site::Unknown);
         assert_eq!(c.classify(None), Site::Unknown);
     }

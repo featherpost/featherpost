@@ -147,8 +147,13 @@ async fn render_feed(state: &AppState, req_headers: &HeaderMap) -> Result<Respon
         for tag in &post.tags {
             xml.text("category", &tag.name);
         }
+        // For an HTML post `body_text` is its excerpt.
         xml.text("description", &description(&post.summary, &post.body_text));
-        xml.cdata("content:encoded", &absolutize(&post.body_html, base, &link));
+        // An HTML post has no body a feed reader could show (its page runs
+        // in a frame on the blog): the description and the link stand in.
+        if post.html.is_none() {
+            xml.cdata("content:encoded", &absolutize(&post.body_html, base, &link));
+        }
         xml.close("item");
     }
     xml.close("channel");

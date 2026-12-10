@@ -5,9 +5,11 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
+use crate::config::Config;
 use crate::error::AppError;
 use crate::page_cache::CachedPage;
 pub use crate::page_cache::etag;
+use crate::web::frame;
 
 /// Public pages run no script, and `script-src 'none'` blocks all of it, even
 /// same-origin files. `'unsafe-inline'` styles are needed for the
@@ -33,9 +35,25 @@ pub fn page(request: &HeaderMap, html: String) -> Response {
     document(request, "text/html; charset=utf-8", html)
 }
 
+/// Like [`page`] with its own Content Security Policy instead of
+/// [`PUBLIC_CSP`] (a page framing an HTML post). The policy is kept with
+/// the page in the page cache, so a cache hit sends it too.
+pub fn page_with_csp(request: &HeaderMap, html: String, csp: String) -> Response {
+    build_document(request, "text/html; charset=utf-8", html, Some(csp))
+}
+
 /// Like [`page`] for any text document (feed, sitemap, robots.txt). The
 /// response carries a [`Document`] extension, which makes it cacheable.
 pub fn document(request: &HeaderMap, content_type: &'static str, body: String) -> Response {
+    build_document(request, content_type, body, None)
+}
+
+fn build_document(
+    request: &HeaderMap,
+    content_type: &'static str,
+    body: String,
+    csp: Option<String>,
+) -> Response {
     let tag = etag(body.as_bytes());
     let mut res = revalidated(
         request,
@@ -43,10 +61,12 @@ pub fn document(request: &HeaderMap, content_type: &'static str, body: String) -
         content_type,
         Bytes::from(body),
         &tag,
+        csp.as_deref(),
     );
     res.extensions_mut().insert(Document {
         content_type,
         etag: tag,
+        csp,
     });
     res
 }
@@ -56,9 +76,12 @@ pub fn document(request: &HeaderMap, content_type: &'static str, body: String) -
 pub struct Document {
     pub content_type: &'static str,
     pub etag: String,
+    /// The page's own policy; `None` is [`PUBLIC_CSP`].
+    pub csp: Option<String>,
 }
 
-/// A page from the page cache, with the same headers as [`document`].
+/// A page from the page cache, with the same headers as [`document`]
+/// (its own policy included).
 pub fn cached(request: &HeaderMap, page: &CachedPage) -> Response {
     let status = StatusCode::from_u16(page.status).unwrap_or(StatusCode::OK);
     revalidated(
@@ -67,7 +90,16 @@ pub fn cached(request: &HeaderMap, page: &CachedPage) -> Response {
         page.content_type,
         page.body.clone(),
         &page.etag,
+        page.csp.as_deref(),
     )
+}
+
+/// The policy of a public page showing an HTML post: [`PUBLIC_CSP`] with
+/// `frame-src` extended by the pages origin and, when the page carries the
+/// height listener (`listener`), `script-src` allowing only that script.
+pub fn html_post_csp(cfg: &Config, listener: bool) -> String {
+    let script = listener.then(frame::listener_hash);
+    frame::extend_csp(PUBLIC_CSP, &frame::frame_source(cfg), script)
 }
 
 fn revalidated(
@@ -76,6 +108,7 @@ fn revalidated(
     content_type: &'static str,
     body: Bytes,
     tag: &str,
+    csp: Option<&str>,
 ) -> Response {
     let mut res = if matches(request, tag) {
         StatusCode::NOT_MODIFIED.into_response()
@@ -87,7 +120,14 @@ fn revalidated(
     if let Ok(value) = HeaderValue::from_str(tag) {
         headers.insert(header::ETAG, value);
     }
-    with_csp(res)
+    match csp.and_then(|csp| HeaderValue::from_str(csp).ok()) {
+        Some(value) => {
+            res.headers_mut()
+                .insert(header::CONTENT_SECURITY_POLICY, value);
+            res
+        }
+        None => with_csp(res),
+    }
 }
 
 /// A public page that must not be stored (404s, search): `no-store`, no

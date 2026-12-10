@@ -112,18 +112,18 @@ impl From<ServiceError> for ApiError {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()
             }
-            // Setup, sign-in, password and theme errors: no v1 endpoint
+            // Setup, sign-in, password and upload errors: no v1 endpoint
             // calls a service that returns them, so one arriving here is a
             // bug on the server, not a bad request. Logged, answered
             // without detail.
             ServiceError::AlreadySetUp
-            | ServiceError::Theme { .. }
+            | ServiceError::Refused { .. }
             | ServiceError::InvalidCredentials
             | ServiceError::OtherAdminExists(_)
             | ServiceError::Password(_)
             | ServiceError::PasswordMismatch => {
                 // No detail: `OtherAdminExists` carries an account name.
-                tracing::error!("unexpected setup, sign-in or theme error in the api");
+                tracing::error!("unexpected setup, sign-in or upload error in the api");
                 Self::internal()
             }
         }

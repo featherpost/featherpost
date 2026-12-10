@@ -72,8 +72,14 @@ fn tag_count(name: &str, slug: &str, count: i64) -> Value {
     context! { name => name, slug => slug, url => format!("/tags/{slug}"), count => count }
 }
 
-/// A `PostItem`.
+/// `post.html` / `PostItem.html` of an HTML post.
+fn html_ref(n: u32, mode: &str) -> Value {
+    context! { url => format!("https://pages.example.com/{n}/v2/index.html"), mode => mode }
+}
+
+/// A `PostItem`; number 3 is an HTML post.
 fn post_item(n: u32) -> Value {
+    let html = n == 3;
     context! {
         title => format!("Bài viết <số {n}>"),
         summary => if n.is_multiple_of(2) { String::new() } else { format!("Tóm tắt & ghi chú {n}") },
@@ -85,6 +91,8 @@ fn post_item(n: u32) -> Value {
         } else {
             vec![tag_ref("Hà Nội", "ha-noi"), tag_ref("rust", "rust")]
         },
+        kind => if html { "html" } else { "text" },
+        html => html.then(|| html_ref(n, "embedded")),
     }
 }
 
@@ -135,6 +143,26 @@ fn post(preview: bool) -> Value {
             ]
         },
         reading_minutes => 4,
+        kind => "text",
+        html => Value::from(()),
+    }
+}
+
+/// The `post` of an embedded HTML post: `body_html` is the server's frame
+/// markup (shape only; the real listener script is left out).
+fn html_post() -> Value {
+    context! {
+        title => "Trang <HTML> tự làm",
+        summary => "",
+        slug => "trang-html",
+        url => "/posts/trang-html",
+        published_at => "2026-12-01T23:30:00Z",
+        body_html => "<div class=\"fp-html-frame\"><iframe src=\"https://pages.example.com/7/v2/index.html\" sandbox=\"allow-scripts allow-popups allow-forms\" loading=\"lazy\" referrerpolicy=\"no-referrer\" title=\"Trang HTML\"></iframe></div>",
+        tags => vec![tag_ref("rust", "rust")],
+        outline => Vec::<Value>::new(),
+        reading_minutes => 2,
+        kind => "html",
+        html => html_ref(7, "embedded"),
     }
 }
 
@@ -185,6 +213,18 @@ pub(super) fn samples(theme_name: &str) -> Vec<Sample> {
             context! {
                 post => post(false),
                 older => post_link("Bài cũ", "bai-cu"),
+                newer => post_link("Bài mới", "bai-moi"),
+                preview => false,
+            },
+        ),
+        sample(
+            "post.html",
+            "embedded HTML post",
+            "/posts/trang-html",
+            "posts",
+            context! {
+                post => html_post(),
+                older => Value::from(()),
                 newer => post_link("Bài mới", "bai-moi"),
                 preview => false,
             },
@@ -473,6 +513,8 @@ mod tests {
             "published_at",
             "reading_minutes",
             "tags",
+            "kind",
+            "html",
         ]);
         let all = samples("default");
         for (template, _) in per_template {
@@ -555,7 +597,9 @@ mod tests {
                         "body_html",
                         "tags",
                         "outline",
-                        "reading_minutes"
+                        "reading_minutes",
+                        "kind",
+                        "html"
                     ])
                 );
             }
@@ -563,6 +607,32 @@ mod tests {
                 assert_eq!(keys(&ctx.get_attr("tag").unwrap()), set(&["name", "slug"]));
             }
         }
+    }
+
+    fn keys_of(value: &Value) -> Vec<String> {
+        keys(value).into_iter().collect()
+    }
+
+    #[test]
+    fn the_builtin_post_page_links_an_html_post_full_screen() {
+        let theme = Theme::load_builtin().unwrap();
+        let out = render_sample(&theme, "embedded HTML post", &defaults());
+        assert!(
+            out.contains(r#"<a class="html-fullscreen" href="https:&#x2f;&#x2f;pages.example.com&#x2f;7&#x2f;v2&#x2f;index.html">Open full screen</a>"#),
+            "{out}"
+        );
+        assert!(
+            out.contains(r#"<div class="fp-html-frame"><iframe"#),
+            "{out}"
+        );
+        let text = render_sample(
+            &theme,
+            "post with outline, tags and neighbours",
+            &defaults(),
+        );
+        assert!(!text.contains("html-fullscreen"), "{text}");
+        let css = include_str!("../../../themes/default/assets/style.css");
+        assert!(css.contains(".fp-html-frame iframe {\n  width: 100%;\n  height: 80vh;"));
     }
 
     #[test]
@@ -584,6 +654,25 @@ mod tests {
         assert!(has("index.html", &|c| attr(c, "lead").is_none()
             && attr(&attr(c, "page"), "number").as_usize() == Some(2)));
         assert!(has("post.html", &|c| attr(c, "preview").is_true()));
+        // Both kinds of post, in lists and on their own page.
+        let kind = |v: &Value| attr(v, "kind").as_str().map(str::to_string);
+        assert!(has("post.html", &|c| kind(&attr(c, "post")).as_deref()
+            == Some("html")
+            && !attr(&attr(c, "post"), "html").is_none()));
+        assert!(has("post.html", &|c| kind(&attr(c, "post")).as_deref()
+            == Some("text")
+            && attr(&attr(c, "post"), "html").is_none()));
+        assert!(has("index.html", &|c| attr(c, "posts")
+            .try_iter()
+            .unwrap()
+            .any(|item| kind(&item).as_deref() == Some("html")
+                && keys_of(&attr(&item, "html")) == ["mode", "url"])));
+        assert!(has("search.html", &|c| attr(c, "posts")
+            .try_iter()
+            .unwrap()
+            .any(
+                |item| kind(&item).as_deref() == Some("text") && attr(&item, "html").is_none()
+            )));
         assert!(has("post.html", &|c| !attr(c, "preview").is_true()
             && !attr(c, "older").is_none()
             && !attr(c, "newer").is_none()

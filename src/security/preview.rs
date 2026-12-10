@@ -8,6 +8,11 @@
 //! `default` or `name@version`, and `mac` the HMAC-SHA256 of
 //! `t.{key}.{expires_at}` under a key derived from the preview key with its
 //! own label, so a post token never verifies as a theme token or the reverse.
+//!
+//! A page preview token (the files of an HTML post, any status and version)
+//! is `{post_id}.{version}.{expires_at}.{mac}`: `mac` the HMAC-SHA256 of
+//! `{post_id}.{version}.{expires_at}` under a key derived with a third
+//! label, so it is neither a post nor a theme token.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,6 +29,9 @@ const KEY_LABEL: &[u8] = b"featherpost preview v1";
 
 /// Domain separation between post and theme preview tokens.
 const THEME_KEY_LABEL: &[u8] = b"featherpost theme preview v1";
+
+/// Domain separation of page preview tokens from post and theme tokens.
+const PAGE_KEY_LABEL: &[u8] = b"featherpost page preview v1";
 
 /// The preview key for a `SESSION_SECRET`: HMAC-SHA256(secret, label).
 pub fn derive_key(secret: &[u8]) -> [u8; 32] {
@@ -118,8 +126,53 @@ pub fn verify_theme(key: &[u8; 32], token: &str, now: i64) -> Option<ThemeToken>
 
 /// The key theme tokens are signed with: HMAC-SHA256(preview key, label).
 fn theme_mac_key(key: &[u8; 32]) -> [u8; 32] {
+    labelled_key(key, THEME_KEY_LABEL)
+}
+
+/// A verified page preview token: version `version` of HTML post `post_id`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageToken {
+    pub post_id: i64,
+    pub version: i64,
+}
+
+/// A page preview token for version `version` of post `post_id`, valid
+/// until `expires_at` (unix seconds).
+pub fn sign_page(key: &[u8; 32], post_id: i64, version: i64, expires_at: i64) -> String {
+    let payload = format!("{post_id}.{version}.{expires_at}");
+    let mut mac = new_mac(&labelled_key(key, PAGE_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The post and version of a valid page token: signed with the page key
+/// derived from `key`, not expired at `now`, and not expiring more than
+/// [`PREVIEW_TTL_SECS`] ahead.
+pub fn verify_page(key: &[u8; 32], token: &str, now: i64) -> Option<PageToken> {
+    let (payload, tag) = token.rsplit_once('.')?;
+    let mut fields = payload.split('.');
+    let post_id = canonical_i64(fields.next()?)?;
+    let version = canonical_i64(fields.next()?)?;
+    let expires_at = canonical_i64(fields.next()?)?;
+    if fields.next().is_some() {
+        return None;
+    }
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, PAGE_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    if now > expires_at || expires_at > now.saturating_add(PREVIEW_TTL_SECS) {
+        return None;
+    }
+    Some(PageToken { post_id, version })
+}
+
+/// HMAC-SHA256(preview key, label): the key of one kind of token.
+fn labelled_key(key: &[u8; 32], label: &[u8]) -> [u8; 32] {
     let mut mac = new_mac(key);
-    mac.update(THEME_KEY_LABEL);
+    mac.update(label);
     mac.finalize().into_bytes().into()
 }
 
@@ -280,6 +333,75 @@ mod tests {
             None,
             "signed with the post key, not the theme key"
         );
+    }
+
+    #[test]
+    fn page_sign_then_verify() {
+        let expires = NOW + PREVIEW_TTL_SECS;
+        let token = sign_page(&KEY, 42, 3, expires);
+        assert!(token.starts_with(&format!("42.3.{expires}.")), "{token}");
+        assert_eq!(
+            verify_page(&KEY, &token, NOW),
+            Some(PageToken {
+                post_id: 42,
+                version: 3
+            })
+        );
+        assert_eq!(verify_page(&KEY, &token, expires).unwrap().version, 3);
+    }
+
+    #[test]
+    fn page_token_rejects_tampering_and_expiry() {
+        let expires = NOW + 600;
+        let token = sign_page(&KEY, 42, 3, expires);
+        let mac = token.rsplit('.').next().unwrap().to_string();
+        // Another post, version or expiry with the same MAC.
+        for forged in [
+            format!("43.3.{expires}.{mac}"),
+            format!("42.4.{expires}.{mac}"),
+            format!("42.3.{}.{mac}", expires + 1),
+        ] {
+            assert_eq!(verify_page(&KEY, &forged, NOW), None, "{forged}");
+        }
+        assert_eq!(verify_page(&[8; 32], &token, NOW), None);
+        assert_eq!(verify_page(&KEY, &token, expires + 1), None);
+        let far = sign_page(&KEY, 42, 3, NOW + PREVIEW_TTL_SECS + 1);
+        assert_eq!(verify_page(&KEY, &far, NOW), None);
+        for bad in [
+            "",
+            "...",
+            "42.3.1800000600",
+            "42.v3.1800000600.abc",
+            "42.03.1800000600.abc",
+            &format!("{token}="),
+            &format!("{token}.x"),
+            &format!("042.3.{expires}.{mac}"),
+        ] {
+            assert_eq!(verify_page(&KEY, bad, NOW), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn page_tokens_are_not_post_or_theme_tokens() {
+        let expires = NOW + 600;
+        let page = sign_page(&KEY, 42, 3, expires);
+        assert_eq!(verify(&KEY, &page, NOW), None);
+        assert_eq!(verify_theme(&KEY, &page, NOW), None);
+        let post = sign(&KEY, 42, expires);
+        assert_eq!(verify_page(&KEY, &post, NOW), None);
+        let theme = sign_theme(&KEY, "default", expires);
+        assert_eq!(verify_page(&KEY, &theme, NOW), None);
+        // The page payload signed with the post or theme key does not verify.
+        let payload = format!("42.3.{expires}");
+        for key in [KEY, theme_mac_key(&KEY)] {
+            let mut mac = new_mac(&key);
+            mac.update(payload.as_bytes());
+            let forged = format!(
+                "{payload}.{}",
+                URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+            );
+            assert_eq!(verify_page(&KEY, &forged, NOW), None);
+        }
     }
 
     #[test]

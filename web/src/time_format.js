@@ -33,3 +33,25 @@ export function optionText(datetime, rest, opts = {}) {
   const when = formatTime(datetime, "datetime", opts);
   return when === null ? null : when + rest;
 }
+
+const pad = (n) => String(n).padStart(2, "0");
+
+/**
+ * An RFC 3339 time as "YYYY-MM-DDTHH:MM" in the browser's time zone, for
+ * `<input type="datetime-local">`; "" when it does not parse.
+ */
+export function toLocalInput(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/**
+ * The value of a `datetime-local` input (local time) as an RFC 3339 UTC
+ * time; "" when it is empty or does not parse.
+ */
+export function fromLocalInput(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}

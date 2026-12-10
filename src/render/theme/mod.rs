@@ -467,6 +467,8 @@ mod tests {
             published_at => "2026-12-01T23:30:00Z",
             reading_minutes => 3,
             tags => vec![context! { name => "Hà Nội", slug => "ha-noi", url => "/tags/ha-noi" }],
+            kind => "text",
+            html => (),
         }
     }
 
@@ -515,7 +517,7 @@ mod tests {
                             context! { level => 2, id => "h-a", text => "A" },
                             context! { level => 2, id => "h-b", text => "B" },
                         ],
-                        reading_minutes => 1,
+                        reading_minutes => 1, kind => "text", html => (),
                     },
                     older => context! { title => "Old", slug => "old", url => "/posts/old" },
                     newer => (),
@@ -751,6 +753,7 @@ mod tests {
                         title => "Long", summary => "", slug => "long", url => "/posts/long",
                         published_at => "2026-12-01T23:30:00Z", body_html => "<p>Body</p>",
                         tags => Vec::<Value>::new(), outline => outline, reading_minutes => 1,
+                        kind => "text", html => (),
                     },
                     older => (), newer => (), preview => false,
                     ..base("en")

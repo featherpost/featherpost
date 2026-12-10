@@ -47,7 +47,7 @@ fn entries(dir: &Path) -> Vec<String> {
 /// The catalog key and detail of a refused theme operation.
 fn theme_err(err: ServiceError) -> (&'static str, Option<String>) {
     match err {
-        ServiceError::Theme { key, detail } => (key, detail),
+        ServiceError::Refused { key, detail } => (key, detail),
         other => panic!("expected a theme error, got {other:?}"),
     }
 }

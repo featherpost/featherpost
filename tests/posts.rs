@@ -563,11 +563,13 @@ async fn purge_requires_trash_and_removes_everything() {
         .await
         .unwrap();
     assert_eq!(
-        conflict(posts::purge(&e.db, &e.user, id).await),
+        conflict(posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id).await),
         "not_in_trash"
     );
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e.user, id).await.unwrap();
+    posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id)
+        .await
+        .unwrap();
     assert!(repo::posts::find(&e.db.read, id).await.unwrap().is_none());
     let revisions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM post_revisions WHERE post_id = ?")
@@ -593,7 +595,7 @@ async fn purge_requires_trash_and_removes_everything() {
         "{detail}"
     );
     assert!(matches!(
-        posts::purge(&e.db, &e.user, id).await,
+        posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id).await,
         Err(ServiceError::NotFound)
     ));
 }
@@ -830,7 +832,9 @@ async fn purged_post_ids_are_not_reused() {
     let e = env().await;
     let id = saved(&e, "T", "x").await;
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e.user, id).await.unwrap();
+    posts::purge(&e.db, &e._dir.path().join("pages"), &e.user, id)
+        .await
+        .unwrap();
     let next = posts::create(&e.db, &e.user).await.unwrap();
     assert!(next > id, "{next} reuses {id}");
 }
