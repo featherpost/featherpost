@@ -371,6 +371,7 @@ fn check_and_store(
     media_dir: &Path,
     file: &UploadFile,
 ) -> Result<(Checked, media::Stored), LibraryError> {
+    // Defensive: the upload extractors already refuse files over the limit.
     if file.size > IMAGE_MAX {
         // The name's type is checked first, as for any image.
         return Err(LibraryError::Image(
@@ -415,6 +416,10 @@ async fn record(
         .await?
         .is_some();
     let id = media::upsert(&mut tx, stored, checked, name, actor).await?;
+    // Checked (and copied again) inside the transaction, as the import does:
+    // a purge removes unused files while it holds the write connection, so
+    // only a check made under that connection cannot miss one. Rare (the
+    // file must go between the store above and this point), and one image.
     if !tokio::fs::try_exists(parts.media_dir.join(&stored.path))
         .await
         .unwrap_or(false)

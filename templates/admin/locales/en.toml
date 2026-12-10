@@ -546,6 +546,8 @@
 "media.badge_unused" = "Unused"
 "media.search" = "Search images"
 "media.search_placeholder" = "Search by name or description"
+"media.drop_none" = "Only PNG, JPEG, GIF and WebP images can be uploaded here."
+"media.drop_failed" = "The images could not be sent. Check the connection and try again."
 "media.drop_hint" = "Drop images here to upload"
 "media.details" = "Image details"
 "media.select" = "Select an image to see its details"

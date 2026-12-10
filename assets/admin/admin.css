@@ -2531,6 +2531,8 @@ button.button { cursor: pointer; font-family: inherit; }
   overflow-wrap: anywhere;
 }
 .media-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* Shown by admin.js when the clipboard can be written. */
+.media-copy[hidden] { display: none; }
 .media-delete { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--surface)); }
 .button-disabled { color: var(--muted); border-color: var(--border); cursor: not-allowed; }
 .media-note { margin: 0; }

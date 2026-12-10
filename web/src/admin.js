@@ -125,6 +125,12 @@ import { carriesFiles, droppedImages, uploadForm } from "./media_drop.js";
   Array.prototype.forEach.call(document.querySelectorAll("[data-drop-hint]"), function (hint) {
     hint.hidden = false;
   });
+  var status = document.querySelector("[data-drop-status]");
+  function say(text) {
+    if (!status) return;
+    status.textContent = text;
+    status.hidden = false;
+  }
   var depth = 0;
   document.addEventListener("dragenter", function (event) {
     if (!carriesFiles(event.dataTransfer)) return;
@@ -144,23 +150,26 @@ import { carriesFiles, droppedImages, uploadForm } from "./media_drop.js";
     depth = 0;
     zone.classList.remove("is-dragging");
     var files = droppedImages(event.dataTransfer.files);
-    if (!files.length) return;
+    if (!files.length) {
+      say(zone.getAttribute("data-drop-none"));
+      return;
+    }
     var data = uploadForm(new FormData(), form.elements._csrf.value, files);
     zone.setAttribute("aria-busy", "true");
+    // The answer is the page to show (the server redirects to the last
+    // image, or lists refusals): show it as it came, without loading it twice.
     fetch(form.action, { method: "POST", body: data, credentials: "same-origin" })
       .then(function (res) {
-        if (res.redirected) {
-          location.assign(res.url);
-          return;
-        }
         return res.text().then(function (html) {
           document.open();
           document.write(html);
           document.close();
+          if (res.redirected) history.replaceState(null, "", res.url);
         });
       })
       .catch(function () {
         zone.removeAttribute("aria-busy");
+        say(zone.getAttribute("data-drop-failed"));
       });
   });
 })();

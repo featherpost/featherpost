@@ -87,6 +87,8 @@ webp = { version = "0.3", default-features = false }
 zip.workspace = true
 
 [dev-dependencies]
+# Tests send a request body in pieces, as a browser's upload arrives.
+http-body = "1.1.0"
 http-body-util.workspace = true
 tempfile.workspace = true
 

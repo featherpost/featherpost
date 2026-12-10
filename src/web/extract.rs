@@ -610,8 +610,9 @@ impl<K: UploadKind> CsrfUploadToFile<K> {
     /// Write every `file` field to `dir/<n>` (`dir` exists; other fields
     /// and empty file inputs are read and dropped). A file over
     /// `K::MAX_BYTES`, or empty, is refused and the next one read; a body
-    /// over the route limit or cut short refuses the file being read and
-    /// ends the list. No file at all is one `K::MISSING` refusal. A disk
+    /// over the route limit ends the list with one `K::TOO_LARGE_UNNAMED`
+    /// refusal (the files before it are kept), one cut short with the file
+    /// being read refused as `K::MISSING`. No file at all is one `K::MISSING` refusal. A disk
     /// error is returned (what was written of that file is removed).
     pub async fn save_all(&mut self, dir: &Path) -> std::io::Result<Vec<EachFile>> {
         if let Some(key) = self.early {
@@ -672,7 +673,9 @@ impl<K: UploadKind> CsrfUploadToFile<K> {
                     }
                     Ok(None) if size == 0 => break End::Refused(K::MISSING),
                     Ok(None) => break End::Done,
-                    Err(err) if too_big(&err) => break End::Stop(K::TOO_LARGE),
+                    // The whole request went over the route limit: this
+                    // file may be small, the request is what is too large.
+                    Err(err) if too_big(&err) => break End::Stop(K::TOO_LARGE_UNNAMED),
                     // Cut short (the browser cancelled).
                     Err(_) => break End::Stop(K::MISSING),
                 }
@@ -705,6 +708,11 @@ impl<K: UploadKind> CsrfUploadToFile<K> {
                 }
                 End::Stop(key) => {
                     drop((file, partial));
+                    let name = if key == K::TOO_LARGE_UNNAMED {
+                        String::new()
+                    } else {
+                        name
+                    };
                     out.push(Err((name, key)));
                     break;
                 }
@@ -765,6 +773,140 @@ mod tests {
     async fn status(app: Router, uri: &str) -> StatusCode {
         let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
         app.oneshot(req).await.unwrap().status()
+    }
+
+    /// A local-mode state on a fresh data directory.
+    async fn state() -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_string_lossy().into_owned();
+        let cfg = crate::config::Config::from_lookup(|key| match key {
+            "DATA_DIR" => Some(data.clone()),
+            _ => None,
+        })
+        .unwrap();
+        let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
+            .await
+            .unwrap();
+        (dir, AppState::new(cfg, db).unwrap())
+    }
+
+    /// POST `files` to a route that answers with what `save_all` returned
+    /// (`ok <name> <size>` or `err <name> <key>` per line), under a
+    /// request limit of `limit` bytes.
+    async fn save_all_reply(limit: usize, files: &[(&str, usize)]) -> String {
+        use axum::extract::DefaultBodyLimit;
+        use axum::routing::post;
+        use http_body_util::BodyExt;
+        let (dir, state) = state().await;
+        let target = dir.path().join("up");
+        std::fs::create_dir_all(&target).unwrap();
+        let handler = async move |mut upload: CsrfUploadToFile<MediaUpload>| {
+            let lines: Vec<String> = upload
+                .save_all(&target)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|each| match each {
+                    Ok(file) => format!("ok {} {}", file.name, file.size),
+                    Err((name, key)) => format!("err {name} {key}"),
+                })
+                .collect();
+            lines.join("\n")
+        };
+        let app = Router::new()
+            .route("/up", post(handler).layer(DefaultBodyLimit::max(limit)))
+            .with_state(state);
+        const B: &str = "XfpTestBoundary";
+        let mut body =
+            format!("--{B}\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\ntok\r\n")
+                .into_bytes();
+        for (name, size) in files {
+            body.extend_from_slice(
+                format!(
+                    "--{B}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend(std::iter::repeat_n(b'x', *size));
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{B}--\r\n").as_bytes());
+        let req = Request::builder()
+            .method("POST")
+            .uri("/up")
+            .header(header::COOKIE, "fp_csrf=tok")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={B}"),
+            )
+            // In small pieces, as a browser's upload arrives.
+            .body(Body::new(Pieces(
+                body.chunks(256).map(|c| c.to_vec().into()).collect(),
+                false,
+            )))
+            .unwrap();
+        let res = app.oneshot(req).await.unwrap();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// A request body sent in pieces, as a browser's upload arrives: each
+    /// piece after a pause (the reader would otherwise take them all at once).
+    struct Pieces(std::collections::VecDeque<axum::body::Bytes>, bool);
+
+    impl http_body::Body for Pieces {
+        type Data = axum::body::Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            self.1 = !self.1;
+            if self.1 {
+                cx.waker().wake_by_ref();
+                return std::task::Poll::Pending;
+            }
+            std::task::Poll::Ready(
+                self.0
+                    .pop_front()
+                    .map(|piece| Ok(http_body::Frame::data(piece))),
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn save_all_keeps_every_file_under_the_limits() {
+        assert_eq!(
+            save_all_reply(
+                64 * 1024,
+                &[("a.png", 300), ("", 0), ("b.png", 0), ("c.png", 10)]
+            )
+            .await,
+            "ok a.png 300\nerr b.png error.media_missing\nok c.png 10"
+        );
+        assert_eq!(
+            save_all_reply(64 * 1024, &[]).await,
+            "err  error.media_missing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_over_the_limit_keeps_the_files_before_it() {
+        // The third file is small: the request as a whole is too large.
+        assert_eq!(
+            save_all_reply(
+                4096,
+                &[
+                    ("a.png", 1000),
+                    ("b.png", 1000),
+                    ("c.png", 3000),
+                    ("d.png", 10)
+                ]
+            )
+            .await,
+            "ok a.png 1000\nok b.png 1000\nerr  error.media_upload_too_large"
+        );
     }
 
     #[tokio::test]

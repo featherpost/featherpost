@@ -1,7 +1,8 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
 {% block title %}{{ t("nav.media") }}{% endblock %}
-{% block body_class %}{% if details %} class="has-sheet"{% endif %}{% endblock %}
+{#- On phones the details open as a sheet, except over upload refusals. #}
+{% block body_class %}{% if details and not errors %} class="has-sheet"{% endif %}{% endblock %}
 {% block content %}
 <div class="page-head media-head">
 <h1>{{ t("nav.media") }} <span class="muted media-total">{{ t(count_key, n=count) }} · {{ total_size }}</span><span class="muted media-total-short">{{ count }}</span></h1>
@@ -35,7 +36,9 @@
 </form>
 <p class="hint media-drop-hint" data-drop-hint hidden>{{ t("media.drop_hint") }}</p>
 </div>
-<div class="media-body" data-media-drop="media-upload">
+{#- Filled by admin.js when dropped files cannot be sent. #}
+<p class="notice" role="status" data-drop-status hidden></p>
+<div class="media-body" data-media-drop="media-upload" data-drop-none="{{ t('media.drop_none') }}" data-drop-failed="{{ t('media.drop_failed') }}">
 <section class="media-library">
 {%- if tiles %}
 <ul class="media-grid">
@@ -69,10 +72,10 @@
 {%- endif %}
 <p class="hint media-phone-hint">{{ t("media.phone_hint") }}</p>
 </section>
-{%- if details %}
+{%- if details and not errors %}
 <a class="media-backdrop" href="{{ details.close_url }}" tabindex="-1" aria-hidden="true"></a>
 {%- endif %}
-<aside class="media-panel{% if details %} is-open{% endif %}" aria-label="{{ t('media.details') }}">
+<aside class="media-panel{% if details and not errors %} is-open{% endif %}" aria-label="{{ t('media.details') }}">
 {%- if details %}
 <span class="media-handle" aria-hidden="true"></span>
 <div class="media-panel-top">

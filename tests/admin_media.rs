@@ -333,6 +333,8 @@ async fn the_same_bytes_twice_are_one_row() {
     assert_eq!(audit[0].1["existing"], false);
     assert_eq!(audit[1].1["existing"], true);
     assert_eq!(audit[1].1["name"], "two.png");
+    // One file on disk, and no temporary folder left behind.
+    assert_eq!(media_files(&app), vec![media_path(&app, first).await]);
 }
 
 #[tokio::test]
@@ -654,6 +656,7 @@ async fn the_page_speaks_both_languages() {
         "Search by name or description",
         "No images yet",
         "Select an image to see its details",
+        "Only PNG, JPEG, GIF and WebP images can be uploaded here.",
     ] {
         assert!(body.contains(text), "{text}: {body}");
     }
@@ -696,4 +699,65 @@ async fn signed_out_visitors_are_sent_to_sign_in() {
     let (status, headers, _) = get(&app, HOST, "/admin/media").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert!(headers["location"].starts_with("/admin/login"));
+}
+
+#[tokio::test]
+async fn names_and_descriptions_are_escaped() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = upload_one(&app, &cookie, "a.png", &png_image(30, 30, 1)).await;
+    sqlx::query("UPDATE media SET original_name = ?, alt = ? WHERE id = ?")
+        .bind("<b>x\".png")
+        .bind("<b>x\"")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let raw = "<b>x\"";
+    let escaped = "&lt;b&gt;x&quot;";
+
+    // The grid and the details.
+    let (_, body) = page(&app, &cookie, &format!("?id={id}")).await;
+    assert!(!body.contains(raw), "{body}");
+    assert!(body.contains(&format!("{escaped}.png")), "{body}");
+    assert!(body.contains(&format!("alt=\"{escaped}\"")), "{body}");
+    assert!(body.contains(&format!(">{escaped}</textarea>")), "{body}");
+
+    // The delete confirmation.
+    let (_, _, body) = get_with(
+        &app,
+        HOST,
+        &format!("/admin/media/{id}/delete"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert!(!body.contains(raw), "{body}");
+    assert!(body.contains(&format!("{escaped}.png")), "{body}");
+
+    // The list of refused uploads.
+    let (_, _, body) = upload_files(&app, &cookie, &[("<b>x'.svg", b"<svg/>")]).await;
+    assert!(!body.contains("<b>x'"), "{body}");
+    assert!(body.contains("“&lt;b&gt;x&#x27;.svg”"), "{body}");
+}
+
+#[tokio::test]
+async fn upload_refusals_are_not_hidden_behind_the_phone_sheet() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, _, body) = upload_files(
+        &app,
+        &cookie,
+        &[("a.png", &png_image(20, 20, 1)), ("b.svg", b"<svg/>")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("media-errors"), "{body}");
+    // The details show (wide screens) but not as an open sheet.
+    assert!(body.contains("class=\"media-panel\""), "{body}");
+    assert!(!body.contains("is-open"), "{body}");
+    assert!(!body.contains("has-sheet"), "{body}");
+    assert!(!body.contains("media-backdrop"), "{body}");
+    // Opened from the grid, it is a sheet again.
+    let (_, body) = page(&app, &cookie, "?id=1").await;
+    assert!(body.contains("media-panel is-open"), "{body}");
 }

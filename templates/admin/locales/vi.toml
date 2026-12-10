@@ -546,6 +546,8 @@
 "media.badge_unused" = "Chưa dùng"
 "media.search" = "Tìm ảnh"
 "media.search_placeholder" = "Tìm theo tên hoặc mô tả"
+"media.drop_none" = "Chỉ tải lên được ảnh PNG, JPEG, GIF và WebP."
+"media.drop_failed" = "Không gửi được ảnh. Hãy kiểm tra kết nối rồi thử lại."
 "media.drop_hint" = "Kéo thả ảnh vào đây để tải lên"
 "media.details" = "Chi tiết ảnh"
 "media.select" = "Chọn một ảnh để xem chi tiết"
