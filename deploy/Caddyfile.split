@@ -36,12 +36,8 @@
 }
 
 # Static HTML posts: a separate origin so their scripts cannot reach the blog or admin.
+# The app serves only published pages here and sets the isolation headers itself.
 {$PAGES_HOST} {
 	import common
-	root * /srv/featherpost/pages
-	file_server
-	header {
-		Content-Security-Policy "frame-ancestors https://{$PUBLIC_HOST}"
-		X-Content-Type-Options nosniff
-	}
+	reverse_proxy featherpost:3000
 }

@@ -5,6 +5,7 @@ pub(crate) mod cookies;
 pub(crate) mod extract;
 pub mod health;
 pub(crate) mod middleware;
+pub mod pages;
 pub mod preview;
 pub mod public;
 pub(crate) mod site_images;

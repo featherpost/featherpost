@@ -13,7 +13,7 @@ use tower::ServiceExt;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::config::{Config, Site};
+use crate::config::{Config, DeployMode, Site};
 use crate::db::Db;
 use crate::page_cache::{PAGE_CACHE_BYTES, PageCache};
 use crate::render::admin::AdminTemplates;
@@ -166,14 +166,17 @@ struct Sites {
     public: Router,
     admin: Router,
     combined: Router,
+    pages: Router,
 }
 
 /// Build the full application router.
 ///
 /// `/healthz` answers on every host (container health checks use `localhost`).
 /// Every other request is dispatched by its `Host` header:
-/// - split mode: public host → public routes only, admin host → admin routes only;
-/// - single/local mode: one host serves both, admin under `/admin`;
+/// - split mode: public host → public routes only, admin host → admin routes
+///   only, pages host → the files of HTML posts only;
+/// - single/local mode: one host serves all three, admin under `/admin`,
+///   HTML post files under `/p/`;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
@@ -185,17 +188,25 @@ pub fn router(state: AppState) -> Router {
         .merge(web::api::routes(&state))
         .merge(web::site_images::routes())
         .with_state(state.clone());
-    let combined = public_routes().with_state(state.clone()).merge(
-        web::admin::routes(&state, false)
-            .merge(web::api::routes(&state))
-            .with_state(state.clone()),
-    );
+    // The pages routes carry their own isolation headers. Nested as one
+    // service, they own every path below `/p` and sit outside the public
+    // layers (page cache, theme preview, public CSP).
+    let pages = web::pages::routes(&state).with_state(state.clone());
+    let combined = public_routes()
+        .with_state(state.clone())
+        .merge(
+            web::admin::routes(&state, false)
+                .merge(web::api::routes(&state))
+                .with_state(state.clone()),
+        )
+        .nest_service(web::pages::base_path(DeployMode::Single), pages.clone());
 
     let sites = Sites {
         cfg: state.cfg.clone(),
         public,
         admin,
         combined,
+        pages,
     };
 
     Router::new()
@@ -220,6 +231,7 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
         Site::Public => sites.public,
         Site::Admin => sites.admin,
         Site::Combined => sites.combined,
+        Site::Pages => sites.pages,
         Site::Unknown => {
             return (
                 StatusCode::MISDIRECTED_REQUEST,

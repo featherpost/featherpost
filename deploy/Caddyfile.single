@@ -10,21 +10,14 @@
 		Strict-Transport-Security "max-age=31536000"
 	}
 
-	# HTML posts run in an opaque, sandboxed origin even when opened directly.
-	handle_path /p/* {
-		root * /srv/featherpost/pages
-		file_server
-		header {
-			Content-Security-Policy "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'"
-			X-Content-Type-Options nosniff
-		}
-	}
-
 	handle_path /media/* {
 		root * /srv/featherpost/media
 		file_server
 	}
 
+	# Everything else, HTML posts under /p/ included, goes to the app. It
+	# serves those with a CSP sandbox, so they run in an opaque origin even
+	# when opened directly.
 	handle {
 		# Must exceed the largest upload limit (zip: 100 MB) plus multipart overhead.
 		# Raise it if you raise the upload limits in Settings.

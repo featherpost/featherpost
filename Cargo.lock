@@ -533,6 +533,7 @@ dependencies = [
  "clap",
  "getrandom",
  "hmac",
+ "http-body",
  "http-body-util",
  "imagesize",
  "jiff",

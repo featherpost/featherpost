@@ -36,7 +36,7 @@ The central rule: **untrusted code never runs on the admin origin**.
 | Boundary | `split` mode | `single` mode | `local` mode |
 |----------|--------------|---------------|--------------|
 | Admin | `ADMIN_HOST` only; `/admin` is not routed on other hosts (impl.) | `PUBLIC_HOST/admin` | any host |
-| HTML posts | `PAGES_HOST`, served by Caddy; embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host | `/p/…` with `Content-Security-Policy: sandbox` (opaque origin) | no isolation |
+| HTML posts | `PAGES_HOST`, served by the app (only published current versions, or a signed preview path); embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host | `/p/…` with `Content-Security-Policy: sandbox` (opaque origin) | no isolation |
 | Theme JavaScript | runs only on `PUBLIC_HOST` | disabled | allowed |
 | Previews of themes and drafts | on the public host with a signed, short-lived token; never on the admin origin | same | same |
 | Unknown `Host` | `421 Misdirected Request` (impl.) | same | accepted |

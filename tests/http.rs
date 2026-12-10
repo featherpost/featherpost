@@ -45,12 +45,18 @@ async fn split_mode_separates_public_and_admin() {
 }
 
 #[tokio::test]
-async fn split_mode_rejects_unknown_and_pages_hosts() {
+async fn split_mode_rejects_unknown_hosts() {
     let app = split_app().await;
-    for host in ["evil.test", "pages.example.com"] {
-        let (status, _, _) = get(&app, host, "/").await;
-        assert_eq!(status, StatusCode::MISDIRECTED_REQUEST, "host {host}");
-    }
+    let (status, _, _) = get(&app, "evil.test", "/").await;
+    assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
+    // The pages host answers, but only for the files of HTML posts
+    // (tests/html_pages.rs): its root is a plain 404.
+    let (status, headers, _) = get(&app, "pages.example.com", "/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        headers["content-security-policy"],
+        "frame-ancestors https://blog.example.com"
+    );
 }
 
 #[tokio::test]
