@@ -45,6 +45,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The kit builds the library without `builtin`; checked on its own so a
+      # warning behind that feature cannot hide in the workspace build.
+      - run: cargo clippy -p fp-theme -p fp-theme-kit --locked -- -D warnings
       - run: cargo test --workspace --locked
 
   deny:

@@ -1,0 +1,29 @@
+[package]
+name = "fp-theme-kit"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "The Featherpost theme kit: check and pack a theme with the admin's own rules."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lib]
+name = "fp_theme_kit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fptk"
+path = "src/main.rs"
+
+[dependencies]
+# Without `builtin`: the kit ships no built-in theme.
+fp-theme.workspace = true
+clap.workspace = true
+getrandom.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true

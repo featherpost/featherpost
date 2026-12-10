@@ -619,6 +619,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fp-theme-kit"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "fp-theme",
+ "getrandom",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
