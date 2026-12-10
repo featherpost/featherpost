@@ -2,6 +2,7 @@
 // the browser's locale and time zone. The server-rendered UTC text stays
 // when JavaScript is off.
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
+import { carriesFiles, droppedImages, uploadForm } from "./media_drop.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -98,5 +99,68 @@ import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_for
     radio.addEventListener("change", function () {
       if (radio.checked) document.documentElement.setAttribute("data-color-mode", radio.value);
     });
+  });
+})();
+
+// Images library. "Copy link" puts the image's full address on the
+// clipboard (without JavaScript the address is shown as text). Images
+// dropped anywhere on the page go through the upload form: on success the
+// server sends the browser to the last one; refusals come back as a page.
+(function () {
+  Array.prototype.forEach.call(document.querySelectorAll("button[data-copy]"), function (button) {
+    if (!navigator.clipboard) return;
+    button.hidden = false;
+    button.addEventListener("click", function () {
+      var url = new URL(button.getAttribute("data-copy"), location.href).href;
+      navigator.clipboard.writeText(url).then(function () {
+        var label = button.querySelector("span");
+        if (label) label.textContent = button.getAttribute("data-copied");
+      });
+    });
+  });
+
+  var zone = document.querySelector("[data-media-drop]");
+  var form = zone && document.getElementById(zone.getAttribute("data-media-drop"));
+  if (!form || !window.fetch || !window.FormData) return;
+  Array.prototype.forEach.call(document.querySelectorAll("[data-drop-hint]"), function (hint) {
+    hint.hidden = false;
+  });
+  var depth = 0;
+  document.addEventListener("dragenter", function (event) {
+    if (!carriesFiles(event.dataTransfer)) return;
+    depth += 1;
+    zone.classList.add("is-dragging");
+  });
+  document.addEventListener("dragleave", function () {
+    if (depth > 0) depth -= 1;
+    if (depth === 0) zone.classList.remove("is-dragging");
+  });
+  document.addEventListener("dragover", function (event) {
+    if (carriesFiles(event.dataTransfer)) event.preventDefault();
+  });
+  document.addEventListener("drop", function (event) {
+    if (!carriesFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    depth = 0;
+    zone.classList.remove("is-dragging");
+    var files = droppedImages(event.dataTransfer.files);
+    if (!files.length) return;
+    var data = uploadForm(new FormData(), form.elements._csrf.value, files);
+    zone.setAttribute("aria-busy", "true");
+    fetch(form.action, { method: "POST", body: data, credentials: "same-origin" })
+      .then(function (res) {
+        if (res.redirected) {
+          location.assign(res.url);
+          return;
+        }
+        return res.text().then(function (html) {
+          document.open();
+          document.write(html);
+          document.close();
+        });
+      })
+      .catch(function () {
+        zone.removeAttribute("aria-busy");
+      });
   });
 })();

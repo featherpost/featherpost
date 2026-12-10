@@ -141,6 +141,15 @@ impl AppState {
         }
     }
 
+    /// The parts of the state the images library works on.
+    pub fn library_parts(&self) -> crate::services::library::LibraryParts<'_> {
+        crate::services::library::LibraryParts {
+            db: &self.db,
+            media_dir: self.cfg.media_dir(),
+            media_jobs: self.media_jobs.as_ref(),
+        }
+    }
+
     /// The data folders the maintenance job sweeps.
     pub fn data_dirs(&self) -> crate::jobs::maintenance::DataDirs {
         crate::jobs::maintenance::DataDirs {

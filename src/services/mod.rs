@@ -8,6 +8,7 @@ pub mod html_posts;
 pub mod image_clean;
 pub mod images;
 pub mod import;
+pub mod library;
 pub mod media;
 pub(crate) mod media_html;
 pub mod posts;

@@ -144,14 +144,6 @@ async fn coming_soon_sections_render() {
     // Path, English name, Vietnamese name, version, English hint, Vietnamese hint.
     let sections = [
         (
-            "/admin/media",
-            "Images",
-            "Ảnh",
-            "v0.3",
-            "Upload and manage images for your posts.",
-            "Tải lên và quản lý ảnh cho bài viết.",
-        ),
-        (
             "/admin/storage",
             "Storage",
             "Lưu trữ",

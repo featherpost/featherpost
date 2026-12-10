@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block title %}{{ t("media.delete_title") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("media.delete_title") }}</h1>
+</div>
+<section class="card purge-card media-delete-card">
+<div class="media-delete-image">
+<span class="media-preview"><img src="{{ image.thumb_url }}" alt="{{ image.alt }}"></span>
+<strong class="media-panel-name">{{ image.name }}</strong>
+</div>
+{%- if used_by %}
+<p class="media-warning"><strong>{{ t("media.in_use") }}</strong></p>
+<p>{{ t("media.in_use_text") }}</p>
+<ul class="media-used-list">
+{%- for post in used_by %}
+<li><a href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a></li>
+{%- endfor %}
+</ul>
+{%- if used_more %}<p class="hint">{{ t("media.used_more", n=used_more) }}</p>{% endif %}
+<div class="purge-actions">
+<a class="button" href="{{ back_url }}">{{ t("media.back") }}</a>
+</div>
+{%- else %}
+<p>{{ t("media.delete_text") }}</p>
+<div class="purge-actions">
+<a class="button" href="{{ back_url }}">{{ t("purge.cancel") }}</a>
+<form method="post" action="/admin/media/{{ image.id }}/delete">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-danger-solid" type="submit">{{ t("media.delete_confirm") }}</button>
+</form>
+</div>
+{%- endif %}
+</section>
+{% endblock %}

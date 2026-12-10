@@ -1,7 +1,7 @@
 //! Custom extractors: the signed-in user and CSRF-checked forms.
 
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::body::to_bytes;
 use axum::extract::multipart::MultipartError;
@@ -214,6 +214,20 @@ impl UploadKind for ImportUpload {
     const MISSING: &'static str = "error.import_missing";
     const TOO_LARGE: &'static str = "error.import_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.import_too_large";
+    const HEAVY: bool = true;
+}
+
+/// Images for the library: each at most
+/// [`IMAGE_MAX`](crate::services::media::IMAGE_MAX), several in one
+/// request ([`CsrfUploadToFile::save_all`]).
+pub(crate) struct MediaUpload;
+
+impl UploadKind for MediaUpload {
+    #[allow(clippy::cast_possible_truncation)] // 20 MiB fits every usize we build for.
+    const MAX_BYTES: usize = crate::services::media::IMAGE_MAX as usize;
+    const MISSING: &'static str = "error.media_missing";
+    const TOO_LARGE: &'static str = "error.media_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.media_upload_too_large";
     const HEAVY: bool = true;
 }
 
@@ -585,6 +599,121 @@ impl<K: UploadKind> CsrfUploadToFile<K> {
             fields,
             extra,
         }
+    }
+}
+
+/// A file of [`CsrfUploadToFile::save_all`]: written, or refused with the
+/// name the browser sent and the catalog key of the reason.
+pub(crate) type EachFile = Result<SavedFile, (String, &'static str)>;
+
+impl<K: UploadKind> CsrfUploadToFile<K> {
+    /// Write every `file` field to `dir/<n>` (`dir` exists; other fields
+    /// and empty file inputs are read and dropped). A file over
+    /// `K::MAX_BYTES`, or empty, is refused and the next one read; a body
+    /// over the route limit or cut short refuses the file being read and
+    /// ends the list. No file at all is one `K::MISSING` refusal. A disk
+    /// error is returned (what was written of that file is removed).
+    pub async fn save_all(&mut self, dir: &Path) -> std::io::Result<Vec<EachFile>> {
+        if let Some(key) = self.early {
+            return Ok(vec![Err((String::new(), key))]);
+        }
+        /// How reading one file ended.
+        enum End {
+            Done,
+            /// This file is refused; the next one can be read.
+            Refused(&'static str),
+            /// This file is refused and the body cannot be read further.
+            Stop(&'static str),
+        }
+        let form = &mut self.form;
+        let mut out: Vec<EachFile> = Vec::new();
+        loop {
+            let mut field = match form.next_field().await {
+                Ok(Some(field)) => field,
+                Ok(None) => break,
+                Err(err) => {
+                    let key = if too_big(&err) {
+                        K::TOO_LARGE_UNNAMED
+                    } else {
+                        K::MISSING
+                    };
+                    out.push(Err((String::new(), key)));
+                    break;
+                }
+            };
+            let name = match field.name() {
+                Some("file") => field.file_name().unwrap_or_default().to_string(),
+                _ => String::new(),
+            };
+            if name.is_empty() {
+                while let Ok(Some(_)) = field.chunk().await {}
+                continue;
+            }
+            let path = dir.join(out.len().to_string());
+            let partial = PartialFile(Some(path.clone()));
+            let mut file = tokio::io::BufWriter::new(tokio::fs::File::create(&path).await?);
+            let mut hasher = Sha256::new();
+            let mut size: u64 = 0;
+            let end = loop {
+                match field.chunk().await {
+                    Ok(Some(chunk)) => {
+                        size += chunk.len() as u64;
+                        if size > K::MAX_BYTES as u64 {
+                            break End::Refused(K::TOO_LARGE);
+                        }
+                        hasher.update(&chunk);
+                        if let Err(error) = file.write_all(&chunk).await {
+                            drop((file, partial));
+                            while let Ok(Some(_)) = field.chunk().await {}
+                            drop(field);
+                            drain(form).await;
+                            return Err(error);
+                        }
+                    }
+                    Ok(None) if size == 0 => break End::Refused(K::MISSING),
+                    Ok(None) => break End::Done,
+                    Err(err) if too_big(&err) => break End::Stop(K::TOO_LARGE),
+                    // Cut short (the browser cancelled).
+                    Err(_) => break End::Stop(K::MISSING),
+                }
+            };
+            match end {
+                End::Done => {
+                    if let Err(error) = file.flush().await {
+                        drop((file, partial));
+                        drop(field);
+                        drain(form).await;
+                        return Err(error);
+                    }
+                    drop(file);
+                    let sha256 = hasher
+                        .finalize()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
+                    out.push(Ok(SavedFile {
+                        name,
+                        path: partial.keep(),
+                        size,
+                        sha256,
+                    }));
+                }
+                End::Refused(key) => {
+                    drop((file, partial));
+                    while let Ok(Some(_)) = field.chunk().await {}
+                    out.push(Err((name, key)));
+                }
+                End::Stop(key) => {
+                    drop((file, partial));
+                    out.push(Err((name, key)));
+                    break;
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push(Err((String::new(), K::MISSING)));
+        }
+        Ok(out)
     }
 }
 
