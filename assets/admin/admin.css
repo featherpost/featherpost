@@ -2298,8 +2298,14 @@ button.button { cursor: pointer; font-family: inherit; }
 .import-table {
   width: 100%;
   border-collapse: collapse;
+  /* Fixed shares: a long URL in one row cannot take the width of the
+     other columns. */
+  table-layout: fixed;
   font-size: 13px;
 }
+.import-table th:nth-child(1) { width: 40%; }
+.import-table th:nth-child(2) { width: 32%; }
+.import-table th:nth-child(3) { width: 28%; }
 .import-table th {
   padding: 9px 12px;
   background: var(--bg);
@@ -2312,12 +2318,9 @@ button.button { cursor: pointer; font-family: inherit; }
   border-top: 1px solid var(--divider);
   vertical-align: top;
 }
-.import-table td.cell-result { min-width: 180px; }
 .import-table .chip { white-space: normal; border-radius: 8px; }
-/* Paths break only where a token is longer than the column can grow. */
-.import-table code { overflow-wrap: break-word; word-break: normal; }
-.import-table td.cell-ref,
-.import-table td.cell-found { min-width: 140px; }
+/* A path or URL longer than its column breaks anywhere. */
+.import-table code { overflow-wrap: anywhere; word-break: normal; }
 .import-html { display: flex; flex-direction: column; gap: 8px; }
 .import-html h3 { margin: 6px 0 0; font-size: 14px; }
 .import-paths {

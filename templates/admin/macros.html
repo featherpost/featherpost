@@ -59,3 +59,8 @@
 {% macro more(n) -%}
 {%- if n %}<p class="hint">{{ t("import.truncated", n=n) }}</p>{% endif %}
 {%- endmacro %}
+
+{#- A path that may wrap after each slash rather than inside a name. -#}
+{% macro path(p) -%}
+{%- for part in p|split("/") %}{% if not loop.first %}/<wbr>{% endif %}{{ part }}{% endfor %}
+{%- endmacro %}

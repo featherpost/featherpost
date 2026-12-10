@@ -264,8 +264,16 @@ async fn a_zip_with_images_lists_each_reference_and_warns_about_gps() {
     let body = unescape(&body);
     assert!(body.contains("trip.zip"));
     assert!(body.contains("README.md"));
-    assert!(body.contains("img/one.png"));
     assert!(body.contains("img/gone.png"));
+    // Paths in the table may wrap after a slash rather than inside a name.
+    assert!(
+        body.contains(r#"<td class="cell-ref"><code>img/<wbr>one.png</code></td>"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<td class="cell-found"><code>img/<wbr>one.png</code></td>"#),
+        "{body}"
+    );
     assert!(body.contains("Will be imported"));
     assert!(body.contains("notes.docx"), "skipped file listed");
     assert!(body.contains("Add missing images"));
