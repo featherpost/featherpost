@@ -494,7 +494,7 @@
 "error.theme_missing" = "Choose a theme .zip file first."
 
 # HTML posts
-"posts.import" = "Import .md / .html"
+"posts.import" = "Import content"
 "posts.kind_html" = "HTML"
 "html.new_title" = "New HTML post"
 "html.title" = "HTML post"

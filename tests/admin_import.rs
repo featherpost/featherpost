@@ -659,7 +659,9 @@ async fn the_posts_list_and_the_html_upload_page_link_to_import() {
     let (_, _, body) = page(&app, &cookie, "/admin/posts").await;
     let body = unescape(&body);
     assert!(body.contains(r#"href="/admin/import""#), "{body}");
-    assert!(body.contains("Import .md / .html"), "{body}");
+    // One name for every way in (.md, .html, .zip, a folder), the same as
+    // the import page's title.
+    assert!(body.contains(">Import content</a>"), "{body}");
     let (_, _, body) = page(&app, &cookie, "/admin/posts/html/new").await;
     assert!(
         unescape(&body).contains(r#"href="/admin/import""#),

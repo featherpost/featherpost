@@ -840,7 +840,7 @@ async fn pages_are_in_vietnamese_for_a_vietnamese_account() {
         .unwrap();
     let (_, _, list) = page(&app, &cookie, "/admin/posts").await;
     assert!(list.contains(r#"href="/admin/import""#), "{list}");
-    assert!(list.contains("Nhập .md"), "{list}");
+    assert!(list.contains("Nhập nội dung"), "{list}");
     let (_, _, new) = page(&app, &cookie, "/admin/posts/html/new").await;
     assert!(new.contains("Bài HTML mới"));
     let (_, _, body) = page(&app, &cookie, &format!("/admin/posts/{id}/html")).await;
