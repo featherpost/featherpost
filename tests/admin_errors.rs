@@ -152,14 +152,6 @@ async fn coming_soon_sections_render() {
             "Tải lên và quản lý ảnh cho bài viết.",
         ),
         (
-            "/admin/themes",
-            "Themes",
-            "Theme",
-            "v0.2",
-            "The default theme is active. Theme upload and options come later.",
-            "Đang dùng theme mặc định. Tải lên và tùy chọn theme sẽ có sau.",
-        ),
-        (
             "/admin/storage",
             "Storage",
             "Lưu trữ",
@@ -209,9 +201,8 @@ async fn coming_soon_sections_highlight_the_right_nav_items() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     // Path, sidebar item, tab bar item (English labels).
-    let cases: [(&str, &[&str], &[&str]); 5] = [
+    let cases: [(&str, &[&str], &[&str]); 4] = [
         ("/admin/media", &["Images"], &["Images"]),
-        ("/admin/themes", &["Themes"], &["More"]),
         ("/admin/storage", &["Storage"], &["More"]),
         ("/admin/import", &["Posts"], &["Posts"]),
         ("/admin/notifications", &[], &["More"]),

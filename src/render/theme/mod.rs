@@ -25,7 +25,7 @@ mod options;
 mod samples;
 
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
-pub use options::{OptionChoice, OptionDecl, OptionKind, OptionLabel};
+pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -182,7 +182,12 @@ impl Theme {
 
     /// Whether the theme ships `assets/screenshot.png`.
     pub fn has_screenshot(&self) -> bool {
-        self.assets.iter().any(|a| a.path == "screenshot.png")
+        self.screenshot().is_some()
+    }
+
+    /// The theme's `assets/screenshot.png`, if it ships one.
+    pub fn screenshot(&self) -> Option<&ThemeAsset> {
+        self.assets.iter().find(|a| a.path == "screenshot.png")
     }
 
     /// The options the theme declares, in manifest order.

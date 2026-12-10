@@ -45,7 +45,10 @@ import { formatTime, optionText } from "./time_format.js";
       // Too large: say so here instead of sending megabytes to be refused.
       var max = Number(input.getAttribute("data-max-bytes"));
       if (max && file.size > max) {
-        var rows = input.form.closest(".image-rows");
+        // The message goes into the element named by data-alerts, else
+        // into the image rows around the form.
+        var target = input.getAttribute("data-alerts");
+        var rows = target ? document.getElementById(target) : input.form.closest(".image-rows");
         var alert = rows && rows.querySelector(":scope > .alert");
         if (rows && !alert) {
           alert = document.createElement("p");

@@ -98,6 +98,62 @@ impl ThemeParts<'_> {
     }
 }
 
+/// Whether `key` could name an installed theme (`default` or a valid
+/// `name@version`). Says nothing about whether it is installed.
+pub fn is_key(key: &str) -> bool {
+    parse_key(key).is_some()
+}
+
+/// Compare two `MAJOR.MINOR.PATCH` versions by number.
+pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    version_order(a).cmp(&version_order(b))
+}
+
+/// The screenshot of the installed theme `key` (`assets/screenshot.png`)
+/// and the hash of the upload it came from (of the file itself for the
+/// built-in theme), or `None` when the theme is not installed or has none.
+pub async fn screenshot(
+    parts: &ThemeParts<'_>,
+    key: &str,
+) -> Result<Option<(Bytes, String)>, ServiceError> {
+    let (name, version) = match parse_key(key) {
+        None => return Ok(None),
+        Some(Key::Builtin) => {
+            return Ok(parts
+                .builtin
+                .screenshot()
+                .map(|a| (a.bytes.clone(), a.hash8.clone())));
+        }
+        Some(Key::Uploaded { name, version }) => (name, version),
+    };
+    let Some(row) = repo::themes::find(&parts.db.read, name, version).await? else {
+        return Ok(None);
+    };
+    let path = parts
+        .version_dir(name, version)
+        .join("assets/screenshot.png");
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => Ok(Some((Bytes::from(bytes), row.sha256))),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(internal(format!("cannot read {}: {err}", path.display()))),
+    }
+}
+
+/// Whether the installed version `key` ships a screenshot (checked on disk
+/// for uploaded versions, which are not loaded unless active).
+pub async fn has_screenshot(parts: &ThemeParts<'_>, key: &str) -> bool {
+    match parse_key(key) {
+        None => false,
+        Some(Key::Builtin) => parts.builtin.has_screenshot(),
+        Some(Key::Uploaded { name, version }) => {
+            let path = parts
+                .version_dir(name, version)
+                .join("assets/screenshot.png");
+            tokio::fs::metadata(path).await.is_ok_and(|m| m.is_file())
+        }
+    }
+}
+
 /// A theme the admin can choose: the built-in one or an uploaded version.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstalledTheme {
@@ -115,6 +171,8 @@ pub struct InstalledTheme {
     pub file_count: u64,
     /// When it was installed (`None` for the built-in theme).
     pub installed_at: Option<String>,
+    /// SHA-256 of the uploaded zip, hex (empty for the built-in theme).
+    pub sha256: String,
 }
 
 /// A theme operation refused with the catalog `key` and its `{detail}`.
@@ -390,6 +448,7 @@ async fn commit_install(
         size_bytes: staged.size_bytes,
         file_count: staged.file_count,
         installed_at,
+        sha256: staged.sha256.clone(),
     })
 }
 
@@ -413,6 +472,7 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
         size_bytes: 0,
         file_count: 0,
         installed_at: None,
+        sha256: String::new(),
     }];
     themes.extend(rows.into_iter().map(|row| {
         let key = format!("{}@{}", row.name, row.version);
@@ -425,6 +485,7 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
             size_bytes: u64::try_from(row.size_bytes).unwrap_or(0),
             file_count: u64::try_from(row.file_count).unwrap_or(0),
             installed_at: Some(row.installed_at),
+            sha256: row.sha256,
         }
     }));
     Ok(themes)

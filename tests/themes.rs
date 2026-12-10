@@ -3,7 +3,6 @@
 
 mod common;
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use axum::http::StatusCode;
@@ -16,76 +15,6 @@ use featherpost::services::users::User;
 
 const ASSET_CSP: &str =
     "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'";
-
-/// The files of the built-in theme, read from the source tree.
-fn builtin_files() -> Vec<(String, Vec<u8>)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
-    let mut files = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                stack.push(path);
-            } else {
-                let rel = path.strip_prefix(&root).unwrap().to_string_lossy();
-                files.push((rel.replace('\\', "/"), std::fs::read(&path).unwrap()));
-            }
-        }
-    }
-    files.sort();
-    files
-}
-
-/// The built-in theme renamed to `name` `version`, whose home page shows
-/// `theme-marker {name} {version}`.
-fn theme_files(name: &str, version: &str) -> Vec<(String, Vec<u8>)> {
-    let mut files = builtin_files();
-    for (path, bytes) in &mut files {
-        let text = || String::from_utf8(bytes.clone()).unwrap();
-        if path == "theme.toml" {
-            *bytes = text()
-                .replace(r#"name = "default""#, &format!(r#"name = "{name}""#))
-                .replace(r#"version = "1.0.0""#, &format!(r#"version = "{version}""#))
-                .into_bytes();
-        } else if path == "templates/index.html" {
-            *bytes = text()
-                .replacen(
-                    "{% block content %}",
-                    &format!("{{% block content %}}<p>theme-marker {name} {version}</p>"),
-                    1,
-                )
-                .into_bytes();
-        }
-    }
-    files
-}
-
-/// `files` with `path` set to `content` (added when missing).
-fn with_file(
-    mut files: Vec<(String, Vec<u8>)>,
-    path: &str,
-    content: &str,
-) -> Vec<(String, Vec<u8>)> {
-    files.retain(|(p, _)| p != path);
-    files.push((path.to_string(), content.as_bytes().to_vec()));
-    files
-}
-
-fn zip_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let opts = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    for (name, data) in files {
-        w.start_file(name.as_str(), opts).unwrap();
-        w.write_all(data).unwrap();
-    }
-    w.finish().unwrap().into_inner()
-}
-
-fn theme_zip(name: &str, version: &str) -> Vec<u8> {
-    zip_of(&theme_files(name, version))
-}
 
 async fn admin(app: &TestApp) -> User {
     if repo::users::count(&app.db.read).await.unwrap() == 0 {
