@@ -161,12 +161,15 @@ pub fn convert(
     if serde_json::to_string(&doc).map_or(true, |s| s.len() > doc::MAX_JSON_BYTES) {
         return Err(MarkdownError::TooLong);
     }
+    let external = b.links_external;
+    let mut dropped = b.links_dropped.list;
+    dropped.retain(|href| !external.seen.contains(href));
     Ok(Converted {
         doc,
         title,
         front,
-        links_external: b.links_external.list,
-        links_dropped: b.links_dropped.list,
+        links_external: external.list,
+        links_dropped: dropped,
         raw_html_removed: b.raw_html_removed,
         invalid_utf8,
     })
@@ -393,13 +396,18 @@ struct Builder<'r, 'o> {
     defined: HashSet<String>,
     footnote_numbers: HashMap<String, usize>,
     footnote_order: Vec<String>,
-    footnote_defs: Vec<(String, Vec<Value>)>,
+    /// Definition bodies by label, first definition wins.
+    footnote_defs: HashMap<String, Vec<Value>>,
+    /// Labels in definition order.
+    footnote_defined_order: Vec<String>,
     /// A lower bound of the JSON size so far.
     size: usize,
     links_external: Unique,
     links_dropped: Unique,
-    /// The link last listed, to list each link once, not once per run.
-    last_listed: Option<Rc<Link>>,
+    /// The links last listed as external and as lost to a code span, to
+    /// list each link once, not once per run.
+    last_external: Option<Rc<Link>>,
+    last_code: Option<Rc<Link>>,
     raw_html_removed: u32,
 }
 
@@ -434,11 +442,13 @@ impl<'r, 'o> Builder<'r, 'o> {
             defined,
             footnote_numbers: HashMap::new(),
             footnote_order: Vec::new(),
-            footnote_defs: Vec::new(),
+            footnote_defs: HashMap::new(),
+            footnote_defined_order: Vec::new(),
             size: 0,
             links_external: Unique::default(),
             links_dropped: Unique::default(),
-            last_listed: None,
+            last_external: None,
+            last_code: None,
             raw_html_removed: 0,
         }
     }
@@ -807,8 +817,11 @@ impl<'r, 'o> Builder<'r, 'o> {
                 self.node(ty, None, content)
             }
             Kind::Footnote(label) => {
-                if !self.footnote_defs.iter().any(|(l, _)| *l == label) {
-                    self.footnote_defs.push((label, content));
+                if let std::collections::hash_map::Entry::Vacant(e) =
+                    self.footnote_defs.entry(label)
+                {
+                    self.footnote_defined_order.push(e.key().clone());
+                    e.insert(content);
                 }
                 return;
             }
@@ -999,19 +1012,23 @@ impl<'r, 'o> Builder<'r, 'o> {
             match run {
                 Inline::Text(text, _) if text.is_empty() => {}
                 Inline::Text(text, marks) => {
-                    // Links are listed where they end up in the document; a
-                    // code span drops its link (code takes no other mark).
-                    if let Some(link) = &marks.link
-                        && !self
-                            .last_listed
-                            .as_ref()
-                            .is_some_and(|l| Rc::ptr_eq(l, link))
-                    {
-                        self.last_listed = Some(link.clone());
-                        if marks.code {
-                            self.links_dropped.add(&link.href);
-                        } else if link.external {
-                            self.links_external.add(&link.href);
+                    // Links are listed where they end up in the document. A
+                    // code span drops its link (code takes no other mark); a
+                    // link that also marks other text is still external
+                    // (`convert` removes it from the dropped list).
+                    if let Some(link) = &marks.link {
+                        let last = if marks.code {
+                            &mut self.last_code
+                        } else {
+                            &mut self.last_external
+                        };
+                        if !last.as_ref().is_some_and(|l| Rc::ptr_eq(l, link)) {
+                            *last = Some(link.clone());
+                            if marks.code {
+                                self.links_dropped.add(&link.href);
+                            } else if link.external {
+                                self.links_external.add(&link.href);
+                            }
                         }
                     }
                     out.push(self.text_node(text, &marks));
@@ -1150,15 +1167,14 @@ impl<'r, 'o> Builder<'r, 'o> {
         let mut content = std::mem::take(&mut self.frames[0].content);
         let mut defs = std::mem::take(&mut self.footnote_defs);
         let mut order = std::mem::take(&mut self.footnote_order);
-        for (label, _) in &defs {
-            if !self.footnote_numbers.contains_key(label) {
-                order.push(label.clone());
+        for label in std::mem::take(&mut self.footnote_defined_order) {
+            if !self.footnote_numbers.contains_key(&label) {
+                order.push(label);
             }
         }
         let mut items = Vec::new();
         for label in order {
-            if let Some(i) = defs.iter().position(|(l, _)| *l == label) {
-                let mut body = std::mem::take(&mut defs[i].1);
+            if let Some(mut body) = defs.remove(&label) {
                 self.list_item_content(&mut body);
                 items.push(self.node("listItem", None, body));
             }
@@ -1517,6 +1533,12 @@ mod tests {
         );
         assert_eq!(c.links_dropped, ["https://x.y/c"]);
         assert_eq!(c.links_external, ["https://x.y/d"]);
+        // A link that keeps its mark on other text is external, not dropped.
+        let c = conv(
+            "[`foo` bar](https://x.example/) [`e`](https://x.y/e) [`c`](https://x.y/c) [c](https://x.y/c)",
+        );
+        assert_eq!(c.links_external, ["https://x.example/", "https://x.y/c"]);
+        assert_eq!(c.links_dropped, ["https://x.y/e"]);
     }
 
     #[test]
@@ -1969,6 +1991,22 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(conv_bytes(md.as_bytes()), Err(MarkdownError::TooLong));
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        // Many footnote definitions: duplicates and ordering are looked up,
+        // not scanned.
+        let mut md = String::new();
+        let mut n = 0;
+        while md.len() < MD_FILE_MAX - 20 {
+            md.push_str(&format!("[^{n}]:x\n"));
+            n += 1;
+        }
+        let started = std::time::Instant::now();
+        assert_eq!(conv_bytes(md.as_bytes()), Err(MarkdownError::TooLong));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        let md: String = (0..5_000).map(|i| format!("[^{i}]:x\n")).collect();
+        let c = conv(&md);
+        let list = c.doc["content"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(list["content"].as_array().unwrap().len(), 5_000);
+        assert_eq!(list["content"][4_999]["content"][0], p(json!([t("x")])));
     }
 
     #[test]
