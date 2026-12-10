@@ -8,6 +8,7 @@
 //! theme name, shared by all its versions.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
@@ -47,6 +48,8 @@ pub struct ThemeParts<'a> {
     pub builtin: &'a Arc<Theme>,
     /// The one theme kept loaded for previews, if any.
     pub preview: &'a RwLock<Option<Arc<Theme>>>,
+    /// When a theme was last activated (unix seconds; 0: not since start).
+    pub switched_at: &'a AtomicI64,
     pub pages: &'a dyn ClearPages,
 }
 
@@ -498,6 +501,11 @@ pub async fn activate(parts: &ThemeParts<'_>, actor: &User, key: &str) -> Result
         return Err(anyhow::Error::from(err).into());
     }
     parts.pages.clear_pages();
+    // A preview started before this activation ends (the public layer
+    // clears its cookie), so the admin sees the theme just activated.
+    parts
+        .switched_at
+        .store(jiff::Timestamp::now().as_second(), Ordering::Relaxed);
     Ok(())
 }
 

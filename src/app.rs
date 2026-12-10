@@ -1,6 +1,7 @@
 //! Application state and the host-aware router.
 
 use std::collections::HashSet;
+use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Context;
@@ -38,6 +39,9 @@ pub struct AppState {
     pub builtin_theme: Arc<Theme>,
     /// The one theme kept loaded for previews (at most one), if any.
     pub preview_theme: Arc<RwLock<Option<Arc<Theme>>>>,
+    /// When the admin last activated a theme (unix seconds, 0 before the
+    /// first activation since start): a theme preview started earlier ends.
+    pub theme_switched_at: Arc<AtomicI64>,
     /// `(theme key, template)` pairs whose render failure was already
     /// logged, so a broken template logs once, not on every request.
     pub theme_failures: Arc<Mutex<HashSet<(String, String)>>>,
@@ -68,6 +72,7 @@ impl AppState {
             theme: Arc::new(RwLock::new(builtin.clone())),
             builtin_theme: builtin,
             preview_theme: Arc::new(RwLock::new(None)),
+            theme_switched_at: Arc::new(AtomicI64::new(0)),
             theme_failures: Arc::new(Mutex::new(HashSet::new())),
             limiter: Arc::new(RateLimiter::default()),
             setup_token: Arc::new(Mutex::new(None)),
@@ -102,6 +107,7 @@ impl AppState {
             active: &self.theme,
             builtin: &self.builtin_theme,
             preview: &self.preview_theme,
+            switched_at: &self.theme_switched_at,
             pages: self.pages.as_ref(),
         }
     }

@@ -11,6 +11,7 @@
 //! naming a theme that is gone or no longer loads, is ignored and cleared.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::body::Body;
 use axum::extract::{Request as HttpRequest, State};
@@ -56,6 +57,12 @@ pub(crate) async fn resolve(
     let Some(token) = preview::verify_theme(&state.preview_key, token, now) else {
         return Ok(Resolved::Invalid);
     };
+    // Started before the last activation: activating a theme ends every
+    // preview, so the page shows the theme just chosen.
+    let started_at = token.expires_at - preview::PREVIEW_TTL_SECS;
+    if started_at < state.theme_switched_at.load(Ordering::Relaxed) {
+        return Ok(Resolved::Invalid);
+    }
     Ok(
         match services::themes::load_preview(&state.theme_parts(), &token.key).await? {
             Some(theme) => Resolved::Theme {

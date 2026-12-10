@@ -990,6 +990,31 @@ async fn preview_of_a_deleted_theme_ends() {
 }
 
 #[tokio::test]
+async fn activating_a_theme_ends_older_previews() {
+    let app = app_with(&[]).await;
+    let user = with_paper(&app).await;
+    let cookie = preview_cookie(&app, "localhost", "paper@1.0.0").await;
+    let (_, _, body) = get_cookie(&app, "/", &cookie).await;
+    assert!(body.contains("theme-marker"), "{body}");
+    // Tokens carry whole seconds: activate in a later second than the
+    // preview started.
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    themes::activate(&app.state.theme_parts(), &user, "default")
+        .await
+        .unwrap();
+    // The page shows the theme just activated, and the cookie goes.
+    let (status, headers, body) = get_cookie(&app, "/", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("theme-marker"));
+    assert!(!body.contains("Previewing theme"));
+    assert_cleared(&headers);
+    // A preview started after the activation works.
+    let cookie = preview_cookie(&app, "localhost", "paper@1.0.0").await;
+    let (_, _, body) = get_cookie(&app, "/", &cookie).await;
+    assert!(body.contains("theme-marker"), "{body}");
+}
+
+#[tokio::test]
 async fn the_preview_slot_follows_the_cookie() {
     let app = app_with(&[]).await;
     let user = with_paper(&app).await;
