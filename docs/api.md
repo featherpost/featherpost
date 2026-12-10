@@ -45,11 +45,12 @@ Checks that the database answers.
 | GET | `/feed.xml` (impl.) | RSS 2.0, the 20 newest published posts, dates in RFC 2822 UTC |
 | GET | `/sitemap.xml` (impl.) | Home, tags and published posts, `lastmod` in RFC 3339 UTC |
 | GET | `/robots.txt` (impl.) | Allows everything except `/search` and `/preview/`, and points to the sitemap |
-| GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or unknown file is a 404 |
+| GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and a policy that blocks scripts; served from the active, the preview or the built-in theme; a wrong hash or unknown file is a 404 |
 | GET | `/site-image/{kind}-{hash16}.{ext}` (impl.) | The blog's logo or page icon (`kind` is `logo` or `icon`, `hash16` the first 16 hex characters of the SHA-256 of the bytes); also on the admin host. `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; an old or unknown name is a plain 404 |
 | GET | `/media/{path}` | Media files (served by the reverse proxy) |
 | GET | `/preview/{token}` (impl.) | A post's newest text behind a signed link, 30 minutes at most; no session, answers on the public host only; any bad, expired or unknown token gets the same plain 404; `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` and the preview CSP (no scripts; styles and fonts from `'self'`, images from `'self'`, `https:`, `http:` and `data:`; exact string in [security §4.6](security.md#46-response-headers)); rendered through the theme with the banner in the site language, never cached |
-| GET | `/_preview?token=` | Exchange a signed preview token for a preview cookie on the public host |
+| GET | `/preview/theme/{token}` (impl.) | Exchange a signed theme preview token (30 minutes at most) for the `fp_theme_preview` cookie on the public host and `303` to `/`; a bad, expired or unknown token is a plain 404. From then on that browser sees the whole public site in the previewed theme, with a banner, never cached ([themes §10](themes.md#10-uploading-installing-and-switching)) |
+| GET | `/preview/theme/exit` (impl.) | Clears the cookie and `303` to `/` |
 
 Every public HTML page (home, post, tags, search, 404) is rendered by the active theme ([themes](themes.md)) and carries the public `Content-Security-Policy` ([security §4.6](security.md#46-response-headers)). Pages, tag lists and feeds send `Cache-Control: no-cache` with an `ETag`; a matching `If-None-Match` gets `304`. `/search` and every 404 send `Cache-Control: no-store`. Rendered pages, tag pages and feeds are also kept in the in-memory page cache (key: host and path; paths with `%` are not cached) until a write clears it: any admin or API write that does not fail with a 4xx (a 5xx clears too, since the write may have committed), first-run setup, the scheduler, and the scheduler's first run in a new year in the site time zone (the footer year). Creating a draft, autosave, preview links, logout and the password, session and preference forms change no public page and keep the cache. In `local` mode, where any `Host` is answered, only the configured hosts, `localhost`, `127.0.0.1` and `[::1]` (any port) are stored. Canonical and `og:url` are left out of 404 pages and previews. Unknown paths get the theme's 404 page; unknown `/admin/…` paths get a 303 to the sign-in page when signed out and the localised admin 404 page when signed in (`/admin/` with a trailing slash is a 308 to `/admin`); unknown `/api` and `/preview` paths get a plain 404.
 
@@ -86,7 +87,12 @@ All under `/admin`. Require a session unless noted.
 | `/admin/import` (impl.: placeholder page until v0.2) (+ `/{uuid}`, `/{uuid}/confirm`, `/{uuid}/cancel`) | GET, POST | Upload `.md`/`.html`/folder/zip → report → draft |
 | `/admin/media` (impl.: placeholder page until v0.3) | GET, POST | Media library, image upload |
 | `/admin/trash` | GET, POST | Restore or permanently delete |
-| `/admin/themes` (impl.: placeholder page until v0.2) (+ `/upload`, `/{name}@{ver}/activate`, `/preview`, `/options`, `/export`, `/delete`) | GET, POST | Themes |
+| `/admin/themes` (impl.) | GET | Installed themes (the built-in one first), upload form, options of the active theme; a warning when the active theme failed to load at startup |
+| `/admin/themes/upload` (impl.) | POST | Multipart `.zip` (at most 20 MiB; `_csrf` field before the file); checked, installed inactive; `303` back with a message, or the reason it was refused |
+| `/admin/themes/{key}/activate`, `/preview`, `/delete` (impl.) | POST | `key` is `default` or `name@version`. Activate (also rolls back to an older version), preview (`303` to the public host's `/preview/theme/{token}`), delete (not the active or built-in theme) |
+| `/admin/themes/options` (impl.) | POST | Save the options of the active theme (`theme_options.<name>`) |
+| `/admin/themes/{key}/screenshot.png` (impl.) | GET | The theme's optional `assets/screenshot.png`, `nosniff`; 404 when it has none |
+| `/admin/themes/{key}/export` | POST | Download a theme as a zip (planned) |
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
 | `/admin/storage` (impl.: placeholder page until v0.3) (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
 | `/admin/notifications` (impl.: placeholder page until v0.3) | GET, POST | Notifications |

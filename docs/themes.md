@@ -5,9 +5,9 @@ theme turns that data into HTML with [minijinja](https://docs.rs/minijinja)
 templates (Jinja2 syntax). This page is the contract between the two: what a
 theme must contain, what each template receives and which helpers it may use.
 
-In M5 the only theme is the built-in `default` theme (`themes/default/`),
-embedded in the binary. Uploaded themes arrive later and follow the same
-contract.
+The built-in `default` theme (`themes/default/`) is embedded in the binary and
+always available. Other themes are uploaded as a `.zip` from the admin
+(§10) and follow the same contract.
 
 ## 1. Layout
 
@@ -206,12 +206,97 @@ are never cached, carry no `ETag`, and send `no-store`,
 Content Security Policy is stricter than the public one: it allows the theme's
 own styles, fonts and images but no scripts ([security](security.md#46-response-headers)).
 
-## 9. Limits
+## 9. Limits (rendering)
 
 - **Fuel:** a render may run at most 2 000 000 template instructions (enough for a
   tag list of 10 000 tags or a table of contents of 2 000 headings). A theme
   that loops past that fails the request instead of holding a worker.
-- **No scripts (M5):** themes ship no JavaScript. Templates contain no
+- **No scripts (contract v1):** themes ship no JavaScript. Templates contain no
   `<script>` element and no `on*` attribute; the public Content Security
   Policy would block them anyway. Interactive bits (the mobile menu) use HTML
-  such as `<details>`/`<summary>`.
+  such as `<details>`/`<summary>`. Uploads enforce this (§10).
+
+## 10. Uploading, installing and switching
+
+Themes are managed in the admin under Themes (`/admin/themes`).
+
+### Zip rules
+
+A theme is a `.zip` of the layout in §1.
+
+- **Size:** at most 20 MiB uploaded, 500 entries, 50 MiB unpacked in total; an
+  entry that unpacks to more than 100 times its compressed size is refused.
+- **Paths:** no absolute path, no `..`, no `\`, no NUL byte, no symbolic link
+  or device; names are normalised to NFC. If every entry sits under one
+  top-level folder, that folder is stripped, so zipping the theme folder
+  itself works. `__MACOSX/` and `.DS_Store` are ignored.
+- **Allowed files:** `theme.toml`; `locales/en.toml` and `locales/vi.toml`;
+  `templates/**/*.html`; `assets/**` with the extensions of §7; top-level
+  `README*` and `LICENSE*` (accepted, never loaded or served). Any other file
+  is refused and the message names its path.
+- **No scripts:** a `.js` file anywhere is refused. So is a template with
+  `<script` (any case) or an event-handler attribute: `on`, ASCII letters,
+  optional spaces and `=`, right after whitespace or a quote inside a tag
+  (`onclick=`, `ONLOAD =`). This is a source check to keep themes honest; the
+  public `script-src 'self'` policy is what actually stops scripts.
+- **Name and version:** the name is 1-40 lowercase letters, digits or `-`;
+  `default` is reserved for the built-in theme. The version is
+  `MAJOR.MINOR.PATCH`, digits only.
+- **Versions are immutable:** uploading a `(name, version)` that is installed
+  is refused (`error.theme_exists`); raise the version in `theme.toml`.
+- **Checks:** the manifest, catalogs, templates and options (§2) are checked,
+  then every template is rendered with sample data in both English and
+  Vietnamese (options at their defaults and varied, §2). A theme that fails
+  is not installed; nothing is left on disk.
+
+### Installed themes
+
+An accepted theme is unpacked to `DATA_DIR/themes/<name>/<version>/` and
+listed in the `themes` table (name, version, size, file count, SHA-256 of the
+zip, who and when). Several versions of one name live side by side. The
+built-in theme has no row.
+
+- **Activate** makes one version live at once, without a restart: it stores
+  `active_theme` (`default` or `name@version`), swaps the theme, clears the
+  page cache and audits it.
+- **Roll back** by activating an older version.
+- **Delete** removes an installed version that is not active (the built-in
+  theme and the active version are refused). Deleting the last version of a
+  name also removes its saved options.
+- **Options** are saved for the active theme under `theme_options.<name>`,
+  shared by every version of that name (§2).
+- **Screenshot:** an optional `assets/screenshot.png` shows on the theme's
+  card; the admin serves it at `GET /admin/themes/{key}/screenshot.png`.
+
+### Fallback
+
+If the active theme cannot be loaded at startup (files missing or no longer
+passing the checks), the error is logged (theme, file, reason) and the
+built-in theme is served. The `active_theme` setting is kept, so fixing the
+files and restarting brings the theme back, and the Themes page shows a
+warning meanwhile. If a page fails to render with an uploaded theme at run
+time (it passed the sample render but a real page breaks), that request is
+rendered with the built-in theme and its default options instead, and the
+failure is logged once per theme and template; there is never a 500 loop.
+
+### Preview
+
+The Preview button on an installed theme (or the built-in one) sends the
+admin to the public host with a signed link valid for 30 minutes
+(`/preview/theme/{token}`). The link sets the cookie `fp_theme_preview` and
+opens `/`. For that browser only, the whole public site (home, posts, tags,
+search, 404) then renders in the previewed theme with its saved options and a
+banner with an exit link (`/preview/theme/exit`, which clears the cookie).
+Preview pages are never cached and carry `no-store` and `noindex`. Other
+visitors keep seeing the active theme. Details: [security](security.md#42-sessions-and-cookies).
+
+Only one preview theme is kept in memory. If two browsers preview different
+themes at the same time, they can evict each other's assets until the page is
+reloaded.
+
+### Theme assets
+
+Every theme asset response, the built-in theme's included, carries
+`X-Content-Type-Options: nosniff` and
+`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'`,
+so an SVG with a script cannot run.
