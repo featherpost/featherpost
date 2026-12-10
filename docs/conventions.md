@@ -143,7 +143,7 @@ Example: tags.
 - Sources in `web/src/`, bundled with esbuild in CI/Docker; the runtime image has no Node.
 - Build the bundle before `cargo build` when you work on the editor: `npm --prefix web ci && npm --prefix web run build` (Node 24). `cargo build` and `cargo test` work without Node: `build.rs` then embeds a stub and prints a `cargo:warning`. JavaScript checks: `npm --prefix web run licenses` and `npm --prefix web test`.
 - Only MIT/permissively licensed packages; no TipTap Pro packages.
-- Templates (minijinja): auto-escaping on, no inline `<script>` on public pages (CSP `script-src 'self'`).
+- Templates (minijinja): auto-escaping on, no inline `<script>` on public pages (CSP `script-src 'none'`).
 - Text in the admin UI goes through the i18n layer (English and Vietnamese).
 
 ## 5. Testing

@@ -171,6 +171,13 @@ fn classify(path: &str) -> Result<Kind, String> {
         };
     }
     if let Some(asset) = path.strip_prefix("assets/") {
+        // `asset_url()` returns the path unescaped, so keep it URL-safe.
+        if !asset
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
+        {
+            return Err("asset paths may only use letters, digits, `.`, `_`, `-` and `/`".into());
+        }
         return match content_type(asset) {
             Some(ty) => Ok(Kind::Asset(asset.to_string(), ty)),
             None => Err(
@@ -278,13 +285,15 @@ pub fn valid_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// `true` for `MAJOR.MINOR.PATCH`, ASCII digits only.
+/// `true` for `MAJOR.MINOR.PATCH`, ASCII digits only, no leading zeros.
 pub fn valid_version(version: &str) -> bool {
     let parts: Vec<&str> = version.split('.').collect();
     parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit())
+                && (*p == "0" || !p.starts_with('0'))
+        })
 }
 
 fn utf8(path: &str, bytes: &Bytes) -> Result<String, ThemeLoadError> {
@@ -403,6 +412,19 @@ impl Theme {
         source: ThemeSource,
     ) -> Result<Theme, ThemeLoadError> {
         let mut seen = HashSet::new();
+        // A path that is also a folder of another path cannot be written.
+        let mut folders = HashSet::new();
+        for (path, _) in &files {
+            for (at, _) in path.match_indices('/') {
+                folders.insert(path[..at].to_string());
+            }
+        }
+        if let Some((path, _)) = files.iter().find(|(path, _)| folders.contains(path)) {
+            return Err(ThemeLoadError::at(
+                path,
+                "is a file and also a folder of another path",
+            ));
+        }
         let mut manifest = None;
         let mut locales: HashMap<&'static str, String> = HashMap::new();
         let mut templates = Vec::new();
@@ -647,6 +669,53 @@ mod tests {
         ] {
             let err = load_err(with(uploaded(), path, "x"));
             assert_eq!(err.path.as_deref(), Some(path), "{err}");
+        }
+    }
+
+    #[test]
+    fn asset_paths_use_a_safe_character_set() {
+        for path in [
+            "assets/a b.css",
+            "assets/a\"b.css",
+            "assets/a'b.css",
+            "assets/a<b>.css",
+            "assets/a%20b.css",
+            "assets/a?b.css",
+            "assets/a#b.css",
+            "assets/\u{e9}.css",
+        ] {
+            let err = load_err(with(uploaded(), path, "x"));
+            assert_eq!(err.path.as_deref(), Some(path), "{err}");
+        }
+        Theme::from_entries(
+            with(uploaded(), "assets/fonts/a-b_c.1.css", "x"),
+            ThemeSource::Uploaded,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_file_cannot_also_be_a_folder() {
+        for order in [false, true] {
+            let mut files = with(uploaded(), "assets/x.css", "a");
+            files = with(files, "assets/x.css/y.png", "b");
+            if order {
+                files.reverse();
+            }
+            let err = load_err(files);
+            assert_eq!(err.path.as_deref(), Some("assets/x.css"), "{err}");
+        }
+    }
+
+    #[test]
+    fn versions_have_no_leading_zeros() {
+        for good in ["0.0.0", "1.0.0", "10.20.30", "0.1.0"] {
+            assert!(valid_version(good), "{good}");
+        }
+        for bad in [
+            "01.0.0", "1.00.0", "1.0.01", "00.0.0", "1.0", "1.0.0.0", "a.b.c", "1..0", "",
+        ] {
+            assert!(!valid_version(bad), "{bad}");
         }
     }
 

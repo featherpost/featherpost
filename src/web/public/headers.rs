@@ -9,10 +9,11 @@ use crate::error::AppError;
 use crate::page_cache::CachedPage;
 pub use crate::page_cache::etag;
 
-/// Public pages run no script. `'unsafe-inline'` styles are needed for the
+/// Public pages run no script, and `script-src 'none'` blocks all of it, even
+/// same-origin files. `'unsafe-inline'` styles are needed for the
 /// colours and alignment `render::doc` writes into post bodies; embeds may
 /// only come from the two video hosts the editor allows.
-pub const PUBLIC_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+pub const PUBLIC_CSP: &str = "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 /// True when an `If-None-Match` header lists `etag` (or is `*`). Weak
 /// validators (`W/"..."`) match too, as RFC 9110 asks for GET.
@@ -140,6 +141,12 @@ mod tests {
         assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
         assert_eq!(res.headers()[header::CONTENT_SECURITY_POLICY], PUBLIC_CSP);
+    }
+
+    #[test]
+    fn public_csp_blocks_all_script() {
+        assert!(PUBLIC_CSP.contains("script-src 'none'"));
+        assert!(!PUBLIC_CSP.contains("script-src 'self'"));
     }
 
     #[test]

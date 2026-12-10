@@ -213,7 +213,7 @@ own styles, fonts and images but no scripts ([security](security.md#46-response-
   that loops past that fails the request instead of holding a worker.
 - **No scripts (contract v1):** themes ship no JavaScript. Templates contain no
   `<script>` element and no `on*` attribute; the public Content Security
-  Policy would block them anyway. Interactive bits (the mobile menu) use HTML
+  Policy (`script-src 'none'`) blocks all script on public pages anyway. Interactive bits (the mobile menu) use HTML
   such as `<details>`/`<summary>`. Uploads enforce this (§10).
 
 ## 10. Uploading, installing and switching
@@ -234,11 +234,13 @@ A theme is a `.zip` of the layout in §1.
   `templates/**/*.html`; `assets/**` with the extensions of §7; top-level
   `README*` and `LICENSE*` (accepted, never loaded or served). Any other file
   is refused and the message names its path.
+- **Asset paths:** only letters, digits, `.`, `_`, `-` and `/`; a path may not
+  be both a file and a folder (`assets/x.css` and `assets/x.css/y.png`).
 - **No scripts:** a `.js` file anywhere is refused. So is a template with
   `<script` (any case) or an event-handler attribute: `on`, ASCII letters,
   optional spaces and `=`, right after whitespace or a quote inside a tag
   (`onclick=`, `ONLOAD =`). This is a source check to keep themes honest; the
-  public `script-src 'self'` policy is what actually stops scripts.
+  public `script-src 'none'` policy is what actually stops scripts.
 - **Name and version:** the name is 1-40 lowercase letters, digits or `-`;
   `default` is reserved for the built-in theme. The version is
   `MAJOR.MINOR.PATCH`, digits only.
