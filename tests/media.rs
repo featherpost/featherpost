@@ -175,6 +175,7 @@ async fn a_post_shows_its_media_and_the_feed_makes_it_absolute() {
             slug: None,
             content_json: &content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

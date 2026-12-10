@@ -23,6 +23,9 @@
 </div>
 {%- endif %}
 {%- if notice %}<p class="notice" role="status">{{ t(notice) }}</p>{% endif %}
+{%- if pick %}
+<p class="notice media-pick-notice">{{ t("media.pick_cover", title=pick.title or t("posts.untitled")) }} <a href="{{ pick.back_url }}">{{ t("media.pick_back") }}</a></p>
+{%- endif %}
 <div class="list-bar media-bar">
 <nav class="tabs media-tabs" aria-label="{{ t('media.tabs_label') }}">
 {%- for tab in filter_tabs %}
@@ -31,6 +34,7 @@
 </nav>
 <form class="search" method="get" action="/admin/media" role="search">
 {%- if filter != "all" %}<input type="hidden" name="filter" value="{{ filter }}">{% endif %}
+{%- if pick %}<input type="hidden" name="pick" value="post:{{ pick.id }}">{% endif %}
 <label class="visually-hidden" for="media-search">{{ t("media.search") }}</label>
 <input id="media-search" name="q" type="search" value="{{ q }}" placeholder="{{ t('media.search_placeholder') }}">
 </form>
@@ -43,10 +47,21 @@
 {%- if tiles %}
 <ul class="media-grid">
 {%- for tile in tiles %}
+{%- if pick %}
+<li><form method="post" action="{{ pick.action }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="media_id" value="{{ tile.id }}">
+<button class="media-tile" type="submit" data-media="{{ tile.id }}" title="{{ t('media.pick_use') }}">
+<span class="media-thumb"><img src="{{ tile.thumb_url }}" alt="{{ tile.alt }}" loading="lazy"></span>
+<span class="media-caption"><span class="media-name">{{ tile.name }}</span></span>
+</button>
+</form></li>
+{%- else %}
 <li><a class="media-tile{% if tile.selected %} is-selected{% endif %}" href="{{ tile.href }}" data-media="{{ tile.id }}"{% if tile.selected %} aria-current="true"{% endif %}>
 <span class="media-thumb"><img src="{{ tile.thumb_url }}" alt="{{ tile.alt }}" loading="lazy"></span>
 <span class="media-caption"><span class="media-name">{{ tile.name }}</span>{% if not tile.used %}<span class="media-badge">{{ t("media.badge_unused") }}</span>{% endif %}</span>
 </a></li>
+{%- endif %}
 {%- endfor %}
 </ul>
 {%- else %}

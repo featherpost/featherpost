@@ -145,7 +145,7 @@ so test them with `{% if x %}`.
 
 Shared shapes:
 
-- `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef], kind, html? }`
+- `PostItem { title, summary, url, published_at, reading_minutes, tags: [TagRef], kind, html?, cover? }`
 - `kind` is `text` (a post written in the editor) or `html` (an uploaded HTML page). `html` is
   `{ url, mode }` for an HTML post and none otherwise: `url` is the address of the page
   itself (the one its frame loads: the public address, or on a preview the signed preview
@@ -153,6 +153,17 @@ Shared shapes:
   its page's text (at most 300 characters) as `summary` in lists; its `reading_minutes` counts
   the page's words. Both come from the first 100 000 characters of the entry page's text
   (script, style and the like left out), read once at upload, so a very long page counts short.
+- `cover` is the post's cover image, `Cover { url, width, height, alt, srcset, share_url }`, or
+  none. `url` is the original image (`/media/…`, same-origin), `width` and `height` its displayed
+  size in pixels (print them, so the page does not jump while it loads), `alt` the image's
+  description from the library (may be empty). `srcset` lists the smaller WebP copies (640, 1280,
+  1920 px wide, those narrower than the original) then the original, as `<url> <width>w`; it is
+  empty while they are being made and for an image 640 px wide or less, so test it before printing
+  `srcset` and `sizes`. `share_url` is absolute: the 1280 px copy when there is one, else the
+  original; use it for `<meta property="og:image">`. The built-in theme shows the cover above the
+  post's title (`loading="eager" fetchpriority="high"`, `sizes="(max-width: 760px) 100vw, 760px"`)
+  and as a small picture in lists (`loading="lazy"`, `sizes="160px"`), and sets `og:image` on the
+  post page. The writer chooses the cover in the editor's post settings.
 - `TagRef { name, slug, url }`
 - `TagCount { name, slug, url, count }`
 - `PostLink { title, slug, url }`
@@ -164,7 +175,7 @@ Per template:
 | Template | Variables |
 |----------|-----------|
 | `index.html` | `posts: [PostItem]`, `lead: PostItem?` (page 1 only: the newest post, not repeated in `posts`), `page: Page`, `tags: [TagCount]` |
-| `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes, kind, html? }`, `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
+| `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes, kind, html?, cover? }` (`cover` as in `PostItem`), `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
 | `tag.html` | `tag { name, slug }`, `posts: [PostItem]`, `page: Page` |
 | `tags.html` | `tags: [TagCount]` |
 | `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]` where each item also has `title_marks` and `summary_marks: [{ text, marked }]` (the text in pieces, the words matching the query marked, ignoring case and accents), `page: Page`, `total` |

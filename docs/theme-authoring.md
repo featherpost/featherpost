@@ -93,14 +93,20 @@ check renders. Nothing comes from a database, and nothing is written.
 |------|-------|
 | `/` | the front page with a lead post |
 | `/posts`, `/page/{n}` | the next page of posts, without a lead post |
-| `/posts/mot-ngay`, `/posts/{slug}` | a post with an outline, tags and neighbours |
+| `/posts/mot-ngay`, `/posts/{slug}` | a post with a cover image, an outline, tags and neighbours |
 | `/posts/kitchen-sink` | a post with every block the editor makes: style each one |
 | `/posts/trang-html` | an HTML post: the theme's frame around a tall placeholder page |
 | `/preview/42` | a post preview, with the preview banner |
 | `/tags`, `/tags/ha-noi` | every tag; the posts with one tag |
 | `/search?q=ha+noi`, `/search` | search with results; the empty search form |
+| `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
 | anything else | the 404 page, with status 404 |
 | `/_kit` | the kit page: a link to every sample page and the settings form |
+
+Covers: the sample post and the front page's lead post have a cover with a
+`srcset`; the post on page 2 has one with an empty `srcset` (an image too
+small for variants); the other posts have none. A theme that never reads
+`cover` passes too.
 
 The pages carry the public site's security headers, including its Content
 Security Policy, so a style or font that the blog would block is blocked

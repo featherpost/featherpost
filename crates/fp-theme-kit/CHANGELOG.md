@@ -5,6 +5,13 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- `fpost-theme dev` serves the sample cover image (a 12 KiB JPEG and its
+  640 px WebP) at the `/media/…` paths the samples name.
+- The starter theme shows a post's cover above its title (and in
+  `og:image`) and in lists.
+
 ## [0.1.0]
 
 The first version.

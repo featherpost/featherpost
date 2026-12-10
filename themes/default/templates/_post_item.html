@@ -1,5 +1,6 @@
-<article class="post-row">
-<p class="meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time> · {{ t('post.minutes', n=item.reading_minutes) }}</p>
+<article class="post-row{% if item.cover %} has-cover{% endif %}">
+{% if item.cover %}<img class="post-row-cover" src="{{ item.cover.url }}" alt="" width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% if item.cover.srcset %} srcset="{{ item.cover.srcset }}" sizes="160px"{% endif %} loading="lazy" decoding="async">
+{% endif %}<p class="meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time> · {{ t('post.minutes', n=item.reading_minutes) }}</p>
 {% set h = row_level|default(3) %}<h{{ h }} class="post-row-title"><a href="{{ item.url }}">{% if item.title_marks is defined %}{% for p in item.title_marks %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}{% else %}{{ item.title }}{% endif %}</a></h{{ h }}>
 {% if item.summary %}<p class="summary">{% if item.summary_marks is defined %}{% for p in item.summary_marks %}{% if p.marked %}<mark>{{ p.text }}</mark>{% else %}{{ p.text }}{% endif %}{% endfor %}{% else %}{{ item.summary }}{% endif %}</p>
 {% endif %}{% if item.tags %}<p class="tags">{% for tag in item.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>

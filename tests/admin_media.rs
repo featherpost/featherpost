@@ -172,6 +172,7 @@ async fn post_using(app: &TestApp, title: &str, path: &str) -> i64 {
             slug: None,
             content_json: &content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await
@@ -585,6 +586,7 @@ async fn an_image_in_an_old_revision_of_another_post_cannot_be_deleted() {
             slug: None,
             content_json: r#"{"type":"doc","content":[{"type":"paragraph"}]}"#,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

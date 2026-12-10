@@ -97,7 +97,13 @@ function main() {
     editor.on("transaction", showHint);
     showHint();
   }
-  const settings = mountSettings({ form, t });
+  const settings = mountSettings({
+    form,
+    t,
+    chooseCover: readOnly
+      ? null
+      : (onPick) => openPicker(editor, { t, onPick, upload: (file) => uploads.add(file), title: t("cover_choose") }),
+  });
   settings.words(editor.getText());
   editor.on("update", () => settings.words(editor.getText()));
 

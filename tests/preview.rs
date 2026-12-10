@@ -36,6 +36,7 @@ async fn draft(app: &TestApp, user: &User, title: &str, body: &str) -> i64 {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::save(&app.db, user, id, &d).await.unwrap();
     id

@@ -33,6 +33,7 @@ async fn draft(app: &TestApp, user: &User, title: &str, text: &str) -> i64 {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::save(&app.db, user, id, &d).await.unwrap();
     id
@@ -548,6 +549,7 @@ async fn resave(app: &TestApp, user: &User, id: i64, title: &str, text: &str) {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::save(&app.db, user, id, &d).await.unwrap();
 }
@@ -603,6 +605,7 @@ async fn revisions_preview_is_sanitised_html() {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::save(&app.db, &user, id, &d).await.unwrap();
     let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions"))

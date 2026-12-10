@@ -624,3 +624,78 @@ async fn nothing_is_written() {
     assert_eq!(snapshot(&kit.dir), before);
     assert_eq!(cwd.join("data").exists(), had_data);
 }
+
+#[tokio::test]
+async fn the_sample_cover_is_served_and_nothing_else_under_media() {
+    let kit = kit();
+    for (uri, content_type, magic, max) in [
+        (
+            fp_theme::SAMPLE_COVER_URL,
+            "image/jpeg",
+            &b"\xff\xd8\xff"[..],
+            20 * 1024,
+        ),
+        (
+            fp_theme::SAMPLE_COVER_640_URL,
+            "image/webp",
+            &b"RIFF"[..],
+            8 * 1024,
+        ),
+    ] {
+        let response = kit
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::HOST, "localhost")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], content_type);
+        assert_eq!(
+            response.headers()[header::CONTENT_SECURITY_POLICY],
+            ASSET_CSP
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(magic), "{uri}");
+        assert!(bytes.len() < max, "{uri}: {} bytes", bytes.len());
+    }
+    for uri in ["/media/fe/x.jpg", "/media/", "/media/../theme.toml"] {
+        let got = get(&kit.app, uri).await;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn the_starter_shows_the_sample_cover() {
+    let (app, _) = router(DevOptions {
+        dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("starter"),
+        language: SiteLanguage::En,
+        poll: Duration::ZERO,
+        bound: "127.0.0.1:4000".parse::<SocketAddr>().unwrap(),
+    });
+    let post = get(&app, "/posts/mot-ngay").await;
+    assert_eq!(post.status, StatusCode::OK, "{}", post.body);
+    let esc = |url: &str| url.replace('/', "&#x2f;");
+    assert!(
+        post.body.contains(&format!(
+            r#"<img class="post-cover" src="{}""#,
+            esc(fp_theme::SAMPLE_COVER_URL)
+        )),
+        "{}",
+        post.body
+    );
+    assert!(post.body.contains("og:image"), "{}", post.body);
+    let home = get(&app, "/").await;
+    assert_eq!(home.status, StatusCode::OK);
+    let page_2 = get(&app, "/page/2").await;
+    assert!(
+        page_2.body.contains(r#"class="entry-cover""#),
+        "{}",
+        page_2.body
+    );
+}

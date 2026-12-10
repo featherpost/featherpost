@@ -57,6 +57,30 @@ pub async fn path_in_use(db: impl sqlx::SqliteExecutor<'_>, path: &str) -> anyho
         .with_context(|| format!("cannot read media {path}"))
 }
 
+/// Whether media row `id` exists.
+pub async fn exists(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> anyhow::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM media WHERE id = ?)")
+        .bind(id)
+        .fetch_one(db)
+        .await
+        .with_context(|| format!("cannot read media {id}"))
+}
+
+/// Record that post `post_id` uses media row `media_id` (kept if there).
+pub async fn add_ref(
+    db: impl sqlx::SqliteExecutor<'_>,
+    post_id: i64,
+    media_id: i64,
+) -> anyhow::Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO post_media (post_id, media_id) VALUES (?, ?)")
+        .bind(post_id)
+        .bind(media_id)
+        .execute(db)
+        .await
+        .with_context(|| format!("cannot record media {media_id} of post {post_id}"))?;
+    Ok(())
+}
+
 /// Record that post `post_id` uses the media rows stored at `paths`;
 /// paths without a row are ignored, references already there kept.
 pub async fn add_refs(

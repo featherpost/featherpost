@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickerUrl, pickerState } from "../src/media_picker.js";
+import { pickerUrl, pickerState, tileAction } from "../src/media_picker.js";
 
 const item = (id) => ({ id, url: `/media/${id}`, thumb_url: `/media/${id}`, name: `${id}.png`, alt: "" });
 
@@ -65,4 +65,12 @@ test("the search is trimmed and an unchanged search keeps the list", () => {
   s.receive("a", 1, { items: [item(1)], has_more: false });
   assert.equal(s.search("a"), false);
   assert.deepEqual(s.items().map((i) => i.id), [1]);
+});
+
+test("a tile inserts the image, or hands the item over when choosing a cover", () => {
+  const it = { ...item(5), alt: "Hồ" };
+  assert.deepEqual(tileAction(it, null), { insert: { src: "/media/5", alt: "Hồ" } });
+  assert.deepEqual(tileAction({ ...it, alt: undefined }, null), { insert: { src: "/media/5", alt: "" } });
+  const onPick = () => {};
+  assert.deepEqual(tileAction(it, onPick), { pick: it });
 });

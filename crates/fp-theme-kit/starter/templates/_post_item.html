@@ -3,15 +3,17 @@
 
     Reads:
       item        a PostItem: title, summary, url, published_at,
-                  reading_minutes, tags [name, url]; on the search page also
-                  title_marks and summary_marks ([text, marked] pieces)
+                  reading_minutes, tags [name, url], cover? (as post.cover);
+                  on the search page also title_marks and summary_marks
+                  ([text, marked] pieces)
       row_level   the heading level of the row title: 2 under the page's
                   h1, 3 (the default) under an h2 such as "Latest posts"
       options     show_reading_time
     Timestamps are UTC strings: print them through |date and |iso. -#}
 {% set level = row_level|default(3) %}
 <article class="entry">
-<p class="entry-meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time>
+{% if item.cover %}<img class="entry-cover" src="{{ item.cover.url }}" alt="" width="{{ item.cover.width }}" height="{{ item.cover.height }}"{% if item.cover.srcset %} srcset="{{ item.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} loading="lazy">
+{% endif %}<p class="entry-meta"><time datetime="{{ item.published_at|iso }}">{{ item.published_at|date }}</time>
 {%- if options.show_reading_time %} · {{ t('post.minutes', n=item.reading_minutes) }}{% endif %}</p>
 <h{{ level }} class="entry-title"><a href="{{ item.url }}">
 {#- Search results come in pieces: print each one, so each is escaped,

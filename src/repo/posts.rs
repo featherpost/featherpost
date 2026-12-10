@@ -23,11 +23,23 @@ pub struct PostRow {
     pub display_mode: String,
     /// `html_page_versions.id` of the live version of an HTML post.
     pub current_html_version_id: Option<i64>,
+    /// `media.id` of the cover image.
+    pub cover_media_id: Option<i64>,
 }
 
 const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
                        current_revision_id, deleted_at, created_at, updated_at, display_mode, \
-                       current_html_version_id";
+                       current_html_version_id, cover_media_id";
+
+/// The cover of `posts` as a JSON object `{path, width, height, alt,
+/// variants}` (`variants` as stored, an array or null), NULL without one.
+macro_rules! cover_json {
+    () => {
+        "(SELECT json_object('path', m.path, 'width', m.width, 'height', m.height, \
+         'alt', m.alt, 'variants', json(m.variants)) \
+         FROM media m WHERE m.id = posts.cover_media_id)"
+    };
+}
 
 /// Create an empty draft; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Result<i64> {
@@ -114,6 +126,36 @@ pub async fn slug_taken(
             .fetch_one(db)
             .await?,
     )
+}
+
+/// Set the cover image (`None` removes it).
+pub async fn set_cover(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    media_id: Option<i64>,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE posts SET cover_media_id = ?, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(media_id)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// The cover of post `id` as JSON (see `cover_json!`); `None` without one.
+pub async fn cover_json(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar(concat!(
+        "SELECT ",
+        cover_json!(),
+        " FROM posts WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_optional(db)
+    .await?
+    .flatten())
 }
 
 /// Set title, summary and slug (`None` leaves the slug NULL).
@@ -236,6 +278,9 @@ pub struct PostListRow {
     pub html_entry: Option<String>,
     /// The stored excerpt of that version; empty for text posts.
     pub excerpt: String,
+    /// The cover image as JSON (see `cover_json!`); `None` without one.
+    #[serde(skip)]
+    pub cover_json: Option<String>,
 }
 
 impl PostListRow {
@@ -270,7 +315,8 @@ impl TryFrom<TagsJson> for Vec<TagRef> {
     }
 }
 
-const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
+const LIST_COLUMNS: &str = concat!(
+    "posts.id, posts.slug, posts.title, posts.summary, posts.status, posts.published_at, \
      posts.updated_at, posts.deleted_at, \
      COALESCE((SELECT json_group_array(json_object('name', name, 'slug', slug)) FROM \
      (SELECT tags.name, tags.slug FROM post_tags JOIN tags ON tags.id = post_tags.tag_id \
@@ -286,7 +332,10 @@ const LIST_COLUMNS: &str = "posts.id, posts.slug, posts.title, posts.summary, po
      (SELECT entry_file FROM html_page_versions \
      WHERE html_page_versions.id = posts.current_html_version_id) AS html_entry, \
      COALESCE((SELECT excerpt FROM html_page_versions \
-     WHERE html_page_versions.id = posts.current_html_version_id), '') AS excerpt";
+     WHERE html_page_versions.id = posts.current_html_version_id), '') AS excerpt, ",
+    cover_json!(),
+    " AS cover_json"
+);
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status.

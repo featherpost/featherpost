@@ -112,7 +112,7 @@ async fn render(
                 context! {
                     title_marks => marks(&item.title, &query),
                     summary_marks => marks(item.summary_or_excerpt(), &query),
-                    ..post_item(&state.cfg, item)
+                    ..post_item(&state.cfg, &req.base, item)
                 }
             })
             .collect::<Vec<_>>(),

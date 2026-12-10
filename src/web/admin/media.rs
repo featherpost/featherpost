@@ -15,8 +15,10 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
+use crate::services::ServiceError;
 use crate::services::library::{self, Filter, Kind, LibraryError, MediaRow, UploadFile};
 use crate::services::media::ImageProblem;
+use crate::services::posts;
 use crate::services::staging;
 use crate::web::extract::{
     CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, MediaUpload, PathParams,
@@ -52,6 +54,9 @@ struct Place {
     filter: Option<String>,
     q: Option<String>,
     page: Option<String>,
+    /// `post:<id>`: choosing the cover of that post (works without
+    /// JavaScript: each tile is a form).
+    pick: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,6 +87,8 @@ struct Spot {
     kind: Kind,
     q: String,
     page: u32,
+    /// The post whose cover is being chosen.
+    pick: Option<i64>,
 }
 
 impl Place {
@@ -100,6 +107,11 @@ impl Place {
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(1)
                 .max(1),
+            pick: self
+                .pick
+                .as_deref()
+                .and_then(|p| p.strip_prefix("post:"))
+                .and_then(|id| id.parse().ok()),
         }
     }
 }
@@ -116,6 +128,9 @@ impl Spot {
         }
         if page > 1 {
             pairs.push(("page", page.to_string()));
+        }
+        if let Some(id) = self.pick {
+            pairs.push(("pick", format!("post:{id}")));
         }
         pairs.extend(extra.iter().cloned());
         let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
@@ -499,6 +514,7 @@ async fn render(
                 kind: Kind::All,
                 q: String::new(),
                 page: 1,
+                pick: spot.pick,
             };
             context! {
                 key => *key,
@@ -508,7 +524,30 @@ async fn render(
         })
         .collect();
 
-    let selected = match extras.id {
+    // Choosing a cover: the post must exist and not be in the trash.
+    let pick = match spot.pick {
+        Some(id) => match posts::get(&state.db, id).await {
+            Ok(post) if post.deleted_at.is_none() => Some(post),
+            Ok(_) | Err(ServiceError::NotFound) => None,
+            Err(err) => return Err(err.into()),
+        },
+        None => None,
+    };
+    let pick_value = pick.as_ref().map(|post| {
+        let back_url = if post.kind == "html" {
+            format!("/admin/posts/{}/html", post.id)
+        } else {
+            format!("/admin/posts/{}/edit", post.id)
+        };
+        context! {
+            id => post.id,
+            title => &post.title,
+            // Built from a number: nothing to escape.
+            back_url => safe(&back_url),
+            action => safe(&format!("/admin/posts/{}/cover", post.id)),
+        }
+    });
+    let selected = match extras.id.filter(|_| pick.is_none()) {
         Some(id) => library::get(&state.db, id)
             .await
             .map_err(AppError::Internal)?,
@@ -567,6 +606,7 @@ async fn render(
             page => current_page,
             tiles => tiles,
             details => details,
+            pick => pick_value,
             notice => extras.notice,
             errors => extras.errors,
             first => first,
@@ -600,6 +640,7 @@ mod tests {
             filter: Some("unused".into()),
             q: Some(" beach ".into()),
             page: Some("x".into()),
+            pick: None,
         }
         .spot();
         assert_eq!(spot.page, 1);
@@ -614,5 +655,20 @@ mod tests {
         }
         .spot();
         assert_eq!(odd.filter, "all");
+        let pick = Place {
+            pick: Some("post:7".into()),
+            ..Place::default()
+        }
+        .spot();
+        assert_eq!(pick.pick, Some(7));
+        assert_eq!(pick.url(2, &[]), "/admin/media?page=2&pick=post%3A7");
+        for bad in ["7", "post:", "post:x", "page:7"] {
+            let spot = Place {
+                pick: Some(bad.into()),
+                ..Place::default()
+            }
+            .spot();
+            assert_eq!(spot.pick, None, "{bad}");
+        }
     }
 }

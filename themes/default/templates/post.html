@@ -8,13 +8,17 @@
 {% endif %}<meta property="og:title" content="{{ post.title }}">
 <meta property="og:type" content="article">
 <meta property="article:published_time" content="{{ post.published_at|iso }}">
+{%- if post.cover %}
+<meta property="og:image" content="{{ post.cover.share_url }}">
+{%- endif %}
 {%- endblock %}
 {% block canonical %}{% if not preview %}{{ super() }}{% endif %}{% endblock %}
 {% block content %}
 {% if preview %}<p class="preview-banner" role="note">{{ t('preview.banner') }}</p>
 {% endif %}<div class="layout">
 <article class="post main-column">
-<header class="post-header">
+{% if post.cover %}<img class="post-cover" src="{{ post.cover.url }}" alt="{{ post.cover.alt }}" width="{{ post.cover.width }}" height="{{ post.cover.height }}"{% if post.cover.srcset %} srcset="{{ post.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} loading="eager" fetchpriority="high" decoding="async">
+{% endif %}<header class="post-header">
 {% if post.tags %}<p class="tags">{% for tag in post.tags %}<a href="{{ tag.url }}">#{{ tag.name }}</a>{% if not loop.last %} {% endif %}{% endfor %}</p>
 {% endif %}<h1 class="post-title">{{ post.title }}</h1>
 <p class="meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time> · {{ t('post.minutes', n=post.reading_minutes) }}</p>

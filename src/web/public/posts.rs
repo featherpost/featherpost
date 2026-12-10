@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::get;
 use minijinja::{Value, context};
 
-use super::{Request, finish, headers, tag_ref, url};
+use super::{Request, cover_value, finish, headers, tag_ref, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
@@ -64,6 +64,7 @@ async fn render(
         ),
     };
     let (older, newer) = services::posts::neighbours(&state.db, post.id).await?;
+    let cover = services::media_html::post_cover(&state.db, post.id).await?;
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         post => context! {
@@ -82,6 +83,7 @@ async fn render(
             reading_minutes => post.reading_minutes,
             kind => post.kind,
             html => html,
+            cover => cover.as_ref().map(|cover| cover_value(cover, &req.base)),
         },
         older => older.map(link),
         newer => newer.map(link),
@@ -160,6 +162,7 @@ pub(crate) async fn render_preview(
             Framed::Nothing,
         ),
     };
+    let cover = services::media_html::post_cover(&state.db, post.id).await?;
     let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         post => context! {
@@ -178,6 +181,7 @@ pub(crate) async fn render_preview(
             reading_minutes => post.reading_minutes,
             kind => post.kind,
             html => html,
+            cover => cover.as_ref().map(|cover| cover_value(cover, &req.base)),
         },
         older => Value::from(()),
         newer => Value::from(()),

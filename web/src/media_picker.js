@@ -1,7 +1,9 @@
 // The image dialog: pick a stored image (GET /api/v1/media), upload new
 // ones, or give an address. The markup is #image-dialog in editor.html.
+// With `onPick` it chooses one stored image (the post's cover) instead of
+// inserting into the text: no Link tab, one upload, picked once stored.
 import { imageAllowed, withId } from "./toolbar.js";
-import { imageFiles } from "./media_upload.js";
+import { imageFiles, failureReason } from "./media_upload.js";
 
 /** Wait after typing in the search before asking the server. */
 export const SEARCH_DELAY_MS = 250;
@@ -75,13 +77,25 @@ async function getPage(url) {
   return res.json();
 }
 
+/**
+ * What a click on a library tile does: with `onPick` (choosing a cover)
+ * it hands over the item, else it inserts the image (`src` the original,
+ * `alt` the library's).
+ */
+export function tileAction(item, onPick) {
+  if (onPick) return { pick: item };
+  return { insert: { src: item.url, alt: item.alt ?? "" } };
+}
+
 /** Open the image dialog on `tab` ("library" or "link"); false when the
- * page has none. `t` looks up `editor.*` strings. */
-export function openPicker(editor, { t, tab = "library" }) {
+ * page has none. `t` looks up `editor.*` strings. With `onPick(item)` the
+ * dialog chooses an image (`title` heads it) and `upload(file)` stores
+ * one, resolving with its item. */
+export function openPicker(editor, { t, tab = "library", onPick = null, upload = null, title = null }) {
   const dialog = document.getElementById("image-dialog");
   if (!dialog) return false;
   dialog.picker ??= wire(dialog, editor, t);
-  dialog.picker.open(tab);
+  dialog.picker.open(onPick ? "library" : tab, { onPick, upload, title });
   return true;
 }
 
@@ -99,10 +113,14 @@ function wire(dialog, editor, t) {
   const alt = $("image-alt");
   const linkError = $("image-link-error");
   const urlDescribedBy = url.getAttribute("aria-describedby");
+  const heading = $("image-dialog-title");
+  const insertTitle = heading.textContent;
 
   let state = null;
   let timer = null;
   let done = false;
+  /** While choosing a cover: `{ onPick, upload }`. */
+  let choosing = null;
 
   function select(name, focus) {
     for (const [k, tabEl] of Object.entries(tabs)) {
@@ -165,7 +183,11 @@ function wire(dialog, editor, t) {
     button.className = "image-tile";
     button.title = item.alt ? `${item.name} — ${item.alt}` : item.name;
     button.append(img, name);
-    button.addEventListener("click", () => insert({ src: item.url, alt: item.alt ?? "" }));
+    button.addEventListener("click", () => {
+      const action = tileAction(item, choosing?.onPick);
+      if (action.pick) pick(action.pick);
+      else insert(action.insert);
+    });
     const li = document.createElement("li");
     li.append(button);
     return li;
@@ -175,6 +197,13 @@ function wire(dialog, editor, t) {
     done = true;
     dialog.close();
     editor.chain().focus().setImage(attrs).run();
+  }
+
+  function pick(item) {
+    const { onPick } = choosing;
+    done = true;
+    dialog.close();
+    onPick(item);
   }
 
   for (const [name, tabEl] of Object.entries(tabs)) tabEl.addEventListener("click", () => select(name, true));
@@ -206,10 +235,23 @@ function wire(dialog, editor, t) {
   });
 
   $("image-upload").addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", () => {
+  fileInput.addEventListener("change", async () => {
     const files = imageFiles(fileInput);
     fileInput.value = "";
     if (!files.length) return;
+    if (choosing) {
+      // A cover: the first image, picked once stored.
+      if (!choosing.upload) return;
+      const session = choosing;
+      status.textContent = t("media_uploading");
+      try {
+        const item = await session.upload(files[0]);
+        if (choosing === session && dialog.open) pick(item);
+      } catch (err) {
+        if (choosing === session) status.textContent = t("media_upload_failed", { reason: failureReason(err, t) });
+      }
+      return;
+    }
     done = true;
     dialog.close();
     editor.commands.focus();
@@ -235,12 +277,19 @@ function wire(dialog, editor, t) {
     clearTimeout(timer);
     state = null;
     grid.replaceChildren();
-    if (!done) editor.commands.focus();
+    const wasChoosing = choosing;
+    choosing = null;
+    if (!done && !wasChoosing) editor.commands.focus();
   });
 
   return {
-    open(tab) {
+    open(tab, { onPick = null, upload = null, title = null } = {}) {
       done = false;
+      choosing = onPick ? { onPick, upload } : null;
+      heading.textContent = choosing && title ? title : insertTitle;
+      // Choosing a cover takes a stored image only.
+      tabs.link.hidden = !!choosing;
+      fileInput.multiple = !choosing;
       search.value = "";
       status.textContent = "";
       more.hidden = true;

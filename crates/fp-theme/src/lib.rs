@@ -30,6 +30,7 @@ mod theme;
 pub use dates::SiteLanguage;
 pub use theme::{
     BUILTIN_NAME, CHECK_FRAME_BASE, CONTRACT_TEMPLATES, CONTRACT_VERSION, MAX_TEXT_CHARS,
-    OptionChoice, OptionDecl, OptionKind, OptionLabel, SamplePage, Theme, ThemeAsset, ThemeError,
-    ThemeLoadError, ThemeSource, valid_name, valid_version,
+    OptionChoice, OptionDecl, OptionKind, OptionLabel, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL,
+    SamplePage, Theme, ThemeAsset, ThemeError, ThemeLoadError, ThemeSource, valid_name,
+    valid_version,
 };

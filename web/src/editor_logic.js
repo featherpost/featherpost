@@ -72,7 +72,13 @@ export function leaveWarning({ state, settingsDirty, submitting, uploading = fal
   return k === "pending" || k === "saving" || k === "error" || (k === "stopped" && state.kept !== true);
 }
 
-const SETTINGS_FIELDS = new Set(["post-summary", "post-slug", "post-tags", "publish-time"]);
+const SETTINGS_FIELDS = new Set(["post-summary", "post-slug", "post-tags", "publish-time", "post-cover"]);
+
+/** The picture the cover slot shows for a library item: its small
+ * variant when made, else the original. */
+export function coverSrc(item) {
+  return item?.thumb_url || item?.url || "";
+}
 
 /** Fields saved only by the form, not by autosave. */
 export function isSettingsField(target) {

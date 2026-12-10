@@ -40,6 +40,7 @@ async fn scheduled(app: &TestApp, user: &User, title: &str, at: jiff::Timestamp)
             slug: None,
             content_json: content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

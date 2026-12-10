@@ -119,6 +119,7 @@ async fn text_post(app: &TestApp, title: &str, slug: &str) -> i64 {
             slug: Some(slug),
             content_json: r#"{"type":"doc","content":[{"type":"paragraph"}]}"#,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

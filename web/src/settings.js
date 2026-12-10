@@ -1,7 +1,8 @@
 // The post settings card: status select and primary button, schedule time,
-// tag chips, the phone bottom sheet and the word count.
+// cover image, tag chips, the phone bottom sheet and the word count.
 import { el } from "./toolbar.js";
 import { toLocalInput } from "./time_format.js";
+import { coverSrc } from "./editor_logic.js";
 
 const WORDS_PER_MINUTE = 200;
 const PHONE = "(max-width: 640px)";
@@ -31,7 +32,9 @@ export function splitTags(value) {
   return tags;
 }
 
-export function mountSettings({ form, t }) {
+/** `chooseCover(onPick)` opens the image picker; `onPick(item)` gets the
+ * chosen library item. */
+export function mountSettings({ form, t, chooseCover = null }) {
   const panel = document.getElementById("post-settings");
   const status = document.getElementById("post-status");
   const primary = document.getElementById("primary-action");
@@ -93,6 +96,33 @@ export function mountSettings({ form, t }) {
   panel?.querySelector("[data-close]")?.addEventListener("click", () => sheet?.close());
   // A form that came back with an error in the settings opens them.
   if (phone.matches && panel?.querySelector('[aria-invalid="true"]')) openSheet();
+
+  // The cover: the picker fills the hidden field, which the form saves.
+  // "Remove cover" (a form of its own without JavaScript) clears it.
+  const cover = document.getElementById("post-cover");
+  const slot = document.getElementById("cover-slot");
+  const coverActions = document.getElementById("cover-actions");
+  if (cover && slot && chooseCover) {
+    const showCover = (item) => {
+      cover.value = item ? String(item.id) : "";
+      slot.replaceChildren(item ? el("img", { src: coverSrc(item), alt: "" }) : el("span", {}, t("cover_choose")));
+      slot.setAttribute("aria-label", t(item ? "cover_change" : "cover_choose"));
+      if (coverActions) coverActions.hidden = !item;
+      // A new choice answers an error shown for the old one.
+      slot.removeAttribute("aria-describedby");
+      document.getElementById("cover-error")?.remove();
+      // Marks the settings changed (saved only by the form).
+      cover.dispatchEvent(new Event("change", { bubbles: true }));
+      slot.focus();
+    };
+    const choose = () => chooseCover(showCover);
+    slot.addEventListener("click", choose);
+    document.getElementById("cover-change")?.addEventListener("click", choose);
+    document.getElementById("cover-remove")?.addEventListener("click", (event) => {
+      event.preventDefault();
+      showCover(null);
+    });
+  }
 
   // Tag chips under the comma-separated field.
   if (tags) {

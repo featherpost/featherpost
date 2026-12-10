@@ -335,6 +335,7 @@ async fn purging_the_last_post_removes_the_original_and_its_variants() {
             slug: None,
             content_json: &content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

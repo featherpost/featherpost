@@ -104,6 +104,7 @@ async fn post_with(app: &TestApp, title: &str, path: &str, publish: bool) -> i64
             slug: None,
             content_json: &content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

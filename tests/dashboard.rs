@@ -49,6 +49,7 @@ async fn draft(e: &Env, title: &str) -> i64 {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::create_with(&e.db, &e.user, &d).await.unwrap()
 }

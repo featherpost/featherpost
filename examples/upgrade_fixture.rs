@@ -66,6 +66,7 @@ async fn main() -> Result<()> {
             slug: None,
             content_json: &content,
             tags: &tags,
+            cover_media_id: None,
         },
     )
     .await?;
@@ -85,6 +86,7 @@ async fn main() -> Result<()> {
                 slug: None,
                 content_json: &doc("Tiêu đề", title),
                 tags: &[],
+                cover_media_id: None,
             },
         )
         .await?;

@@ -39,6 +39,8 @@ pub struct Draft<'a> {
     pub slug: Option<&'a str>,
     pub content_json: &'a str,
     pub tags: &'a [&'a str],
+    /// The library image shown as the post's cover; `None` shows none.
+    pub cover_media_id: Option<i64>,
 }
 
 /// Everything the editor needs to open a post.
@@ -369,6 +371,7 @@ pub async fn restore_revision(
         slug: None,
         content_json: &old.content_json,
         tags: &[],
+        cover_media_id: post.cover_media_id,
     };
     save_in(&mut tx, actor, &post, &draft, None).await?;
     audit(
@@ -510,6 +513,8 @@ pub async fn purge(
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
+    // The cover is one of the post's references: let it go with them.
+    repo::posts::set_cover(&mut *tx, id, None).await?;
     let unused_media = media::release_for_purge(&mut tx, id).await?;
     repo::posts::delete(&mut *tx, id).await?;
     audit(
@@ -1023,6 +1028,7 @@ async fn save_in(
         },
     )
     .await?;
+    check_cover(tx, draft.cover_media_id).await?;
     let rendered = render(draft.content_json)?;
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
@@ -1043,6 +1049,7 @@ async fn save_in(
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
     repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
     media::sync_refs(tx, post.id, draft.content_json).await?;
+    write_cover(tx, actor, post, draft.cover_media_id).await?;
     write_meta(tx, post.id, &meta).await?;
     repo::posts::index(
         &mut *tx,
@@ -1052,6 +1059,61 @@ async fn save_in(
         &fold_d(&rendered.text),
     )
     .await?;
+    Ok(())
+}
+
+/// A cover must be an image of the library.
+async fn check_cover(tx: &mut SqliteConnection, cover: Option<i64>) -> Result<(), ServiceError> {
+    match cover {
+        Some(id) if !repo::media::exists(&mut *tx, id).await? => {
+            Err(ServiceError::InvalidInput("error.post_cover"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Give `post` the cover `cover` (checked). A new cover is recorded as a
+/// use of the image, like an image in the text, and the reference stays
+/// when the cover is removed or changed (as for every reference while the
+/// post exists). A change is audited as `post.meta_saved` with
+/// `cover_media_id`.
+async fn write_cover(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    post: &Post,
+    cover: Option<i64>,
+) -> Result<(), ServiceError> {
+    if post.cover_media_id == cover {
+        return Ok(());
+    }
+    if let Some(media_id) = cover {
+        repo::media::add_ref(&mut *tx, post.id, media_id).await?;
+    }
+    repo::posts::set_cover(&mut *tx, post.id, cover).await?;
+    audit(
+        tx,
+        Some(actor.id),
+        "post.meta_saved",
+        post.id,
+        json!({ "cover_media_id": cover }),
+    )
+    .await
+}
+
+/// Set or remove (`None`) the cover of post `id`, text or HTML, without
+/// saving anything else: the library's "choose" form. An unknown image is
+/// `InvalidInput("error.post_cover")`, a trashed post `Conflict("in_trash")`.
+pub async fn set_cover(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    cover: Option<i64>,
+) -> Result<(), ServiceError> {
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let post = editable_post(&mut tx, id).await?;
+    check_cover(&mut tx, cover).await?;
+    write_cover(&mut tx, actor, &post, cover).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
 

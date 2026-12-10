@@ -83,6 +83,25 @@
 <p class="field-error" id="publish-at-error">{{ t(errors.publish_at) }}</p>
 {%- endif %}
 </div>
+{#- The cover: the picker (media_picker.js) sets the hidden field, saved
+    with the form. Without JavaScript the library chooses it. #}
+<div class="field cover-field" role="group" aria-labelledby="cover-label">
+<span class="field-label" id="cover-label">{{ t("editor.cover") }}</span>
+<input type="hidden" id="post-cover" name="cover_media_id" value="{% if cover %}{{ cover.id }}{% endif %}">
+<button class="cover-slot" type="button" id="cover-slot" aria-label="{% if cover %}{{ t('editor.cover_change') }}{% else %}{{ t('editor.cover_choose') }}{% endif %}"{% if errors.cover %} aria-describedby="cover-error"{% endif %}>
+{%- if cover %}<img src="{{ cover.thumb_url }}" alt="">{% else %}<span>{{ t("editor.cover_choose") }}</span>{% endif -%}
+</button>
+<div class="cover-actions" id="cover-actions"{% if not cover %} hidden{% endif %}>
+<button class="button button-small" type="button" id="cover-change">{{ t("editor.cover_change") }}</button>
+<button class="button button-small" type="submit" id="cover-remove" form="cover-remove-form">{{ t("editor.cover_remove") }}</button>
+</div>
+{%- if id %}
+<noscript><a href="/admin/media?pick=post:{{ id }}">{{ t("editor.cover_library") }}</a></noscript>
+{%- endif %}
+{%- if errors.cover %}
+<p class="field-error" id="cover-error">{{ t(errors.cover) }}</p>
+{%- endif %}
+</div>
 <div class="field">
 <label for="post-slug">{{ t("editor.slug") }}</label>
 <input id="post-slug" name="slug" value="{{ slug }}" maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="slug-hint{% if errors.slug %} slug-error{% endif %}"{% if errors.slug %} aria-invalid="true"{% endif %}>
@@ -131,6 +150,11 @@
 {#- For a new post the actions are set by editor.js once it is created. #}
 <form id="preview-form" method="post"{% if id %} action="/admin/posts/{{ id }}/preview"{% endif %} target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+</form>
+{#- "Remove cover" without JavaScript; editor.js clears the field instead. #}
+<form id="cover-remove-form" method="post"{% if id %} action="/admin/posts/{{ id }}/cover"{% endif %} hidden>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="media_id" value="">
 </form>
 {%- if not trashed %}
 <form id="trash-form" method="post"{% if id %} action="/admin/posts/{{ id }}/trash"{% endif %} hidden>
