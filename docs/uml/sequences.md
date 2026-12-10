@@ -240,7 +240,7 @@ sequenceDiagram
     P-->>R: theme page: iframe sandbox src=https://pages.example.com/42/v3/index.html + hashed listener; CSP frame-src pages host, script-src 'sha256-…'
     R->>C: GET /42/v3/index.html
     C->>C: post 42 published, not trashed, v3 current? path inside pages/42/v3/?
-    C-->>R: page with resize.js injected before the closing body tag; CSP frame-ancestors https://blog.example.com, immutable
+    C-->>R: page with resize.js injected before the closing body tag; CSP sandbox + frame-ancestors https://blog.example.com, immutable
     R->>C: GET /42/v3/app.js, style.css, images, /_featherpost/resize.js
     C-->>R: files (whole, Accept-Ranges: none)
     Note over R: In the browser, resize.js in the frame posts {featherpost: "height", value} to the parent page; the listener sets the frame height

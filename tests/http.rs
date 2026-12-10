@@ -55,7 +55,7 @@ async fn split_mode_rejects_unknown_hosts() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(
         headers["content-security-policy"],
-        "frame-ancestors https://blog.example.com"
+        "sandbox allow-scripts allow-popups allow-forms; frame-ancestors https://blog.example.com"
     );
 }
 

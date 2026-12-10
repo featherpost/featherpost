@@ -45,6 +45,9 @@ const RESIZE_JS: &str = include_str!("../../assets/pages/resize.js");
 /// The path of the resize script below the pages base.
 const RESIZE_PATH: &str = "/_featherpost/resize.js";
 
+/// The sandbox every pages response gets, in every mode.
+const SANDBOX: &str = "sandbox allow-scripts allow-popups allow-forms";
+
 /// The policy of every pages response in `single` and `local` mode.
 const SANDBOX_CSP: &str = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'";
 
@@ -108,13 +111,19 @@ fn encode_path(path: &str) -> String {
     out
 }
 
-/// The `Content-Security-Policy` of every pages response.
+/// The `Content-Security-Policy` of every pages response. Every mode
+/// sandboxes the page (opaque origin, no storage or cookies), so a page
+/// opened on its own on the pages host shares nothing with other pages.
 fn isolation_csp(cfg: &Config) -> HeaderValue {
     match (cfg.mode, cfg.public_host.as_deref()) {
         (DeployMode::Split, Some(public)) => {
-            HeaderValue::from_str(&format!("frame-ancestors https://{public}"))
+            HeaderValue::from_str(&format!("{SANDBOX}; frame-ancestors https://{public}"))
                 // A host from the configuration is plain ASCII.
-                .unwrap_or_else(|_| HeaderValue::from_static("frame-ancestors 'none'"))
+                .unwrap_or_else(|_| {
+                    HeaderValue::from_static(
+                        "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'none'",
+                    )
+                })
         }
         _ => HeaderValue::from_static(SANDBOX_CSP),
     }

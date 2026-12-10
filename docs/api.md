@@ -74,7 +74,7 @@ Paths:
 - `Content-Type` comes from the extension (`text/html; charset=utf-8`, `text/css; charset=utf-8`, `text/javascript`, `image/png`, `application/wasm`, …; unknown: `application/octet-stream`). Every `.html`/`.htm` file gets `<script src="{base}/_featherpost/resize.js"></script>` inserted before its last `</body>` (any case), or appended when there is none; other files are sent byte for byte.
 - No HTTP Range support: files are always sent whole with `Accept-Ranges: none` (audio and video in a bundle play, but cannot be streamed from the middle).
 
-Every pages response, `404`s and `405`s included, carries the isolation headers ([security §4.6](security.md#46-response-headers)): `Content-Security-Policy` (split: `frame-ancestors https://{PUBLIC_HOST}`; single and local: `sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'`), `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. Pages responses never go through the page cache, the theme preview cookie or the public CSP. Unknown paths below `{base}` are a plain `404`.
+Every pages response, `404`s and `405`s included, carries the isolation headers ([security §4.6](security.md#46-response-headers)): `Content-Security-Policy` (split: `sandbox allow-scripts allow-popups allow-forms; frame-ancestors https://{PUBLIC_HOST}`; single and local: `sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'`), `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`. Pages responses never go through the page cache, the theme preview cookie or the public CSP. Unknown paths below `{base}` are a plain `404`.
 
 ## 5. Admin routes
 

@@ -15,7 +15,8 @@ use featherpost::web::pages;
 
 const PAGES: &str = "pages.example.com";
 const BLOG: &str = "blog.example.com";
-const SPLIT_CSP: &str = "frame-ancestors https://blog.example.com";
+const SPLIT_CSP: &str =
+    "sandbox allow-scripts allow-popups allow-forms; frame-ancestors https://blog.example.com";
 const SANDBOX_CSP: &str = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
