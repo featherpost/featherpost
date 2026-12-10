@@ -377,7 +377,7 @@
 "html.choose_file" = "Choose a .html or .zip file"
 "html.accepts_title" = "What is accepted"
 "html.accepts_page" = "A .html or .htm page of up to 10 MB."
-"html.accepts_zip" = "A .zip of up to 100 MB and 2,000 files, with index.html at its top level (or a single .html file there)."
+"html.accepts_zip" = "A .zip of up to 100 MB and 2,000 files, with index.html at its top level (or a single .html file there); each .html file in it up to 10 MB."
 "html.accepts_skipped" = "Other file types in the zip, such as PDF, Word documents or programs, are skipped and listed after the upload."
 "html.accepts_draft" = "The post starts as a draft: nothing is public until you publish it."
 "html.details" = "Details"

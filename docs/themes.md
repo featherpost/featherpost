@@ -174,7 +174,11 @@ frame's height); print it with `|safe` as for any post, and give `.fp-html-frame
 and a default height (the built-in theme: `width: 100%; height: 80vh`; without such a rule the
 browser's default frame is 300 × 150 px until the script sets the height, and the width stays
 narrow). The script then sets the frame's height (inline `style`) to the page's own height,
-300–20 000 px, so the frame grows and shrinks with its content and needs no scroll bar. `outline`
+300–20 000 px, so the frame grows and shrinks with its content and needs no scroll bar. Limits:
+content positioned against the viewport is not measured; a page styled `html, body { height: 100% }`
+never shrinks the frame below its current height (at first the default height you give it, as
+above); content sized in viewport units taller than `100vh` grows with the frame, so the frame
+grows to the 20 000 px clamp and the page scrolls inside it. `outline`
 is empty. A theme may link to `post.html.url` to open the page on its own: the built-in theme
 prints `<p class="html-fullscreen-link"><a class="html-fullscreen" href="{{ post.html.url }}">`
 with the `post.fullscreen` string ("Open full screen") under the frame. Only pages showing an

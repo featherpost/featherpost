@@ -377,7 +377,7 @@
 "html.choose_file" = "Chọn tệp .html hoặc .zip"
 "html.accepts_title" = "Nhận những gì"
 "html.accepts_page" = "Một trang .html hoặc .htm, tối đa 10 MB."
-"html.accepts_zip" = "Một tệp .zip tối đa 100 MB và 2.000 tệp, có index.html ở thư mục ngoài cùng (hoặc chỉ một tệp .html ở đó)."
+"html.accepts_zip" = "Một tệp .zip tối đa 100 MB và 2.000 tệp, có index.html ở thư mục ngoài cùng (hoặc chỉ một tệp .html ở đó); mỗi tệp .html trong đó tối đa 10 MB."
 "html.accepts_skipped" = "Các loại tệp khác trong zip, như PDF, Word hay chương trình, sẽ bị bỏ qua và được liệt kê sau khi tải lên."
 "html.accepts_draft" = "Bài được tạo ở dạng bản nháp: chưa ai thấy cho tới khi bạn xuất bản."
 "html.details" = "Thông tin bài"
