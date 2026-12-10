@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Theme checks also render an "every block type" sample page, at upload and whenever an installed theme is loaded (startup, preview, activation): a theme that fails on any block the editor makes is refused at upload and cannot be activated or previewed, and an active theme already installed that fails on it falls back to the built-in theme at startup (the setting is kept and the Themes page warns).
 
 ### Changed
+- The posts list has two actions, as designed: "Import .md / .html" (which also takes `.html` pages and `.zip` bundles) and "Write a post". The separate "New HTML post" button is gone; its upload form stays at `/admin/posts/html/new`.
 - The server command is now `fpost` (it was `featherpost` on main before this change); scripts that run `featherpost …` must run `fpost …`. The theme kit command is `fpost-theme`.
 - Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.
 - A theme that fails to load at startup is logged and the built-in theme is served (the setting is kept, the Themes page warns); a page that fails with an uploaded theme is rendered by the built-in theme.
