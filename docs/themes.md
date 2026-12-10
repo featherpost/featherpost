@@ -32,13 +32,14 @@ themes/{name}/
 ## 2. Manifest
 
 ```toml
-name = "default"          # lowercase letters, digits, '-'; used in asset URLs
-version = "1.0.0"
+name = "default"          # 1-40 lowercase letters, digits, '-'; used in asset URLs
+version = "1.0.0"         # MAJOR.MINOR.PATCH, digits only
 featherpost = "1"         # theme contract version
 license = "MIT OR Apache-2.0"
 ```
 
-All four fields are required. A theme whose `featherpost` is not `"1"` is
+All four fields are required; other keys are ignored. The name `default` is
+reserved for the built-in theme. A theme whose `featherpost` is not `"1"` is
 refused. Loading also checks that both catalogs parse and have the same keys,
 that every template in §1 exists and that every template compiles. For the
 built-in theme any failure stops the server at startup.
@@ -129,7 +130,7 @@ Files under `assets/` are served at `/assets/{theme}/{hash8}/{path}`, where
 carry `Cache-Control: public, max-age=31536000, immutable`; a wrong hash or an
 unknown path is a 404. Always build asset links with `asset_url()`.
 
-Allowed file types: `.css`, `.woff2`, `.svg`, `.png`, `.txt`. In a stylesheet
+Allowed file types: `.css`, `.woff2`, `.svg`, `.png`, `.jpg`, `.webp`, `.txt`. In a stylesheet
 a reference such as `url("fonts/x.woff2")`, `url('fonts/x.woff2')` or
 `url(fonts/x.woff2)` (path relative to `assets/`) is rewritten to the hashed
 URL when the theme loads, so fonts and images are cached forever too.

@@ -1,24 +1,29 @@
 //! Public themes: manifest, templates, string catalogs and hashed assets
 //! (theme contract v1, docs/themes.md). The built-in default theme is
-//! embedded in the binary.
+//! embedded in the binary; uploaded themes load from a directory. Loading
+//! and its checks live in `load`, the sample render of every template in
+//! `samples`.
 //!
 //! Site settings change at runtime, so nothing about the site lives in the
 //! template environment: every render gets a `site` value, and `t()`,
 //! `date` and `iso` read the language and time zone from it.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use anyhow::{Context, bail};
 use bytes::Bytes;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use minijinja::value::Kwargs;
-use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
-use serde::Deserialize;
+use minijinja::{Environment, Error, ErrorKind, State, Value};
 use sha2::{Digest, Sha256};
 
 use crate::render::dates::{SiteLanguage, public_date};
+
+mod load;
+mod samples;
+
+pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -45,13 +50,13 @@ macro_rules! theme_file {
     ($path:literal) => {
         (
             $path,
-            include_bytes!(concat!("../../themes/default/", $path)) as &[u8],
+            include_bytes!(concat!("../../../themes/default/", $path)) as &[u8],
         )
     };
 }
 
 /// The built-in default theme, embedded at compile time.
-const BUILTIN: &[ThemeFile] = &[
+static BUILTIN: &[ThemeFile] = &[
     theme_file!("theme.toml"),
     theme_file!("locales/en.toml"),
     theme_file!("locales/vi.toml"),
@@ -111,15 +116,6 @@ const BUILTIN: &[ThemeFile] = &[
     theme_file!("assets/fonts/source-serif-4-vietnamese-700-normal.woff2"),
 ];
 
-/// `theme.toml`.
-#[derive(Deserialize)]
-struct Manifest {
-    name: String,
-    version: String,
-    featherpost: String,
-    license: String,
-}
-
 /// A static file of the theme, served at `/assets/{theme}/{hash8}/{path}`.
 pub struct ThemeAsset {
     /// Path below `assets/`, e.g. `style.css` or `fonts/x.woff2`.
@@ -142,6 +138,7 @@ pub enum ThemeError {
 pub struct Theme {
     name: String,
     version: String,
+    source: ThemeSource,
     env: Environment<'static>,
     assets: Vec<ThemeAsset>,
 }
@@ -156,101 +153,33 @@ impl std::fmt::Debug for Theme {
 }
 
 impl Theme {
-    /// Load the embedded default theme. A failure is a programming error.
-    pub fn load_builtin() -> anyhow::Result<Theme> {
-        Self::from_files(BUILTIN)
-    }
-
-    /// Load a theme from its files (paths relative to the theme directory).
-    fn from_files(files: &[ThemeFile]) -> anyhow::Result<Theme> {
-        let file = |path: &str| files.iter().find(|(p, _)| *p == path).map(|(_, b)| *b);
-        let text = |path: &str| -> anyhow::Result<&'static str> {
-            let bytes = file(path).with_context(|| format!("theme file {path} is missing"))?;
-            std::str::from_utf8(bytes).with_context(|| format!("{path} is not UTF-8"))
-        };
-
-        let manifest: Manifest = toml::from_str(text("theme.toml")?).context("bad theme.toml")?;
-        for (field, value) in [
-            ("name", &manifest.name),
-            ("version", &manifest.version),
-            ("license", &manifest.license),
-        ] {
-            if value.trim().is_empty() {
-                bail!("theme.toml: {field} is empty");
-            }
-        }
-        if !manifest
-            .name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-        {
-            bail!("theme.toml: name must be lowercase letters, digits and '-'");
-        }
-        if manifest.featherpost != CONTRACT_VERSION {
-            bail!(
-                "theme {} targets contract {:?}, this build supports {CONTRACT_VERSION:?}",
-                manifest.name,
-                manifest.featherpost
-            );
-        }
-
-        let catalogs = Arc::new(Catalogs::parse(
-            text("locales/en.toml")?,
-            text("locales/vi.toml")?,
-        )?);
-
-        let assets = load_assets(&manifest.name, files)?;
-        let urls: HashMap<String, String> = assets
-            .iter()
-            .map(|a| {
-                let url = format!("/assets/{}/{}/{}", manifest.name, a.hash8, a.path);
-                (a.path.clone(), url)
-            })
-            .collect();
-
-        let mut env = Environment::new();
-        // Our own templates: any undefined variable is a bug and must fail.
-        env.set_undefined_behavior(UndefinedBehavior::Strict);
-        env.set_fuel(Some(FUEL_PER_RENDER));
-        for (path, _) in files {
-            if let Some(name) = path.strip_prefix("templates/") {
-                env.add_template(name, text(path)?)
-                    .with_context(|| format!("template {name} does not compile"))?;
-            }
-        }
-        for name in CONTRACT_TEMPLATES {
-            if file(&format!("templates/{name}")).is_none() {
-                bail!("theme {} lacks template {name}", manifest.name);
-            }
-        }
-        env.add_function("t", move |state: &State, key: &str, args: Kwargs| {
-            catalogs.t(state, key, args)
-        });
-        env.add_function("asset_url", move |path: &str| -> Result<Value, Error> {
-            urls.get(path)
-                // Built from the theme name, a hex hash and a known asset path.
-                .map(|url| Value::from_safe_string(url.clone()))
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::InvalidOperation,
-                        format!("unknown theme asset {path:?}"),
-                    )
-                })
-        });
-        env.add_filter("date", date_filter);
-        env.add_filter("iso", iso_filter);
-
-        Ok(Theme {
-            name: manifest.name,
-            version: manifest.version,
-            env,
-            assets,
-        })
-    }
-
     /// The theme's name (its URL segment under `/assets/`).
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The theme's `MAJOR.MINOR.PATCH` version.
+    pub fn version(&self) -> &str {
+        &self.version
+    }
+
+    /// Where the theme was loaded from.
+    pub fn source(&self) -> ThemeSource {
+        self.source
+    }
+
+    /// The key naming this installed theme: [`BUILTIN_NAME`] for the
+    /// built-in theme, `name@version` for an uploaded one.
+    pub fn key(&self) -> String {
+        match self.source {
+            ThemeSource::Builtin => BUILTIN_NAME.to_string(),
+            ThemeSource::Uploaded => format!("{}@{}", self.name, self.version),
+        }
+    }
+
+    /// Whether the theme ships `assets/screenshot.png`.
+    pub fn has_screenshot(&self) -> bool {
+        self.assets.iter().any(|a| a.path == "screenshot.png")
     }
 
     /// Render a contract template with `ctx` (which must hold `site`).
@@ -266,77 +195,6 @@ impl Theme {
     }
 }
 
-/// Read `assets/*`, hash every file and point stylesheet `url("...")`
-/// references at the hashed URLs (other files first, so a stylesheet's own
-/// hash covers the URLs it contains).
-fn load_assets(theme: &str, files: &[ThemeFile]) -> anyhow::Result<Vec<ThemeAsset>> {
-    let mut assets = Vec::new();
-    let mut stylesheets = Vec::new();
-    for (path, bytes) in files {
-        let Some(path) = path.strip_prefix("assets/") else {
-            continue;
-        };
-        let content_type = content_type(path)
-            .with_context(|| format!("theme asset {path}: unsupported file type"))?;
-        if path.ends_with(".css") {
-            stylesheets.push((path, content_type, *bytes));
-        } else {
-            assets.push(ThemeAsset::new(
-                path.to_string(),
-                content_type,
-                Bytes::from_static(bytes),
-            ));
-        }
-    }
-    for (path, content_type, bytes) in stylesheets {
-        let mut css = std::str::from_utf8(bytes)
-            .with_context(|| format!("{path} is not UTF-8"))?
-            .to_string();
-        css = rewrite_css_urls(&css, theme, &assets);
-        assets.push(ThemeAsset::new(
-            path.to_string(),
-            content_type,
-            Bytes::from(css.into_bytes()),
-        ));
-    }
-    Ok(assets)
-}
-
-/// Point every `url(...)` in `css` that names a theme asset at the asset's
-/// hashed URL. Quoted with `"` or `'`, or not quoted at all; `data:`,
-/// `http(s):`, `//` and `#` references and unknown paths stay as written.
-fn rewrite_css_urls(css: &str, theme: &str, assets: &[ThemeAsset]) -> String {
-    let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("url(") {
-        let (before, after) = rest.split_at(start + "url(".len());
-        out.push_str(before);
-        let Some(close) = after.find(')') else {
-            rest = after;
-            break;
-        };
-        let inner = after[..close].trim();
-        let target = inner
-            .strip_prefix('"')
-            .and_then(|i| i.strip_suffix('"'))
-            .or_else(|| inner.strip_prefix('\'').and_then(|i| i.strip_suffix('\'')))
-            .unwrap_or(inner);
-        let external = ["data:", "http:", "https:", "//", "#"]
-            .iter()
-            .any(|prefix| target.to_ascii_lowercase().starts_with(prefix));
-        match assets.iter().find(|a| !external && a.path == target) {
-            Some(asset) => out.push_str(&format!(
-                "\"/assets/{theme}/{}/{}\"",
-                asset.hash8, asset.path
-            )),
-            None => out.push_str(&after[..close]),
-        }
-        rest = &after[close..];
-    }
-    out.push_str(rest);
-    out
-}
-
 impl ThemeAsset {
     fn new(path: String, content_type: &'static str, bytes: Bytes) -> Self {
         let digest = Sha256::digest(&bytes);
@@ -350,19 +208,6 @@ impl ThemeAsset {
     }
 }
 
-/// Content type of a theme asset by extension; `None` for anything else.
-fn content_type(path: &str) -> Option<&'static str> {
-    let (_, ext) = path.rsplit_once('.')?;
-    Some(match ext {
-        "css" => "text/css; charset=utf-8",
-        "woff2" => "font/woff2",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "txt" => "text/plain; charset=utf-8",
-        _ => return None,
-    })
-}
-
 /// The theme's strings in both site languages.
 struct Catalogs {
     en: HashMap<String, String>,
@@ -372,14 +217,21 @@ struct Catalogs {
 }
 
 impl Catalogs {
-    fn parse(en: &str, vi: &str) -> anyhow::Result<Self> {
-        let en: HashMap<String, String> = toml::from_str(en).context("bad locales/en.toml")?;
-        let vi: HashMap<String, String> = toml::from_str(vi).context("bad locales/vi.toml")?;
+    fn parse(en: &str, vi: &str) -> Result<Self, ThemeLoadError> {
+        let catalog = |path: &str, src: &str| {
+            toml::from_str::<HashMap<String, String>>(src)
+                .map_err(|e| ThemeLoadError::at(path, e.message().to_string()))
+        };
+        let en = catalog("locales/en.toml", en)?;
+        let vi = catalog("locales/vi.toml", vi)?;
         let en_keys: BTreeSet<&String> = en.keys().collect();
         let vi_keys: BTreeSet<&String> = vi.keys().collect();
         if en_keys != vi_keys {
             let diff: Vec<&&String> = en_keys.symmetric_difference(&vi_keys).collect();
-            bail!("locales/en.toml and vi.toml differ in keys: {diff:?}");
+            return Err(ThemeLoadError::at(
+                "locales/vi.toml",
+                format!("keys differ from locales/en.toml: {diff:?}"),
+            ));
         }
         Ok(Self {
             en,
@@ -727,42 +579,6 @@ mod tests {
         assert_eq!(render_str(r#"{{ ""|iso }}"#, "en").unwrap(), "");
     }
 
-    fn asset(path: &str, hash8: &str) -> ThemeAsset {
-        ThemeAsset {
-            path: path.to_string(),
-            content_type: "font/woff2",
-            bytes: Bytes::new(),
-            hash8: hash8.to_string(),
-        }
-    }
-
-    #[test]
-    fn css_urls_are_rewritten_in_every_quoting_form() {
-        let assets = [asset("fonts/a.woff2", "11111111")];
-        let hashed = r#"url("/assets/t/11111111/fonts/a.woff2")"#;
-        for src in [
-            r#"url("fonts/a.woff2")"#,
-            "url('fonts/a.woff2')",
-            "url(fonts/a.woff2)",
-            "url( fonts/a.woff2 )",
-        ] {
-            let css = format!("a {{ src: {src} format(\"woff2\"); }}");
-            assert_eq!(
-                rewrite_css_urls(&css, "t", &assets),
-                format!("a {{ src: {hashed} format(\"woff2\"); }}"),
-                "{src}"
-            );
-        }
-    }
-
-    #[test]
-    fn css_urls_that_are_not_theme_assets_stay() {
-        let assets = [asset("fonts/a.woff2", "11111111")];
-        let css = r##"a { b: url(data:image/png;base64,AAAA) url("https://x.example/a.woff2")
-            url('//x.example/a') url(#frag) url(HTTP://x.example/a) url(fonts/missing.woff2) url(unclosed"##;
-        assert_eq!(rewrite_css_urls(css, "t", &assets), css);
-    }
-
     #[test]
     fn t_fills_placeholders() {
         let out = render_str(r#"{{ t("post.minutes", n=4) }}"#, "vi").unwrap();
@@ -821,12 +637,12 @@ mod tests {
         assert!(render_str(r#"{{ asset_url("nope.css") }}"#, "en").is_err());
     }
 
-    fn with_manifest(manifest: &'static str) -> Vec<ThemeFile> {
-        BUILTIN
-            .iter()
-            .map(|&(path, bytes)| {
+    fn with_manifest(manifest: &'static str) -> Vec<(String, Bytes)> {
+        load::builtin_entries()
+            .into_iter()
+            .map(|(path, bytes)| {
                 if path == "theme.toml" {
-                    (path, manifest.as_bytes())
+                    (path, Bytes::from_static(manifest.as_bytes()))
                 } else {
                     (path, bytes)
                 }
@@ -839,21 +655,30 @@ mod tests {
         let files = with_manifest(
             "name = \"default\"\nversion = \"1.0.0\"\nfeatherpost = \"2\"\nlicense = \"MIT\"\n",
         );
-        let err = Theme::from_files(&files).unwrap_err();
-        assert!(format!("{err:#}").contains("contract"), "{err:#}");
+        let err = Theme::from_entries(files, ThemeSource::Builtin).unwrap_err();
+        assert!(err.to_string().contains("contract"), "{err}");
     }
 
     #[test]
     fn theme_rejects_missing_manifest_field_and_template() {
         let files = with_manifest("name = \"default\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n");
-        assert!(Theme::from_files(&files).is_err());
-        let files: Vec<ThemeFile> = BUILTIN
-            .iter()
-            .copied()
-            .filter(|(path, _)| *path != "templates/tags.html")
+        let err = Theme::from_entries(files, ThemeSource::Builtin).unwrap_err();
+        assert!(err.to_string().starts_with("theme.toml: "), "{err}");
+        assert!(err.message.contains("version"), "{err}");
+        let files = load::builtin_entries()
+            .into_iter()
+            .filter(|(path, _)| path != "templates/tags.html")
             .collect();
-        let err = Theme::from_files(&files).unwrap_err();
-        assert!(format!("{err:#}").contains("tags.html"), "{err:#}");
+        let err = Theme::from_entries(files, ThemeSource::Builtin).unwrap_err();
+        assert!(err.to_string().contains("tags.html"), "{err}");
+    }
+
+    #[test]
+    fn catalogs_with_different_keys_are_refused() {
+        let err = Catalogs::parse("a = \"A\"", "b = \"B\"").err().unwrap();
+        assert_eq!(err.path.as_deref(), Some("locales/vi.toml"));
+        let err = Catalogs::parse("a = 1", "a = \"A\"").err().unwrap();
+        assert_eq!(err.path.as_deref(), Some("locales/en.toml"));
     }
 
     #[test]
