@@ -532,9 +532,15 @@ async fn trash_keeps_the_files_and_purge_removes_them() {
     posts::restore(&e.db, &e.user, id).await.unwrap();
     assert_eq!(files_under(&dir).len(), 2);
     posts::trash(&e.db, &e.user, id).await.unwrap();
-    posts::purge(&e.db, &e.pages_dir(), &e.user, id)
-        .await
-        .unwrap();
+    posts::purge(
+        &e.db,
+        &e.pages_dir(),
+        &e.dir.path().join("media"),
+        &e.user,
+        id,
+    )
+    .await
+    .unwrap();
     assert!(!dir.exists());
     let versions: i64 =
         sqlx::query_scalar("SELECT count(*) FROM html_page_versions WHERE post_id = ?")

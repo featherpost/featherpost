@@ -191,17 +191,27 @@ struct Sites {
 ///   only, pages host → the files of HTML posts only;
 /// - single/local mode: one host serves all three, admin under `/admin`,
 ///   HTML post files under `/p/`;
+/// - stored images (`/media/…`) answer on the public, admin and one host,
+///   never on the pages host;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
+    // Stored images carry their own headers. Nested as one service on the
+    // public, admin and combined hosts (never the pages host), they own
+    // every path below `/media` and sit outside the public layers (page
+    // cache, theme preview, public CSP) and the admin ones (session, CSRF).
+    let media = web::media::routes().with_state(state.clone());
     let public_routes = || web::public::routes(&state).merge(web::preview::routes());
-    let public = public_routes().with_state(state.clone());
+    let public = public_routes()
+        .with_state(state.clone())
+        .nest_service(web::media::BASE_PATH, media.clone());
     // The public routes serve the site images on the combined host; the
     // admin host gets them here, outside the admin's `no-store` layer.
     let admin = web::admin::routes(&state, true)
         .merge(web::api::routes(&state))
         .merge(web::site_images::routes())
-        .with_state(state.clone());
+        .with_state(state.clone())
+        .nest_service(web::media::BASE_PATH, media.clone());
     // The pages routes carry their own isolation headers. Nested as one
     // service, they own every path below `/p` and sit outside the public
     // layers (page cache, theme preview, public CSP).
@@ -213,7 +223,8 @@ pub fn router(state: AppState) -> Router {
                 .merge(web::api::routes(&state))
                 .with_state(state.clone()),
         )
-        .nest_service(web::pages::base_path(DeployMode::Single), pages.clone());
+        .nest_service(web::pages::base_path(DeployMode::Single), pages.clone())
+        .nest_service(web::media::BASE_PATH, media);
 
     let sites = Sites {
         cfg: state.cfg.clone(),

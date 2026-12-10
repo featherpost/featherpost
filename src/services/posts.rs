@@ -12,6 +12,7 @@ use crate::repo;
 use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
 use crate::services::html_posts::{self, HtmlView};
+use crate::services::media;
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
@@ -112,6 +113,7 @@ pub async fn autosave(
         &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
     )
     .await?;
+    media::sync_refs(&mut tx, id, content_json).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(saved_at)
 }
@@ -410,24 +412,39 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 
 /// Delete a trashed post for good, with its revisions and tag links. An
 /// HTML post also loses its versions and, once the rows are gone, its
-/// files in `pages_dir` (`DATA_DIR/pages`).
-pub async fn purge(db: &Db, pages_dir: &Path, actor: &User, id: i64) -> Result<(), ServiceError> {
+/// files in `pages_dir` (`DATA_DIR/pages`). Media the post used that no
+/// other post uses (in any revision) are deleted too, their files in
+/// `media_dir` (`DATA_DIR/media`) after the commit.
+pub async fn purge(
+    db: &Db,
+    pages_dir: &Path,
+    media_dir: &Path,
+    actor: &User,
+    id: i64,
+) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
+    let unused_media = media::release_for_purge(&mut tx, id).await?;
     repo::posts::delete(&mut *tx, id).await?;
     audit(
         &mut tx,
         Some(actor.id),
         "post.purged",
         id,
-        json!({ "title": post.title, "slug": post.slug, "kind": post.kind }),
+        json!({
+            "title": post.title,
+            "slug": post.slug,
+            "kind": post.kind,
+            "media_removed": unused_media.len(),
+        }),
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     if post.kind == "html" {
         html_posts::remove_files(pages_dir, id).await;
     }
+    media::remove_files(media_dir, unused_media).await;
     Ok(())
 }
 
@@ -940,6 +957,7 @@ async fn save_in(
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
     repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
+    media::sync_refs(tx, post.id, draft.content_json).await?;
     write_meta(tx, post.id, &meta).await?;
     repo::posts::index(
         &mut *tx,

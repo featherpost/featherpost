@@ -10,14 +10,9 @@
 		Strict-Transport-Security "max-age=31536000"
 	}
 
-	handle_path /media/* {
-		root * /srv/featherpost/media
-		file_server
-	}
-
-	# Everything else, HTML posts under /p/ included, goes to the app. It
-	# serves those with a CSP sandbox, so they run in an opaque origin even
-	# when opened directly.
+	# Everything goes to the app: HTML posts under /p/ (served with a CSP
+	# sandbox, so they run in an opaque origin even when opened directly)
+	# and stored images under /media/ (the app sets their headers).
 	handle {
 		# Must exceed the largest upload limit (zip: 100 MB) plus multipart overhead.
 		# Raise it if you raise the upload limits in Settings.

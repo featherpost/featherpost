@@ -10,7 +10,10 @@ use sha2::{Digest, Sha256};
 use crate::db::Db;
 use crate::repo;
 use crate::services::ServiceError;
+use crate::services::images::{self, file_name};
 use crate::services::users::User;
+
+pub use crate::services::images::{ImageFormat, dimensions};
 
 /// Largest accepted file, in bytes (2 MB).
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -47,42 +50,6 @@ impl ImageKind {
     }
 }
 
-/// An accepted image format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ImageFormat {
-    Png,
-    Jpeg,
-    Webp,
-    Ico,
-}
-
-impl ImageFormat {
-    pub fn content_type(&self) -> &'static str {
-        match self {
-            Self::Png => "image/png",
-            Self::Jpeg => "image/jpeg",
-            Self::Webp => "image/webp",
-            Self::Ico => "image/x-icon",
-        }
-    }
-
-    pub fn ext(&self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpg",
-            Self::Webp => "webp",
-            Self::Ico => "ico",
-        }
-    }
-
-    /// The format stored under `content_type`.
-    pub fn from_content_type(content_type: &str) -> Option<ImageFormat> {
-        [Self::Png, Self::Jpeg, Self::Webp, Self::Ico]
-            .into_iter()
-            .find(|f| f.content_type() == content_type)
-    }
-}
-
 /// What [`check`] found in an accepted file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Checked {
@@ -98,20 +65,13 @@ pub fn check(kind: ImageKind, bytes: &[u8]) -> Result<Checked, ServiceError> {
     if bytes.len() > MAX_BYTES {
         return Err(bad("error.image_too_large"));
     }
-    let format = match imagesize::image_type(bytes) {
-        Ok(imagesize::ImageType::Png) => ImageFormat::Png,
-        Ok(imagesize::ImageType::Jpeg) => ImageFormat::Jpeg,
-        Ok(imagesize::ImageType::Webp) => ImageFormat::Webp,
-        Ok(imagesize::ImageType::Ico) if kind == ImageKind::Icon => ImageFormat::Ico,
+    // GIF is a media format only: never a logo or an icon.
+    let format = match images::sniff(bytes) {
+        Some(f @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Webp)) => f,
+        Some(ImageFormat::Ico) if kind == ImageKind::Icon => ImageFormat::Ico,
         _ => return Err(bad("error.image_type")),
     };
-    let (width, height) = if format == ImageFormat::Ico {
-        largest_ico_entry(bytes).ok_or(bad("error.image_type"))?
-    } else {
-        let size = imagesize::blob_size(bytes).map_err(|_| bad("error.image_type"))?;
-        let side = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
-        (side(size.width), side(size.height))
-    };
+    let (width, height) = dimensions(bytes).ok_or(bad("error.image_type"))?;
     match kind {
         ImageKind::Logo => {
             let fits = |v: u32| (LOGO_MIN_SIDE..=MAX_SIDE).contains(&v);
@@ -137,9 +97,6 @@ pub fn check(kind: ImageKind, bytes: &[u8]) -> Result<Checked, ServiceError> {
         height,
     })
 }
-
-/// Longest stored original file name, in characters.
-const MAX_NAME_CHARS: usize = 200;
 
 /// A stored image, without its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -306,98 +263,11 @@ fn audit_action(kind: ImageKind) -> &'static str {
     }
 }
 
-/// The last path part of an uploaded name, trimmed and cut to
-/// [`MAX_NAME_CHARS`]; `"image"` when nothing is left.
-fn file_name(raw: &str) -> String {
-    let last = raw.rsplit(['/', '\\']).next().unwrap_or_default().trim();
-    let cut: String = last
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME_CHARS)
-        .collect();
-    if cut.trim().is_empty() {
-        "image".to_string()
-    } else {
-        cut
-    }
-}
-
-/// Width and height of an image, for messages; `None` when the header
-/// cannot be read.
-pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if matches!(imagesize::image_type(bytes), Ok(imagesize::ImageType::Ico)) {
-        return largest_ico_entry(bytes);
-    }
-    let size = imagesize::blob_size(bytes).ok()?;
-    Some((
-        u32::try_from(size.width).ok()?,
-        u32::try_from(size.height).ok()?,
-    ))
-}
-
-/// The largest square entry of an ICO directory (a side byte of 0 means
-/// 256). `None` when the directory is cut short or has no square entry.
-fn largest_ico_entry(bytes: &[u8]) -> Option<(u32, u32)> {
-    let count = usize::from(u16::from_le_bytes([*bytes.get(4)?, *bytes.get(5)?]));
-    let side = |b: u8| if b == 0 { 256 } else { u32::from(b) };
-    let mut best: Option<u32> = None;
-    for i in 0..count {
-        let entry = bytes.get(6 + 16 * i..6 + 16 * i + 16)?;
-        let (w, h) = (side(entry[0]), side(entry[1]));
-        if w == h && best.is_none_or(|b| w > b) {
-            best = Some(w);
-        }
-    }
-    best.map(|s| (s, s))
-}
-
-#[cfg(test)]
-pub(crate) mod fixtures {
-    //! Tiny image headers for tests: enough bytes for the format and size.
-
-    pub fn png(w: u32, h: u32) -> Vec<u8> {
-        let mut b = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-        b.extend_from_slice(&w.to_be_bytes());
-        b.extend_from_slice(&h.to_be_bytes());
-        b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-        b
-    }
-
-    pub fn jpeg(w: u16, h: u16) -> Vec<u8> {
-        let mut b = vec![0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08];
-        b.extend_from_slice(&h.to_be_bytes());
-        b.extend_from_slice(&w.to_be_bytes());
-        b.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
-        b
-    }
-
-    pub fn webp(w: u32, h: u32) -> Vec<u8> {
-        let mut b = b"RIFF\x1a\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00".to_vec();
-        b.extend_from_slice(&(w - 1).to_le_bytes()[..3]);
-        b.extend_from_slice(&(h - 1).to_le_bytes()[..3]);
-        b
-    }
-
-    /// An ICO directory with one square entry per side (256 is stored as 0).
-    pub fn ico(sides: &[u32]) -> Vec<u8> {
-        let mut b = vec![0, 0, 1, 0];
-        b.extend_from_slice(&(sides.len() as u16).to_le_bytes());
-        for (i, &s) in sides.iter().enumerate() {
-            let v = if s >= 256 { 0 } else { s as u8 };
-            b.extend_from_slice(&[v, v, 0, 0, 1, 0, 32, 0]);
-            b.extend_from_slice(&40u32.to_le_bytes());
-            b.extend_from_slice(&((6 + 16 * sides.len() + 40 * i) as u32).to_le_bytes());
-        }
-        b.resize(b.len() + 40 * sides.len(), 0);
-        b
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::fixtures::*;
     use super::*;
     use crate::services::ServiceError;
+    use crate::services::images::fixtures::*;
 
     fn err(kind: ImageKind, bytes: &[u8]) -> &'static str {
         match check(kind, bytes) {
@@ -491,10 +361,10 @@ mod tests {
 
 #[cfg(test)]
 mod store_tests {
-    use super::fixtures::*;
     use super::*;
     use crate::db::{self, Db};
     use crate::repo;
+    use crate::services::images::fixtures::*;
     use crate::services::users::User;
 
     async fn admin(db: &Db) -> User {

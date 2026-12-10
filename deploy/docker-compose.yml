@@ -36,7 +36,6 @@ services:
       - "443:443/udp"
     volumes:
       - ${CADDYFILE:-./Caddyfile.split}:/etc/caddy/Caddyfile:ro
-      - ${DATA_PATH:-/srv/featherpost/data}:/srv/featherpost:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

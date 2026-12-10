@@ -11,7 +11,7 @@
 //! | `blockquote`, `bulletList`, `orderedList`, `listItem` | `<blockquote>`, `<ul>`, `<ol>`, `<li>` | `start` 2..=1000000 |
 //! | `codeBlock` | `<pre><code>` | `language` `[a-z0-9+#-]{1,20}` → `language-*` class |
 //! | `table`, `tableRow`, `tableHeader`, `tableCell` | `<table><tbody>`, `<tr>`, `<th>`, `<td>` | `colspan`/`rowspan` 2..=20 |
-//! | `image` | `<img loading="lazy">` | `src` must be `http(s)://`; `alt`, `title` escaped |
+//! | `image` | `<img loading="lazy">` | `src` must be `http(s)://` or exactly a stored image URL `/media/<aa>/<sha256>.<ext>` ([`media_url`](crate::render::media_url)); `alt`, `title` escaped |
 //! | `callout` | `<aside class="callout callout-*">` | `kind` note/tip/warning |
 //! | `embed` | `<div class="embed"><iframe>` | YouTube ID (11 chars) → youtube-nocookie.com; Vimeo numeric ID |
 //! | marks `bold`, `italic`, `underline`, `strike`, `code` | `<strong>`, `<em>`, `<u>`, `<s>`, `<code>` | |
@@ -21,6 +21,7 @@
 
 use serde_json::{Map, Value};
 
+use crate::render::media_url::parse_media_url;
 use crate::render::slug::slugify;
 
 /// Longest part of a heading id after `h-`.
@@ -404,7 +405,7 @@ impl Writer {
         let Some(src) = attr_str(node, "src").map(str::trim) else {
             return;
         };
-        if link_kind(src) != Some(LinkKind::External) {
+        if link_kind(src) != Some(LinkKind::External) && parse_media_url(src).is_none() {
             return;
         }
         self.html
@@ -720,6 +721,42 @@ mod tests {
             html,
             r#"<img src="https://x.y/a.png" alt="a&quot;b" loading="lazy">"#
         );
+    }
+
+    #[test]
+    fn image_accepts_stored_media_urls() {
+        let img = |src: &str| {
+            node(&format!(
+                r#"{{"type":"image","attrs":{{"src":"{src}","alt":"a"}}}}"#
+            ))
+        };
+        let sha = format!("ab{}", "0123456789abcdef".repeat(4).get(2..).unwrap());
+        assert_eq!(sha.len(), 64);
+        for ext in ["png", "jpg", "gif", "webp"] {
+            let src = format!("/media/ab/{sha}.{ext}");
+            assert_eq!(
+                img(&src),
+                format!(r#"<img src="{src}" alt="a" loading="lazy">"#)
+            );
+        }
+        for bad in [
+            "/media/../x.png".to_string(),
+            format!("/media/zz/{sha}.png"),
+            format!("/media/cd/{sha}.png"),
+            format!("/media/ab/{}.png", sha.to_uppercase()),
+            format!("/media/ab/{sha}.svg"),
+            format!("/media/ab/{sha}.png?x=1"),
+            format!("/media/ab/{sha}.png#x"),
+            format!(" /media/ab/{sha}.png/"),
+            format!("/media/ab/ab/{sha}.png"),
+            format!("//media/ab/{sha}.png"),
+            format!("media/ab/{sha}.png"),
+            "/other.png".to_string(),
+            "/posts/a".to_string(),
+            "x.png".to_string(),
+        ] {
+            assert!(!img(&bad).contains("<img"), "{bad}");
+        }
     }
 
     /// The id rules shared with `web/src/nodes/embed.js` (its tests read
