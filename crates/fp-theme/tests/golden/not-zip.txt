@@ -1,0 +1,4 @@
+Checking not-zip.zip (zip)
+  zip       <n> B (limit 20 MiB)
+error: not a zip file
+FAILED: the admin would refuse this theme

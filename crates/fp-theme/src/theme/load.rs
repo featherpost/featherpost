@@ -387,6 +387,16 @@ fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadE
     })
 }
 
+/// Name, version and number of options of the `theme.toml` among
+/// `files`, when it parses and passes the manifest checks of an upload;
+/// `None` otherwise. For a report on a theme refused after its manifest.
+pub(crate) fn manifest_summary(files: &[(String, Bytes)]) -> Option<(String, String, usize)> {
+    let (_, bytes) = files.iter().find(|(path, _)| path == "theme.toml")?;
+    let src = std::str::from_utf8(bytes).ok()?;
+    let manifest = parse_manifest(src, ThemeSource::Uploaded).ok()?;
+    Some((manifest.name, manifest.version, manifest.options.len()))
+}
+
 /// The built-in theme's files, borrowed from the binary (no copy).
 #[cfg(any(test, feature = "builtin"))]
 pub(super) fn builtin_entries() -> Vec<(String, Bytes)> {

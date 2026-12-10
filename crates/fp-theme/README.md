@@ -10,6 +10,11 @@ theme is and what makes the admin accept one:
   size cap, safe zip reading with the limits in `check::THEME_ZIP_LIMITS`,
   the no-JavaScript rule, the asset charset, template compile and a render
   of every sample page);
+- checking a theme folder as the zip it would pack to: `folder::walk`,
+  `pack::pack_bytes` (deterministic) and `report::check_path`, which
+  formats the verdict as text or JSON for `featherpost theme check` and
+  `fptk check` (golden files in `tests/golden/`, `UPDATE_GOLDEN=1`
+  rewrites them);
 - the sample pages (`Theme::sample_pages`, `Theme::render_sample`);
 - the Content Security Policies theme pages and assets are served under
   (`csp`).

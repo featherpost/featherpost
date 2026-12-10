@@ -11,6 +11,10 @@
 //! message catalog: errors carry stable codes (`zip_not_zip`,
 //! `theme_invalid`, …) that the server maps to its own keys.
 //!
+//! A theme folder is checked as the zip [`pack::pack_bytes`] makes of it
+//! ([`folder::walk`], then [`check::check_zip`]); [`report`] formats the
+//! verdict for `featherpost theme check` and `fptk check`.
+//!
 //! With the `builtin` feature, the built-in default theme is embedded
 //! ([`Theme::load_builtin`]).
 
@@ -18,6 +22,9 @@ pub mod archive;
 pub mod check;
 pub mod csp;
 pub mod dates;
+pub mod folder;
+pub mod pack;
+pub mod report;
 mod theme;
 
 pub use dates::SiteLanguage;

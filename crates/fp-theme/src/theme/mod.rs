@@ -24,6 +24,7 @@ mod load;
 mod options;
 mod samples;
 
+pub(crate) use load::manifest_summary;
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
 pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
 pub use samples::{CHECK_FRAME_BASE, SamplePage};

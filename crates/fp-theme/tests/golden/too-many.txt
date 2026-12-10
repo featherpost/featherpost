@@ -1,0 +1,3 @@
+Checking too-many (folder)
+error: too many entries
+FAILED: the admin would refuse this theme
