@@ -801,12 +801,15 @@ pub async fn create(
         permit,
     )
     .await
+    .map(|(id, _permit)| id)
 }
 
 /// [`create`] from an upload stored in the file at `path` (an import
 /// session's), with the entry page `entry` when given (any stored
 /// `.html`/`.htm` of the bundle; else the automatic rule). `import`, when
 /// given, is added to the `post.created` audit detail under `import`.
+/// The upload slot `permit` comes back with the post ID, so the caller
+/// can hold it until its own bookkeeping is done.
 pub async fn create_from_path(
     parts: &HtmlParts<'_>,
     actor: &User,
@@ -815,7 +818,7 @@ pub async fn create_from_path(
     path: &Path,
     entry: Option<&str>,
     import: Option<serde_json::Value>,
-) -> Result<i64, ServiceError> {
+) -> Result<(i64, SemaphorePermit<'static>), ServiceError> {
     create_from(
         parts,
         actor,
@@ -836,13 +839,13 @@ async fn create_from(
     entry: Option<&str>,
     import: Option<serde_json::Value>,
     permit: SemaphorePermit<'static>,
-) -> Result<i64, ServiceError> {
-    let (staged, _permit) = stage(&parts.pages_dir, upload_name, source, entry, permit).await?;
+) -> Result<(i64, SemaphorePermit<'static>), ServiceError> {
+    let (staged, permit) = stage(&parts.pages_dir, upload_name, source, entry, permit).await?;
     let result = create_staged(parts, actor, upload_name, &staged, import).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
     }
-    result
+    result.map(|id| (id, permit))
 }
 
 async fn create_staged(

@@ -22,6 +22,11 @@ use crate::services::media::{self, Checked, IMAGE_MAX, ImageFormat, ImageProblem
 use crate::services::posts::{MAX_TAG_CHARS, MAX_TITLE_CHARS};
 use crate::services::{ServiceError, staging};
 
+/// Bytes of an image read for its checks: enough for the header, the
+/// dimensions of nearly every file and the EXIF block (at most 64 KiB, at
+/// the start).
+const HEAD_BYTES: u64 = 256 * 1024;
+
 /// A media URL of the real length, for analysis (nothing is stored yet).
 const PLACEHOLDER_URL: &str =
     "/media/00/0000000000000000000000000000000000000000000000000000000000000000.png";
@@ -89,6 +94,16 @@ pub(super) fn entry_name(upload_name: &str) -> String {
     } else {
         name
     }
+}
+
+/// A listing without the paths equal to an earlier one but for case
+/// (archive order kept).
+pub(super) fn without_case_twins(paths: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    paths
+        .into_iter()
+        .filter(|p| seen.insert(p.to_lowercase()))
+        .collect()
 }
 
 /// Every Markdown and HTML file of a listing, sorted: the entry choices.
@@ -575,15 +590,29 @@ fn check_file(
     if size > IMAGE_MAX {
         return Ok((media::check_image(name, &[], size), false));
     }
-    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let check = media::check_image(name, &bytes, size);
+    let read = |limit: u64| -> Result<Vec<u8>, ServiceError> {
+        let file =
+            std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+        let mut bytes = Vec::new();
+        file.take(limit)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        Ok(bytes)
+    };
+    let head = read(HEAD_BYTES)?;
+    let mut check = media::check_image(name, &head, size);
+    // A JPEG's size can come after long metadata: only then is the whole
+    // file (at most 20 MiB) read.
+    if check == Err(ImageProblem::Invalid) && size > HEAD_BYTES {
+        check = media::check_image(name, &read(IMAGE_MAX)?, size);
+    }
     let gps = matches!(
         check,
         Ok(Checked {
             format: ImageFormat::Jpeg,
             ..
         })
-    ) && jpeg_has_gps(&bytes);
+    ) && jpeg_has_gps(&head);
     Ok((check, gps))
 }
 
@@ -721,7 +750,7 @@ pub(super) struct DraftFields {
 
 /// Title (front matter, leading h1, file name; cut to 200), summary, tags
 /// (each cut to 50), the front matter slug, and the date when it is in
-/// the past. Warnings for a cut title and an unusable date.
+/// the past. Warnings for a cut title or tag and an unusable date.
 pub(super) fn draft_fields(
     converted: &Converted,
     upload_name: &str,
@@ -761,6 +790,9 @@ pub(super) fn draft_fields(
                 None
             }
         });
+    if front.tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS) {
+        warnings.push("import.warn_tag_cut".to_string());
+    }
     DraftFields {
         title,
         summary: front.summary.clone().unwrap_or_default(),
@@ -1198,6 +1230,33 @@ mod tests {
         let mut late = vec![0xFF, 0xD8, 0xFF, 0xDA, 0, 2];
         late.extend(exif(tiff(false, &[0x8825])));
         assert!(!jpeg_has_gps(&late));
+    }
+
+    #[test]
+    fn images_are_checked_from_their_head_unless_the_size_comes_late() {
+        let dir = tempfile::tempdir().unwrap();
+        // A JPEG whose size marker comes after 300 KiB of metadata.
+        let mut late = vec![0xFF, 0xD8];
+        for _ in 0..5 {
+            late.extend_from_slice(&[0xFF, 0xE2, 0xFF, 0xFF]);
+            late.extend(std::iter::repeat_n(0u8, 0xFFFD));
+        }
+        late.extend_from_slice(&[0xFF, 0xC0, 0x00, 0x11, 0x08, 0, 7, 0, 9]);
+        late.extend_from_slice(&[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9]);
+        assert!(late.len() as u64 > HEAD_BYTES);
+        let path = dir.path().join("late.jpg");
+        std::fs::write(&path, &late).unwrap();
+        let (check, gps) = check_file(&path, "late.jpg").unwrap();
+        let checked = check.unwrap();
+        assert_eq!((checked.width, checked.height), (9, 7));
+        assert!(!gps);
+        // A file that is not an image stays invalid.
+        let path = dir.path().join("fake.png");
+        std::fs::write(&path, vec![b'x'; 300 * 1024]).unwrap();
+        assert_eq!(
+            check_file(&path, "fake.png").unwrap().0,
+            Err(ImageProblem::Invalid)
+        );
     }
 
     #[test]

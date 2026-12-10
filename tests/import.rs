@@ -150,7 +150,7 @@ async fn upload_as(
 ) -> Result<String, ServiceError> {
     let parts = env.parts();
     let permit = staging::upload_permit().await;
-    let session = import::new_session(&parts, actor).await?;
+    let session = import::new_session(&parts, actor, &permit).await?;
     let path = match session.upload_path(name) {
         Ok(path) => path,
         Err(err) => {
@@ -1157,9 +1157,108 @@ async fn jpegs_with_a_gps_location_are_flagged() {
 #[tokio::test]
 async fn every_message_key_has_both_languages() {
     use featherpost::render::i18n::translate;
+    assert!(import::MESSAGE_KEYS.contains(&"import.warn_tag_cut"));
     for key in import::MESSAGE_KEYS {
         for locale in [Locale::En, Locale::Vi] {
             assert!(translate(locale, key).is_some(), "{key} {locale:?}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_confirms_of_one_session_make_one_post() {
+    for kind in ["md", "html"] {
+        let env = env().await;
+        let id = if kind == "md" {
+            let zip = zip_of(&[("p.md", b"# P\n\n![](a.png)\n"), ("a.png", &png(9, 9))]);
+            upload(&env, "p.zip", &zip).await.unwrap()
+        } else {
+            upload(&env, "p.html", b"<title>P</title>").await.unwrap()
+        };
+        let (a, b) = tokio::join!(
+            confirm(&env, &id, Locale::En),
+            confirm(&env, &id, Locale::En)
+        );
+        let (a, b) = (a.unwrap(), b.unwrap());
+        assert_eq!(a, b, "{kind}");
+        assert_eq!(post_count(&env).await, 1, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_equal_to_another_but_for_case_is_no_entry_choice() {
+    let env = env().await;
+    let zip = zip_of(&[
+        ("a.md", b"# Lower\n"),
+        ("A.md", b"# Upper\n"),
+        ("index.html", b"<title>I</title>"),
+    ]);
+    let id = upload(&env, "c.zip", &zip).await.unwrap();
+    let r = report(&env, &id).await;
+    assert_eq!(r.candidates, ["a.md", "index.html"]);
+    let permit = staging::upload_permit().await;
+    let err = import::set_entry(&env.parts(), &env.user, permit, &id, "A.md").await;
+    assert!(
+        matches!(err, Err(ServiceError::InvalidInput("error.import_entry"))),
+        "{err:?}"
+    );
+    let permit = staging::upload_permit().await;
+    import::set_entry(&env.parts(), &env.user, permit, &id, "a.md")
+        .await
+        .unwrap();
+    assert_eq!(report(&env, &id).await.title.as_deref(), Some("Lower"));
+}
+
+#[tokio::test]
+async fn long_tags_are_cut_with_a_warning_and_the_date_survives_publishing() {
+    let env = env().await;
+    let long = "t".repeat(60);
+    let md = format!("---\ntitle: Old\ndate: 2020-05-06\ntags: [short, {long}]\n---\nText\n");
+    let id = upload(&env, "old.md", md.as_bytes()).await.unwrap();
+    assert_eq!(report(&env, &id).await.warnings, ["import.warn_tag_cut"]);
+    let created = confirm(&env, &id, Locale::En).await.unwrap();
+    let edit = posts::get_for_edit(&env.db, created.post_id).await.unwrap();
+    let mut tags: Vec<usize> = edit.tags.iter().map(|t| t.name.chars().count()).collect();
+    tags.sort();
+    assert_eq!(tags, [5, 50]);
+    let before = edit.post.published_at.clone();
+    assert_eq!(before.as_deref(), Some("2020-05-05T17:00:00.000Z"));
+    posts::publish(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
+    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    assert_eq!(post.status, "published");
+    assert_eq!(post.published_at, before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_waits_for_the_upload_slot() {
+    let env = env().await;
+    let id = upload(&env, "a.md", b"# A\n").await.unwrap();
+    let busy = staging::upload_permit().await;
+    let cancel = {
+        let (db, user, dir) = (
+            env.db.clone(),
+            env.user.clone(),
+            env.dir.path().to_path_buf(),
+        );
+        let id = id.clone();
+        tokio::spawn(async move {
+            let parts = ImportParts {
+                db: &db,
+                tmp_dir: dir.join("tmp"),
+                media_dir: dir.join("media"),
+                pages_dir: dir.join("pages"),
+                pages: &NoPages,
+                site_tz: jiff::tz::TimeZone::UTC,
+            };
+            import::cancel(&parts, &user, &id).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!cancel.is_finished(), "cancel did not wait for the slot");
+    assert_eq!(session_dirs(&env).len(), 1);
+    drop(busy);
+    cancel.await.unwrap().unwrap();
+    assert!(session_dirs(&env).is_empty());
 }

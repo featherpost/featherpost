@@ -353,6 +353,7 @@
 "import.warn_several_entries" = "The upload has several possible entry files: check that the right one is chosen."
 "import.warn_invalid_utf8" = "The file is not valid UTF-8 text; unreadable characters were replaced with �."
 "import.warn_title_cut" = "The title was cut to 200 characters."
+"import.warn_tag_cut" = "Tags longer than 50 characters were cut to 50."
 "import.warn_date_future" = "The date in the front matter is in the future, so it was not used. You can schedule the post after the import."
 "import.warn_date_invalid" = "The date in the front matter could not be read, so it was not used."
 "import.warn_slug_invalid" = "The slug in the front matter is not valid (lowercase letters, digits and hyphens only), so one is made from the title."

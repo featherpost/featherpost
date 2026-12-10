@@ -77,6 +77,7 @@ pub const MESSAGE_KEYS: &[&str] = &[
     "import.warn_several_entries",
     "import.warn_invalid_utf8",
     "import.warn_title_cut",
+    "import.warn_tag_cut",
     "import.warn_date_future",
     "import.warn_date_invalid",
     "import.warn_slug_invalid",
@@ -433,10 +434,13 @@ fn clean_skipped(lines: Vec<String>) -> Vec<String> {
 /// Open a new session for `actor` and return its folder, where the web
 /// layer writes the upload ([`SessionDir::upload_path`]). Expired
 /// sessions of the user are removed, and the oldest unfinished ones so
-/// that at most [`MAX_OPEN_SESSIONS`] remain with the new one.
+/// that at most [`MAX_OPEN_SESSIONS`] remain with the new one. The caller
+/// must hold the upload slot (`_permit`, then handed to [`start`]): no
+/// other session is being analysed or confirmed while one is removed.
 pub async fn new_session(
     parts: &ImportParts<'_>,
     actor: &User,
+    _permit: &SemaphorePermit<'static>,
 ) -> Result<SessionDir, ServiceError> {
     let (tmp, owner, now) = (parts.tmp_dir.clone(), actor.id, jiff::Timestamp::now());
     blocking(move || {
@@ -576,9 +580,12 @@ fn start_blocking(
                 std::io::BufReader::new(file),
                 &html_posts::HTML_ZIP_LIMITS,
             )?;
+            meta.file_count = listing.len() as u64;
+            // A path equal to an earlier one but for case is not unpacked
+            // (see `unpack_markdown`), so it is no entry choice either.
+            let listing = analyse::without_case_twins(listing);
             let (kind, entry, several) =
                 analyse::choose_entry(&listing).ok_or_else(|| refused("error.import_no_entry"))?;
-            meta.file_count = listing.len() as u64;
             meta.candidates = analyse::candidates(&listing);
             meta.kind = Some(kind);
             meta.entry = Some(entry);
@@ -679,6 +686,12 @@ pub async fn set_entry(
             if kind == Kind::Markdown && meta.unpacked.is_none() {
                 let upload = meta.upload_path(&work_dir);
                 meta.unpacked = Some(analyse::unpack_markdown(&upload, &work_dir.join(FILES))?);
+            }
+            let unpacked = meta.unpacked.as_ref();
+            if kind == Kind::Markdown
+                && !unpacked.is_some_and(|u| u.files.iter().any(|f| meta.entry.as_ref() == Some(f)))
+            {
+                return Err(ServiceError::InvalidInput("error.import_entry"));
             }
             let analysis = analyse::analyse(&work_dir, &meta, &tz, now)?;
             Ok::<_, ServiceError>((meta, analysis))
@@ -863,7 +876,68 @@ fn add_files_blocking(
 /// labelled in `locale`. HTML: an HTML post through `html_posts`, with the
 /// chosen entry. The session then keeps only its `meta.json`, so a second
 /// confirm returns the same draft.
+///
+/// The work runs in a task of its own that owns `permit` (the upload
+/// slot) until the session is marked: a caller that goes away (the client
+/// disconnects) does not stop it half-way, and a second confirm of the
+/// same session waits for the slot and then finds it confirmed.
 pub async fn confirm(
+    parts: &ImportParts<'_>,
+    actor: &User,
+    permit: SemaphorePermit<'static>,
+    id: &str,
+    locale: Locale,
+) -> Result<Created, ServiceError> {
+    let job = ConfirmJob {
+        db: parts.db.clone(),
+        tmp_dir: parts.tmp_dir.clone(),
+        media_dir: parts.media_dir.clone(),
+        pages_dir: parts.pages_dir.clone(),
+        site_tz: parts.site_tz.clone(),
+        actor: actor.clone(),
+        id: id.to_string(),
+        locale,
+    };
+    tokio::spawn(job.run(permit)).await.map_err(internal)?
+}
+
+/// Creating a draft changes nothing readers see, so the page cache is
+/// left alone (neither `posts::create_imported` nor `html_posts`' create
+/// clears it).
+struct KeepPages;
+
+impl ClearPages for KeepPages {
+    fn clear_pages(&self) {}
+}
+
+/// What a confirm needs, owned, so it can run in its own task.
+struct ConfirmJob {
+    db: Db,
+    tmp_dir: PathBuf,
+    media_dir: PathBuf,
+    pages_dir: PathBuf,
+    site_tz: jiff::tz::TimeZone,
+    actor: User,
+    id: String,
+    locale: Locale,
+}
+
+impl ConfirmJob {
+    async fn run(self, permit: SemaphorePermit<'static>) -> Result<Created, ServiceError> {
+        let parts = ImportParts {
+            db: &self.db,
+            tmp_dir: self.tmp_dir.clone(),
+            media_dir: self.media_dir.clone(),
+            pages_dir: self.pages_dir.clone(),
+            pages: &KeepPages,
+            site_tz: self.site_tz.clone(),
+        };
+        confirm_holding(&parts, &self.actor, permit, &self.id, self.locale).await
+    }
+}
+
+/// [`confirm`]'s work; `permit` is held until the session is marked.
+async fn confirm_holding(
     parts: &ImportParts<'_>,
     actor: &User,
     permit: SemaphorePermit<'static>,
@@ -882,7 +956,7 @@ pub async fn confirm(
         }
         other => other?,
     };
-    let created = match meta.kind {
+    let (created, _permit) = match meta.kind {
         Some(Kind::Html) => confirm_html(parts, actor, permit, &dir, &meta).await?,
         _ => confirm_markdown(parts, actor, permit, &dir, &meta, locale).await?,
     };
@@ -921,12 +995,12 @@ async fn confirm_html(
     permit: SemaphorePermit<'static>,
     dir: &Path,
     meta: &Meta,
-) -> Result<Created, ServiceError> {
+) -> Result<(Created, SemaphorePermit<'static>), ServiceError> {
     let upload = meta.upload_path(dir);
     let entry = (meta.ext == "zip")
         .then_some(meta.entry.as_deref())
         .flatten();
-    let post_id = html_posts::create_from_path(
+    let (post_id, permit) = html_posts::create_from_path(
         &parts.html(),
         actor,
         permit,
@@ -936,13 +1010,14 @@ async fn confirm_html(
         Some(import_detail(meta, 0, 0, 0)),
     )
     .await?;
-    Ok(Created {
+    let created = Created {
         post_id,
         kind: Kind::Html,
         images_stored: 0,
         images_missing: 0,
         images_external: 0,
-    })
+    };
+    Ok((created, permit))
 }
 
 /// A Markdown import with its images stored, ready for the transaction.
@@ -974,7 +1049,7 @@ async fn confirm_markdown(
     dir: &Path,
     meta: &Meta,
     locale: Locale,
-) -> Result<Created, ServiceError> {
+) -> Result<(Created, SemaphorePermit<'static>), ServiceError> {
     let label = translate(locale, "import.missing_placeholder")
         .unwrap_or("Missing image: {path}")
         .to_string();
@@ -982,7 +1057,7 @@ async fn confirm_markdown(
     let media_dir = parts.media_dir.clone();
     let (tz, now) = (parts.site_tz.clone(), jiff::Timestamp::now());
     // Paths of the media files this confirm created: removed on failure.
-    let (result, _permit) = tokio::task::spawn_blocking(move || {
+    let (result, permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
         let mut created = Vec::new();
         let result = store_images(
@@ -1006,21 +1081,24 @@ async fn confirm_markdown(
     let (stored, mut created) = match result {
         Ok(ok) => ok,
         Err((err, created)) => {
-            media::remove_files(&parts.media_dir, created).await;
+            media::remove_unused_files(parts.db, &parts.media_dir, created).await;
             return Err(err);
         }
     };
     let written = write_markdown_post(parts, actor, dir, meta, &stored, &mut created).await;
     match written {
-        Ok(post_id) => Ok(Created {
-            post_id,
-            kind: Kind::Markdown,
-            images_stored: stored.distinct_files(),
-            images_missing: stored.missing,
-            images_external: stored.external,
-        }),
+        Ok(post_id) => {
+            let created = Created {
+                post_id,
+                kind: Kind::Markdown,
+                images_stored: stored.distinct_files(),
+                images_missing: stored.missing,
+                images_external: stored.external,
+            };
+            Ok((created, permit))
+        }
         Err(err) => {
-            media::remove_files(&parts.media_dir, created).await;
+            media::remove_unused_files(parts.db, &parts.media_dir, created).await;
             Err(err)
         }
     }
@@ -1172,10 +1250,14 @@ fn confirm_hook(_media_dir: &Path) {
     }
 }
 
-/// Delete session `id` at once (whatever its state).
+/// Delete session `id` at once (whatever its state). Waits for the upload
+/// slot, so a session is never removed while it is being analysed or
+/// confirmed.
 pub async fn cancel(parts: &ImportParts<'_>, actor: &User, id: &str) -> Result<(), ServiceError> {
     let (tmp, owner, id) = (parts.tmp_dir.clone(), actor.id, id.to_string());
+    let permit = staging::upload_permit().await;
     blocking(move || {
+        let _permit = permit;
         let (dir, _) = session::load(&tmp, owner, &id, jiff::Timestamp::now())?;
         std::fs::remove_dir_all(&dir)
             .with_context(|| format!("cannot remove {}", dir.display()))?;
@@ -1246,13 +1328,11 @@ mod tests {
         b
     }
 
-    /// A media file that disappears between its store and the commit (a
-    /// purge of the last post using the same bytes) is copied again, so
-    /// the new post never points at a missing file.
-    #[tokio::test]
-    async fn confirm_copies_a_media_file_removed_before_the_commit() {
-        let root = tempfile::tempdir().unwrap();
-        let db = crate::db::open(&root.path().join("db.sqlite"), &root.path().join("b"))
+    /// The confirm hook is global: tests that set it run one at a time.
+    static HOOK_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn setup(root: &Path) -> (Db, User) {
+        let db = crate::db::open(&root.join("db.sqlite"), &root.join("b"))
             .await
             .unwrap();
         let uid = repo::users::insert(&db.write, "a@example.com", "A", None)
@@ -1262,22 +1342,30 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let parts = ImportParts {
-            db: &db,
-            tmp_dir: root.path().join("tmp"),
-            media_dir: root.path().join("media"),
-            pages_dir: root.path().join("pages"),
+        (db, actor)
+    }
+
+    fn parts_of<'a>(db: &'a Db, root: &Path) -> ImportParts<'a> {
+        ImportParts {
+            db,
+            tmp_dir: root.join("tmp"),
+            media_dir: root.join("media"),
+            pages_dir: root.join("pages"),
             pages: &NoPages,
             site_tz: jiff::tz::TimeZone::UTC,
-        };
-        let session = new_session(&parts, &actor).await.unwrap();
+        }
+    }
+
+    /// A Markdown session using one image, `a.png` (added after the upload).
+    async fn session_with_image(parts: &ImportParts<'_>, actor: &User) -> String {
+        let permit = staging::upload_permit().await;
+        let session = new_session(parts, actor, &permit).await.unwrap();
         let path = session.upload_path("p.md").unwrap();
         std::fs::write(&path, b"![](a.png)\n").unwrap();
-        // The image is added beside the Markdown file.
         let id = start(
-            &parts,
-            &actor,
-            staging::upload_permit().await,
+            parts,
+            actor,
+            permit,
             session,
             UploadFile {
                 name: "p.md".into(),
@@ -1289,13 +1377,11 @@ mod tests {
         )
         .await
         .unwrap();
-        let added = added_upload_path(&parts, &actor, &id, "a.png")
-            .await
-            .unwrap();
+        let added = added_upload_path(parts, actor, &id, "a.png").await.unwrap();
         std::fs::write(&added, png(3, 3)).unwrap();
         add_files(
-            &parts,
-            &actor,
+            parts,
+            actor,
             staging::upload_permit().await,
             &id,
             UploadFile {
@@ -1307,15 +1393,39 @@ mod tests {
         )
         .await
         .unwrap();
+        id
+    }
+
+    /// Every media file on disk, as `aa/<file>`.
+    fn media_files(media_dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        for dir in std::fs::read_dir(media_dir).into_iter().flatten().flatten() {
+            let name = dir.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            for file in std::fs::read_dir(dir.path()).unwrap().flatten() {
+                out.push(format!("{name}/{}", file.file_name().to_string_lossy()));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A media file that disappears between its store and the commit (a
+    /// purge of the last post using the same bytes) is copied again, so
+    /// the new post never points at a missing file.
+    #[tokio::test]
+    async fn confirm_copies_a_media_file_removed_before_the_commit() {
+        let _serial = HOOK_TESTS.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let (db, actor) = setup(root.path()).await;
+        let parts = parts_of(&db, root.path());
+        let id = session_with_image(&parts, &actor).await;
 
         set_confirm_hook(Some(Arc::new(|media_dir: &Path| {
-            for dir in std::fs::read_dir(media_dir).unwrap().flatten() {
-                if dir.file_name().to_string_lossy().starts_with('.') {
-                    continue;
-                }
-                for file in std::fs::read_dir(dir.path()).unwrap().flatten() {
-                    std::fs::remove_file(file.path()).unwrap();
-                }
+            for path in media_files(media_dir) {
+                std::fs::remove_file(media_dir.join(path)).unwrap();
             }
         })));
         let created = confirm(
@@ -1337,5 +1447,61 @@ mod tests {
             parts.media_dir.join(&path).is_file(),
             "{path} was not copied again"
         );
+    }
+
+    /// A client that goes away during a confirm does not stop it: the
+    /// draft is created, the session marked, the slot kept to the end,
+    /// and no media file is left without its row.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_confirm_still_finishes() {
+        use std::sync::{Mutex, mpsc};
+
+        let _serial = HOOK_TESTS.lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let (db, actor) = setup(root.path()).await;
+        let id = session_with_image(&parts_of(&db, root.path()), &actor).await;
+
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+        set_confirm_hook(Some(Arc::new(move |_: &Path| {
+            started_tx.lock().unwrap().send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        })));
+        let request = tokio::spawn({
+            let (db, actor, id) = (db.clone(), actor.clone(), id.clone());
+            let root = root.path().to_path_buf();
+            async move {
+                let permit = staging::upload_permit().await;
+                confirm(&parts_of(&db, &root), &actor, permit, &id, Locale::En).await
+            }
+        });
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        request.abort();
+        release_tx.send(()).unwrap();
+        let _ = request.await;
+        // The slot comes back once the confirm has ended.
+        let permit =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        set_confirm_hook(None);
+        drop(permit.expect("the confirm never released the slot"));
+
+        let parts = parts_of(&db, root.path());
+        let created = match report(&parts, &actor, &id).await.unwrap() {
+            ReportState::Confirmed(created) => created,
+            ReportState::Open(_) => panic!("the dropped confirm left the session open"),
+        };
+        crate::services::posts::get(&db, created.post_id)
+            .await
+            .unwrap();
+        let rows: Vec<String> = sqlx::query_scalar("SELECT path FROM media ORDER BY path")
+            .fetch_all(&db.read)
+            .await
+            .unwrap();
+        assert_eq!(media_files(&parts.media_dir), rows);
+        assert_eq!(rows.len(), 1);
     }
 }

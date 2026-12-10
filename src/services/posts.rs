@@ -498,7 +498,8 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 /// HTML post also loses its versions and, once the rows are gone, its
 /// files in `pages_dir` (`DATA_DIR/pages`). Media the post used that no
 /// other post uses (in any revision) are deleted too, their files in
-/// `media_dir` (`DATA_DIR/media`) after the commit.
+/// `media_dir` (`DATA_DIR/media`) after the commit, unless a media row
+/// names the file again by then (an import stored the same bytes).
 pub async fn purge(
     db: &Db,
     pages_dir: &Path,
@@ -528,7 +529,7 @@ pub async fn purge(
     if post.kind == "html" {
         html_posts::remove_files(pages_dir, id).await;
     }
-    media::remove_files(media_dir, unused_media).await;
+    media::remove_unused_files(db, media_dir, unused_media).await;
     Ok(())
 }
 

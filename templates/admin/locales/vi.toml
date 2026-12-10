@@ -353,6 +353,7 @@
 "import.warn_several_entries" = "Có nhiều file có thể là file chính: hãy kiểm tra đã chọn đúng file chưa."
 "import.warn_invalid_utf8" = "File không phải văn bản UTF-8 hợp lệ; các ký tự không đọc được đã được thay bằng �."
 "import.warn_title_cut" = "Tiêu đề đã được cắt còn 200 ký tự."
+"import.warn_tag_cut" = "Các thẻ dài hơn 50 ký tự đã được cắt còn 50 ký tự."
 "import.warn_date_future" = "Ngày trong front matter ở tương lai nên không được dùng. Bạn có thể lên lịch đăng sau khi nhập."
 "import.warn_date_invalid" = "Không đọc được ngày trong front matter nên ngày này không được dùng."
 "import.warn_slug_invalid" = "Slug trong front matter không hợp lệ (chỉ chữ thường, số và dấu gạch ngang) nên slug được tạo từ tiêu đề."

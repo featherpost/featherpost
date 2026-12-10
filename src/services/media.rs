@@ -301,6 +301,22 @@ pub(crate) async fn release_for_purge(
     repo::media::release_post(tx, post_id).await
 }
 
+/// [`remove_files`] for the paths that have no media row (checked now,
+/// after the caller's commit): an import may have stored the same bytes
+/// again in the meantime, and its row needs the file. A failed check
+/// keeps the file.
+pub(crate) async fn remove_unused_files(db: &crate::db::Db, media_dir: &Path, paths: Vec<String>) {
+    let mut unused = Vec::with_capacity(paths.len());
+    for path in paths {
+        match repo::media::path_in_use(&db.read, &path).await {
+            Ok(false) => unused.push(path),
+            Ok(true) => tracing::info!(path, "keeping a media file used again"),
+            Err(err) => tracing::warn!(path, error = %err, "keeping a media file: cannot check it"),
+        }
+    }
+    remove_files(media_dir, unused).await
+}
+
 /// Remove the files at `paths` (below `media_dir`). A missing file is
 /// fine; any other failure is logged, never returned: the rows are
 /// already gone.
@@ -550,5 +566,47 @@ mod tests {
         .to_string();
         assert_eq!(media_paths(&json), [a, b]);
         assert!(media_paths("{").is_empty());
+    }
+
+    /// After a purge commits, a file whose path has a media row again (an
+    /// import stored the same bytes meanwhile) is kept.
+    #[tokio::test]
+    async fn files_with_a_row_are_not_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::db::open(&root.path().join("db.sqlite"), &root.path().join("b"))
+            .await
+            .unwrap();
+        let media_dir = root.path().join("media");
+        let mut paths = Vec::new();
+        for side in [4, 5] {
+            let source = root.path().join(format!("{side}.png"));
+            std::fs::write(&source, png(side, side)).unwrap();
+            paths.push(store_file(&media_dir, &source, ImageFormat::Png).unwrap());
+        }
+        let mut conn = db.write.acquire().await.unwrap();
+        repo::media::insert_or_get(
+            &mut conn,
+            &repo::media::NewMedia {
+                sha256: &paths[0].sha256,
+                path: &paths[0].path,
+                mime: "image/png",
+                size_bytes: 1,
+                width: 4,
+                height: 4,
+                original_name: "4.png",
+                uploaded_by: None,
+            },
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        remove_unused_files(
+            &db,
+            &media_dir,
+            paths.iter().map(|p| p.path.clone()).collect(),
+        )
+        .await;
+        assert!(media_dir.join(&paths[0].path).is_file());
+        assert!(!media_dir.join(&paths[1].path).exists());
     }
 }
