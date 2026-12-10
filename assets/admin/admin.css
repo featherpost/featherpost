@@ -217,6 +217,13 @@ a { color: var(--text); }
     width: 220px;
   }
   .main { margin-left: 220px; }
+  /* The same column painted behind the sidebar, so it reaches the end of
+     a long page wherever the page is drawn taller than the window
+     (full-page captures, print). */
+  .shell {
+    background: linear-gradient(to right,
+      var(--surface) 219px, var(--border) 219px 220px, transparent 220px);
+  }
 }
 
 .sidebar {
@@ -1386,7 +1393,7 @@ button.button { cursor: pointer; font-family: inherit; }
     min-height: 56px;
   }
   .editor-head .button-label { display: none; }
-  .back-link,
+  .editor-head .back-link,
   .preview-button,
   .save-button,
   .settings-button,
@@ -2307,6 +2314,10 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 .import-table td.cell-result { min-width: 180px; }
 .import-table .chip { white-space: normal; border-radius: 8px; }
+/* Paths break only where a token is longer than the column can grow. */
+.import-table code { overflow-wrap: break-word; word-break: normal; }
+.import-table td.cell-ref,
+.import-table td.cell-found { min-width: 140px; }
 .import-html { display: flex; flex-direction: column; gap: 8px; }
 .import-html h3 { margin: 6px 0 0; font-size: 14px; }
 .import-paths {

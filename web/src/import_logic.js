@@ -66,6 +66,8 @@ export function planUpload(files, limits, { single }) {
       plan.error = { code: "type", name: path };
     } else if (file.size > limits.maxBytes) {
       plan.error = { code: "too_large", name: path };
+    } else if (images.has(extensionOf(path)) && file.size > limits.maxImage) {
+      plan.error = { code: "image_too_large", name: path };
     } else {
       plan.entries.push({ index: 0, path, size: file.size, stored: STORED.has(extensionOf(path)) });
     }

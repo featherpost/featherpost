@@ -172,12 +172,19 @@ async fn upload(
                 Err(err) => refusal(&ctx, err)?,
             }
         }
-        Saved::Refused { key, .. } => message(ctx.locale(), key, None),
-        Saved::Rejected(err) => refusal(&ctx, err)?,
+        Saved::Refused { key, .. } => {
+            drop(permit);
+            message(ctx.locale(), key, None)
+        }
+        Saved::Rejected(err) => {
+            drop(permit);
+            refusal(&ctx, err)?
+        }
         Saved::Failed {
             key,
             extra: session,
         } => {
+            drop(permit);
             session.discard().await;
             message(ctx.locale(), key, None)
         }
@@ -185,6 +192,7 @@ async fn upload(
             error,
             extra: session,
         } => {
+            drop(permit);
             session.discard().await;
             return Err(AppError::Internal(anyhow::Error::from(error)));
         }

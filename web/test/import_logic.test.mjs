@@ -76,6 +76,15 @@ test("a single accepted file is sent as it is", () => {
   // Too large.
   const big = planUpload([{ path: "a.zip", size: LIMITS.maxBytes + 1 }], LIMITS, { single: true });
   assert.equal(big.error.code, "too_large");
+  // One image (adding missing images on step 2) has the image limit too.
+  const ADD = { ...LIMITS, accepted: ["png", "jpg", "jpeg", "gif", "webp", "zip"] };
+  const image = planUpload([{ path: "Big.JPG", size: LIMITS.maxImage + 1 }], ADD, { single: true });
+  assert.deepEqual(image.error, { code: "image_too_large", name: "Big.JPG" });
+  const fine = planUpload([{ path: "ok.png", size: LIMITS.maxImage }], ADD, { single: true });
+  assert.equal(fine.error, null);
+  // A zip of the same size is not an image.
+  const imageZip = planUpload([{ path: "imgs.zip", size: LIMITS.maxImage + 1 }], ADD, { single: true });
+  assert.equal(imageZip.error, null);
 });
 
 test("several files are zipped; skipped types are listed, not sent", () => {
