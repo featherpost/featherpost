@@ -1046,14 +1046,14 @@ async fn exit_clears_the_preview_cookie() {
 
 #[test]
 fn check_zip_gives_the_upload_verdict_without_installing() {
-    use featherpost::services::archive::ArchiveError;
-    use themes::ZipCheckError;
+    use fp_theme::archive::ArchiveError;
+    use fp_theme::check::{ZipCheckError, check_zip};
 
-    let err = themes::check_zip(&vec![0; themes::THEME_ZIP_MAX + 1]).unwrap_err();
+    let err = check_zip(&vec![0; themes::THEME_ZIP_MAX + 1]).unwrap_err();
     assert!(matches!(err, ZipCheckError::TooLarge), "{err:?}");
     assert_eq!(err.code(), "theme_too_large");
 
-    let err = themes::check_zip(b"not a zip").unwrap_err();
+    let err = check_zip(b"not a zip").unwrap_err();
     assert!(
         matches!(err, ZipCheckError::Archive(ArchiveError::NotZip)),
         "{err:?}"
@@ -1064,7 +1064,7 @@ fn check_zip_gives_the_upload_verdict_without_installing() {
         .into_iter()
         .filter(|(path, _)| path != "templates/404.html")
         .collect();
-    let err = themes::check_zip(&zip_of(&files)).unwrap_err();
+    let err = check_zip(&zip_of(&files)).unwrap_err();
     match &err {
         ZipCheckError::Theme(e) => {
             assert_eq!(e.path.as_deref(), Some("templates/404.html"), "{e}")
@@ -1074,7 +1074,7 @@ fn check_zip_gives_the_upload_verdict_without_installing() {
     assert_eq!(err.code(), "theme_invalid");
 
     let zip = theme_zip("paper", "1.0.0");
-    let checked = themes::check_zip(&zip).unwrap();
+    let checked = check_zip(&zip).unwrap();
     assert_eq!(checked.theme.key(), "paper@1.0.0");
     assert_eq!(checked.files.len(), builtin_files().len());
     assert_eq!(checked.sha256.len(), 64);
@@ -1082,10 +1082,12 @@ fn check_zip_gives_the_upload_verdict_without_installing() {
 
 #[tokio::test]
 async fn check_zip_hashes_the_zip_as_install_stores_it() {
+    use fp_theme::check::check_zip;
+
     let app = app_with(&[]).await;
     let user = admin(&app).await;
     let zip = theme_zip("paper", "1.0.0");
-    let checked = themes::check_zip(&zip).unwrap();
+    let checked = check_zip(&zip).unwrap();
     let installed = themes::install(
         &app.state.theme_parts(),
         &user,

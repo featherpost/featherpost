@@ -328,8 +328,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::render::theme::load::builtin_entries;
-    use crate::render::theme::{Theme, ThemeSource};
+    use crate::theme::load::builtin_entries;
+    use crate::theme::{Theme, ThemeSource};
 
     const HEAD: &str =
         "name = \"paper\"\nversion = \"1.0.0\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n";
@@ -655,12 +655,6 @@ label = { en = "Tagline", vi = "Khẩu hiệu" }
             }
             let err = theme.validate_options(&form(&pairs)).unwrap_err();
             assert_eq!(err, (key.to_string(), want), "{key} = {value:?}");
-            assert!(
-                crate::render::i18n::translate(crate::render::i18n::Locale::En, want).is_some()
-                    && crate::render::i18n::translate(crate::render::i18n::Locale::Vi, want)
-                        .is_some(),
-                "{want} missing from the admin catalogs"
-            );
         }
     }
 

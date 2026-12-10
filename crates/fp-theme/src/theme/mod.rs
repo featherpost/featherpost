@@ -18,7 +18,7 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, Value};
 use sha2::{Digest, Sha256};
 
-use crate::render::dates::{SiteLanguage, public_date};
+use crate::dates::{SiteLanguage, public_date};
 
 mod load;
 mod options;
@@ -47,18 +47,28 @@ pub const CONTRACT_TEMPLATES: &[&str] = &[
 const FUEL_PER_RENDER: u64 = 2_000_000;
 
 /// A theme file: its path inside the theme directory and its bytes.
+#[cfg(any(test, feature = "builtin"))]
 type ThemeFile = (&'static str, &'static [u8]);
 
+/// A file of the built-in theme, which stays in the server's
+/// `themes/default/` (two levels above this crate).
+#[cfg(any(test, feature = "builtin"))]
 macro_rules! theme_file {
     ($path:literal) => {
         (
             $path,
-            include_bytes!(concat!("../../../themes/default/", $path)) as &[u8],
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../themes/default/",
+                $path
+            )) as &[u8],
         )
     };
 }
 
-/// The built-in default theme, embedded at compile time.
+/// The built-in default theme, embedded at compile time (only with the
+/// `builtin` feature).
+#[cfg(any(test, feature = "builtin"))]
 static BUILTIN: &[ThemeFile] = &[
     theme_file!("theme.toml"),
     theme_file!("locales/en.toml"),
@@ -782,28 +792,8 @@ mod tests {
     }
 
     #[test]
-    fn every_post_font_has_a_rule_in_the_stylesheet() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
-        let css = std::fs::read_to_string(root.join("assets/style.css")).unwrap();
-        // Families with files in the theme; the rest are fallback stacks only.
-        let shipped = ["Literata", "Be Vietnam Pro", "Inter", "Source Serif 4"];
-        for (name, class) in crate::render::doc::FONTS {
-            assert!(
-                css.contains(&format!(".{class} {{")),
-                "no rule for .{class}"
-            );
-            if shipped.contains(name) {
-                assert!(
-                    css.contains(&format!("font-family: \"{name}\";")),
-                    "no @font-face for {name}"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn every_builtin_file_is_listed() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/default");
         let mut on_disk = Vec::new();
         let mut stack = vec![root.clone()];
         while let Some(dir) = stack.pop() {

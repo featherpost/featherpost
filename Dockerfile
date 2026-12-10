@@ -21,10 +21,10 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 COPY --from=planner /app/recipe.json recipe.json
 # Compiled dependencies are cached in this layer until Cargo.toml/Cargo.lock change.
-RUN cargo chef cook --release --recipe-path recipe.json
+RUN cargo chef cook --release --recipe-path recipe.json -p featherpost
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --locked --bin featherpost \
+RUN cargo build --release --locked -p featherpost --bin featherpost \
     && mkdir -p /out/data \
     && cp target/release/featherpost /out/featherpost
 

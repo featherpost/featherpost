@@ -14,8 +14,9 @@ use crate::web::frame;
 /// Public pages run no script, and `script-src 'none'` blocks all of it, even
 /// same-origin files. `'unsafe-inline'` styles are needed for the
 /// colours and alignment `render::doc` writes into post bodies; embeds may
-/// only come from the two video hosts the editor allows.
-pub const PUBLIC_CSP: &str = "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; font-src 'self'; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+/// only come from the two video hosts the editor allows. The value lives in
+/// the theme library, which the theme kit's dev server shares.
+pub use fp_theme::csp::PUBLIC_CSP;
 
 /// True when an `If-None-Match` header lists `etag` (or is `*`). Weak
 /// validators (`W/"..."`) match too, as RFC 9110 asks for GET.

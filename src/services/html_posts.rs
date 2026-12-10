@@ -16,11 +16,11 @@ use tokio::sync::SemaphorePermit;
 use crate::db::Db;
 use crate::repo;
 use crate::repo::html_pages::{NewVersion, VersionRow};
-use crate::services::archive::{self, Limits};
 use crate::services::posts::{self, MAX_TITLE_CHARS, Post};
 use crate::services::search::fold_d;
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, staging};
+use fp_theme::archive::{self, Limits};
 
 /// Largest `.zip` upload, in bytes (100 MiB).
 pub const HTML_ZIP_MAX: usize = 100 * 1024 * 1024;

@@ -183,6 +183,30 @@ fn sql_stays_in_repo() {
     );
 }
 
+/// The theme library is below `render`: storage, security and the jobs
+/// never name it (docs/conventions.md §2.2).
+#[test]
+fn theme_lib_stays_out_of_storage() {
+    let mut errors = Vec::new();
+    for path in all_files() {
+        let rel = relative(&path);
+        let storage = ["repo/", "security/", "jobs/"]
+            .iter()
+            .any(|p| rel.starts_with(p))
+            || ["db.rs", "page_cache.rs"]
+                .iter()
+                .any(|f| rel == *f || rel.ends_with(&format!("/{f}")));
+        if storage && production_code(&path).contains("fp_theme") {
+            errors.push(rel);
+        }
+    }
+    assert!(
+        errors.is_empty(),
+        "fp_theme named outside render, services and web:\n{}",
+        errors.join("\n")
+    );
+}
+
 #[test]
 fn parser_reads_grouped_imports() {
     let found = crate_modules(

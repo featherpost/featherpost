@@ -586,7 +586,7 @@ fn start_blocking(
         _ => {
             let file = std::fs::File::open(&target)
                 .with_context(|| format!("cannot open {}", target.display()))?;
-            let listing = crate::services::archive::list_zip(
+            let listing = fp_theme::archive::list_zip(
                 std::io::BufReader::new(file),
                 &html_posts::HTML_ZIP_LIMITS,
             )?;
@@ -862,7 +862,7 @@ fn add_files_blocking(
     let source = std::fs::File::open(&upload.path)
         .with_context(|| format!("cannot open {}", upload.path.display()))?;
     let result = if ext == "zip" {
-        crate::services::archive::visit_zip(
+        fp_theme::archive::visit_zip(
             std::io::BufReader::new(source),
             &html_posts::HTML_ZIP_LIMITS,
             |path, reader| place(path, reader),

@@ -12,9 +12,11 @@ use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 use serde::Deserialize;
 
+#[cfg(any(test, feature = "builtin"))]
+use super::BUILTIN;
 use super::options::{self, OptionDecl};
 use super::{
-    BUILTIN, CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
+    CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
     date_filter, iso_filter,
 };
 
@@ -79,10 +81,13 @@ impl ThemeLoadError {
     }
 
     /// A TOML error in the file at `path` (source `src`), with the line of
-    /// the parser's span when it has one.
+    /// the parser's span when it has one. A missing field of the top table
+    /// is reported over the whole document (`0..len`) or, by `toml` 1.x, as
+    /// the empty span `0..0`: neither points at a line, so there is none.
     pub(super) fn toml(path: &str, src: &str, err: &toml::de::Error) -> Self {
         let line = err
             .span()
+            .filter(|span| span.start != 0 || (span.end != 0 && span.end != src.len()))
             .map(|span| line_of(src, span.start.min(src.len())));
         Self::at_line(path, line, err.message())
     }
@@ -383,6 +388,7 @@ fn parse_manifest(src: &str, source: ThemeSource) -> Result<Manifest, ThemeLoadE
 }
 
 /// The built-in theme's files, borrowed from the binary (no copy).
+#[cfg(any(test, feature = "builtin"))]
 pub(super) fn builtin_entries() -> Vec<(String, Bytes)> {
     BUILTIN
         .iter()
@@ -433,6 +439,8 @@ fn read_dir_files(root: &Path) -> Result<Vec<(String, Bytes)>, ThemeLoadError> {
 
 impl Theme {
     /// Load the embedded default theme. A failure is a programming error.
+    /// Only with the `builtin` feature.
+    #[cfg(any(test, feature = "builtin"))]
     pub fn load_builtin() -> Result<Theme, ThemeLoadError> {
         Self::from_entries(builtin_entries(), ThemeSource::Builtin)
     }
@@ -929,12 +937,23 @@ mod tests {
         assert_eq!(err.line, Some(4), "{err}");
         assert!(err.to_string().starts_with("theme.toml: line 4: "), "{err}");
 
-        let vi = include_str!("../../../themes/default/locales/vi.toml");
+        let vi = include_str!("../../../../themes/default/locales/vi.toml");
         let mut lines: Vec<&str> = vi.lines().collect();
         lines[3] = "broken = \"no end";
         let err = load_err(with(uploaded(), "locales/vi.toml", &lines.join("\n")));
         assert_eq!(err.path.as_deref(), Some("locales/vi.toml"), "{err}");
         assert_eq!(err.line, Some(4), "{err}");
+    }
+
+    #[test]
+    fn a_toml_missing_field_has_no_line() {
+        // The parser's span covers the whole document: there is no line to
+        // point at, so the admin sees the message alone, as before M10.
+        let manifest = "name = \"paper\"\nfeatherpost = \"1\"\nlicense = \"MIT\"\n";
+        let err = load_err(with(uploaded(), "theme.toml", manifest));
+        assert_eq!(err.path.as_deref(), Some("theme.toml"), "{err}");
+        assert_eq!(err.line, None, "{err}");
+        assert_eq!(err.to_string(), "theme.toml: missing field `version`");
     }
 
     #[test]

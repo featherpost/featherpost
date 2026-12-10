@@ -17,11 +17,11 @@ use super::{
 use crate::render::doc::{self, LinkKind};
 use crate::render::front_matter::{FrontMatter, Warning};
 use crate::render::markdown::{self, Converted, ImageRef, MD_FILE_MAX, MarkdownError, Resolved};
-use crate::services::archive;
 use crate::services::html_posts::{self, HTML_ZIP_LIMITS};
 use crate::services::media::{self, Checked, IMAGE_MAX, ImageFormat, ImageProblem, MAX_IMAGES};
 use crate::services::posts::{MAX_TAG_CHARS, MAX_TITLE_CHARS};
 use crate::services::{ServiceError, staging};
+use fp_theme::archive;
 
 /// Bytes of an image read for its checks: enough for the header, the
 /// dimensions of nearly every file and the EXIF block (at most 64 KiB, at

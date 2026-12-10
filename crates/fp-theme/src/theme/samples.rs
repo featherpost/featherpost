@@ -7,13 +7,14 @@
 //! Each sample page has an id and a path, so a page can be rendered on its
 //! own ([`Theme::render_sample`]) exactly as the check renders it.
 
+use std::sync::LazyLock;
+
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
 use super::load::{ThemeLoadError, jinja_error};
 use super::{Theme, options};
-use crate::render::dates::SiteLanguage;
-use crate::render::doc;
+use crate::dates::SiteLanguage;
 
 /// The origin of the sample HTML post's frame when themes are checked.
 pub const CHECK_FRAME_BASE: &str = "https://pages.example.com";
@@ -122,9 +123,20 @@ const fn page_of(
     }
 }
 
-/// The body of the "every block type" sample: an editor document using
-/// every node, mark and font `render::doc` supports.
-const SAMPLE_DOC: &str = include_str!("sample_doc.json");
+/// The body of the "every block type" sample: `sample_doc.json`, an editor
+/// document using every node, mark and font the server's renderer
+/// supports, pre-rendered by that renderer. The renderer stays in the
+/// server, whose `tests/theme_sample_doc.rs` keeps this file and
+/// [`OUTLINE`] equal to its output.
+const SAMPLE_DOC_HTML: &str = include_str!("sample_doc.html");
+
+/// The outline (h2 and h3 headings) of the pre-rendered sample document,
+/// parsed once.
+static OUTLINE: LazyLock<serde_json::Value> = LazyLock::new(|| {
+    // Embedded and covered by a test: it always parses.
+    serde_json::from_str(include_str!("sample_doc_outline.json"))
+        .unwrap_or_else(|err| panic!("sample_doc_outline.json: {err}"))
+});
 
 /// One page to render: a sample page and its own variables.
 pub(super) struct Sample {
@@ -259,20 +271,18 @@ fn post(preview: bool) -> Value {
     }
 }
 
-/// The `post` whose body uses every block type, rendered from
-/// [`SAMPLE_DOC`] by `render::doc` as a saved post is.
+/// The `post` whose body uses every block type: [`SAMPLE_DOC_HTML`] and
+/// [`OUTLINE`], as the server renders a saved post.
 fn all_blocks_post() -> Value {
-    // Embedded and covered by a test: it always renders.
-    let doc = doc::render(SAMPLE_DOC).unwrap_or_else(|err| panic!("sample_doc.json: {err}"));
     context! {
         title => "Mọi khối <trong> một bài",
         summary => "Tiêu đề, danh sách, bảng, ảnh, video và mọi kiểu chữ",
         slug => "kitchen-sink",
         url => "/posts/kitchen-sink",
         published_at => "2026-12-01T23:30:00Z",
-        body_html => doc.html,
+        body_html => SAMPLE_DOC_HTML,
         tags => vec![tag_ref("Hà Nội", "ha-noi"), tag_ref("rust", "rust")],
-        outline => Value::from(Serde(&doc.outline)),
+        outline => Value::from(Serde(&*OUTLINE)),
         reading_minutes => 3,
         kind => "text",
         html => Value::from(()),
@@ -466,12 +476,12 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
-    use crate::render::theme::load::builtin_entries;
-    use crate::render::theme::{CONTRACT_TEMPLATES, Theme, ThemeSource};
+    use crate::theme::load::builtin_entries;
+    use crate::theme::{CONTRACT_TEMPLATES, Theme, ThemeSource};
 
     /// The built-in theme's `theme.toml` renamed `paper`, options kept.
     fn paper_manifest() -> String {
-        let builtin = include_str!("../../../themes/default/theme.toml");
+        let builtin = include_str!("../../../../themes/default/theme.toml");
         builtin.replacen("name = \"default\"", "name = \"paper\"", 1)
     }
 
@@ -541,7 +551,7 @@ mod tests {
             out.contains("<style>:root{--accent:#2448a8}</style>"),
             "{out}"
         );
-        let css = include_str!("../../../themes/default/assets/style.css");
+        let css = include_str!("../../../../themes/default/assets/style.css");
         assert!(
             css.contains("--accent: #15171c;"),
             "a default in the stylesheet"
@@ -762,7 +772,7 @@ mod tests {
             &defaults(),
         );
         assert!(!text.contains("html-fullscreen"), "{text}");
-        let css = include_str!("../../../themes/default/assets/style.css");
+        let css = include_str!("../../../../themes/default/assets/style.css");
         assert!(css.contains(".fp-html-frame iframe {\n  width: 100%;\n  height: 80vh;"));
     }
 
@@ -966,54 +976,10 @@ mod tests {
         assert_eq!(urls, ["/_kit/pages/3/v2/index.html"]);
     }
 
-    /// Every `type` and `fontFamily` in a document.
-    fn collect(
-        value: &serde_json::Value,
-        types: &mut BTreeSet<String>,
-        fonts: &mut BTreeSet<String>,
-    ) {
-        match value {
-            serde_json::Value::Object(map) => {
-                if let Some(t) = map.get("type").and_then(|t| t.as_str()) {
-                    types.insert(t.to_string());
-                }
-                if let Some(f) = map.get("fontFamily").and_then(|f| f.as_str()) {
-                    fonts.insert(f.to_string());
-                }
-                map.values().for_each(|v| collect(v, types, fonts));
-            }
-            serde_json::Value::Array(list) => list.iter().for_each(|v| collect(v, types, fonts)),
-            _ => {}
-        }
-    }
-
-    #[test]
-    fn the_sample_document_uses_every_node_mark_and_font() {
-        let doc: serde_json::Value = serde_json::from_str(include_str!("sample_doc.json")).unwrap();
-        let (mut types, mut fonts) = (BTreeSet::new(), BTreeSet::new());
-        collect(&doc, &mut types, &mut fonts);
-        for name in crate::render::doc::NODES
-            .iter()
-            .chain(crate::render::doc::MARKS)
-        {
-            assert!(types.contains(*name), "{name} is not used");
-        }
-        for (font, _) in crate::render::doc::FONTS {
-            assert!(fonts.contains(*font), "{font} is not used");
-        }
-        let rendered = crate::render::doc::render(include_str!("sample_doc.json")).unwrap();
-        for (_, class) in crate::render::doc::FONTS {
-            assert!(rendered.html.contains(class), "{class}");
-        }
-        assert!(rendered.html.contains("<iframe"), "a video embed");
-        assert!(rendered.html.contains("<th"), "a header cell");
-        assert!(!rendered.outline.is_empty());
-    }
-
     #[test]
     fn the_builtin_theme_renders_every_block_type() {
         let theme = Theme::load_builtin().unwrap();
-        let rendered = crate::render::doc::render(include_str!("sample_doc.json")).unwrap();
+        let first_id = OUTLINE[0]["id"].as_str().unwrap();
         for language in [SiteLanguage::En, SiteLanguage::Vi] {
             let out = theme
                 .render_sample(
@@ -1025,13 +991,10 @@ mod tests {
                 )
                 .unwrap();
             assert!(
-                out.contains(&rendered.html),
+                out.contains(SAMPLE_DOC_HTML),
                 "the body is the rendered document"
             );
-            assert!(
-                out.contains(&format!("href=\"#{}\"", rendered.outline[0].id)),
-                "{out}"
-            );
+            assert!(out.contains(&format!("href=\"#{first_id}\"")), "{out}");
         }
         theme.check_samples().unwrap();
     }

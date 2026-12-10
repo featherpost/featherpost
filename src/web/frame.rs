@@ -63,27 +63,9 @@ pub fn embedded_html(src: &str, title: &str) -> String {
     )
 }
 
-/// `base` with `frame_source` added to its `frame-src` (or a new
-/// `frame-src` when it has none) and, when `script` is given, `script-src`
-/// set to it; every other directive is unchanged.
-pub fn extend_csp(base: &str, frame_source: &str, script: Option<&str>) -> String {
-    let mut directives: Vec<String> = base.split("; ").map(str::to_string).collect();
-    match directives.iter_mut().find(|d| d.starts_with("frame-src ")) {
-        Some(frame) => {
-            frame.push(' ');
-            frame.push_str(frame_source);
-        }
-        None => directives.push(format!("frame-src {frame_source}")),
-    }
-    if let Some(script) = script {
-        let value = format!("script-src {script}");
-        match directives.iter_mut().find(|d| d.starts_with("script-src ")) {
-            Some(existing) => *existing = value,
-            None => directives.push(value),
-        }
-    }
-    directives.join("; ")
-}
+/// Extends a policy with a frame source and a script hash (from the theme
+/// library, which the theme kit's dev server shares).
+pub use fp_theme::csp::extend_csp;
 
 /// The bare page of a full-screen HTML post: a 40 px bar with the site
 /// title (a link home) and the post title, and the frame filling the rest
@@ -146,24 +128,6 @@ mod tests {
         );
         assert!(html.contains(r#"sandbox="allow-scripts allow-popups allow-forms""#));
         assert!(!html.contains("allow-same-origin"));
-    }
-
-    #[test]
-    fn csp_is_extended_in_place() {
-        let base =
-            "default-src 'self'; script-src 'none'; frame-src https://a.test; object-src 'none'";
-        assert_eq!(
-            extend_csp(base, "'self'", Some("'sha256-x'")),
-            "default-src 'self'; script-src 'sha256-x'; frame-src https://a.test 'self'; object-src 'none'"
-        );
-        assert_eq!(
-            extend_csp(base, "https://p.test", None),
-            "default-src 'self'; script-src 'none'; frame-src https://a.test https://p.test; object-src 'none'"
-        );
-        assert_eq!(
-            extend_csp("default-src 'none'", "'self'", Some("'sha256-x'")),
-            "default-src 'none'; frame-src 'self'; script-src 'sha256-x'"
-        );
     }
 
     #[test]

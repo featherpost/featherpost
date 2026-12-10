@@ -12,28 +12,20 @@ use std::sync::{Arc, RwLock};
 
 use bytes::Bytes;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::SqliteExecutor;
 use tokio::sync::SemaphorePermit;
 
+use fp_theme::check::{CheckedZip, ZipCheckError, check_zip};
+use fp_theme::{BUILTIN_NAME, Theme, ThemeLoadError, valid_name, valid_version};
+
 use crate::db::Db;
-use crate::render::theme::{
-    BUILTIN_NAME, Theme, ThemeLoadError, ThemeSource, valid_name, valid_version,
-};
 use crate::repo;
-use crate::services::archive::{self, ArchiveError, Limits};
 use crate::services::users::User;
-use crate::services::{ClearPages, ServiceError, staging};
+use crate::services::{ClearPages, ServiceError, archive_key, staging};
 
-/// Largest theme zip accepted, in bytes (20 MiB).
-pub const THEME_ZIP_MAX: usize = 20 * 1024 * 1024;
-
-/// Caps on what a theme zip may unpack to.
-pub const THEME_ZIP_LIMITS: Limits = Limits {
-    max_entries: 500,
-    max_total_bytes: 50 * 1024 * 1024,
-    max_ratio: 100,
-};
+/// Largest theme zip accepted, in bytes (20 MiB); `web::extract` and the
+/// admin read it here.
+pub use fp_theme::check::THEME_ZIP_MAX;
 
 /// The setting naming the active theme.
 const ACTIVE_SETTING: &str = "active_theme";
@@ -254,71 +246,12 @@ struct Staged {
     sha256: String,
 }
 
-/// A theme zip that passed every check of an upload, before anything is
-/// written.
-#[derive(Debug)]
-pub struct CheckedZip {
-    /// The loaded theme.
-    pub theme: Theme,
-    /// Its files, by path inside the theme.
-    pub files: Vec<(String, Bytes)>,
-    /// SHA-256 of the zip, lowercase hex.
-    pub sha256: String,
-}
-
-/// Why a theme zip would be refused.
-#[derive(Debug)]
-pub enum ZipCheckError {
-    /// Larger than [`THEME_ZIP_MAX`].
-    TooLarge,
-    /// Not a zip, or unsafe or too large once unpacked.
-    Archive(ArchiveError),
-    /// The theme fails a check (layout, manifest, templates, samples).
-    Theme(ThemeLoadError),
-}
-
-impl ZipCheckError {
-    /// The admin catalog key of the refusal, without `error.` (e.g.
-    /// `theme_invalid`).
-    pub fn code(&self) -> &'static str {
-        let key = match self {
-            Self::TooLarge => "error.theme_too_large",
-            Self::Archive(err) => err.key(),
-            Self::Theme(_) => "error.theme_invalid",
-        };
-        key.strip_prefix("error.").unwrap_or(key)
-    }
-}
-
-/// Check a theme zip exactly as an upload is checked: its size, safe
-/// paths and unpacked limits, the theme loads, and every template renders
-/// with the samples. Nothing is written. The first problem found is the
-/// error.
-pub fn check_zip(zip: &[u8]) -> Result<CheckedZip, ZipCheckError> {
-    if zip.len() > THEME_ZIP_MAX {
-        return Err(ZipCheckError::TooLarge);
-    }
-    let entries = archive::read_zip(zip, &THEME_ZIP_LIMITS).map_err(ZipCheckError::Archive)?;
-    let files: Vec<(String, Bytes)> = entries.into_iter().map(|e| (e.path, e.bytes)).collect();
-    let theme =
-        Theme::from_entries(files.clone(), ThemeSource::Uploaded).map_err(ZipCheckError::Theme)?;
-    theme.check_samples().map_err(ZipCheckError::Theme)?;
-    let sha256 = Sha256::digest(zip)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok(CheckedZip {
-        theme,
-        files,
-        sha256,
-    })
-}
-
-/// A checked zip refused with exactly the key and detail an upload gets.
+/// A checked zip refused with exactly the key and detail an upload gets:
+/// the library's codes mapped to the admin catalog keys.
 fn zip_refused(err: ZipCheckError) -> ServiceError {
     match err {
         ZipCheckError::TooLarge => refused("error.theme_too_large", None),
-        ZipCheckError::Archive(err) => refused(err.key(), err.path().map(str::to_string)),
+        ZipCheckError::Archive(err) => refused(archive_key(&err), err.path().map(str::to_string)),
         ZipCheckError::Theme(err) => invalid(&err),
     }
 }
