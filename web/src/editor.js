@@ -1,6 +1,6 @@
 // Mounts the post editor: TipTap, toolbar, settings and autosave.
 import { Editor } from "@tiptap/core";
-import { extensions } from "./extensions.js";
+import { extensions, uploadCount } from "./extensions.js";
 import { createAutosave } from "./autosave.js";
 import { mountToolbar, el } from "./toolbar.js";
 import { mountSettings } from "./settings.js";
@@ -92,8 +92,9 @@ function main() {
   if (hint && !readOnly) {
     mount.append(hint);
     hint.querySelector("[data-choose-image]")?.addEventListener("click", openImage);
-    const showHint = () => (hint.hidden = !editor.isEmpty);
-    editor.on("update", showHint);
+    // Hidden too while an image is uploading into the empty text.
+    const showHint = () => (hint.hidden = !editor.isEmpty || uploadCount(editor.state) > 0);
+    editor.on("transaction", showHint);
     showHint();
   }
   const settings = mountSettings({ form, t });
@@ -293,7 +294,7 @@ function main() {
   window.addEventListener("pagehide", () => autosave.keepNow());
   window.addEventListener("beforeunload", (event) => {
     autosave.keepNow();
-    if (leaveWarning({ state: autosave.state(), settingsDirty, submitting })) {
+    if (leaveWarning({ state: autosave.state(), settingsDirty, submitting, uploading: uploads.size() > 0 })) {
       event.preventDefault();
       event.returnValue = "";
     }

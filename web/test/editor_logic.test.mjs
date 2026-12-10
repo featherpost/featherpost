@@ -272,3 +272,10 @@ test("the tab title of a new post becomes the edit title once created", () => {
   // Already changed: left alone.
   assert.equal(createdTitle("Edit post · Featherpost", "New post", "Edit post"), "Edit post · Featherpost");
 });
+
+test("leaving while an image is still uploading warns", () => {
+  const idle = { kind: "idle" };
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false, uploading: true }), true);
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false, uploading: false }), false);
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false }), false);
+});

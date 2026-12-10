@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createUploadQueue, imageFiles, sendImage, failureReason } from "../src/media_upload.js";
+import { createUploadQueue, imageFiles, pastedImages, sendImage, failureReason } from "../src/media_upload.js";
 
 const file = (name, type) => ({ name, type });
 const later = (ms, value, fail) => new Promise((ok, no) => setTimeout(() => (fail ? no(value) : ok(value)), ms));
@@ -84,7 +84,13 @@ test("a failed upload carries the server's message as its reason", async () => {
   assert.equal(err.code, "bad_request");
   assert.equal(err.reason, "Not a PNG, JPEG, GIF or WebP image.");
   const t = (key) => `<${key}>`;
-  assert.equal(failureReason(err, t), "Not a PNG, JPEG, GIF or WebP image.");
+  // A code the editor knows: its own words, in the writer's language.
+  assert.equal(failureReason(err, t), "<media_reason_other>");
+  for (const code of ["too_large", "unsupported_type", "invalid"]) {
+    assert.equal(failureReason({ code, reason: "English text" }, t), `<media_reason_${code}>`);
+  }
+  // An unknown code: the server's message.
+  assert.equal(failureReason({ code: "rate_limited", reason: "Slow down." }, t), "Slow down.");
 
   // A proxy page (not JSON) and a network failure: a reason of our own.
   const proxy = async () => ({ ok: false, status: 413, json: async () => JSON.parse("<html>") });
@@ -97,4 +103,13 @@ test("a failed upload carries the server's message as its reason", async () => {
   assert.equal(failureReason(lost, t), "<media_reason_network>");
   const broken = await sendImage({ fetch: async () => ({ ok: false, status: 502, json: async () => null }), url: "/u", csrf: "t" }, new Blob(["x"])).catch((e) => e);
   assert.equal(failureReason(broken, t), "<media_reason_other>");
+});
+
+test("a paste that carries formatted text is not uploaded as a picture", () => {
+  const png = file("a.png", "image/png");
+  const clip = (html) => ({ files: [png], getData: (type) => (type === "text/html" ? html : "") });
+  assert.deepEqual(pastedImages(clip("<p>Formatted <b>text</b></p>")), []);
+  assert.deepEqual(pastedImages(clip("")), [png]);
+  assert.deepEqual(pastedImages({ files: [png] }), [png]);
+  assert.deepEqual(pastedImages(null), []);
 });

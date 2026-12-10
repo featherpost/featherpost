@@ -11,6 +11,15 @@ export function imageFiles(dataTransfer) {
   return Array.from(dataTransfer?.files ?? []).filter((file) => IMAGE_TYPES.includes(file.type));
 }
 
+/** The images of a paste. None when it also carries formatted text: word
+ * processors, spreadsheets and browsers add a picture of what was copied,
+ * and the text is what the writer means to paste. */
+export function pastedImages(clipboardData) {
+  if (!clipboardData) return [];
+  if (typeof clipboardData.getData === "function" && clipboardData.getData("text/html")) return [];
+  return imageFiles(clipboardData);
+}
+
 /**
  * A queue that runs `upload(file)` for one file at a time, in the order
  * added. `add(file)` resolves or rejects with that file's own result; a
@@ -69,10 +78,20 @@ function failure(status, json) {
   return Object.assign(new Error(code), { code, reason: typeof message === "string" && message ? message : null });
 }
 
+/** Errors the editor explains in its own words (the server's message is
+ * English); any other code shows the server's message. */
+const KNOWN_REASONS = {
+  network: "media_reason_network",
+  too_large: "media_reason_too_large",
+  unsupported_type: "media_reason_unsupported_type",
+  invalid: "media_reason_invalid",
+};
+const GENERIC_CODES = new Set(["bad_request", "internal", "csrf"]);
+
 /** The words after "Could not upload the image:" for a failed upload. */
 export function failureReason(err, t) {
-  if (err?.reason) return err.reason;
-  if (err?.code === "network") return t("media_reason_network");
-  if (err?.code === "too_large") return t("media_reason_too_large");
+  const known = KNOWN_REASONS[err?.code];
+  if (known) return t(known);
+  if (err?.reason && !GENERIC_CODES.has(err?.code)) return err.reason;
   return t("media_reason_other");
 }
