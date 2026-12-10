@@ -196,7 +196,11 @@ theme_check() {
 
 echo "== theme check =="
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-THEME_TMP=$(mktemp -d)
+# Inside the repo, not the system temp dir: Docker on macOS (Colima, Docker
+# Desktop) shares only the home folder with its VM, so a bind mount of
+# /var/folders/... would show the container an empty folder.
+mkdir -p "$ROOT/target"
+THEME_TMP=$(mktemp -d "$ROOT/target/smoke-theme.XXXXXX")
 cp -R "$ROOT/crates/fp-theme-kit/starter" "$THEME_TMP/starter"
 theme_check "$THEME_TMP/starter" 0
 # Themes run no JavaScript: the upload, and so the check, refuses a script.
