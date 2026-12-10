@@ -455,6 +455,35 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUploadToFile<K> {
     }
 }
 
+/// [`CsrfUploadToFile`] for the JSON API: the CSRF token is the
+/// `X-CSRF-Token` header (checked before the upload slot is taken or any of
+/// the body is read), and the body is a multipart form of `file` fields.
+pub(crate) struct ApiUploadToFile<K: UploadKind>(pub CsrfUploadToFile<K>);
+
+impl<K: UploadKind> FromRequest<AppState> for ApiUploadToFile<K> {
+    type Rejection = crate::web::api::v1::ApiError;
+
+    async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let (mut parts, body) = req.into_parts();
+        CsrfHeader::from_request_parts(&mut parts, state).await?;
+        let req = Request::from_parts(parts, body);
+        let permit = if K::HEAVY {
+            Some(staging::upload_permit().await)
+        } else {
+            None
+        };
+        let form = Multipart::from_request(req, state)
+            .await
+            .map_err(|_| crate::web::api::v1::ApiError::bad_request())?;
+        Ok(Self(CsrfUploadToFile {
+            form,
+            early: None,
+            permit,
+            kind: PhantomData,
+        }))
+    }
+}
+
 /// Removes a partly written file when dropped, unless kept: an error, or
 /// a request dropped mid-upload (the client went away), leaves nothing.
 struct PartialFile(Option<PathBuf>);

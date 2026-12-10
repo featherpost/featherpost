@@ -160,11 +160,14 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 |--------|------|-------------|
 | POST | `/api/v1/posts` (impl.) | Create an empty draft; 201 `{"id": 42, "edit_url": "/admin/posts/42/edit", "revision_id": 7}` (`revision_id`: its current revision) |
 | POST | `/api/v1/posts/{id}/autosave` (impl.) | Autosave draft (overwrites the autosave revision); body `{"title", "content_json"}`; 200 `{"saved_at": "<RFC 3339 UTC>"}`. 404 `not_found` for an HTML post |
-| POST | `/api/v1/media` | Image upload from the editor; returns the media record |
-| GET | `/api/v1/media?q=&page=` | Media picker for the editor |
+| POST | `/api/v1/media` (impl.) | Image upload from the editor: `multipart/form-data` with exactly one `file` field (more than one, or none, is `400 bad_request`); same checks as the library (PNG, JPEG, GIF, WebP by bytes, at most 20 MiB, never SVG); the same bytes again give the existing record. `201` with a media item. The request body limit of this route is 21 MiB |
+| GET | `/api/v1/media?q=&page=` (impl.) | Media picker for the editor: images newest first, 60 per page; `q` matches the file name and the alt text (any case); `page` starts at 1 (past the end is the last page). `200` `{"items": [media item], "page": 1, "has_more": false}` |
+| PATCH | `/api/v1/media/{id}` (impl.) | Set the alt text: body `{"alt": "…"}` (trimmed, at most 300 characters, empty allowed); `200` with the media item. `404 not_found` for an unknown or non-numeric `{id}` |
 | GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |
 
-Both implemented endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
+A media item is `{"id", "url", "thumb_url", "width", "height", "alt", "name", "bytes", "used"}`: `url` is the stored original (`/media/…`), `thumb_url` the 640 px variant once it exists, else the original, `name` the file name it was first uploaded with, `bytes` the size of the stored original, `used` whether a post (any revision, or a trashed post) or a cover uses it.
+
+The write endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
 
 Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}`:
 
@@ -173,10 +176,13 @@ Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}
 | 400 | `bad_request` | Body is not valid JSON or lacks a field |
 | 401 | `unauthenticated` | No valid session |
 | 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed (only that check's rejection is rewritten to this code) |
-| 404 | `not_found` | Unknown post or path, including a non-numeric `{id}` |
+| 404 | `not_found` | Unknown post, image or path, including a non-numeric `{id}` |
 | 409 | `in_trash` | The post is in the trash |
 | 409 | `conflict` | Any other change that does not fit the post's current state ("reload and try again"); the editor stops autosave with its own message |
-| 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`) |
+| 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`); an image over 20 MiB (or an upload body over 21 MiB) |
+| 422 | `unsupported_type` | The upload is not a PNG, JPEG, GIF or WebP image by its name |
+| 422 | `invalid` | The upload is not the image its name says, cannot be cleaned, or is over the dimension caps |
+| 422 | `alt_too_long` | Alt text over 300 characters |
 | 422 | `invalid_content` | `content_json` is not a document the node allow-list accepts, or is nested too deeply |
 | 422 | `invalid_input` | Another field is not valid |
 | 500 | `internal` | Unexpected failure (details only in the log), including a service error no v1 endpoint should return |
