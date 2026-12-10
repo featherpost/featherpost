@@ -2,7 +2,7 @@
 
 ## 1. Rust
 
-**Tooling.** Toolchain pinned in `rust-toolchain.toml`. `cargo fmt` (default style) and `cargo clippy --all-targets -- -D warnings` must pass.
+**Tooling.** Toolchain pinned in `rust-toolchain.toml`. `cargo fmt` (default style), clippy and the tests must pass for every crate of the workspace: `cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked` (plain `cargo test` or `cargo clippy` covers only the root package).
 
 **Style**
 - Edition 2024. Where modules and files go: see [§2 Code organization](#2-code-organization).

@@ -23,10 +23,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - The theme kit `fp-theme-kit`, a separate binary `fpost-theme` for theme authors: `new` (a theme from the starter), `dev` (a local preview with sample posts that reloads on change and shows errors in the browser), `check` (the same check and output as the server's) and `pack` (a deterministic `<name>-<version>.zip` the admin accepts). Install it with `cargo install --locked --path crates/fp-theme-kit`; it has its own version, changelog and `fp-theme-kit-vX.Y.Z` tags, and is not in the Docker image.
 - A starter theme (`crates/fp-theme-kit/starter/`, MIT-0): every template commented, one option of each type, light and dark, no web fonts or script; CI checks it with `--strict` with both binaries.
 - The theme author guide, `docs/theme-authoring.md`.
-- Theme checks at upload also render an "every block type" sample page, so a theme that fails on any block the editor makes is refused.
+- Theme checks also render an "every block type" sample page, at upload and whenever an installed theme is loaded (startup, preview, activation): a theme that fails on any block the editor makes is refused at upload and cannot be activated or previewed, and an active theme already installed that fails on it falls back to the built-in theme at startup (the setting is kept and the Themes page warns).
 
 ### Changed
-- The server command is now `fpost` (was `featherpost`); scripts that run `featherpost …` must run `fpost …`. The theme kit command is `fpost-theme`.
+- The server command is now `fpost` (it was `featherpost` on main before this change); scripts that run `featherpost …` must run `fpost …`. The theme kit command is `fpost-theme`.
 - Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.
 - A theme that fails to load at startup is logged and the built-in theme is served (the setting is kept, the Themes page warns); a page that fails with an uploaded theme is rendered by the built-in theme.
 - The mobile "More" page describes Themes as "Upload, preview and switch themes".
@@ -52,7 +52,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Server skeleton: axum on tokio, graceful shutdown, structured logging.
 - Host-aware routing for the `split`, `single` and `local` deployment modes; unknown hosts get `421`.
 - SQLite with WAL, separate read/write pools, migrations, automatic backup before migrating an existing database.
-- `/healthz` endpoint and `featherpost healthcheck` command.
+- `/healthz` endpoint and `fpost healthcheck` command.
 - Multi-stage Dockerfile (distroless, non-root), Docker Compose files and Caddyfiles for `split` and `single`.
 - CI (fmt, clippy, tests, cargo-deny, Docker smoke test) and multi-arch image release workflow.
 - Admin layout shell: desktop sidebar fixed at the screen height, mobile tab bar and "More" page, light and dark styles that follow the system.
@@ -66,7 +66,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - CSRF tokens and a same-origin check on every state-changing admin request; admin pages sent with `Cache-Control: no-store`.
 - Settings: change username and change password behind folding rows (signs out other devices), sign out all other devices, admin language and colour mode per account.
 - Audit log of setup, sign-in, sign-out and account changes.
-- `featherpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
+- `fpost create-admin` command to create the administrator or reset its password; it refuses to create a second administrator.
 - Post core (no editor yet): posts, revisions, tags and an FTS5 search index.
 - Rich text rendered on the server from TipTap JSON through an allow-list of nodes, marks and attributes, then sanitised again with ammonia; YouTube and Vimeo embeds from a video ID only.
 - Drafts with autosave (one autosave per post that never changes published content), a revision history and restoring an older revision.

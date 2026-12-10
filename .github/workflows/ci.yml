@@ -49,6 +49,8 @@ jobs:
       # The kit builds the library without `builtin`; checked on its own so a
       # warning behind that feature cannot hide in the workspace build.
       - run: cargo clippy -p fp-theme -p fp-theme-kit --locked -- -D warnings
+      # On its own, the kit's tests build fp-theme without `builtin`.
+      - run: cargo test -p fp-theme-kit --locked
       - run: cargo test --workspace --locked
       # The starter theme passes both binaries' check with no warning.
       - run: cargo run --locked -p fp-theme-kit -- check --strict crates/fp-theme-kit/starter

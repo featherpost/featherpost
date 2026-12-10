@@ -312,7 +312,7 @@ fpost theme check my-theme [--json] [--strict]
 docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme   # image 0.2 or later
 ```
 
-`theme check` is in the image from v0.2; the 0.1 image does not have it.
+`theme check` is in the image from v0.2; images built before this change do not have it.
 
 It reads no configuration and opens no database, so it works on any
 machine with the binary or the image. A blog owner can use it to check a

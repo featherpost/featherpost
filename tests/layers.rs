@@ -215,3 +215,22 @@ fn parser_reads_grouped_imports() {
     let names: Vec<_> = found.into_iter().collect();
     assert_eq!(names, ["db", "repo", "security"]);
 }
+
+/// The server never depends on the theme kit: the kit is an author's tool
+/// and must stay out of the server build and the image.
+#[test]
+fn server_does_not_depend_on_the_kit() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+    let manifest: toml::Table = std::fs::read_to_string(path).unwrap().parse().unwrap();
+    for section in ["dependencies", "dev-dependencies"] {
+        let table = manifest
+            .get(section)
+            .and_then(|value| value.as_table())
+            .unwrap_or_else(|| panic!("[{section}] missing in Cargo.toml"));
+        assert!(
+            !table.contains_key("fp-theme-kit"),
+            "[{section}] names fp-theme-kit"
+        );
+        assert!(table.contains_key("fp-theme") || section == "dev-dependencies");
+    }
+}
