@@ -122,3 +122,16 @@ fn the_packed_minimal_theme_passes_the_check() {
     assert_eq!(checked.theme.name(), "minimal");
     assert_eq!(checked.files.len(), 13);
 }
+
+#[test]
+fn every_entry_is_made_by_unix_with_mode_0644() {
+    let zip = pack_bytes(&walk(&minimal()).unwrap().files);
+    let mut archive = zip::ZipArchive::new(Cursor::new(&zip)).unwrap();
+    assert_eq!(archive.len(), 13);
+    for i in 0..archive.len() {
+        let file = archive.by_index(i).unwrap();
+        let name = file.name().unwrap().to_string();
+        assert_eq!(file.system(), zip::System::Unix, "{name}");
+        assert_eq!(file.unix_mode(), Some(0o100644), "{name}");
+    }
+}

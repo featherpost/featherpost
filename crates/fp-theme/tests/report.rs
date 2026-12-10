@@ -304,3 +304,78 @@ fn skipped_files_are_listed() {
         serde_json::json!([".DS_Store", ".git/"])
     );
 }
+
+#[test]
+fn a_wrapped_folder_reports_as_the_check_sees_it() {
+    // `outer/inner/<theme>`: the zip's shared top folder `inner/` is
+    // stripped by the check, so the report must strip it too.
+    let outer = tempfile::tempdir().unwrap();
+    let theme = outer.path().join("inner");
+    copy_dir(&minimal(), &theme);
+    edit(&theme, "templates/index.html", |t| {
+        t.replacen("<h1>", "<h1 onclick=\"x()\">", 1)
+    });
+    let report = folder(outer.path(), "outer");
+    let error = report.error.as_ref().unwrap();
+    assert_eq!(error.path.as_deref(), Some("templates/index.html"));
+    assert_eq!(error.line, Some(2));
+    assert!(error.excerpt.is_some(), "excerpt of the stripped path");
+    assert_eq!(report.theme.as_ref().unwrap().name, "minimal");
+    let codes: Vec<&str> = report.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["no_screenshot"]);
+    assert!(report.to_text().contains("    2 | <h1 onclick=\"x()\">"));
+}
+
+#[test]
+fn control_characters_in_the_source_line_are_masked() {
+    let dir = copy_minimal();
+    edit(dir.path(), "templates/tags.html", |t| {
+        t.replacen(
+            "<h1>{{ t(\"tags\") }}</h1>",
+            "<h1>\u{1b}[31m\u{7}{{ nope }}\tx</h1>",
+            1,
+        )
+    });
+    let text = folder(dir.path(), "esc").to_text();
+    assert!(
+        !text.contains('\u{1b}') && !text.contains('\u{7}'),
+        "{text:?}"
+    );
+    assert!(
+        text.contains("    2 | <h1>?[31m?{{ nope }}\tx</h1>\n"),
+        "{text}"
+    );
+}
+
+struct Failing(std::io::ErrorKind);
+
+impl std::io::Write for Failing {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(self.0.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn write_report_prints_text_or_json_and_ignores_a_closed_pipe() {
+    use fp_theme::report::write_report;
+
+    let report = folder(&minimal(), "minimal");
+    let mut text = Vec::new();
+    write_report(&mut text, &report, false).unwrap();
+    assert_eq!(String::from_utf8(text).unwrap(), report.to_text());
+
+    let mut json = Vec::new();
+    write_report(&mut json, &report, true).unwrap();
+    let json = String::from_utf8(json).unwrap();
+    assert!(json.ends_with("}\n"));
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(parsed, report.to_json());
+
+    let broken = std::io::ErrorKind::BrokenPipe;
+    assert!(write_report(&mut Failing(broken), &report, false).is_ok());
+    let other = std::io::ErrorKind::PermissionDenied;
+    assert!(write_report(&mut Failing(other), &report, false).is_err());
+}

@@ -139,3 +139,32 @@ fn a_packed_zip_passes() {
     assert_eq!(out.status.code(), Some(0));
     assert!(stdout(&out).starts_with("Checking x.zip (zip)\n"));
 }
+
+#[test]
+fn a_closed_pipe_is_not_a_panic() {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    // Like `featherpost theme check minimal | head -c 1`: the reader takes
+    // one byte and goes away.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_featherpost"))
+        .args(["theme", "check", "minimal"])
+        .current_dir(fixtures())
+        .env_clear()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut first = [0u8; 1];
+    stdout.read_exact(&mut first).unwrap();
+    drop(stdout);
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+}

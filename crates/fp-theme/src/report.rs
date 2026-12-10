@@ -9,6 +9,7 @@
 //! or [`Report::to_json`] and exit with [`Report::exit_code`].
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
@@ -199,15 +200,11 @@ pub fn check_path(input: &Input, label: &str) -> Result<Report, InputError> {
         checked: None,
         zip: None,
     };
-    // The theme's files, once known: walked, or unzipped for the excerpt.
-    let mut files: Option<Vec<(String, Bytes)>> = None;
     let zip = match input {
         Input::Folder(dir) => match folder::walk(dir) {
             Ok(walked) => {
                 report.skipped = walked.skipped;
-                let zip = pack_bytes(&walked.files);
-                files = Some(walked.files);
-                zip
+                pack_bytes(&walked.files)
             }
             Err(FolderError::Io(message)) => return Err(InputError::Unreadable(message)),
             Err(FolderError::Refused(err)) => {
@@ -224,7 +221,14 @@ pub fn check_path(input: &Input, label: &str) -> Result<Report, InputError> {
                 report.error = Some(zip_check_finding(&ZipCheckError::TooLarge, None));
                 return Ok(report);
             }
-            fs::read(path).map_err(unreadable)?
+            let zip = folder::read_at_most(path, THEME_ZIP_MAX as u64).map_err(unreadable)?;
+            if zip.len() > THEME_ZIP_MAX {
+                // It grew since its metadata was read.
+                report.stats.zip_bytes = Some(zip.len() as u64);
+                report.error = Some(zip_check_finding(&ZipCheckError::TooLarge, None));
+                return Ok(report);
+            }
+            zip
         }
     };
     report.stats.zip_bytes = Some(zip.len() as u64);
@@ -252,12 +256,16 @@ pub fn check_path(input: &Input, label: &str) -> Result<Report, InputError> {
             report.checked = Some(checked);
         }
         Err(err) => {
-            if files.is_none() && matches!(err, ZipCheckError::Theme(_)) {
-                // It unzipped inside `check_zip`, so it unzips again.
-                files = archive::read_zip(&zip, &THEME_ZIP_LIMITS)
+            // The theme's files as the check saw them (a shared top folder
+            // stripped), for the summary, the warnings and the excerpt. A
+            // theme refusal means the zip unzipped inside `check_zip`, so
+            // it unzips again.
+            let files: Option<Vec<(String, Bytes)>> = match err {
+                ZipCheckError::Theme(_) => archive::read_zip(&zip, &THEME_ZIP_LIMITS)
                     .ok()
-                    .map(|entries| entries.into_iter().map(|e| (e.path, e.bytes)).collect());
-            }
+                    .map(|entries| entries.into_iter().map(|e| (e.path, e.bytes)).collect()),
+                _ => None,
+            };
             if let Some(files) = &files {
                 report.theme =
                     manifest_summary(files).map(|(name, version, options)| ThemeSummary {
@@ -413,9 +421,15 @@ fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 /// A source line for the text report: line end removed, at most
-/// [`MAX_SOURCE_CHARS`] characters.
+/// [`MAX_SOURCE_CHARS`] characters, and every control character but tab
+/// (ESC included) shown as `?`, so a theme file cannot send escape
+/// sequences to the terminal.
 fn source_line(text: &str) -> String {
-    text.trim_end().chars().take(MAX_SOURCE_CHARS).collect()
+    text.trim_end()
+        .chars()
+        .take(MAX_SOURCE_CHARS)
+        .map(|c| if c.is_control() && c != '\t' { '?' } else { c })
+        .collect()
 }
 
 /// A skipped folder is listed as `x/ (N files)` in text and as `x/` in
@@ -424,6 +438,25 @@ fn skipped_name(entry: &str) -> &str {
     match entry.rsplit_once(" (") {
         Some((name, _)) if name.ends_with('/') => name,
         _ => entry,
+    }
+}
+
+/// Write `report` to `out` as the binaries print it: [`Report::to_text`],
+/// or [`Report::to_json`] pretty-printed with a trailing newline, then
+/// flush. A reader that went away (`BrokenPipe`, as with `| head -1`) is
+/// not an error: the verdict's exit code still stands.
+pub fn write_report(out: &mut impl Write, report: &Report, json: bool) -> std::io::Result<()> {
+    let text = if json {
+        let mut text =
+            serde_json::to_string_pretty(&report.to_json()).map_err(std::io::Error::other)?;
+        text.push('\n');
+        text
+    } else {
+        report.to_text()
+    };
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
     }
 }
 

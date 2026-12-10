@@ -10,7 +10,7 @@ use featherpost::config::Config;
 use featherpost::security::passwords::PasswordProblem;
 use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
-use fp_theme::report::{Input, check_path};
+use fp_theme::report::{Input, check_path, write_report};
 
 /// Featherpost: a lightweight, self-hosted blog engine.
 #[derive(Parser)]
@@ -93,12 +93,10 @@ fn theme(command: ThemeCommand) -> u8 {
                     return 2;
                 }
             };
-            if json {
-                let text = serde_json::to_string_pretty(&report.to_json())
-                    .expect("a JSON value serialises");
-                println!("{text}");
-            } else {
-                print!("{}", report.to_text());
+            // A closed pipe (`| head -1`) is quiet; the verdict stands.
+            if let Err(err) = write_report(&mut std::io::stdout().lock(), &report, json) {
+                eprintln!("error: cannot write the report: {err}");
+                return 2;
             }
             report.exit_code(strict)
         }

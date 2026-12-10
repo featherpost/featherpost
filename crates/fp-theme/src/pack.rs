@@ -1,7 +1,8 @@
 //! A theme's files as a zip, byte for byte the same for the same content.
 //!
 //! Files only (no folder entries), no top-level folder, sorted by path
-//! bytes. Every entry is dated 1980-01-01 00:00:00 with Unix mode `0644`;
+//! bytes. Every entry is dated 1980-01-01 00:00:00, made by Unix, with
+//! mode `0644`;
 //! `woff2`, `png`, `jpg` and `webp` are stored (already compressed), every
 //! other file deflated at level 6. No extra fields, no archive comment.
 
@@ -9,7 +10,7 @@ use std::io::{Cursor, Write};
 
 use bytes::Bytes;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, DateTime, ZipWriter};
+use zip::{CompressionMethod, DateTime, System, ZipWriter};
 
 /// Extensions stored without compression.
 const STORED: &[&str] = &["woff2", "png", "jpg", "webp"];
@@ -24,6 +25,9 @@ pub fn pack_bytes(files: &[(String, Bytes)]) -> Vec<u8> {
     for (path, bytes) in sorted {
         let options = SimpleFileOptions::default()
             .last_modified_time(DateTime::DEFAULT)
+            // Unix on every build platform: left unset, a Windows build
+            // writes `Dos` and the bytes (and modes) would differ.
+            .system(System::Unix)
             .unix_permissions(0o644);
         let options = if stored(path) {
             options.compression_method(CompressionMethod::Stored)

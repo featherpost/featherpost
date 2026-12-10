@@ -13,6 +13,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -65,7 +66,10 @@ pub fn walk(dir: &Path) -> Result<Walked, FolderError> {
         if too_large(total.saturating_add(found.meta.len())) {
             return Err(FolderError::Refused(ArchiveError::TooLarge));
         }
-        let bytes = fs::read(&found.disk).map_err(|e| io(&found.path, &e))?;
+        // A file that grew since its metadata is read only to one byte
+        // past what the limit leaves.
+        let remaining = THEME_ZIP_LIMITS.max_total_bytes - total;
+        let bytes = read_at_most(&found.disk, remaining).map_err(|e| io(&found.path, &e))?;
         total = total.saturating_add(bytes.len() as u64);
         if too_large(total) {
             return Err(FolderError::Refused(ArchiveError::TooLarge));
@@ -92,6 +96,16 @@ pub fn fingerprint(dir: &Path) -> Result<Vec<(String, u64, SystemTime)>, FolderE
     })?;
     prints.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(prints)
+}
+
+/// The file at `path`, read to at most `cap + 1` bytes: more than `cap`
+/// bytes means it is over the limit, whatever its metadata said.
+pub(crate) fn read_at_most(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 fn io(path: &str, err: &std::io::Error) -> FolderError {
@@ -202,4 +216,19 @@ fn no_duplicates<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), FolderE
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_at_most_stops_one_byte_past_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, b"0123456789").unwrap();
+        assert_eq!(read_at_most(&path, 3).unwrap(), b"0123");
+        assert_eq!(read_at_most(&path, 10).unwrap(), b"0123456789");
+        assert_eq!(read_at_most(&path, 0).unwrap(), b"0");
+    }
 }
