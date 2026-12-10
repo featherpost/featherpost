@@ -328,6 +328,7 @@
 "error.zip_unsafe_path" = "{detail}: this path is not allowed in a zip."
 "error.zip_link" = "{detail}: links and special files are not allowed in a zip."
 "error.zip_duplicate" = "{detail} appears twice in the zip."
+"error.zip_file_folder" = "{detail} is both a file and a folder in the zip."
 "error.theme_too_large" = "The theme file is larger than 20 MB."
 "error.theme_invalid" = "The theme was refused: {detail}"
 "error.theme_exists" = "{detail} is already installed. Raise the version in theme.toml to upload a new one."

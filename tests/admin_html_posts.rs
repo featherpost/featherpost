@@ -9,6 +9,7 @@ use common::*;
 use featherpost::repo;
 use featherpost::services::html_posts::{self, HTML_FILE_MAX, HTML_ZIP_MAX};
 use featherpost::services::posts::{self, Draft};
+use featherpost::services::staging;
 use featherpost::services::users::User;
 
 const HOST: &str = "localhost";
@@ -220,7 +221,7 @@ async fn html_uploads_run_one_at_a_time() {
             Some(format!("/admin/posts/{id}/html?saved=version")),
         ),
     ] {
-        let held = html_posts::upload_permit().await;
+        let held = staging::upload_permit().await;
         let pending = upload(&app, &cookie, &path, "p.html", b"<p>second</p>");
         tokio::pin!(pending);
         // The second upload waits while another one holds the slot.
@@ -291,7 +292,7 @@ async fn html_write_routes_ignore_text_posts() {
 async fn refused_uploads_say_why_and_store_nothing() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
-    let cases: [(&str, Vec<u8>, &str); 5] = [
+    let cases: [(&str, Vec<u8>, &str); 6] = [
         (
             "doc.pdf",
             b"%PDF".to_vec(),
@@ -319,6 +320,15 @@ async fn refused_uploads_say_why_and_store_nothing() {
                 ("pages/big.html", &vec![b'a'; HTML_FILE_MAX + 1]),
             ]),
             "pages&#x2f;big.html is larger than 10 MB; HTML files in a bundle must be 10 MB or smaller.",
+        ),
+        (
+            "x.zip",
+            zip(&[
+                ("index.html", b"<p>x</p>"),
+                ("a.html", b"1"),
+                ("a.html/b.html", b"2"),
+            ]),
+            "a.html is both a file and a folder in the zip.",
         ),
     ];
     for (name, bytes, message) in cases {

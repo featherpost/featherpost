@@ -11,7 +11,7 @@ use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::SemaphorePermit;
 
 use crate::db::Db;
 use crate::repo;
@@ -284,28 +284,32 @@ fn unpack_into(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, Se
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("cannot create {}", dir.display()))?;
             let (mut files, mut skipped, mut size_bytes) = (Vec::new(), Vec::new(), 0);
-            archive::visit_zip(bytes, &HTML_ZIP_LIMITS, |path, reader| {
-                if !ALLOWED_EXTENSIONS.contains(&extension(path).as_str()) {
-                    skipped.push(path.to_string());
-                    return Ok(());
-                }
-                let html = is_html(path);
-                let cap = if html {
-                    HTML_FILE_MAX as u64 + 1
-                } else {
-                    u64::MAX
-                };
-                let written = write_entry(dir, path, &mut std::io::Read::take(reader, cap))?;
-                if html && written > HTML_FILE_MAX as u64 {
-                    return Err(ServiceError::Refused {
-                        key: "error.html_entry_too_large",
-                        detail: Some(path.to_string()),
-                    });
-                }
-                size_bytes += written;
-                files.push(path.to_string());
-                Ok(())
-            })?;
+            archive::visit_zip(
+                std::io::Cursor::new(bytes),
+                &HTML_ZIP_LIMITS,
+                |path, reader| {
+                    if !ALLOWED_EXTENSIONS.contains(&extension(path).as_str()) {
+                        skipped.push(path.to_string());
+                        return Ok(());
+                    }
+                    let html = is_html(path);
+                    let cap = if html {
+                        HTML_FILE_MAX as u64 + 1
+                    } else {
+                        u64::MAX
+                    };
+                    let written = write_entry(dir, path, &mut std::io::Read::take(reader, cap))?;
+                    if html && written > HTML_FILE_MAX as u64 {
+                        return Err(ServiceError::Refused {
+                            key: "error.html_entry_too_large",
+                            detail: Some(path.to_string()),
+                        });
+                    }
+                    size_bytes += written;
+                    files.push(path.to_string());
+                    Ok(())
+                },
+            )?;
             skipped.sort();
             let entry = find_entry(&files).ok_or_else(|| refused("error.html_no_entry"))?;
             let page_path = dir.join(&entry);
@@ -566,47 +570,48 @@ struct Staged {
     excerpt: String,
 }
 
-/// One HTML upload is unpacked at a time: each may hold a 100 MiB body and
-/// write up to 200 MiB, so two at once would double the memory and disk
-/// churn. A second upload waits for the first.
-static UPLOADS: Semaphore = Semaphore::const_new(1);
-
-/// Wait for the HTML upload slot. The admin upload routes hold it from
-/// before the request body is read until the answer is ready.
-pub async fn upload_permit() -> SemaphorePermit<'static> {
-    // The semaphore is never closed.
-    UPLOADS
-        .acquire()
-        .await
-        .expect("upload semaphore is never closed")
-}
-
 /// Check the upload and write its files to `pages/.tmp-<random>/`, off
 /// the async threads. Nothing is left on disk when the check fails.
-async fn stage(pages_dir: &Path, upload_name: &str, bytes: Bytes) -> Result<Staged, ServiceError> {
+///
+/// `permit` (the heavy upload slot) moves into the blocking work and comes
+/// back with its result: when the caller's future is dropped mid-way (the
+/// client went away), the slot stays taken until the unpacking ends.
+async fn stage(
+    pages_dir: &Path,
+    upload_name: &str,
+    bytes: Bytes,
+    permit: SemaphorePermit<'static>,
+) -> Result<(Staged, SemaphorePermit<'static>), ServiceError> {
     let (pages_dir, name) = (pages_dir.to_path_buf(), upload_name.to_string());
-    tokio::task::spawn_blocking(move || {
-        let tmp = staging::temp_dir_in(&pages_dir);
-        let bundle = unpack(&name, &bytes, &tmp)?;
-        let sha256 = Sha256::digest(&bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        Ok(Staged {
-            tmp,
-            entry: bundle.entry,
-            size_bytes: bundle.size_bytes,
-            file_count: bundle.files.len() as u64,
-            sha256,
-            skipped: bundle.skipped,
-            title: bundle.title,
-            word_count: word_count(&bundle.text),
-            excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
-            text: bundle.text,
-        })
+    let (staged, permit) = tokio::task::spawn_blocking(move || {
+        staging::blocking_hook();
+        let staged = stage_blocking(&pages_dir, &name, &bytes);
+        (staged, permit)
     })
     .await
-    .map_err(internal)?
+    .map_err(internal)?;
+    Ok((staged?, permit))
+}
+
+fn stage_blocking(pages_dir: &Path, name: &str, bytes: &[u8]) -> Result<Staged, ServiceError> {
+    let tmp = staging::temp_dir_in(pages_dir);
+    let bundle = unpack(name, bytes, &tmp)?;
+    let sha256 = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Ok(Staged {
+        tmp,
+        entry: bundle.entry,
+        size_bytes: bundle.size_bytes,
+        file_count: bundle.files.len() as u64,
+        sha256,
+        skipped: bundle.skipped,
+        title: bundle.title,
+        word_count: word_count(&bundle.text),
+        excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
+        text: bundle.text,
+    })
 }
 
 /// Record the staged files as the next version of `post` and make it
@@ -687,13 +692,17 @@ fn title_from_name(upload_name: &str) -> String {
 /// Create a draft HTML post from an upload, with the upload as version 1.
 /// The title is the page's `<title>`, else the file name; the slug comes
 /// from the title like a text post's. Returns the post ID.
+///
+/// `permit` is the heavy upload slot ([`staging::upload_permit`]), held
+/// until the post is stored and moved into the unpacking work.
 pub async fn create(
     parts: &HtmlParts<'_>,
     actor: &User,
     upload_name: &str,
     bytes: Bytes,
+    permit: SemaphorePermit<'static>,
 ) -> Result<i64, ServiceError> {
-    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
+    let (staged, _permit) = stage(&parts.pages_dir, upload_name, bytes, permit).await?;
     let result = create_staged(parts, actor, upload_name, &staged).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
@@ -738,18 +747,20 @@ async fn create_staged(
 
 /// Add an upload as the next version of an HTML post and make it current.
 /// The post's title, slug and summary stay; its search text is the new
-/// page's. A trashed post is `Conflict("in_trash")`.
+/// page's. A trashed post is `Conflict("in_trash")`. `permit` is the heavy
+/// upload slot, as for [`create`].
 pub async fn add_version(
     parts: &HtmlParts<'_>,
     actor: &User,
     post_id: i64,
     upload_name: &str,
     bytes: Bytes,
+    permit: SemaphorePermit<'static>,
 ) -> Result<(), ServiceError> {
     // Checked first so a refused post costs no unpacking; checked again
     // inside the transaction.
     editable(repo::posts::find(&parts.db.read, post_id).await?)?;
-    let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
+    let (staged, _permit) = stage(&parts.pages_dir, upload_name, bytes, permit).await?;
     let result = add_version_staged(parts, actor, post_id, &staged).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
@@ -1339,6 +1350,79 @@ mod tests {
                 assert!(translate(locale, key).is_some(), "{key} {locale:?}");
             }
         }
+    }
+
+    struct NoPages;
+
+    impl ClearPages for NoPages {
+        fn clear_pages(&self) {}
+    }
+
+    /// The upload slot is the blocking work's: dropping the request future
+    /// (a client that disconnects) while the bundle is being unpacked does
+    /// not free it; it is free again once the unpacking ends.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_upload_slot_is_held_until_the_blocking_work_ends() {
+        use std::sync::{Arc, Mutex, mpsc};
+
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::db::open(&root.path().join("db.sqlite"), &root.path().join("backups"))
+            .await
+            .unwrap();
+        let pages_dir = root.path().join("pages");
+        let (started_tx, started_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+        staging::set_blocking_hook(Some(Arc::new(move || {
+            started_tx.lock().unwrap().send(()).unwrap();
+            release_rx.lock().unwrap().recv().unwrap();
+        })));
+
+        let permit = staging::upload_permit().await;
+        let request = tokio::spawn({
+            let pages_dir = pages_dir.clone();
+            async move {
+                let parts = HtmlParts {
+                    db: &db,
+                    pages_dir,
+                    pages: &NoPages,
+                };
+                let actor = User {
+                    id: 1,
+                    username: "admin".into(),
+                    display_name: "Admin".into(),
+                    password_hash: None,
+                    role: "admin".into(),
+                    locale: None,
+                    color_mode: "system".into(),
+                    disabled_at: None,
+                };
+                create(
+                    &parts,
+                    &actor,
+                    "p.html",
+                    Bytes::from_static(b"<p>x</p>"),
+                    permit,
+                )
+                .await
+            }
+        });
+        // The blocking work has started; now the client goes away.
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+
+        // The request future is gone, the unpacking still runs: no slot.
+        assert!(staging::try_upload_permit().is_none());
+        release_tx.send(()).unwrap();
+        // It ends, and the slot comes back.
+        let back =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        staging::set_blocking_hook(None);
+        assert!(back.is_ok(), "the slot was not freed after the work ended");
     }
 
     #[test]

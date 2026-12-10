@@ -9,7 +9,7 @@ pub mod search;
 pub mod settings;
 pub mod site_images;
 pub mod slugs;
-mod staging;
+pub mod staging;
 pub mod tags;
 pub mod themes;
 pub mod users;

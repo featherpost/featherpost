@@ -301,6 +301,10 @@ fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
+/// Most HTML pages read whole into memory (to inject the resize script) at
+/// once; other files are streamed.
+static HTML_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
 /// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
 /// are always sent whole (`Accept-Ranges: none`).
 async fn serve(
@@ -323,6 +327,11 @@ async fn serve(
         .unwrap_or_default();
     let content_type = content_type(&extension);
     let body = if matches!(extension.as_str(), "html" | "htm") {
+        // Up to 10 MiB each, read whole: a few at a time.
+        let _read = HTML_READS
+            .acquire()
+            .await
+            .expect("HTML read semaphore is never closed");
         match tokio::fs::read(&file).await {
             Ok(html) => Body::from(inject(html, &script_tag(state.cfg.mode))),
             Err(err) => return read_failed(&file, err),

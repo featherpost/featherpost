@@ -22,7 +22,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - The mobile "More" page describes Themes as "Upload, preview and switch themes".
 - Caddy no longer serves the pages host or `/p/` from disk: both are proxied to the app (see `deploy/`). A self-managed proxy must forward them too.
 - The rich-text editor, revisions and autosave refuse HTML posts (the editor link opens the HTML post's page).
+- One heavy upload (theme, HTML post or version) runs at a time across the whole app, and the slot stays taken until the upload's unpacking ends, even if the browser disconnects. `DATA_DIR/tmp` is created at startup.
+- The hourly maintenance removes temporary `.tmp-*` folders left over by interrupted uploads once they are more than an hour old.
 - Development note: migration `0008_html_posts.sql` changed while this release was being built. A database created by an earlier build of this work fails the migration check; delete it (or the dev data directory) and start again. Released databases are not affected.
+
+### Fixed
+- A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
 
 ## [0.1.0] - UNRELEASED-DATE
 

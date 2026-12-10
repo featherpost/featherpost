@@ -10,6 +10,7 @@ use common::*;
 use featherpost::repo;
 use featherpost::services::ServiceError;
 use featherpost::services::posts::{self, Draft};
+use featherpost::services::staging;
 use featherpost::services::themes;
 use featherpost::services::users::User;
 
@@ -77,6 +78,7 @@ async fn install_lists_the_theme_inactive() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -115,12 +117,22 @@ async fn same_name_and_version_is_refused() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;
     let zip = theme_zip("paper", "1.0.0");
-    themes::install(&app.state.theme_parts(), &user, &zip)
-        .await
-        .unwrap();
-    let err = themes::install(&app.state.theme_parts(), &user, &zip)
-        .await
-        .unwrap_err();
+    themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &zip,
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
+    let err = themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &zip,
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         theme_err(err),
         ("error.theme_exists", Some("paper 1.0.0".into()))
@@ -134,10 +146,10 @@ async fn concurrent_installs_of_one_version_install_once() {
     let user = admin(&app).await;
     let zip = theme_zip("paper", "1.0.0");
     let parts = app.state.theme_parts();
-    let (a, b) = tokio::join!(
-        themes::install(&parts, &user, &zip),
-        themes::install(&parts, &user, &zip)
-    );
+    // Each waits for the upload slot inside its own future.
+    let install =
+        || async { themes::install(&parts, &user, &zip, staging::upload_permit().await).await };
+    let (a, b) = tokio::join!(install(), install());
     let refused = match (a, b) {
         (Ok(_), Err(err)) | (Err(err), Ok(_)) => err,
         (a, b) => panic!("exactly one install must succeed: {a:?} {b:?}"),
@@ -193,9 +205,14 @@ async fn broken_themes_are_refused_and_nothing_is_kept() {
     ];
     for (zip, key, detail) in cases {
         let (got_key, got_detail) = theme_err(
-            themes::install(&app.state.theme_parts(), &user, &zip)
-                .await
-                .unwrap_err(),
+            themes::install(
+                &app.state.theme_parts(),
+                &user,
+                &zip,
+                staging::upload_permit().await,
+            )
+            .await
+            .unwrap_err(),
         );
         assert_eq!(got_key, key);
         match detail {
@@ -226,9 +243,14 @@ async fn versions_sort_numerically_newest_first() {
         ("paper", "1.10.0"),
         ("paper", "1.9.3"),
     ] {
-        themes::install(&app.state.theme_parts(), &user, &theme_zip(name, version))
-            .await
-            .unwrap();
+        themes::install(
+            &app.state.theme_parts(),
+            &user,
+            &theme_zip(name, version),
+            staging::upload_permit().await,
+        )
+        .await
+        .unwrap();
     }
     let keys: Vec<String> = themes::list(&app.state.theme_parts())
         .await
@@ -256,6 +278,7 @@ async fn activate_switches_the_site_and_survives_a_restart() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -336,6 +359,7 @@ async fn delete_refuses_active_and_builtin_and_removes_the_rest() {
             &app.state.theme_parts(),
             &user,
             &theme_zip("paper", version),
+            staging::upload_permit().await,
         )
         .await
         .unwrap();
@@ -396,6 +420,7 @@ async fn a_theme_that_no_longer_loads_falls_back_at_startup() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -428,6 +453,7 @@ async fn activating_a_theme_that_no_longer_loads_is_refused() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -460,6 +486,7 @@ async fn theme_assets_carry_the_asset_headers() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -536,6 +563,7 @@ async fn saved_options_reach_the_pages_of_that_theme() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -557,9 +585,14 @@ async fn a_template_failing_on_real_data_falls_back_to_the_builtin_render() {
          {% for tag in tags %}{% if tag.slug == \"boom\" %}{{ tag.missing.deeper }}{% endif %}\
          {{ tag.name }} {% endfor %}{% endblock %}",
     );
-    themes::install(&app.state.theme_parts(), &user, &zip_of(&files))
-        .await
-        .unwrap();
+    themes::install(
+        &app.state.theme_parts(),
+        &user,
+        &zip_of(&files),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
     // A saved accent for the built-in theme must not leak into the fallback.
     themes::save_options(
         &app.state.theme_parts(),
@@ -631,6 +664,7 @@ async fn with_paper(app: &TestApp) -> User {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "1.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();
@@ -963,6 +997,7 @@ async fn the_preview_slot_follows_the_cookie() {
         &app.state.theme_parts(),
         &user,
         &theme_zip("paper", "2.0.0"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();

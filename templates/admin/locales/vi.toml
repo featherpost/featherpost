@@ -328,6 +328,7 @@
 "error.zip_unsafe_path" = "{detail}: đường dẫn này không được phép trong tệp zip."
 "error.zip_link" = "{detail}: không được có liên kết hay tệp đặc biệt trong tệp zip."
 "error.zip_duplicate" = "{detail} xuất hiện hai lần trong tệp zip."
+"error.zip_file_folder" = "{detail} vừa là tệp vừa là thư mục trong tệp zip."
 "error.theme_too_large" = "Tệp theme lớn hơn 20 MB."
 "error.theme_invalid" = "Theme bị từ chối: {detail}"
 "error.theme_exists" = "{detail} đã được cài. Hãy tăng version trong theme.toml để tải bản mới lên."

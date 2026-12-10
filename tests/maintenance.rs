@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use featherpost::db;
-use featherpost::jobs::maintenance::{Schedule, run};
+use featherpost::jobs::maintenance::{DataDirs, Schedule, run};
 
 /// A fixed "now"; no test reads the wall clock.
 fn base() -> jiff::Timestamp {
@@ -33,6 +33,10 @@ async fn session(app: &TestApp, id: &str, expires: jiff::Timestamp, seen: jiff::
     .unwrap();
 }
 
+fn dirs(app: &TestApp) -> DataDirs {
+    app.state.data_dirs()
+}
+
 async fn session_count(app: &TestApp) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
         .fetch_one(&app.db.read)
@@ -45,7 +49,7 @@ async fn maintenance_removes_expired_sessions() {
     let app = app_with(&[]).await;
     let one_s = jiff::SignedDuration::from_secs(1);
     session(&app, "old", base() - one_s, base()).await;
-    let report = run(&app.db, base(), &mut Schedule::default()).await;
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
     assert_eq!(report.sessions_removed, 1);
     assert_eq!(session_count(&app).await, 0);
 }
@@ -55,7 +59,7 @@ async fn maintenance_keeps_live_sessions() {
     let app = app_with(&[]).await;
     let one_s = jiff::SignedDuration::from_secs(1);
     session(&app, "live", base() + one_s, base()).await;
-    let report = run(&app.db, base(), &mut Schedule::default()).await;
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
     assert_eq!(report.sessions_removed, 0);
     assert_eq!(session_count(&app).await, 1);
 }
@@ -64,7 +68,7 @@ async fn maintenance_keeps_live_sessions() {
 async fn maintenance_removes_idle_sessions() {
     let app = app_with(&[]).await;
     session(&app, "idle", later(24 * 30), later(-24 * 7)).await;
-    let report = run(&app.db, base(), &mut Schedule::default()).await;
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
     assert_eq!(report.sessions_removed, 1);
 }
 
@@ -73,20 +77,20 @@ async fn daily_and_weekly_steps_run_on_schedule() {
     let app = app_with(&[]).await;
     let mut schedule = Schedule::default();
 
-    let first = run(&app.db, base(), &mut schedule).await;
+    let first = run(&app.db, &dirs(&app), base(), &mut schedule).await;
     assert!(first.checkpointed && first.optimized);
     assert_eq!(first.integrity_ok, Some(true));
     assert_eq!(first.failures, 0);
 
-    let hour = run(&app.db, later(1), &mut schedule).await;
+    let hour = run(&app.db, &dirs(&app), later(1), &mut schedule).await;
     assert!(hour.checkpointed && !hour.optimized);
     assert_eq!(hour.integrity_ok, None);
 
-    let day = run(&app.db, later(25), &mut schedule).await;
+    let day = run(&app.db, &dirs(&app), later(25), &mut schedule).await;
     assert!(day.optimized);
     assert_eq!(day.integrity_ok, None);
 
-    let week = run(&app.db, later(24 * 8), &mut schedule).await;
+    let week = run(&app.db, &dirs(&app), later(24 * 8), &mut schedule).await;
     assert_eq!(week.integrity_ok, Some(true));
 }
 
@@ -94,7 +98,7 @@ async fn daily_and_weekly_steps_run_on_schedule() {
 async fn maintenance_step_failure_does_not_stop_the_run() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
-    let report = run(&app.db, base(), &mut Schedule::default()).await;
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
     // Purge, checkpoint and optimize need the write pool; the integrity check
     // reads, so it still ran.
     assert_eq!(report.failures, 3, "{report:?}");
@@ -106,7 +110,7 @@ async fn failed_steps_are_not_marked_done() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
     let mut schedule = Schedule::default();
-    run(&app.db, base(), &mut schedule).await;
+    run(&app.db, &dirs(&app), base(), &mut schedule).await;
     // The failed optimize is retried next hour; the integrity check that ran
     // is not.
     assert_eq!(schedule.last_daily, None);
@@ -123,7 +127,7 @@ async fn finishes(handle: tokio::task::JoinHandle<()>) -> bool {
 async fn spawn_stops_on_signal() {
     let app = app_with(&[]).await;
     let (tx, rx) = tokio::sync::watch::channel(false);
-    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), rx);
+    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), rx);
     tx.send(true).unwrap();
     assert!(finishes(handle).await);
 }
@@ -132,7 +136,42 @@ async fn spawn_stops_on_signal() {
 async fn spawn_stops_when_sender_dropped() {
     let app = app_with(&[]).await;
     let (tx, rx) = tokio::sync::watch::channel(false);
-    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), rx);
+    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), rx);
     drop(tx);
     assert!(finishes(handle).await);
+}
+
+/// Make a folder look `age` old to the sweep run at `base()`.
+fn aged_dir(path: &std::path::Path, age: std::time::Duration) {
+    std::fs::create_dir_all(path.join("files")).unwrap();
+    std::fs::write(path.join("files/a.txt"), b"x").unwrap();
+    let base = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_796_000_000);
+    let mtime = base - age;
+    std::fs::File::open(path)
+        .unwrap()
+        .set_modified(mtime)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn maintenance_removes_old_temp_folders() {
+    let app = app_with(&[]).await;
+    let data = &app.state.cfg.data_dir;
+    // `DATA_DIR/tmp` is made at startup.
+    assert!(data.join("tmp").is_dir());
+    let hours = |n: u64| std::time::Duration::from_secs(n * 3600);
+    let old = ["pages", "themes", "media", "tmp"].map(|dir| data.join(dir).join(".tmp-x"));
+    for dir in &old {
+        aged_dir(dir, hours(2));
+    }
+    let fresh = data.join("pages/.tmp-fresh");
+    aged_dir(&fresh, std::time::Duration::from_secs(30 * 60));
+
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
+    assert_eq!(report.temp_removed, 4, "{report:?}");
+    for dir in &old {
+        assert!(!dir.exists(), "{}", dir.display());
+    }
+    assert!(fresh.join("files/a.txt").exists());
+    assert_eq!(report.failures, 0);
 }

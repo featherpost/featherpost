@@ -9,9 +9,11 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::SemaphorePermit;
 
 use crate::app::AppState;
 use crate::security::tokens;
+use crate::services::staging;
 use crate::services::users::User;
 use crate::web::cookies;
 
@@ -155,6 +157,9 @@ pub(crate) trait UploadKind {
     const TOO_LARGE: &'static str;
     /// The body went over the route limit before the file was reached.
     const TOO_LARGE_UNNAMED: &'static str;
+    /// A heavy upload (unpacked on disk): it takes the app-wide upload
+    /// slot ([`staging::upload_permit`]) before the body is read.
+    const HEAVY: bool;
 }
 
 /// A logo or page icon: at most
@@ -166,6 +171,7 @@ impl UploadKind for ImageUpload {
     const MISSING: &'static str = "error.image_missing";
     const TOO_LARGE: &'static str = "error.image_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.upload_too_large";
+    const HEAVY: bool = false;
 }
 
 /// A theme zip: at most
@@ -177,6 +183,7 @@ impl UploadKind for ThemeUpload {
     const MISSING: &'static str = "error.theme_missing";
     const TOO_LARGE: &'static str = "error.theme_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.theme_too_large";
+    const HEAVY: bool = true;
 }
 
 /// An HTML post: a `.html` / `.htm` page or a `.zip` bundle, at most
@@ -189,6 +196,7 @@ impl UploadKind for HtmlUpload {
     const MISSING: &'static str = "error.html_missing";
     const TOO_LARGE: &'static str = "error.html_upload_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.html_upload_too_large";
+    const HEAVY: bool = true;
 }
 
 /// A `multipart/form-data` upload of one file: a `_csrf` field matching the
@@ -197,10 +205,17 @@ impl UploadKind for HtmlUpload {
 /// handler can show it on the page. The file is read up to `K::MAX_BYTES`
 /// and no further: past that, the rest of the body is read and dropped (up
 /// to the route's body limit) so the answer reaches the browser.
+///
+/// A heavy kind (`K::HEAVY`) first waits for the app-wide upload slot, so
+/// at most one heavy body is read and unpacked at a time; the slot is in
+/// `permit`, for the handler to pass to the service.
 pub(crate) struct CsrfUpload<K: UploadKind = ImageUpload> {
     /// The file name the browser sent (may be empty).
     pub name: String,
     pub bytes: Result<Vec<u8>, &'static str>,
+    /// The upload slot, taken before the body was read: `Some` for heavy
+    /// kinds, `None` otherwise.
+    pub permit: Option<SemaphorePermit<'static>>,
     kind: PhantomData<K>,
 }
 
@@ -208,6 +223,28 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUpload<K> {
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        let permit = if K::HEAVY {
+            Some(staging::upload_permit().await)
+        } else {
+            None
+        };
+        let mut upload = Self::read(req, state).await?;
+        upload.permit = permit;
+        Ok(upload)
+    }
+}
+
+impl<K: UploadKind> CsrfUpload<K> {
+    /// The upload slot for the service: the one taken before the body was
+    /// read, else (a kind that is not heavy) one taken now.
+    pub async fn take_permit(&mut self) -> SemaphorePermit<'static> {
+        match self.permit.take() {
+            Some(permit) => permit,
+            None => staging::upload_permit().await,
+        }
+    }
+
+    async fn read(req: Request, state: &AppState) -> Result<Self, Response> {
         let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
         let mut form = axum::extract::Multipart::from_request(req, state)
             .await
@@ -269,16 +306,16 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUpload<K> {
         Ok(Self {
             name,
             bytes: Ok(bytes),
+            permit: None,
             kind: PhantomData,
         })
     }
-}
 
-impl<K: UploadKind> CsrfUpload<K> {
     fn refused(name: String, key: &'static str) -> Self {
         Self {
             name,
             bytes: Err(key),
+            permit: None,
             kind: PhantomData,
         }
     }

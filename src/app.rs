@@ -81,6 +81,10 @@ impl AppState {
     /// [`AppState::new`], then load the active theme (the built-in one when
     /// the chosen theme fails to load; the failure is logged).
     pub async fn start(cfg: Config, db: Db) -> anyhow::Result<Self> {
+        let tmp = cfg.tmp_dir();
+        tokio::fs::create_dir_all(&tmp)
+            .await
+            .with_context(|| format!("cannot create {}", tmp.display()))?;
         let state = Self::new(cfg, db)?;
         let parts = state.theme_parts();
         let theme = themes::load_active(&parts)
@@ -108,6 +112,16 @@ impl AppState {
             db: &self.db,
             pages_dir: self.cfg.pages_dir(),
             pages: self.pages.as_ref(),
+        }
+    }
+
+    /// The data folders the maintenance job sweeps.
+    pub fn data_dirs(&self) -> crate::jobs::maintenance::DataDirs {
+        crate::jobs::maintenance::DataDirs {
+            pages: self.cfg.pages_dir(),
+            themes: self.cfg.themes_dir(),
+            media: self.cfg.media_dir(),
+            tmp: self.cfg.tmp_dir(),
         }
     }
 

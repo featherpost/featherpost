@@ -12,6 +12,7 @@ use featherpost::repo;
 use featherpost::security::preview::sign;
 use featherpost::services::html_posts::{self, DisplayMode};
 use featherpost::services::posts::{self, Draft};
+use featherpost::services::staging;
 use featherpost::services::{ServiceError, users::User};
 use featherpost::web::frame::{LISTENER_JS, listener_hash};
 use sha2::{Digest, Sha256};
@@ -54,6 +55,7 @@ async fn draft(app: &TestApp) -> i64 {
         &user,
         "demo.html",
         Bytes::from(page_body()),
+        staging::upload_permit().await,
     )
     .await
     .unwrap()
@@ -564,6 +566,7 @@ async fn versions_store_word_count_and_excerpt() {
         id,
         "short.html",
         Bytes::from_static(b"<title>x</title><p>Just a few words here</p>"),
+        staging::upload_permit().await,
     )
     .await
     .unwrap();

@@ -2,11 +2,8 @@
 //! actions (in `posts/editor.rs`) and the pages of HTML posts (in
 //! `posts/html.rs`).
 
-use std::convert::Infallible;
-
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::HeaderMap;
-use axum::middleware::from_fn;
 use axum::response::{Html, Redirect};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
@@ -34,17 +31,13 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/admin/posts/html/new",
             get(html::new_page)
-                .merge(
-                    post(html::create).layer::<_, Infallible>(from_fn(html::one_upload_at_a_time)),
-                )
+                .post(html::create)
                 .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
         )
         .route("/admin/posts/{id}/html", get(html::show).post(html::save))
         .route(
             "/admin/posts/{id}/html/versions",
-            post(html::upload_version)
-                .layer::<_, Infallible>(from_fn(html::one_upload_at_a_time))
-                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+            post(html::upload_version).layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
         )
         .route(
             "/admin/posts/{id}/html/versions/{version}/current",
