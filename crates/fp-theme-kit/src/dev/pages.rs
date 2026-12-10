@@ -294,7 +294,7 @@ fn option_tag(value: &str, label: &str, selected: bool) -> String {
 /// the preview shows a tall placeholder to judge the frame's layout.
 pub fn frame_page() -> String {
     let body = "<div style=\"min-height:1200px;box-sizing:border-box;border:2px dashed #9a9ea6;\
-                border-radius:8px;padding:24px;background:repeating-linear-gradient(180deg,#f6f7f9 0 100px,#eceef1 100px 200px)\">\n\
+                border-radius:8px;padding:24px;color:#15171c;background:repeating-linear-gradient(180deg,#f6f7f9 0 100px,#eceef1 100px 200px)\">\n\
                 <h1>HTML post</h1>\n\
                 <p>The post's own page appears here on the blog. This placeholder is about 1 200 px tall.</p>\n\
                 </div>\n";
