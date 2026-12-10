@@ -96,7 +96,7 @@ In Docker: `docker compose exec featherpost featherpost create-admin --username 
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
-`featherpost theme check` needs no configuration or database, so it also runs from the image: `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
+`featherpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
 
 ## Theme kit
 

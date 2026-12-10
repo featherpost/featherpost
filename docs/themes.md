@@ -374,7 +374,7 @@ print the same report, as text (`path:line: message`) or JSON. The check
 stops at the first error, as the upload does; warnings (no screenshot, no
 licence, no readme, a missing string, a zip near the size limit) are
 listed in full. `--strict` turns warnings into a refusal. The server's
-command also runs from the Docker image
+command also runs from the Docker image (from v0.2)
 (`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`).
 
 **`fptk pack <dir> [--out P] [--force]`** checks the folder and writes the

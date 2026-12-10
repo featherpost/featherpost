@@ -167,12 +167,13 @@ fptk check my-theme-0.1.0.zip  # or a zip
 `fptk check` runs the admin upload's checks. A folder is packed in memory,
 exactly as `fptk pack` would pack it, and that zip is checked. A theme that
 passes is a theme the admin accepts. Like the upload, the check stops at the
-first error. It lists every warning.
+first error. It lists every warning. For example, for a theme made with
+`fptk new` (sizes depend on your files):
 
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.7 KiB unpacked (limits: 500 files, 50 MiB)
+  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
   zip       68.0 KiB (limit 20 MiB)
   samples   11 pages x 2 option sets x 2 languages x 2 brandings = 88 renders
 OK: the admin will accept this theme
@@ -181,7 +182,7 @@ OK: the admin will accept this theme
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.7 KiB unpacked (limits: 500 files, 50 MiB)
+  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
   zip       68.0 KiB (limit 20 MiB)
 error: templates/post.html:14: undefined value: `post.titel` is undefined
    14 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
@@ -262,7 +263,8 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
 
 Reports go to stdout. I/O problems print `error: …` on stderr.
 
-**In CI.** A GitHub Actions workflow for a theme repository:
+**In CI.** A GitHub Actions workflow for a theme repository. It installs
+`fptk` from a second checkout of the Featherpost repository:
 
 ```yaml
 name: Theme
@@ -278,8 +280,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: featherpost/featherpost
-          ref: fp-theme-kit-v0.1.0
+          ref: main          # or a commit SHA
           path: featherpost
+          # While the repository is private: a token with read access to it.
+          token: ${{ secrets.FEATHERPOST_READ_TOKEN }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
@@ -290,14 +294,25 @@ jobs:
         run: fptk check --strict theme
 ```
 
+- `ref: main` follows the newest kit. Once `fp-theme-kit-vX.Y.Z` tags are
+  published, pin one instead (`ref: fp-theme-kit-v0.1.0`), so a new kit
+  never changes your CI without you choosing it.
+- The default `GITHUB_TOKEN` can read only the theme's own repository. While
+  the Featherpost repository is private, store a token that can read it (a
+  fine-grained personal access token with read access to its contents) as a
+  secret of the theme repository, here `FEATHERPOST_READ_TOKEN`, and pass it
+  as `token`. For a public repository, leave the `token` line out.
+
 ## 6. The same check in Featherpost
 
 The server runs the same check, with the same code and output:
 
 ```bash
 featherpost theme check my-theme [--json] [--strict]
-docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme
+docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme   # image 0.2 or later
 ```
+
+`theme check` is in the image from v0.2; the 0.1 image does not have it.
 
 It reads no configuration and opens no database, so it works on any
 machine with the binary or the image. A blog owner can use it to check a
