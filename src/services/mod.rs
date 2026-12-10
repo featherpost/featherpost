@@ -51,6 +51,17 @@ pub enum ServiceError {
     Internal(#[from] anyhow::Error),
 }
 
+impl From<archive::ArchiveError> for ServiceError {
+    /// An unsafe or oversized zip is refused with its catalog key; the
+    /// offending path, if any, fills `{detail}`.
+    fn from(err: archive::ArchiveError) -> Self {
+        Self::Refused {
+            key: err.key(),
+            detail: err.path().map(str::to_string),
+        }
+    }
+}
+
 /// Clears the public page cache after a change to what the site renders.
 /// Implemented by the page cache in `app.rs` (services may not use it).
 pub trait ClearPages: Send + Sync {

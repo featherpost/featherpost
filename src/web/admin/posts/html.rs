@@ -5,9 +5,11 @@
 //! uses.
 
 use axum::Extension;
-use axum::extract::{Query, State};
+use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
+use bytes::Bytes;
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
@@ -28,6 +30,15 @@ use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, HtmlUplo
 /// refused, but the rest of the body is read and dropped up to this limit
 /// so the browser shows the size message rather than a reset connection.
 pub(super) const UPLOAD_LIMIT: usize = HTML_ZIP_MAX + 1024 * 1024;
+
+/// Layer of the two upload routes: one HTML upload at a time, holding the
+/// slot from before the body is read until the answer is ready, so at most
+/// one upload body and one unpacking are in memory (see
+/// [`html_posts::upload_permit`]). A second upload waits.
+pub(super) async fn one_upload_at_a_time(req: Request, next: Next) -> Response {
+    let _permit = html_posts::upload_permit().await;
+    next.run(req).await
+}
 
 /// What the file inputs accept.
 const ACCEPT: &str = ".html,.htm,.zip";
@@ -103,9 +114,10 @@ pub(crate) async fn create(
         current: &current,
         csrf: &csrf,
     };
-    let error = match &upload.bytes {
+    let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
         Ok(bytes) => {
+            let bytes = Bytes::from(bytes);
             match html_posts::create(&state.html_parts(), &current.user, &upload.name, bytes).await
             {
                 Ok(id) => return Ok(to_page(id, "?saved=created")),
@@ -238,14 +250,14 @@ pub(crate) async fn upload_version(
         current: &current,
         csrf: &csrf,
     };
-    let error = match &upload.bytes {
+    let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
         Ok(bytes) => match html_posts::add_version(
             &state.html_parts(),
             &current.user,
             id,
             &upload.name,
-            bytes,
+            Bytes::from(bytes),
         )
         .await
         {

@@ -426,7 +426,7 @@ pub async fn purge(db: &Db, pages_dir: &Path, actor: &User, id: i64) -> Result<(
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     if post.kind == "html" {
-        html_posts::remove_files(pages_dir, id);
+        html_posts::remove_files(pages_dir, id).await;
     }
     Ok(())
 }

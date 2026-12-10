@@ -4,6 +4,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use bytes::Bytes;
 use common::*;
 use featherpost::repo;
 use featherpost::security::preview;
@@ -60,9 +61,14 @@ fn bundle() -> Vec<u8> {
 
 /// A draft HTML post made from [`bundle`]; returns its ID.
 async fn draft(app: &TestApp, user: &User) -> i64 {
-    html_posts::create(&app.state.html_parts(), user, "site.zip", &bundle())
-        .await
-        .unwrap()
+    html_posts::create(
+        &app.state.html_parts(),
+        user,
+        "site.zip",
+        Bytes::from(bundle()),
+    )
+    .await
+    .unwrap()
 }
 
 async fn published(app: &TestApp, user: &User) -> i64 {
@@ -239,6 +245,31 @@ async fn single_and_local_serve_under_p_with_the_sandbox_policy() {
 }
 
 #[tokio::test]
+async fn a_scheduled_post_is_not_public_until_it_is_published() {
+    for (app, host, csp, base) in [
+        (split_app().await, PAGES, SPLIT_CSP, ""),
+        (single_app().await, BLOG, SANDBOX_CSP, "/p"),
+    ] {
+        let user = user(&app).await;
+        let id = draft(&app, &user).await;
+        let now = jiff::Timestamp::now();
+        let at = now + jiff::SignedDuration::from_hours(1);
+        posts::schedule(&app.db, &user, id, at, now).await.unwrap();
+        assert_eq!(posts::get(&app.db, id).await.unwrap().status, "scheduled");
+        let path = format!("{base}/{id}/v1/index.html");
+        assert_not_found(&get(&app, host, &path).await, csp, "scheduled");
+        assert_not_found(
+            &get(&app, host, &format!("{base}/{id}/v1/style.css")).await,
+            csp,
+            "scheduled asset",
+        );
+
+        posts::publish_due(&app.db, at).await.unwrap();
+        assert_eq!(get(&app, host, &path).await.0, StatusCode::OK, "{base}");
+    }
+}
+
+#[tokio::test]
 async fn only_the_current_version_of_a_published_live_post_is_public() {
     let app = split_app().await;
     let user = user(&app).await;
@@ -249,9 +280,15 @@ async fn only_the_current_version_of_a_published_live_post_is_public() {
     posts::publish(&app.db, &user, id).await.unwrap();
     assert_eq!(get(&app, PAGES, &v1).await.0, StatusCode::OK);
 
-    html_posts::add_version(&app.state.html_parts(), &user, id, "p.html", b"<p>2</p>")
-        .await
-        .unwrap();
+    html_posts::add_version(
+        &app.state.html_parts(),
+        &user,
+        id,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>2</p>"),
+    )
+    .await
+    .unwrap();
     assert_not_found(&get(&app, PAGES, &v1).await, SPLIT_CSP, "old version");
     let v2 = get(&app, PAGES, &format!("/{id}/v2/index.html")).await;
     assert_eq!(v2.0, StatusCode::OK);
@@ -293,9 +330,15 @@ async fn a_preview_token_serves_any_version_of_a_live_post() {
     let app = split_app().await;
     let user = user(&app).await;
     let id = draft(&app, &user).await;
-    html_posts::add_version(&app.state.html_parts(), &user, id, "p.html", b"<p>2</p>")
-        .await
-        .unwrap();
+    html_posts::add_version(
+        &app.state.html_parts(),
+        &user,
+        id,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>2</p>"),
+    )
+    .await
+    .unwrap();
 
     let url = pages::preview_page_url(&app.state, id, 1, "index.html");
     let prefix = format!("https://{PAGES}/t/");

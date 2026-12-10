@@ -337,6 +337,7 @@
 "error.html_no_entry" = "Tệp zip không có index.html ở thư mục ngoài cùng, cũng không có đúng một tệp .html ở đó để dùng thay."
 "error.html_too_large" = "Tệp zip lớn hơn 100 MB."
 "error.html_file_too_large" = "Tệp HTML lớn hơn 10 MB."
+"error.html_entry_too_large" = "{detail} lớn hơn 10 MB; mỗi tệp HTML trong tệp zip phải từ 10 MB trở xuống."
 
 # Themes
 "themes.upload" = "Tải theme .zip lên"

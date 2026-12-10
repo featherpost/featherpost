@@ -337,6 +337,7 @@
 "error.html_no_entry" = "The zip has no index.html at its top level, and no single .html file there to use instead."
 "error.html_too_large" = "The zip file is larger than 100 MB."
 "error.html_file_too_large" = "The HTML file is larger than 10 MB."
+"error.html_entry_too_large" = "{detail} is larger than 10 MB; HTML files in a bundle must be 10 MB or smaller."
 
 # Themes
 "themes.upload" = "Upload theme .zip"

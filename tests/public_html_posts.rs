@@ -6,6 +6,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use base64::Engine;
+use bytes::Bytes;
 use common::*;
 use featherpost::repo;
 use featherpost::security::preview::sign;
@@ -52,7 +53,7 @@ async fn draft(app: &TestApp) -> i64 {
         &app.state.html_parts(),
         &user,
         "demo.html",
-        page_body().as_bytes(),
+        Bytes::from(page_body()),
     )
     .await
     .unwrap()
@@ -562,7 +563,7 @@ async fn versions_store_word_count_and_excerpt() {
         &user,
         id,
         "short.html",
-        b"<title>x</title><p>Just a few words here</p>",
+        Bytes::from_static(b"<title>x</title><p>Just a few words here</p>"),
     )
     .await
     .unwrap();

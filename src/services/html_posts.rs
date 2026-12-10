@@ -11,11 +11,12 @@ use bytes::Bytes;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::db::Db;
 use crate::repo;
 use crate::repo::html_pages::{NewVersion, VersionRow};
-use crate::services::archive::{self, Entry, Limits};
+use crate::services::archive::{self, Limits};
 use crate::services::posts::{self, MAX_TITLE_CHARS, Post};
 use crate::services::search::fold_d;
 use crate::services::users::User;
@@ -89,13 +90,15 @@ impl DisplayMode {
     }
 }
 
-/// A checked upload, before anything is written.
+/// A checked upload, written to its staging folder.
 #[derive(Debug)]
 pub struct Bundle {
     /// Path of the entry page among `files`.
     pub entry: String,
-    /// The files to store (allowed extensions only).
-    pub files: Vec<Entry>,
+    /// Paths of the files stored (allowed extensions only).
+    pub files: Vec<String>,
+    /// Bytes stored.
+    pub size_bytes: u64,
     /// Paths not stored because of their type, sorted.
     pub skipped: Vec<String>,
     /// The first `<title>` of the entry page, decoded and trimmed.
@@ -244,64 +247,102 @@ fn is_html(path: &str) -> bool {
     matches!(extension(path).as_str(), "html" | "htm")
 }
 
-/// Check an upload: a single `.html`/`.htm` file (stored as `index.html`)
-/// or a `.zip` bundle (unpacked safely; files of other types skipped). The
-/// entry page is `index.html` (or `index.htm`) at the root, else the only
-/// `.html`/`.htm` file at the root. Refusals are `ServiceError::Refused`
-/// with an admin catalog key (`error.html_*`, `error.zip_*`).
-pub fn check_bundle(upload_name: &str, bytes: &[u8]) -> Result<Bundle, ServiceError> {
+/// Check an upload and write the files it keeps to `dir` (created here): a
+/// single `.html`/`.htm` file (stored as `index.html`) or a `.zip` bundle
+/// (unpacked safely one file at a time, straight to disk; files of other
+/// types skipped). The entry page is `index.html` (or `index.htm`) at the
+/// root, else the only `.html`/`.htm` file at the root; it is the only file
+/// read back into memory. Every HTML file is at most [`HTML_FILE_MAX`].
+/// Refusals are `ServiceError::Refused` with an admin catalog key
+/// (`error.html_*`, `error.zip_*`). On any error `dir` is removed.
+pub fn unpack(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, ServiceError> {
+    unpack_into(upload_name, bytes, dir).inspect_err(|_| staging::remove_dir(dir))
+}
+
+fn unpack_into(upload_name: &str, bytes: &[u8], dir: &Path) -> Result<Bundle, ServiceError> {
     let name = base_name(upload_name);
-    let (entry, files, skipped) = match extension(name).as_str() {
+    match extension(name).as_str() {
         "html" | "htm" => {
             if bytes.len() > HTML_FILE_MAX {
                 return Err(refused("error.html_file_too_large"));
             }
-            let file = Entry {
-                path: SINGLE_ENTRY.to_string(),
-                bytes: Bytes::copy_from_slice(bytes),
-            };
-            (SINGLE_ENTRY.to_string(), vec![file], Vec::new())
+            let size_bytes = staging::write_files(dir, [(SINGLE_ENTRY, bytes)])?;
+            let PageText { title, text } = page_text(bytes);
+            Ok(Bundle {
+                entry: SINGLE_ENTRY.to_string(),
+                files: vec![SINGLE_ENTRY.to_string()],
+                size_bytes,
+                skipped: Vec::new(),
+                title,
+                text,
+            })
         }
         "zip" => {
             if bytes.len() > HTML_ZIP_MAX {
                 return Err(refused("error.html_too_large"));
             }
-            let entries = archive::read_zip(bytes, &HTML_ZIP_LIMITS).map_err(|err| {
-                ServiceError::Refused {
-                    key: err.key(),
-                    detail: err.path().map(str::to_string),
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("cannot create {}", dir.display()))?;
+            let (mut files, mut skipped, mut size_bytes) = (Vec::new(), Vec::new(), 0);
+            archive::visit_zip(bytes, &HTML_ZIP_LIMITS, |path, reader| {
+                if !ALLOWED_EXTENSIONS.contains(&extension(path).as_str()) {
+                    skipped.push(path.to_string());
+                    return Ok(());
                 }
+                let html = is_html(path);
+                let cap = if html {
+                    HTML_FILE_MAX as u64 + 1
+                } else {
+                    u64::MAX
+                };
+                let written = write_entry(dir, path, &mut std::io::Read::take(reader, cap))?;
+                if html && written > HTML_FILE_MAX as u64 {
+                    return Err(ServiceError::Refused {
+                        key: "error.html_entry_too_large",
+                        detail: Some(path.to_string()),
+                    });
+                }
+                size_bytes += written;
+                files.push(path.to_string());
+                Ok(())
             })?;
-            let (files, skipped): (Vec<Entry>, Vec<Entry>) = entries
-                .into_iter()
-                .partition(|e| ALLOWED_EXTENSIONS.contains(&extension(&e.path).as_str()));
-            let mut skipped: Vec<String> = skipped.into_iter().map(|e| e.path).collect();
             skipped.sort();
             let entry = find_entry(&files).ok_or_else(|| refused("error.html_no_entry"))?;
-            (entry, files, skipped)
+            let page_path = dir.join(&entry);
+            let page = std::fs::read(&page_path)
+                .with_context(|| format!("cannot read {}", page_path.display()))?;
+            let PageText { title, text } = page_text(&page);
+            Ok(Bundle {
+                entry,
+                files,
+                size_bytes,
+                skipped,
+                title,
+                text,
+            })
         }
-        _ => return Err(refused("error.html_type")),
-    };
-    let page = files
-        .iter()
-        .find(|f| f.path == entry)
-        .map(|f| f.bytes.clone())
-        .unwrap_or_default();
-    let PageText { title, text } = page_text(&page);
-    Ok(Bundle {
-        entry,
-        files,
-        skipped,
-        title,
-        text,
-    })
+        _ => Err(refused("error.html_type")),
+    }
+}
+
+/// Write one file of a bundle at `path` (checked by `archive`: relative,
+/// no `..`) under `dir`. Returns the bytes written.
+fn write_entry(dir: &Path, path: &str, reader: &mut impl std::io::Read) -> anyhow::Result<u64> {
+    let target = dir.join(path);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    let mut file = std::fs::File::create(&target)
+        .with_context(|| format!("cannot write {}", target.display()))?;
+    std::io::copy(reader, &mut file).with_context(|| format!("cannot write {}", target.display()))
 }
 
 /// The entry page among the stored files of a bundle.
-fn find_entry(files: &[Entry]) -> Option<String> {
+fn find_entry(files: &[String]) -> Option<String> {
     let root: Vec<&str> = files
         .iter()
-        .map(|f| f.path.as_str())
+        .map(String::as_str)
         .filter(|p| !p.contains('/'))
         .collect();
     for index in ["index.html", "index.htm"] {
@@ -525,26 +566,36 @@ struct Staged {
     excerpt: String,
 }
 
+/// One HTML upload is unpacked at a time: each may hold a 100 MiB body and
+/// write up to 200 MiB, so two at once would double the memory and disk
+/// churn. A second upload waits for the first.
+static UPLOADS: Semaphore = Semaphore::const_new(1);
+
+/// Wait for the HTML upload slot. The admin upload routes hold it from
+/// before the request body is read until the answer is ready.
+pub async fn upload_permit() -> SemaphorePermit<'static> {
+    // The semaphore is never closed.
+    UPLOADS
+        .acquire()
+        .await
+        .expect("upload semaphore is never closed")
+}
+
 /// Check the upload and write its files to `pages/.tmp-<random>/`, off
-/// the async threads. Nothing is written when the check fails.
-async fn stage(pages_dir: &Path, upload_name: &str, bytes: &[u8]) -> Result<Staged, ServiceError> {
+/// the async threads. Nothing is left on disk when the check fails.
+async fn stage(pages_dir: &Path, upload_name: &str, bytes: Bytes) -> Result<Staged, ServiceError> {
     let (pages_dir, name) = (pages_dir.to_path_buf(), upload_name.to_string());
-    let bytes = Bytes::copy_from_slice(bytes);
     tokio::task::spawn_blocking(move || {
-        let bundle = check_bundle(&name, &bytes)?;
+        let tmp = staging::temp_dir_in(&pages_dir);
+        let bundle = unpack(&name, &bytes, &tmp)?;
         let sha256 = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let tmp = staging::temp_dir_in(&pages_dir);
-        let size_bytes = staging::write_files(
-            &tmp,
-            bundle.files.iter().map(|f| (f.path.as_str(), &f.bytes[..])),
-        )?;
         Ok(Staged {
             tmp,
             entry: bundle.entry,
-            size_bytes,
+            size_bytes: bundle.size_bytes,
             file_count: bundle.files.len() as u64,
             sha256,
             skipped: bundle.skipped,
@@ -590,7 +641,10 @@ async fn add_staged(
     // The row did not exist, so a folder already there is left over from an
     // interrupted upload: it is replaced.
     let target = version_dir(pages_dir, post_id, version);
-    staging::move_into_place(&staged.tmp, &target)?;
+    let (tmp, to) = (staged.tmp.clone(), target.clone());
+    tokio::task::spawn_blocking(move || staging::move_into_place(&tmp, &to))
+        .await
+        .map_err(internal)??;
     Ok((version, target))
 }
 
@@ -637,7 +691,7 @@ pub async fn create(
     parts: &HtmlParts<'_>,
     actor: &User,
     upload_name: &str,
-    bytes: &[u8],
+    bytes: Bytes,
 ) -> Result<i64, ServiceError> {
     let staged = stage(&parts.pages_dir, upload_name, bytes).await?;
     let result = create_staged(parts, actor, upload_name, &staged).await;
@@ -690,7 +744,7 @@ pub async fn add_version(
     actor: &User,
     post_id: i64,
     upload_name: &str,
-    bytes: &[u8],
+    bytes: Bytes,
 ) -> Result<(), ServiceError> {
     // Checked first so a refused post costs no unpacking; checked again
     // inside the transaction.
@@ -971,9 +1025,13 @@ async fn editable_html_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, 
     editable(repo::posts::find(&mut *tx, id).await?)
 }
 
-/// Remove the files of a purged HTML post (after its rows are gone).
-pub(crate) fn remove_files(pages_dir: &Path, post_id: i64) {
-    staging::remove_dir(&post_dir(pages_dir, post_id));
+/// Remove the files of a purged HTML post (after its rows are gone), off
+/// the async threads.
+pub(crate) async fn remove_files(pages_dir: &Path, post_id: i64) {
+    let dir = post_dir(pages_dir, post_id);
+    if let Err(err) = tokio::task::spawn_blocking(move || staging::remove_dir(&dir)).await {
+        tracing::warn!(post_id, error = %err, "cannot remove the files of a purged post");
+    }
 }
 
 #[cfg(test)]
@@ -992,6 +1050,23 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
+    /// Unpack into a fresh folder that is dropped with the test.
+    fn check_bundle(name: &str, bytes: &[u8]) -> Result<Bundle, ServiceError> {
+        let root = tempfile::tempdir().unwrap();
+        unpack(name, bytes, &root.path().join("v"))
+    }
+
+    fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in files {
+            w.start_file(*name, opts).unwrap();
+            w.write_all(data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+
     fn key(result: Result<Bundle, ServiceError>) -> &'static str {
         match result {
             Err(ServiceError::Refused { key, .. }) => key,
@@ -1000,7 +1075,7 @@ mod tests {
     }
 
     fn paths(bundle: &Bundle) -> Vec<&str> {
-        let mut p: Vec<&str> = bundle.files.iter().map(|f| f.path.as_str()).collect();
+        let mut p: Vec<&str> = bundle.files.iter().map(String::as_str).collect();
         p.sort();
         p
     }
@@ -1106,6 +1181,65 @@ mod tests {
     }
 
     #[test]
+    fn a_zip_is_written_to_the_folder_file_by_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("v");
+        let zip = zip_of(&[
+            ("site/index.html", b"<title>T</title><p>hello</p>"),
+            ("site/css/a.css", b"p{}"),
+            ("site/tool.exe", b"MZ"),
+        ]);
+        let bundle = unpack("b.zip", &zip, &dir).unwrap();
+        assert_eq!(bundle.entry, "index.html");
+        assert_eq!(bundle.size_bytes, 28 + 3);
+        assert_eq!(bundle.title.as_deref(), Some("T"));
+        assert_eq!(bundle.text, "hello");
+        assert_eq!(std::fs::read(dir.join("css/a.css")).unwrap(), b"p{}");
+        assert!(!dir.join("tool.exe").exists());
+    }
+
+    #[test]
+    fn html_files_in_a_zip_over_10_mib_are_refused() {
+        let big = vec![b' '; HTML_FILE_MAX + 1];
+        for path in ["index.html", "pages/big.HTM"] {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("v");
+            let zip = if path == "index.html" {
+                stored_zip(&[("a.css", b"p{}"), (path, &big)])
+            } else {
+                stored_zip(&[("a.css", b"p{}"), ("index.html", b"x"), (path, &big)])
+            };
+            match unpack("b.zip", &zip, &dir) {
+                Err(ServiceError::Refused { key, detail }) => {
+                    assert_eq!(key, "error.html_entry_too_large");
+                    assert_eq!(detail.as_deref(), Some(path));
+                }
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+            assert!(!dir.exists(), "{path}: the folder is removed");
+        }
+        // At the limit is fine, and other files may be larger.
+        let at_limit = vec![b' '; HTML_FILE_MAX];
+        let zip = stored_zip(&[("index.html", &at_limit), ("v.mp3", &big)]);
+        assert!(check_bundle("b.zip", &zip).is_ok());
+    }
+
+    #[test]
+    fn a_refused_zip_leaves_no_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("v");
+        // The first file is written before the ratio bomb is found.
+        let zip = zip_of(&[("index.html", b"x"), ("zeros.css", &vec![0u8; 1024 * 1024])]);
+        assert_eq!(key(unpack("b.zip", &zip, &dir)), "error.zip_ratio");
+        assert!(!dir.exists());
+        assert_eq!(key(unpack("b.zip", b"nope", &dir)), "error.zip_not_zip");
+        assert!(!dir.exists());
+        let zip = zip_of(&[("a.html", b"a"), ("b.html", b"b")]);
+        assert_eq!(key(unpack("b.zip", &zip, &dir)), "error.html_no_entry");
+        assert!(!dir.exists());
+    }
+
+    #[test]
     fn title_and_text_skip_code_and_decode_entities() {
         let page = br#"<!DOCTYPE html><html><head>
             <TITLE> Fish &amp; Chips &#8212; &#x41;&lt;b&gt; </TITLE>
@@ -1199,6 +1333,7 @@ mod tests {
             "error.html_no_entry",
             "error.html_too_large",
             "error.html_file_too_large",
+            "error.html_entry_too_large",
         ] {
             for locale in [Locale::En, Locale::Vi] {
                 assert!(translate(locale, key).is_some(), "{key} {locale:?}");

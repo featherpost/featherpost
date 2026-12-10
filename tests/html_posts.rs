@@ -1,6 +1,7 @@
 //! HTML posts (services::html_posts) against a real database and data
 //! folder: create, versions, rollback, display mode, trash and purge.
 
+use bytes::Bytes;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -123,9 +124,14 @@ const PAGE: &[u8] = b"<!doctype html><html><head><title>S\xc3\xb3ng &amp; gi\xc3
 #[tokio::test]
 async fn create_from_a_single_file_makes_a_draft_with_version_one() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "page.html", PAGE)
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "page.html",
+        Bytes::copy_from_slice(PAGE),
+    )
+    .await
+    .unwrap();
     let post = repo::posts::find(&e.db.read, id).await.unwrap().unwrap();
     assert_eq!(post.kind, "html");
     assert_eq!(post.status, "draft");
@@ -169,9 +175,14 @@ async fn create_from_a_zip_lists_skipped_files() {
         ("site/run.exe", b"MZ"),
         ("site/notes.docx", b"x"),
     ]);
-    let id = html_posts::create(&e.parts(), &e.user, "My Site.zip", &zip)
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "My Site.zip",
+        Bytes::copy_from_slice(&zip),
+    )
+    .await
+    .unwrap();
     let post = repo::posts::find(&e.db.read, id).await.unwrap().unwrap();
     // No <title>: the file name without its extension.
     assert_eq!(post.title, "My Site");
@@ -188,9 +199,14 @@ async fn create_from_a_zip_lists_skipped_files() {
 #[tokio::test]
 async fn refused_uploads_store_nothing() {
     let e = env().await;
-    let err = html_posts::create(&e.parts(), &e.user, "a.pdf", b"%PDF")
-        .await
-        .unwrap_err();
+    let err = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "a.pdf",
+        Bytes::copy_from_slice(b"%PDF"),
+    )
+    .await
+    .unwrap_err();
     assert!(
         matches!(
             err,
@@ -202,7 +218,7 @@ async fn refused_uploads_store_nothing() {
         "{err:?}"
     );
     let zip = zip_of(&[("a.html", b"a"), ("b.html", b"b")]);
-    let err = html_posts::create(&e.parts(), &e.user, "x.zip", &zip)
+    let err = html_posts::create(&e.parts(), &e.user, "x.zip", Bytes::copy_from_slice(&zip))
         .await
         .unwrap_err();
     assert!(
@@ -226,16 +242,24 @@ async fn refused_uploads_store_nothing() {
 #[tokio::test]
 async fn add_version_and_rollback_keep_every_version() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "p.html", b"<p>first wombat</p>")
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>first wombat</p>"),
+    )
+    .await
+    .unwrap();
     let before = e.clears();
     html_posts::add_version(
         &e.parts(),
         &e.user,
         id,
         "p.zip",
-        &zip_of(&[("index.html", b"<p>second numbat</p>"), ("app.js", b"1")]),
+        Bytes::from(zip_of(&[
+            ("index.html", b"<p>second numbat</p>"),
+            ("app.js", b"1"),
+        ])),
     )
     .await
     .unwrap();
@@ -294,12 +318,23 @@ async fn add_version_and_rollback_keep_every_version() {
 #[tokio::test]
 async fn a_refused_version_changes_nothing() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "p.html", b"<p>x</p>")
-        .await
-        .unwrap();
-    let err = html_posts::add_version(&e.parts(), &e.user, id, "p.txt", b"x")
-        .await
-        .unwrap_err();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>x</p>"),
+    )
+    .await
+    .unwrap();
+    let err = html_posts::add_version(
+        &e.parts(),
+        &e.user,
+        id,
+        "p.txt",
+        Bytes::copy_from_slice(b"x"),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, ServiceError::Refused { .. }), "{err:?}");
     assert_eq!(html_posts::versions(&e.db, id).await.unwrap().len(), 1);
     assert_eq!(
@@ -319,7 +354,14 @@ async fn text_posts_are_not_html_posts() {
     );
     assert!(post.current_html_version_id.is_none());
     assert!(matches!(
-        html_posts::add_version(&e.parts(), &e.user, id, "p.html", b"x").await,
+        html_posts::add_version(
+            &e.parts(),
+            &e.user,
+            id,
+            "p.html",
+            Bytes::copy_from_slice(b"x")
+        )
+        .await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
@@ -335,9 +377,14 @@ async fn text_posts_are_not_html_posts() {
 #[tokio::test]
 async fn display_mode_is_saved() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "p.html", b"<p>x</p>")
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>x</p>"),
+    )
+    .await
+    .unwrap();
     let before = e.clears();
     html_posts::set_display_mode(&e.parts(), &e.user, id, DisplayMode::Fullscreen)
         .await
@@ -353,12 +400,23 @@ async fn display_mode_is_saved() {
 #[tokio::test]
 async fn public_version_is_only_the_current_version_of_a_published_post() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "p.html", b"<title>T</title>")
-        .await
-        .unwrap();
-    html_posts::add_version(&e.parts(), &e.user, id, "p.html", b"<p>2</p>")
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "p.html",
+        Bytes::copy_from_slice(b"<title>T</title>"),
+    )
+    .await
+    .unwrap();
+    html_posts::add_version(
+        &e.parts(),
+        &e.user,
+        id,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>2</p>"),
+    )
+    .await
+    .unwrap();
     // Draft: nothing is public.
     assert!(
         html_posts::public_version(&e.db, id, 2)
@@ -409,21 +467,44 @@ async fn public_version_is_only_the_current_version_of_a_published_post() {
 #[tokio::test]
 async fn trash_keeps_the_files_and_purge_removes_them() {
     let e = env().await;
-    let id = html_posts::create(&e.parts(), &e.user, "p.html", b"<p>x</p>")
-        .await
-        .unwrap();
-    html_posts::add_version(&e.parts(), &e.user, id, "p.html", b"<p>y</p>")
-        .await
-        .unwrap();
-    let other = html_posts::create(&e.parts(), &e.user, "q.html", b"<p>z</p>")
-        .await
-        .unwrap();
+    let id = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>x</p>"),
+    )
+    .await
+    .unwrap();
+    html_posts::add_version(
+        &e.parts(),
+        &e.user,
+        id,
+        "p.html",
+        Bytes::copy_from_slice(b"<p>y</p>"),
+    )
+    .await
+    .unwrap();
+    let other = html_posts::create(
+        &e.parts(),
+        &e.user,
+        "q.html",
+        Bytes::copy_from_slice(b"<p>z</p>"),
+    )
+    .await
+    .unwrap();
     let dir = e.pages_dir().join(id.to_string());
     posts::trash(&e.db, &e.user, id).await.unwrap();
     assert_eq!(files_under(&dir).len(), 2);
     // A trashed post takes no new versions.
     assert!(matches!(
-        html_posts::add_version(&e.parts(), &e.user, id, "p.html", b"z").await,
+        html_posts::add_version(
+            &e.parts(),
+            &e.user,
+            id,
+            "p.html",
+            Bytes::copy_from_slice(b"z")
+        )
+        .await,
         Err(ServiceError::Conflict("in_trash"))
     ));
     posts::restore(&e.db, &e.user, id).await.unwrap();

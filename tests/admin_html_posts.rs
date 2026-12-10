@@ -22,6 +22,19 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     )
 }
 
+/// A zip whose files are stored without compression.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write;
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in files {
+        w.start_file(*name, opts).unwrap();
+        w.write_all(data).unwrap();
+    }
+    w.finish().unwrap().into_inner()
+}
+
 /// A bundle with a page, a stylesheet and two files of refused types.
 fn bundle() -> Vec<u8> {
     zip(&[
@@ -196,10 +209,89 @@ async fn a_single_html_file_becomes_a_post_without_skipped_files() {
 }
 
 #[tokio::test]
+async fn html_uploads_run_one_at_a_time() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = create(&app, &cookie).await;
+    for (path, expected) in [
+        ("/admin/posts/html/new".to_string(), None),
+        (
+            format!("/admin/posts/{id}/html/versions"),
+            Some(format!("/admin/posts/{id}/html?saved=version")),
+        ),
+    ] {
+        let held = html_posts::upload_permit().await;
+        let pending = upload(&app, &cookie, &path, "p.html", b"<p>second</p>");
+        tokio::pin!(pending);
+        // The second upload waits while another one holds the slot.
+        let early = tokio::time::timeout(std::time::Duration::from_millis(300), &mut pending).await;
+        assert!(early.is_err(), "{path}: answered while another upload ran");
+        drop(held);
+        let reply = pending.await;
+        assert_eq!(reply.0, StatusCode::SEE_OTHER, "{path}: {}", reply.2);
+        if let Some(expected) = expected {
+            assert_eq!(location(&reply), expected);
+        }
+    }
+    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn html_write_routes_ignore_text_posts() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let text = text_post(&app, "Plain", "plain").await;
+    let before = format!("{:?}", posts::get(&app.db, text).await.unwrap());
+    let audits = |app: &TestApp| {
+        let db = app.db.read.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM audit_log")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+    let audit_count = audits(&app).await;
+
+    for action in ["save", "publish"] {
+        let reply = post(
+            &app,
+            &cookie,
+            &format!("/admin/posts/{text}/html"),
+            &meta_form("Changed", "changed", "fullscreen", action),
+        )
+        .await;
+        assert_eq!(reply.0, StatusCode::NOT_FOUND, "{action}: {}", reply.2);
+    }
+    let reply = upload(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{text}/html/versions"),
+        "p.html",
+        b"<p>x</p>",
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND, "{}", reply.2);
+    let reply = post(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{text}/html/versions/1/current"),
+        &form(&[]),
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND, "{}", reply.2);
+
+    let after = format!("{:?}", posts::get(&app.db, text).await.unwrap());
+    assert_eq!(before, after);
+    assert_eq!(audits(&app).await, audit_count);
+    assert!(!app.state.cfg.pages_dir().join(text.to_string()).exists());
+}
+
+#[tokio::test]
 async fn refused_uploads_say_why_and_store_nothing() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
-    let cases: [(&str, Vec<u8>, &str); 4] = [
+    let cases: [(&str, Vec<u8>, &str); 5] = [
         (
             "doc.pdf",
             b"%PDF".to_vec(),
@@ -219,6 +311,14 @@ async fn refused_uploads_say_why_and_store_nothing() {
             "big.html",
             vec![b'a'; HTML_FILE_MAX + 1],
             "The HTML file is larger than 10 MB.",
+        ),
+        (
+            "x.zip",
+            stored_zip(&[
+                ("index.html", b"<p>x</p>"),
+                ("pages/big.html", &vec![b'a'; HTML_FILE_MAX + 1]),
+            ]),
+            "pages&#x2f;big.html is larger than 10 MB; HTML files in a bundle must be 10 MB or smaller.",
         ),
     ];
     for (name, bytes, message) in cases {
