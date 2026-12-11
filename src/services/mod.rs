@@ -4,6 +4,7 @@ use fp_theme::archive::ArchiveError;
 
 pub mod auth;
 pub mod dashboard;
+pub mod fonts;
 pub mod html_posts;
 pub mod image_clean;
 pub mod images;

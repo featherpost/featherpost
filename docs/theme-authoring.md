@@ -67,15 +67,16 @@ my-theme/
 │   ├── _post_item.html one row in a list of posts
 │   └── _paging.html    newer and older links
 └── assets/
-    ├── style.css       all the styles: light and dark, the post body, the font classes
+    ├── style.css       all the styles: light and dark, the post body, the font variables
     ├── icon.svg        the page icon when the blog has none
     └── screenshot.png  the picture on the theme's card in the admin, 1280 × 800
 ```
 
 Every template starts with a comment listing the variables it reads. The
 starter has one option of each type: `accent` (colour), `width` (select),
-`show_reading_time` (boolean) and `footer_note` (text). It uses no web
-fonts, loads nothing from another site and runs no script. It is licensed
+`show_reading_time` (boolean) and `footer_note` (text). It ships no web
+fonts (it reads the blog's font settings, with system fallbacks), loads
+nothing from another site and runs no script. It is licensed
 MIT-0: copy it, change it and relicense it, with no attribution needed.
 Change `license` in `theme.toml` and replace `LICENSE` with yours.
 
@@ -102,6 +103,11 @@ check renders. Nothing comes from a database, and nothing is written.
 | `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
 | anything else | the 404 page, with status 404 |
 | `/_kit` | the kit page: a link to every sample page and the settings form |
+
+Fonts: `fpost-theme dev` renders with your CSS fallbacks only. The server adds
+the blog's fonts stylesheet (`/fonts/fonts.css`) to real pages, so the catalog
+fonts (including the default theme's Literata and Be Vietnam Pro) appear only
+when Featherpost serves the theme.
 
 Covers: the sample post and the front page's lead post have a cover with a
 `srcset`; the post on page 2 has one with an empty `srcset` (an image too
@@ -161,7 +167,12 @@ Everything a template may use is in [themes.md](themes.md):
 - assets and the allowed file types: [§7](themes.md#7-assets);
 - previews: [§8](themes.md#8-previews). Rendering limits and the no-script
   rule: [§9](themes.md#9-limits-rendering);
-- the upload's zip rules: [§10](themes.md#zip-rules).
+- the upload's zip rules: [§10](themes.md#zip-rules);
+- fonts: [§7 Fonts](themes.md#fonts). Do not ship the catalog fonts. Read
+  `--font-heading`, `--font-body` and `--font-scale` with a fallback of your
+  own (`var(--font-body, Georgia, serif)`, `calc(1.125rem * var(--font-scale, 1))`):
+  a variable is absent when the owner chose "Theme default" or the normal
+  size, and then your fallback applies. Keep a real `</head>` in `base.html`.
 
 ## 5. Check: `fpost-theme check`
 
@@ -205,6 +216,7 @@ line. **Warnings** do not stop an upload:
 | `no_license` | there is no top-level `LICENSE*` file |
 | `no_readme` | there is no top-level `README*` file |
 | `missing_string` | a `t()` key used on a sample page is missing from a catalog (one warning per key and language) |
+| `no_head_end` | a template has no `</head>`: the server adds the blog's font stylesheet before it, so the owner's font choices would do nothing on that page |
 | `zip_near_limit` | the zip is over 16 MiB (80 % of the limit) |
 
 `--strict` treats warnings as errors. Use it in CI.

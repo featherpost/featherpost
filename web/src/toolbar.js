@@ -3,8 +3,19 @@
 import { parseVideoUrl } from "./nodes/embed.js";
 import { CALLOUT_KINDS } from "./nodes/callout.js";
 
-/** Font names `render::doc` accepts (FONTS). */
-export const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4"];
+/** The font menu: the default first, then each family the page lists. */
+export function fontOptions(names, defaultLabel) {
+  const list = Array.isArray(names) ? names.filter((n) => typeof n === "string") : [];
+  return [["", defaultLabel], ...list.map((n) => [n, n])];
+}
+/** The families the page offers (`data-fonts` on the toolbar element). */
+function fontsOf(root) {
+  try {
+    return JSON.parse(root.dataset?.fonts ?? "[]");
+  } catch {
+    return [];
+  }
+}
 export const TEXT_COLORS = ["#15171c", "#5d6270", "#b4231a", "#b85c00", "#1d6b4a", "#2448a8", "#6b3fa0", "#a1306b"];
 export const HIGHLIGHTS = ["#fdf0c4", "#d9f2e4", "#dde7fb", "#fbe0e0"];
 /** The spoken name of each palette colour: catalog key `editor.color_<name>`. */
@@ -308,7 +319,7 @@ export function mountToolbar(root, editor, t, { openImage } = {}) {
     select({
       label: t("tb_font"),
       more: true,
-      options: [["", t("tb_font_default")], ...FONTS.map((f) => [f, f])],
+      options: fontOptions(fontsOf(root), t("tb_font_default")),
       value: () => editor.getAttributes("textStyle").fontFamily ?? "",
       onchange: (v) => (v ? chain().setFontFamily(v).run() : chain().unsetFontFamily().run()),
     }),

@@ -31,7 +31,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - Images API for the editor: `GET /api/v1/media` (search, pages), `POST /api/v1/media` (upload one image) and `PATCH /api/v1/media/{id}` (alt text).
 - `scripts/bench-variants.sh`: a memory check that makes the sizes of a 40 megapixel JPEG (landscape, portrait or 9:16) or WebP, the largest RGBA PNG accepted, or a JPEG with a near-20 MiB upload at the same time, in the Docker image under a 256 MiB limit (at most 220 MiB measured); results in `docs/benchmarks.md`.
 
+- Fonts: choose the blog's heading font, body font and text size (small, normal, large) in Blog › Fonts, with a live preview. Ten open-licence families are built into the app (Literata, Be Vietnam Pro, Lora, Noto Serif, Inter, Source Serif 4, Merriweather, Playfair Display, Montserrat, Nunito), served from your own domain with long-lived caching and without a third-party request; the release binary grows by about 1.1 MB net (the default theme no longer ships its own fonts). The choice is in the audit log as `settings.fonts`.
+- Themes read the blog's fonts as `--font-heading`, `--font-body` and `--font-scale`; the server adds the font stylesheet before `</head>` of every themed page (theme checks warn when a template has no `</head>`). See `docs/themes.md` and `docs/theme-authoring.md`.
+- Editor: the font menu lists the same fonts, and the writing area uses the blog's fonts and text size; a font picked for a selection still wins.
+
 ### Changed
+- The admin's "Theme" menu item is now "Blog", with the sections Blog info, Logo and icon, Theme and Fonts (`/admin/blog/{info|logo|theme|fonts}`). Settings keeps Account and Admin appearance (`/admin/settings/{account|appearance}`). Each shows one section at a time: a side list on wide screens, a list that opens a section page on phones and tablets. Old addresses (`/admin/themes`, `/admin/settings/site` and others) redirect.
+- The built-in theme (1.1.0) no longer ships its own fonts; it uses the blog's.
 - The posts list has two actions, as designed: "Import content" (Markdown or HTML: a file, a `.zip` or a whole folder) and "Write a post". The separate "New HTML post" button is gone; its upload form stays at `/admin/posts/html/new`.
 - The server command is now `fpost` (it was `featherpost` on main before this change); scripts that run `featherpost …` must run `fpost …`. The theme kit command is `fpost-theme`.
 - Theme assets (the built-in theme's included) are sent with `X-Content-Type-Options: nosniff` and a Content-Security-Policy that blocks scripts.

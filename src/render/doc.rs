@@ -64,15 +64,15 @@ pub const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 /// Kept under serde_json's own limit of 128 so depth errors are ours.
 pub const MAX_DEPTH: usize = 100;
 
-/// Fonts an author may pick: (name in the JSON, CSS class).
-pub const FONTS: &[(&str, &str)] = &[
-    ("Literata", "font-literata"),
-    ("Be Vietnam Pro", "font-be-vietnam-pro"),
-    ("Lora", "font-lora"),
-    ("Noto Serif", "font-noto-serif"),
-    ("Inter", "font-inter"),
-    ("Source Serif 4", "font-source-serif-4"),
-];
+/// Fonts an author may pick: (name in the JSON, CSS class), from the
+/// font catalog.
+pub static FONTS: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        super::fonts::CATALOG
+            .iter()
+            .map(|f| (f.name, f.class))
+            .collect()
+    });
 
 /// Node names `node()` handles. `web/schema.json` must be a subset.
 pub const NODES: &[&str] = &[
@@ -604,21 +604,25 @@ mod tests {
     }
 
     #[test]
-    fn editor_font_list_matches_the_renderer() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/toolbar.js");
-        let js = std::fs::read_to_string(path).unwrap();
-        let list = js
-            .lines()
-            .find_map(|line| line.strip_prefix("export const FONTS = ["))
-            .and_then(|rest| rest.split_once("];"))
-            .map(|(items, _)| items)
-            .expect("toolbar.js exports FONTS on one line");
-        let editor: Vec<&str> = list
-            .split(',')
-            .map(|item| item.trim().trim_matches('"'))
-            .collect();
+    fn editor_font_list_matches_the_catalog() {
+        // The editor page builds `data-fonts` from the catalog, and the
+        // editor stylesheet carries a rule for every family in it.
         let renderer: Vec<&str> = FONTS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(editor, renderer);
+        let catalog: Vec<&str> = crate::render::fonts::CATALOG
+            .iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(renderer, catalog);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let css = std::fs::read_to_string(root.join("web/src/editor.css")).unwrap();
+        for name in catalog {
+            assert!(
+                css.contains(&format!("[style*=\"font-family: {name}\"]")),
+                "{name}"
+            );
+        }
+        let template = std::fs::read_to_string(root.join("templates/admin/editor.html")).unwrap();
+        assert!(template.contains("data-fonts=\"{{ fonts_data }}\""));
     }
 
     #[test]
@@ -822,6 +826,11 @@ mod tests {
         let lora = style(r#"{"fontFamily":"Lora"}"#);
         assert_eq!(lora.html, r#"<p><span class="font-lora">x</span></p>"#);
         assert_eq!(lora.fonts, ["Lora"]);
+        let merri = style(r#"{"fontFamily":"Merriweather"}"#);
+        assert_eq!(
+            merri.html,
+            r#"<p><span class="font-merriweather">x</span></p>"#
+        );
         let comic = style(r#"{"fontFamily":"Comic Sans"}"#);
         assert!(!comic.html.contains("class="));
         assert!(comic.fonts.is_empty());

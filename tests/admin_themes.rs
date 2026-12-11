@@ -1,4 +1,4 @@
-//! The admin Themes page: list, upload, preview, activate, delete, options.
+//! Blog › Theme: list, upload, preview, activate, delete, options.
 
 mod common;
 
@@ -12,7 +12,7 @@ async fn page(app: &TestApp, cookie: &str, query: &str) -> (u16, String) {
     let (status, _, body) = get_with(
         app,
         HOST,
-        &format!("/admin/themes{query}"),
+        &format!("/admin/blog/theme{query}"),
         &[("cookie", cookie.as_bytes())],
     )
     .await;
@@ -94,7 +94,7 @@ async fn page_lists_the_builtin_theme_as_active() {
     let builtin = card(&body, "default");
     assert!(builtin.contains("chip-published"), "{builtin}");
     assert!(builtin.contains("Active"));
-    assert!(builtin.contains("1.0.0"));
+    assert!(builtin.contains("1.1.0"));
     assert!(builtin.contains(r#"action="/admin/themes/default/preview""#));
     assert!(builtin.contains(r#"target="_blank""#));
     // The built-in theme cannot be deleted, and it is already active.
@@ -108,7 +108,7 @@ async fn page_lists_the_builtin_theme_as_active() {
     assert!(body.contains(r#"name="show_toc""#));
     assert!(body.contains("Show the table of contents"));
     // The sidebar item is highlighted; on phones the "More" tab.
-    assert!(body.contains(r#"href="/admin/themes" aria-current="page""#));
+    assert!(body.contains(r#"href="/admin/blog" aria-current="page""#));
     assert!(body.contains(r#"href="/admin/more" aria-current="page""#));
 
     featherpost::services::users::set_preferences(&app.db, 1, Some("vi"), "system")
@@ -128,7 +128,7 @@ async fn upload_installs_and_lists_the_theme() {
     assert_eq!(status, 303, "{body}");
     assert_eq!(
         headers["location"],
-        "/admin/themes?saved=installed&theme=paper@1.0.0"
+        "/admin/blog/theme?saved=installed&theme=paper@1.0.0"
     );
     let (status, body) = page(&app, &cookie, "?saved=installed&theme=paper@1.0.0").await;
     assert_eq!(status, 200);
@@ -211,7 +211,7 @@ async fn activate_moves_the_chip_and_changes_the_site() {
     assert_eq!(status, 303, "{body}");
     assert_eq!(
         headers["location"],
-        "/admin/themes?saved=activated&theme=paper@1.1.0"
+        "/admin/blog/theme?saved=activated&theme=paper@1.1.0"
     );
     assert!(home(&app).await.contains("theme-marker paper 1.1.0"));
 
@@ -352,7 +352,7 @@ async fn delete_removes_an_inactive_version_only() {
     assert_eq!(status, 303);
     assert_eq!(
         headers["location"],
-        "/admin/themes?saved=deleted&theme=paper@1.0.0"
+        "/admin/blog/theme?saved=deleted&theme=paper@1.0.0"
     );
     let (_, body) = page(&app, &cookie, "?saved=deleted&theme=paper@1.0.0").await;
     assert!(body.contains("paper 1.0.0 is deleted."), "{body}");
@@ -398,7 +398,10 @@ async fn options_form_saves_and_the_site_uses_the_values() {
     )
     .await;
     assert_eq!(status, 303, "{body}");
-    assert_eq!(headers["location"], "/admin/themes?saved=options#options");
+    assert_eq!(
+        headers["location"],
+        "/admin/blog/theme?saved=options#options"
+    );
     assert!(home(&app).await.contains("--accent:#aa0000"));
     let (_, body) = page(&app, &cookie, "?saved=options").await;
     assert!(body.contains("Options saved."));
@@ -463,9 +466,11 @@ async fn every_write_needs_the_csrf_token() {
 #[tokio::test]
 async fn pages_need_a_session() {
     let app = app_with(&[]).await;
-    let (status, headers, _) = get(&app, HOST, "/admin/themes").await;
-    assert_eq!(status, 303);
-    assert!(headers["location"].starts_with("/admin/login"));
+    for path in ["/admin/themes", "/admin/blog", "/admin/blog/theme"] {
+        let (status, headers, _) = get(&app, HOST, path).await;
+        assert_eq!(status, 303, "{path}");
+        assert!(headers["location"].starts_with("/admin/login"), "{path}");
+    }
 }
 
 #[tokio::test]
@@ -554,4 +559,22 @@ async fn theme_uploads_wait_for_the_upload_slot() {
     drop(held);
     let reply = pending.await;
     assert_eq!(reply.0, 303, "{}", reply.2);
+}
+
+#[tokio::test]
+async fn get_on_post_only_theme_addresses_redirects_to_the_section() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for path in ["/admin/themes/upload", "/admin/themes/options"] {
+        let (status, headers, _) =
+            get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, 303, "{path}");
+        assert_eq!(headers["location"], "/admin/blog/theme", "{path}");
+        let (_, headers, _) = get_with(&app, HOST, path, &[]).await;
+        assert_ne!(
+            headers.get("location").map(|v| v.as_bytes()),
+            Some(b"/admin/blog/theme".as_slice()),
+            "{path} without a session"
+        );
+    }
 }

@@ -23,6 +23,7 @@ pub mod check;
 pub mod csp;
 pub mod dates;
 pub mod folder;
+pub mod head;
 pub mod pack;
 pub mod report;
 mod theme;

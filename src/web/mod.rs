@@ -4,6 +4,7 @@ pub(crate) mod client_ip;
 pub(crate) mod cookies;
 pub(crate) mod extract;
 pub(crate) mod files;
+pub(crate) mod fonts;
 pub mod frame;
 pub mod health;
 pub mod media;

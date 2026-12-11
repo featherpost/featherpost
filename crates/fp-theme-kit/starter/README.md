@@ -2,8 +2,8 @@
 
 A small, complete theme to start your own from. It follows theme contract 1
 and passes the same checks as an upload in the admin. It runs no script and
-loads nothing from another site. It uses only the fonts already on the
-reader's device.
+loads nothing from another site. It ships no fonts: it reads the blog's
+font settings and falls back to the reader's own system fonts.
 
 ## Make it yours
 
@@ -30,7 +30,7 @@ reader's device.
 | `templates/404.html` | Page not found. |
 | `templates/_post_item.html` | One row in a list of posts. Uses the `show_reading_time` option. |
 | `templates/_paging.html` | Links to newer and older pages. |
-| `assets/style.css` | All the styles: light and dark, the post body, the author's font choices. |
+| `assets/style.css` | All the styles: light and dark, the post body, the font variables with system fallbacks. |
 | `assets/icon.svg` | The page icon, used when the blog has none of its own. |
 | `assets/screenshot.png` | The picture on the theme's card in the admin, 1280 × 800. |
 | `README.md`, `LICENSE` | This file and the licence. They go into the zip but are never served. |

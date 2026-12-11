@@ -59,11 +59,11 @@ fn the_sample_document_uses_every_node_mark_and_font() {
     for name in doc::NODES.iter().chain(doc::MARKS) {
         assert!(types.contains(*name), "{name} is not used");
     }
-    for (font, _) in doc::FONTS {
+    for (font, _) in doc::FONTS.iter() {
         assert!(fonts.contains(*font), "{font} is not used");
     }
     let html = read("sample_doc.html");
-    for (_, class) in doc::FONTS {
+    for (_, class) in doc::FONTS.iter() {
         assert!(html.contains(class), "{class}");
     }
     assert!(html.contains("<iframe"), "a video embed");
@@ -71,24 +71,39 @@ fn the_sample_document_uses_every_node_mark_and_font() {
     assert!(read("sample_doc_outline.json").contains("\"id\""));
 }
 
-/// Moved from the theme module's tests: the font list is the server's
-/// (`render::doc::FONTS`), the stylesheet the built-in theme's.
+fn read_theme(path: &str) -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(root.join(path)).unwrap()
+}
+
+/// The app's generated stylesheet declares every face and every `.font-*`
+/// class, so the built-in theme ships none of them.
 #[test]
-fn every_post_font_has_a_rule_in_the_stylesheet() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default");
-    let css = std::fs::read_to_string(root.join("assets/style.css")).unwrap();
-    // Families with files in the theme; the rest are fallback stacks only.
-    let shipped = ["Literata", "Be Vietnam Pro", "Inter", "Source Serif 4"];
-    for (name, class) in doc::FONTS {
+fn the_default_theme_ships_no_fonts_and_reads_the_variables() {
+    let css = read_theme("themes/default/assets/style.css");
+    assert!(!css.contains("@font-face"));
+    assert!(!css.contains(".font-literata"));
+    for (_, class) in doc::FONTS.iter() {
         assert!(
-            css.contains(&format!(".{class} {{")),
-            "no rule for .{class}"
+            !css.contains(&format!(".{class} {{")),
+            "the app provides .{class}"
         );
-        if shipped.contains(name) {
-            assert!(
-                css.contains(&format!("font-family: \"{name}\";")),
-                "no @font-face for {name}"
-            );
-        }
     }
+    assert!(css.contains("var(--font-heading,"));
+    assert!(css.contains("var(--font-body,"));
+    assert!(css.contains("var(--font-scale, 1)"));
+    assert!(css.contains("--ui: \"Be Vietnam Pro\""));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("themes/default/assets");
+    assert!(!root.join("fonts").exists());
+    let toml = read_theme("themes/default/theme.toml");
+    assert!(!toml.contains("version = \"1.0.0\""));
+}
+
+#[test]
+fn the_starter_theme_reads_the_variables() {
+    let css = read_theme("crates/fp-theme-kit/starter/assets/style.css");
+    for var in ["--font-heading", "--font-body", "--font-scale"] {
+        assert!(css.contains(&format!("var({var},")), "{var}");
+    }
+    assert!(!css.contains("@font-face"));
 }

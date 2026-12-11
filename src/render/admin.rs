@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use minijinja::value::Kwargs;
 use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 
+use crate::render::fnv1a64;
 use crate::render::i18n::{self, Locale};
 
 /// A static file embedded in the binary and served under `/admin/assets/`.
@@ -167,6 +168,7 @@ const TEMPLATES: &[(&str, &str)] = &[
         "settings.html",
         include_str!("../../templates/admin/settings.html"),
     ),
+    ("blog.html", include_str!("../../templates/admin/blog.html")),
     (
         "themes.html",
         include_str!("../../templates/admin/themes.html"),
@@ -266,12 +268,6 @@ fn asset_url(name: &str) -> Result<Value, Error> {
                 format!("unknown asset {name:?}"),
             )
         })
-}
-
-fn fnv1a64(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, b| {
-        (hash ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3)
-    })
 }
 
 #[cfg(test)]

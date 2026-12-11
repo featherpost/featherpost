@@ -245,6 +245,7 @@ pub fn router(state: AppState) -> Router {
     let admin = web::admin::routes(&state, true)
         .merge(web::api::routes(&state))
         .merge(web::site_images::routes())
+        .merge(web::fonts::routes())
         .with_state(state.clone())
         .nest_service(web::media::BASE_PATH, media.clone());
     // The pages routes carry their own isolation headers. Nested as one

@@ -3,10 +3,10 @@
 {% block title %}{{ t("nav.more") }}{% endblock %}
 {% block content %}
 <h1>{{ t("nav.more") }}</h1>
-<a class="card account-card" href="{{ '/admin/settings'|safe }}"><span class="avatar avatar-large">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span>@{{ user.username }} · {{ t("more.account") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
+<a class="card account-card" href="{{ '/admin/settings/account'|safe }}"><span class="avatar avatar-large">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span>@{{ user.username }} · {{ t("more.account") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {#- Literal paths only: the hrefs below are printed with |safe. -#}
 <nav class="list" aria-label="{{ t('nav.more_label') }}">
-{%- for key, href in [["themes", "/admin/themes"], ["storage", "/admin/storage"], ["settings", "/admin/settings"]] %}
+{%- for key, href in [["blog", "/admin/blog"], ["storage", "/admin/storage"], ["settings", "/admin/settings"]] %}
 <a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {%- endfor %}
 </nav>

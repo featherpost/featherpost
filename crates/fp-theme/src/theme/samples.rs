@@ -185,6 +185,7 @@ impl Sample {
                 language => language.code(),
                 timezone_name => "Asia/Ho_Chi_Minh",
                 base_url => "https://blog.example.com",
+                fonts => context! { heading => Value::from(()), body => Value::from(()), scale => "normal" },
                 logo => logo,
                 icon => icon,
             },
@@ -491,6 +492,28 @@ impl Theme {
             })
     }
 
+    /// The templates (each once, in sample order) whose sample page has no
+    /// `</head>` outside HTML comments (ASCII case-insensitive), rendered with the default options
+    /// in English. The blog's fonts cannot be added to such a page.
+    pub fn templates_without_head_end(&self) -> Vec<&'static str> {
+        let options = self.resolve_options(&serde_json::Value::Null);
+        let mut found: Vec<&'static str> = Vec::new();
+        for page in self.sample_pages() {
+            if found.contains(&page.template) {
+                continue;
+            }
+            let Ok(html) =
+                self.render_sample(page.id, SiteLanguage::En, false, &options, CHECK_FRAME_BASE)
+            else {
+                continue;
+            };
+            if crate::head::find_head_end(&html).is_none() {
+                found.push(page.template);
+            }
+        }
+        found
+    }
+
     /// Render every sample page in both site languages, with and without a
     /// site logo and icon, with every set of [`Theme::sample_option_sets`].
     /// The first failure names the template at fault, the line and the
@@ -734,6 +757,7 @@ mod tests {
                     "language",
                     "timezone_name",
                     "base_url",
+                    "fonts",
                     "logo",
                     "icon"
                 ])
@@ -1005,6 +1029,24 @@ mod tests {
             .find(|p| p.id == "post-all-blocks")
             .unwrap();
         assert_eq!(kitchen.label, "post with every block type");
+    }
+
+    #[test]
+    fn samples_carry_the_default_font_choice() {
+        let theme = theme_with(
+            "templates/404.html",
+            "{{ site.fonts.scale }}|{{ site.fonts.heading is none }}|{{ site.fonts.body is none }}",
+        );
+        let html = theme
+            .render_sample(
+                "not-found",
+                SiteLanguage::En,
+                false,
+                &theme.resolve_options(&serde_json::Value::Null),
+                CHECK_FRAME_BASE,
+            )
+            .unwrap();
+        assert_eq!(html, "normal|True|True");
     }
 
     #[test]

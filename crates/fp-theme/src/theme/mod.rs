@@ -85,49 +85,6 @@ static BUILTIN: &[ThemeFile] = &[
     theme_file!("templates/404.html"),
     theme_file!("assets/style.css"),
     theme_file!("assets/logo.svg"),
-    theme_file!("assets/fonts/OFL-be-vietnam-pro.txt"),
-    theme_file!("assets/fonts/OFL-literata.txt"),
-    theme_file!("assets/fonts/OFL-inter.txt"),
-    theme_file!("assets/fonts/OFL-source-serif-4.txt"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-400-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-400-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-400-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-500-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-500-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-500-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-600-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-latin-ext-600-normal.woff2"),
-    theme_file!("assets/fonts/be-vietnam-pro-vietnamese-600-normal.woff2"),
-    theme_file!("assets/fonts/inter-latin-400-italic.woff2"),
-    theme_file!("assets/fonts/inter-latin-400-normal.woff2"),
-    theme_file!("assets/fonts/inter-latin-700-normal.woff2"),
-    theme_file!("assets/fonts/inter-latin-ext-400-italic.woff2"),
-    theme_file!("assets/fonts/inter-latin-ext-400-normal.woff2"),
-    theme_file!("assets/fonts/inter-latin-ext-700-normal.woff2"),
-    theme_file!("assets/fonts/inter-vietnamese-400-italic.woff2"),
-    theme_file!("assets/fonts/inter-vietnamese-400-normal.woff2"),
-    theme_file!("assets/fonts/inter-vietnamese-700-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-400-italic.woff2"),
-    theme_file!("assets/fonts/literata-latin-400-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-600-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-700-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-ext-400-italic.woff2"),
-    theme_file!("assets/fonts/literata-latin-ext-400-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-ext-600-normal.woff2"),
-    theme_file!("assets/fonts/literata-latin-ext-700-normal.woff2"),
-    theme_file!("assets/fonts/literata-vietnamese-400-italic.woff2"),
-    theme_file!("assets/fonts/literata-vietnamese-400-normal.woff2"),
-    theme_file!("assets/fonts/literata-vietnamese-600-normal.woff2"),
-    theme_file!("assets/fonts/literata-vietnamese-700-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-400-italic.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-400-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-700-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-ext-400-italic.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-ext-400-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-latin-ext-700-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-vietnamese-400-italic.woff2"),
-    theme_file!("assets/fonts/source-serif-4-vietnamese-400-normal.woff2"),
-    theme_file!("assets/fonts/source-serif-4-vietnamese-700-normal.woff2"),
 ];
 
 /// A static file of the theme, served at `/assets/{theme}/{hash8}/{path}`.
@@ -511,7 +468,7 @@ mod tests {
     fn builtin_theme_loads_and_has_every_template() {
         let theme = Theme::load_builtin().unwrap();
         assert_eq!(theme.name(), "default");
-        assert_eq!(theme.version, "1.0.0");
+        assert_eq!(theme.version, "1.1.0");
         for name in CONTRACT_TEMPLATES {
             assert!(theme.env.get_template(name).is_ok(), "{name}");
         }

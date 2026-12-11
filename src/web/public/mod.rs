@@ -25,6 +25,7 @@ use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::page_cache::CachedPage;
+use crate::render::fonts::{self, FontChoice};
 use crate::services;
 use crate::services::media_html::Cover;
 use crate::services::posts::PostListItem;
@@ -48,6 +49,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(search::routes())
         .merge(assets::routes())
         .merge(crate::web::site_images::routes())
+        .merge(crate::web::fonts::routes())
         .fallback(fallback)
         .layer(from_fn_with_state(state.clone(), theme_preview::layer))
 }
@@ -164,6 +166,7 @@ pub fn base_ctx(
     saved_options: &serde_json::Value,
     site: &Site,
     branding: &Branding,
+    fonts: &FontChoice,
     base_url: &str,
     path: &str,
 ) -> Value {
@@ -175,6 +178,11 @@ pub fn base_ctx(
             language => site.language.code(),
             timezone_name => site.timezone_name.as_str(),
             base_url => url(base_url.to_string()),
+            fonts => context! {
+                heading => fonts.heading.map(|f| f.name),
+                body => fonts.body.map(|f| f.name),
+                scale => fonts.scale.code(),
+            },
             logo => branding.logo.as_ref().map(|logo| context! {
                 url => url(logo.url()),
                 width => logo.width,
@@ -209,7 +217,7 @@ pub fn base_ctx(
 fn render(state: &AppState, req: &Request, template: &str, ctx: Value) -> Result<String, AppError> {
     let theme = &req.theme;
     let err = match theme.render(template, ctx.clone()) {
-        Ok(html) => return Ok(html),
+        Ok(html) => return Ok(with_fonts(req, html)),
         Err(err) if theme.source() == ThemeSource::Uploaded => err,
         Err(err) => return Err(err.into()),
     };
@@ -228,7 +236,13 @@ fn render(state: &AppState, req: &Request, template: &str, ctx: Value) -> Result
         options => Value::from(Serde(builtin.resolve_options(&serde_json::Value::Null))),
         ..ctx
     };
-    Ok(builtin.render(template, ctx)?)
+    Ok(with_fonts(req, builtin.render(template, ctx)?))
+}
+
+/// Add the blog's font links before the page's `</head>`.
+fn with_fonts(req: &Request, html: String) -> String {
+    let links = fonts::head_links(&req.fonts, req.site.language);
+    fonts::inject_head(&html, &links)
 }
 
 /// A URL for an `href`. Callers must pass server-built paths and URLs only
@@ -278,6 +292,7 @@ pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
 struct Request {
     site: Site,
     branding: Branding,
+    fonts: FontChoice,
     base: String,
     theme: Arc<Theme>,
     /// The saved options of `theme`'s name.
@@ -288,6 +303,7 @@ impl Request {
     async fn load(state: &AppState, headers: &HeaderMap) -> Result<Self, AppError> {
         let site = services::settings::site(&state.db).await?;
         let branding = services::site_images::branding(&state.db).await?;
+        let fonts = services::fonts::choice(&state.db).await?;
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
         let base = base_url(&state.cfg, host);
         let theme = theme_preview::current().unwrap_or_else(|| state.theme());
@@ -295,6 +311,7 @@ impl Request {
         Ok(Self {
             site,
             branding,
+            fonts,
             base,
             theme,
             options,
@@ -308,6 +325,7 @@ impl Request {
             &self.options,
             &self.site,
             &self.branding,
+            &self.fonts,
             &self.base,
             path,
         )

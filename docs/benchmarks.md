@@ -113,6 +113,19 @@ Every case stays at or under 217 MiB of RSS. The landscape JPEG, the WebP and th
 
 Build G1 (shipped) is G with the import analysis under the slot too (it reads and cleans each image to check it), waits served in order (a request's blocking wait queues on the semaphore with the job's), the job reading the file only once it holds the slot, and a busy answer after 30 s. With the slot every case stays at or under 220 MiB of RSS, 36 MiB under the limit, and the cgroup's `memory.peak` no longer reaches the limit in the concurrent cases. The variants took 2 to 3 seconds in every run. A budget above the default is for a larger container: about 300 MiB suits a 512 MiB one (a 40 MP RGBA picture then fits); it was not measured here.
 
+### 4.2 Binary size with the app fonts
+
+The font catalog (`render::fonts`) embeds 93 woff2 files (ten families, three subsets each; 1.80 MB with the licence texts) in the binary. `cargo build --release --locked`, `fpost`, `arm64`, same toolchain (2026-12-11):
+
+| Build | `fpost` size |
+|-------|-------------:|
+| Before the catalog (`main`) | 17,535,728 bytes (16.7 MiB) |
+| With the catalog, nothing serving it yet | 17,535,760 bytes (+32 bytes) |
+| With the catalog, every file referenced (measured with a temporary call to `catalog_version()`), the default theme still shipping its own fonts | 19,104,400 bytes (18.2 MiB), +1.57 MB |
+| End of milestone M12 (catalog served, the default theme's own 670,592 bytes of fonts removed) | 18,626,752 bytes (17.8 MiB), +1,091,024 bytes |
+
+The linker drops font files that no code reads, so the middle row understates the cost. The +1.57 MB of the third row predates removing the default theme's own fonts; the last row is the net growth, +1.09 MB (about 6 %), measured as `cargo build --release --locked` of the merge-base with `main` (with `web/dist` built) against the branch head. Reading those bytes does not add resident memory until a file is requested.
+
 ## 5. Comparison (planned)
 
 Same hardware and dataset size for Ghost (official Docker image + MySQL 8) and WordPress (official image + MariaDB + a page-cache plugin), using their default production setup. Methodology and configuration files are published so others can reproduce the numbers.

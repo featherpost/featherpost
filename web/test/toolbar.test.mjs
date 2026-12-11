@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { withId, TEXT_COLORS, HIGHLIGHTS, COLOR_NAMES } from "../src/toolbar.js";
+import { withId, fontOptions, TEXT_COLORS, HIGHLIGHTS, COLOR_NAMES } from "../src/toolbar.js";
 
 test("withId adds an id to aria-describedby once", () => {
   assert.equal(withId(null, "e"), "e");
@@ -23,4 +23,11 @@ test("every palette colour has a name in both catalogs", () => {
     assert.ok(name, `name for ${c}`);
     for (const catalog of catalogs) assert.ok(catalog.includes(`"editor.color_${name}" =`), `${name}`);
   }
+});
+
+test("the font menu offers the default and the given families", () => {
+  const labels = (list) => fontOptions(list, "Mặc định");
+  assert.deepEqual(labels(["Lora", "Nunito"]), [["", "Mặc định"], ["Lora", "Lora"], ["Nunito", "Nunito"]]);
+  assert.deepEqual(labels(undefined), [["", "Mặc định"]]);
+  assert.deepEqual(labels("nope"), [["", "Mặc định"]]);
 });

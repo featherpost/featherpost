@@ -1,4 +1,5 @@
-//! The admin Settings page: the Site section.
+//! Blog › Blog info and Blog › Logo and icon (their forms still post to
+//! `/admin/settings/…`), and the Settings sections.
 mod common;
 
 use common::*;
@@ -23,7 +24,7 @@ async fn site_settings_form_saves_and_redirects() {
     )
     .await;
     assert_eq!(reply.0, 303, "{}", reply.2);
-    assert_eq!(reply.1["location"], "/admin/settings?saved=site");
+    assert_eq!(reply.1["location"], "/admin/blog/info?saved=site");
 
     let site = featherpost::services::settings::site(&app.db)
         .await
@@ -36,7 +37,7 @@ async fn site_settings_form_saves_and_redirects() {
     let page = get_with(
         &app,
         HOST,
-        "/admin/settings?saved=site",
+        "/admin/blog/info?saved=site",
         &[("cookie", cookie.as_bytes())],
     )
     .await;
@@ -80,11 +81,11 @@ async fn site_settings_rejects_bad_zone_with_422() {
 
 // ---- Logo and page icon ----
 
-async fn settings_page(app: &TestApp, cookie: &str, query: &str) -> String {
+async fn logo_page(app: &TestApp, cookie: &str, query: &str) -> String {
     let (status, _, body) = get_with(
         app,
         HOST,
-        &format!("/admin/settings{query}"),
+        &format!("/admin/blog/logo{query}"),
         &[("cookie", cookie.as_bytes())],
     )
     .await;
@@ -107,8 +108,8 @@ async fn upload_logo_saves_and_redirects() {
     )
     .await;
     assert_eq!(status, 303, "{body}");
-    assert_eq!(headers["location"], "/admin/settings?saved=logo#site");
-    let page = settings_page(&app, &cookie, "?saved=logo").await;
+    assert_eq!(headers["location"], "/admin/blog/logo?saved=logo");
+    let page = logo_page(&app, &cookie, "?saved=logo").await;
     assert!(page.contains("Logo changed. The blog shows it now."));
     assert!(page.contains(r#"src="/site-image/logo-"#), "{page}");
     assert!(page.contains("ghi-chep.png"));
@@ -294,7 +295,7 @@ async fn remove_logo_and_icon() {
         &png(512, 512),
     )
     .await;
-    let page = settings_page(&app, &cookie, "").await;
+    let page = logo_page(&app, &cookie, "").await;
     assert!(page.contains(r#"aria-label="Remove own icon""#));
     assert!(page.contains(r#"src="/site-image/icon-"#));
     let (status, headers, _) = post_form(
@@ -307,10 +308,7 @@ async fn remove_logo_and_icon() {
     )
     .await;
     assert_eq!(status, 303);
-    assert_eq!(
-        headers["location"],
-        "/admin/settings?saved=logo_removed#site"
-    );
+    assert_eq!(headers["location"], "/admin/blog/logo?saved=logo_removed");
     let (status, headers, _) = post_form(
         &app,
         HOST,
@@ -321,11 +319,8 @@ async fn remove_logo_and_icon() {
     )
     .await;
     assert_eq!(status, 303);
-    assert_eq!(
-        headers["location"],
-        "/admin/settings?saved=icon_removed#site"
-    );
-    let page = settings_page(&app, &cookie, "?saved=icon_removed").await;
+    assert_eq!(headers["location"], "/admin/blog/logo?saved=icon_removed");
+    let page = logo_page(&app, &cookie, "?saved=icon_removed").await;
     assert!(page.contains("Own icon removed. The blog uses the default icon."));
     assert!(!page.contains("/site-image/"));
     assert!(page.contains("Upload image"));
@@ -365,10 +360,10 @@ async fn logo_change_clears_cached_pages() {
 }
 
 #[tokio::test]
-async fn settings_page_without_images() {
+async fn logo_section_without_images() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
-    let page = settings_page(&app, &cookie, "").await;
+    let page = logo_page(&app, &cookie, "").await;
     assert!(page.contains("No logo"));
     assert!(page.contains("Upload image"));
     assert!(page.contains("Default Featherpost icon"));
@@ -377,4 +372,96 @@ async fn settings_page_without_images() {
     assert!(page.contains(r#"accept="image/png,image/jpeg,image/webp""#));
     assert!(page.contains(r#"accept="image/png,image/jpeg,image/webp,image/x-icon""#));
     assert!(!page.contains("Remove logo"));
+}
+
+// ---- Settings: one section at a time ----
+
+async fn page_at(app: &TestApp, cookie: &str, path: &str) -> (u16, String) {
+    let (status, _, body) = get_with(app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+    (status.as_u16(), body)
+}
+
+#[tokio::test]
+async fn settings_index_lists_its_sections_and_shows_the_account() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, body) = page_at(&app, &cookie, "/admin/settings").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#"data-index="true""#));
+    assert!(body.contains(r#"class="section-nav""#));
+    assert!(body.contains(r#"href="/admin/settings/account" aria-current="page""#));
+    assert!(body.contains(r#"href="/admin/settings/appearance""#));
+    // The phone list: both sections with their summaries.
+    assert!(body.contains("Account &amp; sign-in"));
+    assert!(body.contains("Admin appearance"));
+    assert!(body.contains(&format!("@{USERNAME}")));
+    assert!(body.contains("Same as the browser · System"), "{body}");
+    // Only the account section is shown, and no Site form at all.
+    assert!(body.contains(r#"action="/admin/settings/password""#));
+    assert!(!body.contains(r#"action="/admin/settings/preferences""#));
+    assert!(!body.contains(r#"action="/admin/settings/site""#));
+    assert!(!body.contains(r#"action="/admin/settings/logo""#));
+}
+
+#[tokio::test]
+async fn settings_sections_show_only_themselves() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, body) = page_at(&app, &cookie, "/admin/settings/appearance").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#"data-index="false""#));
+    assert!(body.contains(r#"href="/admin/settings/appearance" aria-current="page""#));
+    assert!(body.contains(r#"action="/admin/settings/preferences""#));
+    assert!(!body.contains(r#"action="/admin/settings/password""#));
+    assert!(!body.contains(r#"action="/admin/settings/site""#));
+    // The phone header: back to the index.
+    assert!(body.contains(r#"class="section-back" href="/admin/settings""#));
+    assert!(body.contains(r#"aria-label="Back to Settings""#));
+
+    let (status, body) = page_at(&app, &cookie, "/admin/settings/account").await;
+    assert_eq!(status, 200);
+    assert!(body.contains(r#"action="/admin/settings/password""#));
+    assert!(!body.contains(r#"action="/admin/settings/preferences""#));
+
+    let (status, _) = page_at(&app, &cookie, "/admin/settings/nope").await;
+    assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn old_settings_addresses_land_on_their_section() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for (path, to) in [
+        ("/admin/settings/site", "/admin/blog/info"),
+        ("/admin/settings/logo", "/admin/blog/logo"),
+        ("/admin/settings/icon", "/admin/blog/logo"),
+        ("/admin/settings/username", "/admin/settings/account"),
+        ("/admin/settings/password", "/admin/settings/account"),
+        ("/admin/settings/sessions", "/admin/settings/account"),
+        ("/admin/settings/preferences", "/admin/settings/appearance"),
+    ] {
+        let (status, headers, _) =
+            get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, 303, "{path}");
+        assert_eq!(headers["location"], to, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn preferences_error_shows_the_appearance_section() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let reply = post_form(
+        &app,
+        HOST,
+        "/admin/settings/preferences",
+        &cookie,
+        &format!("_csrf={CSRF}&locale=xx&color_mode=light"),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(reply.0, 422, "{}", reply.2);
+    assert!(reply.2.contains(r#"action="/admin/settings/preferences""#));
+    assert!(!reply.2.contains(r#"action="/admin/settings/password""#));
+    assert!(reply.2.contains(r#"data-index="false""#));
 }

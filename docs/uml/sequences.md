@@ -260,7 +260,7 @@ sequenceDiagram
     A->>AW: POST /admin/themes/name@ver/activate
     AW->>TS: activate(user, "name@ver")
     TS->>TS: settings.active_theme, swap active theme, clear cache, audit
-    AW-->>A: 303 /admin/themes "Activated"
+    AW-->>A: 303 /admin/blog/theme "Activated"
 ```
 
 ## 8. Reader opens an HTML post (`split` mode)

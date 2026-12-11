@@ -253,6 +253,15 @@ pub fn check_path(input: &Input, label: &str) -> Result<Report, InputError> {
                     format!("no string {key:?}; the page shows the key instead"),
                 ));
             }
+            for template in theme.templates_without_head_end() {
+                report.warnings.push(Finding::warning(
+                    "no_head_end",
+                    Some(&format!("templates/{template}")),
+                    format!(
+                        "no </head> in {template}; the blog's fonts cannot be added to this page"
+                    ),
+                ));
+            }
             report.checked = Some(checked);
         }
         Err(err) => {

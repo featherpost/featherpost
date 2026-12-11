@@ -1,8 +1,8 @@
-//! Themes: the installed themes (built-in first), upload of a theme zip,
-//! preview, activate or roll back, delete, and the options of the theme
-//! being served.
+//! Blog › Theme: the installed themes (built-in first), upload of a theme
+//! zip, preview, activate or roll back, delete, and the options of the
+//! theme being served. The section is drawn by `blog.rs`.
 
-use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::extract::{DefaultBodyLimit, Query, RawQuery, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -10,6 +10,7 @@ use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
+use super::blog::{self, Section};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
@@ -23,25 +24,26 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/themes", get(show))
         .route(
             "/admin/themes/upload",
-            post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+            get(to_section)
+                .post(upload)
+                .layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
-        .route("/admin/themes/options", post(save_options))
+        .route("/admin/themes/options", get(to_section).post(save_options))
         .route("/admin/themes/{key}/activate", post(activate))
         .route("/admin/themes/{key}/preview", post(preview))
         .route("/admin/themes/{key}/delete", post(delete))
         .route("/admin/themes/{key}/screenshot.png", get(screenshot))
 }
 
+/// A reload of a form address after a refused post: back to the section.
+async fn to_section() -> Redirect {
+    Redirect::to("/admin/blog/theme")
+}
+
 /// Request body limit of a theme upload: past [`THEME_ZIP_MAX`] the file is
 /// refused, but the rest of the body is read and dropped up to this limit
 /// so the browser shows the size message rather than a reset connection.
 const UPLOAD_LIMIT: usize = THEME_ZIP_MAX + 1024 * 1024;
-
-#[derive(Deserialize)]
-struct SavedQuery {
-    saved: Option<String>,
-    theme: Option<String>,
-}
 
 #[derive(Deserialize)]
 struct ScreenshotQuery {
@@ -51,9 +53,9 @@ struct ScreenshotQuery {
 #[derive(Deserialize)]
 struct Empty {}
 
-/// Notices and errors shown on the page.
+/// Notices and errors shown in the section.
 #[derive(Default)]
-struct Messages {
+pub(super) struct Messages {
     /// Catalog key of the success notice, and the theme it names.
     saved: Option<(&'static str, String)>,
     /// A refused upload, activation or deletion, ready to show.
@@ -64,32 +66,36 @@ struct Messages {
     option_values: Option<Vec<(String, String)>>,
 }
 
-async fn show(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    Query(query): Query<SavedQuery>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-) -> Result<Response, AppError> {
-    let locale = super::locale_for(&headers, Some(&current));
-    let key = match query.saved.as_deref() {
-        Some("installed") => Some("themes.saved_installed"),
-        Some("activated") => Some("themes.saved_activated"),
-        Some("deleted") => Some("themes.saved_deleted"),
-        Some("options") => Some("themes.saved_options"),
-        _ => None,
-    };
-    let theme = query.theme.as_deref().filter(|key| themes::is_key(key));
-    let saved = match (key, theme) {
-        (Some("themes.saved_options"), _) => Some(("themes.saved_options", String::new())),
-        (Some(key), Some(theme)) => Some((key, label(locale, theme))),
-        _ => None,
-    };
-    let messages = Messages {
-        saved,
-        ..Messages::default()
-    };
-    render(&state, &headers, &current, &csrf, StatusCode::OK, messages).await
+impl Messages {
+    /// The notice named by `?saved=…&theme=…` after a redirect.
+    pub(super) fn from_query(locale: Locale, saved: Option<&str>, theme: Option<&str>) -> Self {
+        let key = match saved {
+            Some("installed") => Some("themes.saved_installed"),
+            Some("activated") => Some("themes.saved_activated"),
+            Some("deleted") => Some("themes.saved_deleted"),
+            Some("options") => Some("themes.saved_options"),
+            _ => None,
+        };
+        let theme = theme.filter(|key| themes::is_key(key));
+        let saved = match (key, theme) {
+            (Some("themes.saved_options"), _) => Some(("themes.saved_options", String::new())),
+            (Some(key), Some(theme)) => Some((key, label(locale, theme))),
+            _ => None,
+        };
+        Messages {
+            saved,
+            ..Messages::default()
+        }
+    }
+}
+
+/// `GET /admin/themes`, the old address of the page: the Theme section of
+/// Blog, with the same notice.
+async fn show(RawQuery(query): RawQuery) -> Redirect {
+    match query.filter(|q| !q.is_empty()) {
+        Some(query) => Redirect::to(&format!("/admin/blog/theme?{query}")),
+        None => Redirect::to("/admin/blog/theme"),
+    }
 }
 
 async fn upload(
@@ -173,7 +179,7 @@ async fn save_options(
     CsrfForm(form): CsrfForm<Vec<(String, String)>>,
 ) -> Result<Response, AppError> {
     match themes::save_options(&state.theme_parts(), &current.user, &form).await {
-        Ok(()) => Ok(Redirect::to("/admin/themes?saved=options#options").into_response()),
+        Ok(()) => Ok(Redirect::to("/admin/blog/theme?saved=options#options").into_response()),
         Err(ServiceError::Refused { key, detail }) => {
             let locale = super::locale_for(&headers, Some(&current));
             let messages = Messages {
@@ -232,7 +238,7 @@ fn cache_version(hash: &str) -> &str {
 
 /// Back to the page with a notice naming the theme.
 fn saved(what: &str, key: &str) -> Response {
-    Redirect::to(&format!("/admin/themes?saved={what}&theme={key}")).into_response()
+    Redirect::to(&format!("/admin/blog/theme?saved={what}&theme={key}")).into_response()
 }
 
 /// The page with `error` at the top, status 422.
@@ -300,6 +306,7 @@ fn card_state(theme: &InstalledTheme, active: Option<&InstalledTheme>) -> &'stat
     }
 }
 
+/// The Blog page on its Theme section, with `messages`.
 async fn render(
     state: &AppState,
     headers: &HeaderMap,
@@ -308,9 +315,39 @@ async fn render(
     status: StatusCode,
     messages: Messages,
 ) -> Result<Response, AppError> {
-    let locale = super::locale_for(headers, Some(current));
+    let messages = blog::Messages::theme(messages);
+    blog::render(
+        state,
+        headers,
+        current,
+        csrf,
+        status,
+        Section::Theme,
+        false,
+        messages,
+    )
+    .await
+}
+
+/// The Theme section's summary in the phone list: the active theme and
+/// its version.
+pub(super) fn summary(locale: Locale, installed: &[InstalledTheme]) -> String {
+    match installed.iter().find(|t| t.active) {
+        Some(theme) if theme.builtin => format!("{} {}", label(locale, &theme.key), theme.version),
+        Some(theme) => format!("{} {}", theme.name, theme.version),
+        None => String::new(),
+    }
+}
+
+/// What the Theme section shows: the cards, the notices and the options
+/// of the theme being served.
+pub(super) async fn section(
+    state: &AppState,
+    locale: Locale,
+    installed: &[InstalledTheme],
+    messages: Messages,
+) -> Result<Value, AppError> {
     let parts = state.theme_parts();
-    let installed = themes::list(&parts).await?;
     let active = installed.iter().find(|t| t.active);
     let served = state.theme();
     // The setting names a theme that failed to load at startup.
@@ -319,7 +356,7 @@ async fn render(
         .map(|t| label(locale, &t.key));
 
     let mut cards = Vec::with_capacity(installed.len());
-    for theme in &installed {
+    for theme in installed {
         let card_state = card_state(theme, active);
         let screenshot = if themes::has_screenshot(&parts, &theme.key).await {
             let version = if theme.builtin {
@@ -369,29 +406,20 @@ async fn render(
         })
         .collect();
 
-    let page = super::Page {
-        template: "themes.html",
-        active: "themes",
-        user: Some(current),
-        csrf: Some(&csrf.value),
-        extra: context! {
-            tab_active => "more",
-            themes => cards,
-            fallback => fallback,
-            saved => messages.saved.map(|(key, theme)| context! { key => key, theme => theme }),
-            error => messages.error,
-            options => options,
-            served_label => if served.key() == BUILTIN_NAME {
-                label(locale, BUILTIN_NAME)
-            } else {
-                served.name().to_string()
-            },
-            served_base => safe_url(&format!("/admin/themes/{}", served.key())),
-            max_bytes => THEME_ZIP_MAX,
+    Ok(context! {
+        themes => cards,
+        fallback => fallback,
+        saved => messages.saved.map(|(key, theme)| context! { key => key, theme => theme }),
+        error => messages.error,
+        options => options,
+        served_label => if served.key() == BUILTIN_NAME {
+            label(locale, BUILTIN_NAME)
+        } else {
+            served.name().to_string()
         },
-    };
-    let html = super::render_page(state, headers, page)?;
-    Ok(csrf.attach((status, html).into_response()))
+        served_base => safe_url(&format!("/admin/themes/{}", served.key())),
+        max_bytes => THEME_ZIP_MAX,
+    })
 }
 
 /// The `?v=` of the built-in theme's screenshot.

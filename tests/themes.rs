@@ -949,7 +949,7 @@ async fn preview_never_touches_the_page_cache() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Previewing theme default 1.0.0"), "{body}");
+    assert!(body.contains("Previewing theme default 1.1.0"), "{body}");
 }
 
 #[tokio::test]
@@ -1050,7 +1050,7 @@ async fn the_builtin_theme_can_be_previewed() {
     let (_, _, body) = get_cookie(&app, "/", &cookie).await;
     assert!(!body.contains("theme-marker"), "{body}");
     assert!(body.contains("/assets/default/"), "{body}");
-    assert!(body.contains("Previewing theme default 1.0.0"), "{body}");
+    assert!(body.contains("Previewing theme default 1.1.0"), "{body}");
     assert!(home(&app).await.contains("theme-marker paper 1.0.0"));
 }
 

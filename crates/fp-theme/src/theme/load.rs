@@ -666,7 +666,7 @@ mod tests {
     fn builtin_theme_passes_the_upload_checks() {
         let builtin = Theme::load_builtin().unwrap();
         assert_eq!(builtin.key(), "default");
-        assert_eq!(builtin.version(), "1.0.0");
+        assert_eq!(builtin.version(), "1.1.0");
         assert!(!builtin.has_screenshot());
 
         let theme = Theme::from_entries(uploaded(), ThemeSource::Uploaded).unwrap();
@@ -1012,17 +1012,13 @@ mod tests {
     #[test]
     fn builtin_assets_are_not_copied() {
         let theme = Theme::load_builtin().unwrap();
-        let font = theme
-            .assets
-            .iter()
-            .find(|a| a.path.ends_with(".woff2"))
-            .unwrap();
+        let asset = theme.assets.iter().find(|a| a.path == "logo.svg").unwrap();
         let embedded = BUILTIN
             .iter()
-            .find(|(p, _)| p.strip_prefix("assets/") == Some(font.path.as_str()))
+            .find(|(p, _)| p.strip_prefix("assets/") == Some(asset.path.as_str()))
             .unwrap()
             .1;
-        assert_eq!(font.bytes.as_ptr(), embedded.as_ptr());
+        assert_eq!(asset.bytes.as_ptr(), embedded.as_ptr());
     }
 
     fn write_dir(files: &[(String, Bytes)]) -> tempfile::TempDir {
@@ -1040,7 +1036,7 @@ mod tests {
         let dir = write_dir(&uploaded());
         let theme = Theme::load_dir(dir.path()).unwrap();
         assert_eq!(theme.key(), "paper@1.2.3");
-        assert!(theme.assets.len() > 3);
+        assert!(theme.assets.iter().any(|a| a.path == "style.css"));
 
         std::fs::write(dir.path().join("assets/evil.js"), "x").unwrap();
         let err = Theme::load_dir(dir.path()).unwrap_err();

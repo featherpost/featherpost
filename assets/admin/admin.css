@@ -667,14 +667,7 @@ button.button { cursor: pointer; font-family: inherit; }
   cursor: pointer;
 }
 
-/* Settings page: one card per section. */
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 760px;
-}
-
+/* A section card of Blog or Settings. */
 .section {
   display: flex;
   flex-direction: column;
@@ -707,7 +700,92 @@ button.button { cursor: pointer; font-family: inherit; }
 
 .section-form .button { align-self: flex-start; }
 
-/* Settings › Site: logo and page icon. */
+/* Blog and Settings: one section at a time. Wide screens show the list of
+   sections on the left and the current one on the right; phones show the
+   list alone on the index, and a section alone (with a back link) on its
+   own page. No script involved. */
+.sections {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: start;
+  gap: 22px 28px;
+}
+.sections-head { grid-column: 1 / -1; justify-content: flex-start; }
+.section-back,
+.sections-current,
+.section-list { display: none; }
+.section-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.section-nav a {
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.section-nav a:hover { background: var(--selected); }
+.section-nav a[aria-current="page"] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 600;
+}
+.sections-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sections-body > .section,
+.sections-body > .notice { max-width: 760px; }
+.section-summary {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.section-row .list-text { min-width: 0; }
+/* The logo section has no form above its image rows. */
+.section-head + .image-rows {
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* Same breakpoint as the tab bar: wherever the tab bar shows, the section
+   pattern uses its phone form. */
+@media (max-width: 767px) {
+  .sections {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .section-nav { display: none; }
+  .sections[data-index="true"] .section-list { display: block; }
+  .sections[data-index="true"] .sections-body { display: none; }
+  .sections[data-index="false"] .section-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: -10px 0 -10px -12px;
+    color: var(--text);
+  }
+  .sections[data-index="false"] .sections-head { flex-wrap: nowrap; gap: 4px; }
+  .sections[data-index="false"] .sections-title { display: none; }
+  .sections[data-index="false"] .sections-current { display: inline; }
+  /* The page title already names the section. */
+  .sections[data-index="false"] .section-title { display: none; }
+  /* A head left with nothing but that title would keep an empty band. */
+  .sections[data-index="false"] .section-head:not(:has(> :not(.section-title))) { display: none; }
+}
+
+/* Blog › Logo and icon: logo and page icon. */
 .image-rows {
   display: flex;
   flex-direction: column;
@@ -1646,9 +1724,10 @@ button.button { cursor: pointer; font-family: inherit; }
 .theme-upload-hint { margin: -10px 0 0; }
 /* Its messages are items of the page column, so an empty box takes no gap. */
 .theme-messages { display: contents; }
-/* Narrower screens: the options panel goes below the cards. From 1200 px
-   (cards area about 610 px or more) the panel sits beside three cards per
-   row; without a panel the cards keep three per row. */
+/* Narrower screens: the options panel goes below the cards. From 1460 px
+   (cards area about 610 px or more beside the Blog section list) the panel
+   sits beside three cards per row; without a panel the cards keep three
+   per row. */
 .themes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1662,7 +1741,7 @@ button.button { cursor: pointer; font-family: inherit; }
   gap: 14px;
   align-items: start;
 }
-@media (min-width: 1200px) {
+@media (min-width: 1460px) {
   .themes { grid-template-columns: minmax(0, 1fr) 280px; }
   .themes-no-options { grid-template-columns: minmax(0, 1fr); }
   .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -2622,4 +2701,69 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 }
 @media (max-width: 599px) {
   body.has-sheet { overflow: hidden; }
+}
+
+/* Blog > Fonts: controls on the left, the preview on the right. */
+.sections-body > .section-fonts { max-width: 1000px; }
+.fonts-layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 0 24px;
+  align-items: start;
+}
+.fonts-controls { display: flex; flex-direction: column; gap: 14px; }
+.fonts-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 24px;
+  border-left: 1px solid var(--divider);
+  min-width: 0;
+}
+.fonts-preview-title { margin: 0; font-size: 16px; }
+.fonts-scale { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fonts-scale legend { padding: 0; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.preview-role { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--divider); }
+.preview-role p { margin: 0; overflow-wrap: anywhere; }
+.preview-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.preview-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.preview-big { font-size: 34px; line-height: 1.2; }
+.preview-alphabet { font-size: 20px; line-height: 1.4; }
+.preview-line { display: flex; gap: 12px; align-items: baseline; font-size: 16px; }
+.preview-tag { flex: none; width: 64px; font-family: inherit; font-size: 12px; color: var(--muted); }
+.preview-bold { font-weight: 700; }
+.preview-italic { font-style: italic; }
+.preview-together {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--selected);
+}
+.preview-together p { margin: 0; line-height: 1.6; }
+.preview-article-title { margin: 0; font-size: 1.5em; line-height: 1.25; }
+.preview-together.scale-small { font-size: 15px; }
+.preview-together.scale-normal { font-size: 16px; }
+.preview-together.scale-large { font-size: 18px; }
+.fonts-actions { display: flex; gap: 10px; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--divider); }
+/* Below 1280 px the card is too narrow for a preview of at least 360 px
+   beside the controls, so the preview goes under them. */
+@media (max-width: 1279px) {
+  .fonts-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .fonts-preview { padding-left: 0; border-left: 0; padding-top: 20px; border-top: 1px solid var(--divider); }
+}
+@media (max-width: 767px) {
+  .fonts-scale .segment span { min-height: 44px; }
+}
+@media (max-width: 640px) {
+  .fonts-controls .field select,
+  .fonts-preview .field input { min-height: 44px; font-size: 16px; }
+  .preview-big { font-size: 28px; }
 }
