@@ -1,0 +1,117 @@
+//! A [`Remote`] on the local disk for tests (unit tests and `tests/*.rs`
+//! debug builds); not compiled into release builds.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use super::{BackupError, Remote, RemoteEntry};
+
+/// Objects are files under `root`. Every call is recorded in `calls` as
+/// `"<op> <name or prefix>"`; `fail_on` makes the next call whose record
+/// starts with its text fail once with its error.
+pub struct FsRemote {
+    root: PathBuf,
+    pub calls: Mutex<Vec<String>>,
+    pub fail_on: Mutex<Option<(String, BackupError)>>,
+}
+
+impl FsRemote {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            calls: Mutex::new(Vec::new()),
+            fail_on: Mutex::new(None),
+        }
+    }
+
+    fn record(&self, call: String) -> Result<(), BackupError> {
+        let mut fail_on = self.fail_on.lock().unwrap();
+        let fails = fail_on
+            .as_ref()
+            .is_some_and(|(start, _)| call.starts_with(start.as_str()));
+        self.calls.lock().unwrap().push(call);
+        match fail_on.take_if(|_| fails) {
+            Some((_, err)) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+}
+
+impl Remote for FsRemote {
+    fn kind(&self) -> &'static str {
+        "fs"
+    }
+
+    fn put(
+        &self,
+        name: &str,
+        file: &Path,
+        _size: u64,
+        _sha256: &str,
+    ) -> Result<Option<String>, BackupError> {
+        self.record(format!("put {name}"))?;
+        let dst = self.path(name);
+        std::fs::create_dir_all(dst.parent().unwrap())?;
+        std::fs::copy(file, dst)?;
+        Ok(None)
+    }
+
+    fn get(&self, name: &str, _id: Option<&str>, to: &Path) -> Result<(), BackupError> {
+        self.record(format!("get {name}"))?;
+        match std::fs::copy(self.path(name), to) {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Err(BackupError::Remote(format!("NoSuchKey: {name}")))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>, BackupError> {
+        self.record(format!("list {prefix}"))?;
+        let mut out = Vec::new();
+        walk(&self.root, &self.root, &mut out)?;
+        out.retain(|e| e.name.starts_with(prefix));
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(out)
+    }
+
+    fn delete(&self, name: &str, _id: Option<&str>) -> Result<(), BackupError> {
+        self.record(format!("delete {name}"))?;
+        match std::fs::remove_file(self.path(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<RemoteEntry>) -> Result<(), BackupError> {
+    let entries = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            walk(root, &path, out)?;
+        } else {
+            let rel = path.strip_prefix(root).unwrap();
+            let name = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            out.push(RemoteEntry {
+                name,
+                size: entry.metadata()?.len(),
+                id: None,
+            });
+        }
+    }
+    Ok(())
+}

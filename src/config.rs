@@ -50,6 +50,11 @@ pub enum Site {
 pub struct Secret(Vec<u8>);
 
 impl Secret {
+    /// Wrap secret bytes (tests and callers that build a config by hand).
+    pub fn new(bytes: impl Into<Vec<u8>>) -> Self {
+        Self(bytes.into())
+    }
+
     /// The secret bytes. Never log them.
     pub fn expose(&self) -> &[u8] {
         &self.0

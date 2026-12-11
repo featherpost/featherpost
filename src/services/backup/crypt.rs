@@ -33,7 +33,7 @@ pub fn key_id(passphrase: Option<&str>) -> String {
     hex(&hash.finalize())[..16].to_string()
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::new(), |mut out, b| {
         let _ = write!(out, "{b:02x}");

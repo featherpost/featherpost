@@ -2,6 +2,7 @@
 //! run history upkeep).
 
 pub mod crypt;
+pub mod remote;
 
 use crate::db::Db;
 use crate::repo;
