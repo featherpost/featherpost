@@ -87,7 +87,7 @@ pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
 
 /// A sibling file that becomes `dst` only on [`Part::commit`]; dropped
 /// otherwise, it is deleted, so a failure leaves nothing behind.
-struct Part {
+pub(super) struct Part {
     path: PathBuf,
     done: bool,
 }
@@ -96,17 +96,23 @@ impl Part {
     fn new(dst: &Path) -> Self {
         let mut name = dst.as_os_str().to_owned();
         name.push(".part");
-        Self {
-            path: PathBuf::from(name),
-            done: false,
-        }
+        Self::at(PathBuf::from(name))
     }
 
-    fn create(&self) -> io::Result<File> {
+    /// A part file at an exact path.
+    pub(super) fn at(path: PathBuf) -> Self {
+        Self { path, done: false }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn create(&self) -> io::Result<File> {
         File::create(&self.path)
     }
 
-    fn commit(mut self, dst: &Path) -> io::Result<()> {
+    pub(super) fn commit(mut self, dst: &Path) -> io::Result<()> {
         std::fs::rename(&self.path, dst)?;
         self.done = true;
         Ok(())
