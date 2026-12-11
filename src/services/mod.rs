@@ -2,6 +2,7 @@
 
 use fp_theme::archive::ArchiveError;
 
+pub mod alerts;
 pub mod auth;
 pub mod dashboard;
 pub mod fonts;

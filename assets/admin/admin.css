@@ -2889,3 +2889,52 @@ button.media-tile:focus-visible { border-color: var(--accent); }
   .notif-card { padding: 0 16px; }
   .notif-action { padding-left: 22px; }
 }
+
+/* Settings › Alerts: a channel switch, its fields, read-only rows and
+   the result of "Send test alert". */
+.alert-channel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.check-row input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.check-row input:disabled + span { color: var(--muted); }
+.info-rows { margin: 0; display: flex; flex-direction: column; }
+.info-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.info-row + .info-row { border-top: 1px solid var(--divider); }
+.info-row dt { color: var(--muted); }
+.info-row dd { margin: 0; font-weight: 600; }
+.alert-test {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.test-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+.test-results li { display: flex; align-items: flex-start; gap: 8px; overflow-wrap: anywhere; }
+.test-results svg { flex: none; margin-top: 2px; }
+.test-ok { color: var(--chip-published-text); }
+.test-failed { color: var(--danger); }

@@ -1,5 +1,5 @@
-//! Settings: the account (name, password, other sessions) and the admin
-//! language and colour mode, one section at a time. What readers see of
+//! Settings: the account (name, password, other sessions), the admin
+//! language and colour mode, and where alerts go, one section at a time. What readers see of
 //! the blog lives in Blog (`blog.rs`).
 
 use std::time::Instant;
@@ -38,6 +38,12 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/preferences",
             get(to_appearance).post(save_preferences),
         )
+        // Its form posts to the section's own address.
+        .route("/admin/settings/alerts", get(show_alerts).post(save_alerts))
+        .route(
+            "/admin/settings/alerts/test",
+            get(to_alerts).post(send_test_alert),
+        )
 }
 
 /// The sections, in menu order; the first one is shown on the index.
@@ -45,15 +51,17 @@ pub(crate) fn routes() -> Router<AppState> {
 enum Section {
     Account,
     Appearance,
+    Alerts,
 }
 
 impl Section {
-    const ALL: [Section; 2] = [Section::Account, Section::Appearance];
+    const ALL: [Section; 3] = [Section::Account, Section::Appearance, Section::Alerts];
 
     fn id(self) -> &'static str {
         match self {
             Section::Account => "account",
             Section::Appearance => "appearance",
+            Section::Alerts => "alerts",
         }
     }
 
@@ -66,6 +74,7 @@ impl Section {
         match self {
             Section::Account => "settings.account",
             Section::Appearance => "settings.appearance",
+            Section::Alerts => "settings.alerts",
         }
     }
 }
@@ -95,7 +104,28 @@ struct PreferencesForm {
 }
 
 #[derive(Deserialize)]
+struct AlertsForm {
+    email_enabled: Option<String>,
+    #[serde(default)]
+    email_to: String,
+    telegram_enabled: Option<String>,
+    #[serde(default)]
+    telegram_chat: String,
+    #[serde(default)]
+    telegram_thread: String,
+}
+
+#[derive(Deserialize)]
 struct Empty {}
+
+/// The Alerts form's values, as typed (shown again after an error).
+struct AlertsValues {
+    email_enabled: bool,
+    email_to: String,
+    telegram_enabled: bool,
+    telegram_chat: String,
+    telegram_thread: String,
+}
 
 /// Errors and notices shown on the settings page.
 #[derive(Default)]
@@ -107,6 +137,11 @@ struct Messages {
     username_value: Option<String>,
     locked_minutes: Option<u64>,
     preferences_error: Option<&'static str>,
+    alerts_error: Option<&'static str>,
+    /// The Alerts form as typed, after an error.
+    alerts_values: Option<AlertsValues>,
+    /// Lines of the "Send test alert" result: (ok, text).
+    test_results: Option<Vec<(bool, String)>>,
 }
 
 async fn show_index(
@@ -153,12 +188,34 @@ async fn show_section(
     .await
 }
 
+async fn show_alerts(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<SavedQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let messages = saved_messages(query.saved.as_deref());
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::OK,
+        Section::Alerts,
+        false,
+        messages,
+    )
+    .await
+}
+
 fn saved_messages(saved: Option<&str>) -> Messages {
     let saved = match saved {
         Some("username") => Some("settings.saved_username"),
         Some("password") => Some("settings.saved_password"),
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
+        Some("alerts") => Some("settings.saved_alerts"),
         _ => None,
     };
     Messages {
@@ -173,6 +230,113 @@ async fn to_account() -> Redirect {
 
 async fn to_appearance() -> Redirect {
     Redirect::to("/admin/settings/appearance")
+}
+
+async fn to_alerts() -> Redirect {
+    Redirect::to("/admin/settings/alerts")
+}
+
+async fn save_alerts(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<AlertsForm>,
+) -> Result<Response, AppError> {
+    let values = AlertsValues {
+        email_enabled: form.email_enabled.is_some(),
+        email_to: form.email_to,
+        telegram_enabled: form.telegram_enabled.is_some(),
+        telegram_chat: form.telegram_chat,
+        telegram_thread: form.telegram_thread,
+    };
+    let input = services::alerts::AlertsInput {
+        email_enabled: values.email_enabled,
+        email_to: &values.email_to,
+        telegram_enabled: values.telegram_enabled,
+        telegram_chat: &values.telegram_chat,
+        telegram_thread: &values.telegram_thread,
+    };
+    match services::alerts::save_alerts(&state.db, &current.user, &input).await {
+        Ok(()) => Ok(Redirect::to("/admin/settings/alerts?saved=alerts").into_response()),
+        Err(err) => {
+            let key = super::form_error_key(&err).ok_or(err)?;
+            let messages = Messages {
+                alerts_error: Some(key),
+                alerts_values: Some(values),
+                ..Messages::default()
+            };
+            render(
+                &state,
+                &headers,
+                &current,
+                &csrf,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Section::Alerts,
+                false,
+                messages,
+            )
+            .await
+        }
+    }
+}
+
+async fn send_test_alert(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(_): CsrfForm<Empty>,
+) -> Result<Response, AppError> {
+    let locale = super::locale_for(&headers, Some(&current));
+    let parts = state.notify_parts();
+    let (status, lines) =
+        match services::alerts::send_test(&parts, &state.limiter, &current.user).await {
+            Ok(results) if results.is_empty() => (
+                StatusCode::OK,
+                vec![(false, super::text(locale, "settings.alerts_test_none"))],
+            ),
+            Ok(results) => {
+                let lines = results
+                    .into_iter()
+                    .map(|(channel, sent)| {
+                        let name = channel.code();
+                        match sent {
+                            Ok(()) => (
+                                true,
+                                super::text(locale, &format!("settings.alerts_sent_{name}")),
+                            ),
+                            Err(err) => (
+                                false,
+                                super::text(locale, &format!("settings.alerts_failed_{name}"))
+                                    .replace("{error}", &err),
+                            ),
+                        }
+                    })
+                    .collect();
+                (StatusCode::OK, lines)
+            }
+            Err(ServiceError::Conflict("too_soon")) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                vec![(false, super::text(locale, "settings.alerts_too_soon"))],
+            ),
+            Err(err) => return Err(err.into()),
+        };
+    let messages = Messages {
+        test_results: Some(lines),
+        ..Messages::default()
+    };
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        status,
+        Section::Alerts,
+        false,
+        messages,
+    )
+    .await
 }
 
 async fn change_username(
@@ -362,10 +526,41 @@ async fn render(
         locale,
         &format!("settings.color_{}", current.user.color_mode),
     );
+    let alerts = services::notifications::alert_settings(&state.db)
+        .await
+        .map_err(ServiceError::from)?;
+    let email_configured = state.senders.email_configured();
+    let telegram_configured = state.senders.telegram_configured();
+    let mut on = Vec::new();
+    if alerts.email_enabled && email_configured {
+        on.push(super::text(locale, "settings.alerts_email"));
+    }
+    if alerts.telegram_enabled && telegram_configured {
+        on.push("Telegram".to_string());
+    }
+    let alerts_summary = if on.is_empty() {
+        super::text(locale, "settings.alerts_off")
+    } else {
+        on.join(" · ")
+    };
     let summaries = [
         format!("@{}", current.user.username),
         format!("{language} · {color_mode}"),
+        alerts_summary,
     ];
+    let alert_values = messages.alerts_values.unwrap_or_else(|| AlertsValues {
+        email_enabled: alerts.email_enabled,
+        email_to: alerts.email_to.join(", "),
+        telegram_enabled: alerts.telegram_enabled,
+        telegram_chat: alerts.telegram_chat.clone(),
+        telegram_thread: alerts.telegram_thread.clone(),
+    });
+    let test_results: Option<Vec<Value>> = messages.test_results.map(|lines| {
+        lines
+            .into_iter()
+            .map(|(ok, text)| context! { ok => ok, text => text })
+            .collect()
+    });
     let sections: Vec<Value> = Section::ALL
         .iter()
         .zip(summaries)
@@ -392,6 +587,17 @@ async fn render(
             locked_minutes => messages.locked_minutes,
             preferences_error => messages.preferences_error,
             current_locale => current_locale,
+            alerts_error => messages.alerts_error,
+            alerts => context! {
+                email_enabled => alert_values.email_enabled,
+                email_to => alert_values.email_to,
+                telegram_enabled => alert_values.telegram_enabled,
+                telegram_chat => alert_values.telegram_chat,
+                telegram_thread => alert_values.telegram_thread,
+                email_configured => email_configured,
+                telegram_configured => telegram_configured,
+            },
+            test_results => test_results,
         },
     };
     let html = super::render_page(state, headers, page).await?;

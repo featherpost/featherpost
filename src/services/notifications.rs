@@ -57,6 +57,26 @@ pub struct Channels {
     pub telegram: bool,
 }
 
+/// The kind of the message "Send test alert" sends (never stored).
+pub const TEST_KIND: &str = "alerts.test";
+
+/// One outside channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Email,
+    Telegram,
+}
+
+impl Channel {
+    /// The stored and audited name.
+    pub fn code(self) -> &'static str {
+        match self {
+            Channel::Email => "email",
+            Channel::Telegram => "telegram",
+        }
+    }
+}
+
 /// Settings › Alerts, as stored: booleans as JSON `true`/`false`, the
 /// rest as JSON strings (`alert_email_to` comma-separated).
 pub const ALERT_EMAIL_ENABLED_KEY: &str = "alert_email_enabled";
@@ -206,6 +226,7 @@ pub fn link(kind: &str, params: &Value) -> Option<String> {
             .map(|id| format!("/admin/posts/{id}/edit")),
         "theme.installed" => Some("/admin/blog/theme".to_string()),
         "update.available" => Some("/admin/settings/system".to_string()),
+        TEST_KIND => Some("/admin/settings/alerts".to_string()),
         _ => None,
     }
 }
@@ -222,6 +243,7 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "cleanup.finished" if param("status") == Some("failed") => "notif.cleanup_failed",
         "cleanup.finished" => "notif.cleanup_done",
         "update.available" => "notif.update",
+        TEST_KIND => "notif.test",
         _ => "notif.unknown",
     }
 }
@@ -296,7 +318,7 @@ pub fn message(
 }
 
 /// Every key [`text_key`] can return.
-pub const TEXT_KEYS: [&str; 8] = [
+pub const TEXT_KEYS: [&str; 9] = [
     "notif.disk.warning",
     "notif.disk.ok",
     "notif.post_published",
@@ -304,6 +326,7 @@ pub const TEXT_KEYS: [&str; 8] = [
     "notif.cleanup_done",
     "notif.cleanup_failed",
     "notif.update",
+    "notif.test",
     "notif.unknown",
 ];
 
@@ -458,7 +481,7 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
 }
 
 /// A send that gives up after [`SEND_TIMEOUT`].
-async fn timed(
+pub(crate) async fn timed(
     sending: impl std::future::Future<Output = Result<(), String>>,
 ) -> Result<(), String> {
     tokio::time::timeout(SEND_TIMEOUT, sending)

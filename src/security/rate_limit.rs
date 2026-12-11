@@ -45,6 +45,21 @@ impl RateLimiter {
         Ok(())
     }
 
+    /// Allow an action under `key` at most once per `period`:
+    /// `Err(remaining)` while the last allowed one is younger than that;
+    /// otherwise the key is locked for `period` from `now`.
+    pub fn once_per(&self, key: &str, period: Duration, now: Instant) -> Result<(), Duration> {
+        let mut entries = self.lock();
+        let key = key.to_string();
+        if let Some(remaining) = locked_for(&entries, std::slice::from_ref(&key), now) {
+            return Err(remaining);
+        }
+        let entry = entries.entry(key).or_default();
+        entry.locked_until = Some(now + period);
+        entry.last_failure = Some(now);
+        Ok(())
+    }
+
     /// Record a failed attempt for every key.
     pub fn fail(&self, keys: &[String], now: Instant) {
         record_failure(&mut self.lock(), keys, now);
@@ -234,6 +249,24 @@ mod tests {
             limiter.fail(&[format!("k{i}")], now);
         }
         assert!(limiter.len() <= MAX_ENTRIES);
+    }
+
+    #[test]
+    fn once_per_allows_one_call_per_period() {
+        let limiter = RateLimiter::default();
+        let period = Duration::from_secs(30);
+        let now = Instant::now();
+        assert!(limiter.once_per("k", period, now).is_ok());
+        let left = limiter
+            .once_per("k", period, now + Duration::from_secs(10))
+            .unwrap_err();
+        assert_eq!(left, Duration::from_secs(20));
+        assert!(limiter.once_per("other", period, now).is_ok());
+        assert!(
+            limiter
+                .once_per("k", period, now + Duration::from_secs(31))
+                .is_ok()
+        );
     }
 
     #[test]
