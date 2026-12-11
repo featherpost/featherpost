@@ -17,6 +17,7 @@ use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, re
 
 mod assets;
 mod auth;
+mod blog;
 pub(crate) mod dashboard;
 mod errors;
 mod import;
@@ -42,6 +43,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
+        .merge(blog::routes())
         .merge(themes::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
@@ -156,4 +158,24 @@ pub(crate) fn form_error_key(err: &ServiceError) -> Option<&'static str> {
         ServiceError::InvalidInput(key) => key,
         _ => return None,
     })
+}
+
+/// One section of a page shown a section at a time (Blog, Settings): its
+/// id in the address, its title, and the one-line summary of the phone list.
+pub(crate) fn section_entry(id: &str, title: &str, summary: String) -> Value {
+    context! { id => id, title => title, summary => summary }
+}
+
+/// The text of `key` in `locale`, or the key itself when it is missing.
+pub(crate) fn text(locale: Locale, key: &str) -> String {
+    i18n::translate(locale, key).unwrap_or(key).to_string()
+}
+
+/// A language's own name, as the language menus show it.
+pub(crate) fn language_name(code: &str) -> &str {
+    match code {
+        "vi" => "Tiếng Việt",
+        "en" => "English",
+        other => other,
+    }
 }

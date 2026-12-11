@@ -1,48 +1,74 @@
-//! Settings: the site (name, description, language, time zone, logo and
-//! page icon), the account (name, password, other sessions) and the admin
-//! language and colour mode.
+//! Settings: the account (name, password, other sessions) and the admin
+//! language and colour mode, one section at a time. What readers see of
+//! the blog lives in Blog (`blog.rs`).
 
 use std::time::Instant;
 
-use axum::extract::{DefaultBodyLimit, Query, State};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Extension, Router};
-use minijinja::context;
+use minijinja::{Value, context};
 use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::services::site_images::{self, Branding, ImageKind, SiteImage};
 use crate::services::{self, ServiceError};
-use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/admin/settings", get(show_settings))
-        .route("/admin/settings/site", post(save_site))
-        .route("/admin/settings/username", post(change_username))
-        .route("/admin/settings/password", post(change_password))
-        .route("/admin/settings/sessions", post(revoke_sessions))
-        .route("/admin/settings/preferences", post(save_preferences))
+        .route("/admin/settings", get(show_index))
+        .route("/admin/settings/{section}", get(show_section))
+        // A GET on a form's address (a reload after an error) goes to its section.
         .route(
-            "/admin/settings/logo",
-            post(upload_logo).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+            "/admin/settings/username",
+            get(to_account).post(change_username),
         )
         .route(
-            "/admin/settings/icon",
-            post(upload_icon).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+            "/admin/settings/password",
+            get(to_account).post(change_password),
         )
-        .route("/admin/settings/logo/remove", post(remove_logo))
-        .route("/admin/settings/icon/remove", post(remove_icon))
+        .route(
+            "/admin/settings/sessions",
+            get(to_account).post(revoke_sessions),
+        )
+        .route(
+            "/admin/settings/preferences",
+            get(to_appearance).post(save_preferences),
+        )
 }
 
-/// Request body limit of an image upload. Files over
-/// [`site_images::MAX_BYTES`] are refused, but the rest of the body is read
-/// and dropped up to this limit before the answer, so the browser shows the
-/// size message rather than a reset connection.
-const UPLOAD_LIMIT: usize = 16 * 1024 * 1024;
+/// The sections, in menu order; the first one is shown on the index.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Section {
+    Account,
+    Appearance,
+}
+
+impl Section {
+    const ALL: [Section; 2] = [Section::Account, Section::Appearance];
+
+    fn id(self) -> &'static str {
+        match self {
+            Section::Account => "account",
+            Section::Appearance => "appearance",
+        }
+    }
+
+    fn from_id(id: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.id() == id)
+    }
+
+    /// Catalog key of the section's title.
+    fn title_key(self) -> &'static str {
+        match self {
+            Section::Account => "settings.account",
+            Section::Appearance => "settings.appearance",
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct SavedQuery {
@@ -60,14 +86,6 @@ struct PasswordForm {
 struct UsernameForm {
     username: String,
     current_password: String,
-}
-
-#[derive(Deserialize)]
-struct SiteForm {
-    title: String,
-    description: String,
-    language: String,
-    timezone: String,
 }
 
 #[derive(Deserialize)]
@@ -89,92 +107,72 @@ struct Messages {
     username_value: Option<String>,
     locked_minutes: Option<u64>,
     preferences_error: Option<&'static str>,
-    site_error: Option<&'static str>,
-    /// The values typed in the Site form; the stored ones when `None`.
-    site_values: Option<SiteValues>,
-    image_error: Option<ImageError>,
 }
 
-/// Why a logo or icon upload was refused, ready for the message.
-struct ImageError {
-    kind: ImageKind,
-    /// Catalog key; `{name}`, and `{width}`/`{height}` when `size` is set.
-    key: &'static str,
-    name: String,
-    size: Option<(u32, u32)>,
-}
-
-struct SiteValues {
-    title: String,
-    description: String,
-    language: String,
-    timezone: String,
-}
-
-async fn show_settings(
+async fn show_index(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
     Query(query): Query<SavedQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let saved = match query.saved.as_deref() {
-        Some("site") => Some("settings.saved_site"),
+    let messages = saved_messages(query.saved.as_deref());
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::OK,
+        Section::Account,
+        true,
+        messages,
+    )
+    .await
+}
+
+async fn show_section(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    PathParams(id): PathParams<String>,
+    Query(query): Query<SavedQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let section = Section::from_id(&id).ok_or(AppError::NotFound)?;
+    let messages = saved_messages(query.saved.as_deref());
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::OK,
+        section,
+        false,
+        messages,
+    )
+    .await
+}
+
+fn saved_messages(saved: Option<&str>) -> Messages {
+    let saved = match saved {
         Some("username") => Some("settings.saved_username"),
         Some("password") => Some("settings.saved_password"),
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
-        Some("logo") => Some("settings.saved_logo"),
-        Some("icon") => Some("settings.saved_icon"),
-        Some("logo_removed") => Some("settings.saved_logo_removed"),
-        Some("icon_removed") => Some("settings.saved_icon_removed"),
         _ => None,
     };
-    let messages = Messages {
+    Messages {
         saved,
         ..Messages::default()
-    };
-    render(&state, &headers, &current, &csrf, StatusCode::OK, messages).await
+    }
 }
 
-async fn save_site(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<SiteForm>,
-) -> Result<Response, AppError> {
-    let input = services::settings::SiteInput {
-        title: &form.title,
-        description: &form.description,
-        language: &form.language,
-        timezone: &form.timezone,
-    };
-    match services::settings::save_site(&state.db, &current.user, &input).await {
-        Ok(()) => Ok(Redirect::to("/admin/settings?saved=site").into_response()),
-        Err(err) => {
-            let key = super::form_error_key(&err).ok_or(err)?;
-            let messages = Messages {
-                site_error: Some(key),
-                site_values: Some(SiteValues {
-                    title: form.title,
-                    description: form.description,
-                    language: form.language,
-                    timezone: form.timezone,
-                }),
-                ..Messages::default()
-            };
-            render(
-                &state,
-                &headers,
-                &current,
-                &csrf,
-                StatusCode::UNPROCESSABLE_ENTITY,
-                messages,
-            )
-            .await
-        }
-    }
+async fn to_account() -> Redirect {
+    Redirect::to("/admin/settings/account")
+}
+
+async fn to_appearance() -> Redirect {
+    Redirect::to("/admin/settings/appearance")
 }
 
 async fn change_username(
@@ -199,6 +197,8 @@ async fn change_username(
             &current,
             &csrf,
             StatusCode::TOO_MANY_REQUESTS,
+            Section::Account,
+            false,
             messages,
         )
         .await;
@@ -214,7 +214,7 @@ async fn change_username(
         state.limiter.succeed(&keys);
     }
     let key = match result {
-        Ok(()) => return Ok(Redirect::to("/admin/settings?saved=username#account").into_response()),
+        Ok(()) => return Ok(Redirect::to("/admin/settings/account?saved=username").into_response()),
         Err(ServiceError::InvalidCredentials) => "error.current_password",
         Err(err) => super::form_error_key(&err).ok_or(err)?,
     };
@@ -229,6 +229,8 @@ async fn change_username(
         &current,
         &csrf,
         StatusCode::UNPROCESSABLE_ENTITY,
+        Section::Account,
+        false,
         messages,
     )
     .await
@@ -255,6 +257,8 @@ async fn change_password(
             &current,
             &csrf,
             StatusCode::TOO_MANY_REQUESTS,
+            Section::Account,
+            false,
             messages,
         )
         .await;
@@ -272,7 +276,7 @@ async fn change_password(
         state.limiter.succeed(&keys);
     }
     let key = match result {
-        Ok(()) => return Ok(Redirect::to("/admin/settings?saved=password#account").into_response()),
+        Ok(()) => return Ok(Redirect::to("/admin/settings/account?saved=password").into_response()),
         Err(ServiceError::InvalidCredentials) => "error.current_password",
         Err(err) => super::form_error_key(&err).ok_or(err)?,
     };
@@ -286,119 +290,11 @@ async fn change_password(
         &current,
         &csrf,
         StatusCode::UNPROCESSABLE_ENTITY,
+        Section::Account,
+        false,
         messages,
     )
     .await
-}
-
-async fn upload_logo(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    upload_image(&state, &current, &csrf, &headers, ImageKind::Logo, upload).await
-}
-
-async fn upload_icon(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    upload_image(&state, &current, &csrf, &headers, ImageKind::Icon, upload).await
-}
-
-async fn upload_image(
-    state: &AppState,
-    current: &CurrentUser,
-    csrf: &CsrfToken,
-    headers: &HeaderMap,
-    kind: ImageKind,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    let refused = match &upload.bytes {
-        Err(key) => Some(*key),
-        Ok(bytes) => {
-            match site_images::save(&state.db, &current.user, kind, &upload.name, bytes).await {
-                Ok(_) => None,
-                Err(ServiceError::InvalidInput(key)) => Some(key),
-                Err(err) => return Err(err.into()),
-            }
-        }
-    };
-    let Some(key) = refused else {
-        let to = format!("/admin/settings?saved={}#site", kind.as_str());
-        return Ok(Redirect::to(&to).into_response());
-    };
-    let bytes = upload.bytes.as_deref().unwrap_or_default();
-    let messages = Messages {
-        image_error: Some(image_error(kind, key, &upload.name, bytes)),
-        ..Messages::default()
-    };
-    render(
-        state,
-        headers,
-        current,
-        csrf,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        messages,
-    )
-    .await
-}
-
-/// The message for a refused upload: the service key made specific to the
-/// image kind, with the file's size when the reason is about its size.
-fn image_error(kind: ImageKind, key: &'static str, name: &str, bytes: &[u8]) -> ImageError {
-    let (key, with_size) = match (key, kind) {
-        ("error.image_type", ImageKind::Logo) => ("error.logo_type", false),
-        ("error.image_type", ImageKind::Icon) => ("error.icon_type", false),
-        ("error.image_dimensions", ImageKind::Logo) => ("error.logo_dimensions", true),
-        ("error.image_dimensions", ImageKind::Icon) => ("error.icon_dimensions", true),
-        ("error.icon_not_square" | "error.icon_too_small", _) => (key, true),
-        _ => (key, false),
-    };
-    let size = if with_size {
-        site_images::dimensions(bytes)
-    } else {
-        None
-    };
-    // A size key without a readable size cannot fill its placeholders.
-    let key = if with_size && size.is_none() {
-        match kind {
-            ImageKind::Logo => "error.logo_type",
-            ImageKind::Icon => "error.icon_type",
-        }
-    } else {
-        key
-    };
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    ImageError {
-        kind,
-        key,
-        name: name.chars().take(80).collect(),
-        size,
-    }
-}
-
-async fn remove_logo(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
-) -> Result<Response, AppError> {
-    site_images::remove(&state.db, &current.user, ImageKind::Logo).await?;
-    Ok(Redirect::to("/admin/settings?saved=logo_removed#site").into_response())
-}
-
-async fn remove_icon(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
-) -> Result<Response, AppError> {
-    site_images::remove(&state.db, &current.user, ImageKind::Icon).await?;
-    Ok(Redirect::to("/admin/settings?saved=icon_removed#site").into_response())
 }
 
 async fn revoke_sessions(
@@ -407,7 +303,7 @@ async fn revoke_sessions(
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
     services::auth::revoke_other_sessions(&state.db, current.user.id, &current.token).await?;
-    Ok(Redirect::to("/admin/settings?saved=sessions#account").into_response())
+    Ok(Redirect::to("/admin/settings/account?saved=sessions").into_response())
 }
 
 async fn save_preferences(
@@ -421,7 +317,7 @@ async fn save_preferences(
     match services::users::set_preferences(&state.db, current.user.id, locale, &form.color_mode)
         .await
     {
-        Ok(()) => Ok(Redirect::to("/admin/settings?saved=preferences#appearance").into_response()),
+        Ok(()) => Ok(Redirect::to("/admin/settings/appearance?saved=preferences").into_response()),
         Err(err) => {
             let key = super::form_error_key(&err).ok_or(err)?;
             let messages = Messages {
@@ -434,6 +330,8 @@ async fn save_preferences(
                 &current,
                 &csrf,
                 StatusCode::UNPROCESSABLE_ENTITY,
+                Section::Appearance,
+                false,
                 messages,
             )
             .await
@@ -441,42 +339,51 @@ async fn save_preferences(
     }
 }
 
+/// The Settings page with `section` shown. `index` is the bare
+/// `/admin/settings`, where phones show the list of sections instead.
+#[allow(clippy::too_many_arguments)]
 async fn render(
     state: &AppState,
     headers: &HeaderMap,
     current: &CurrentUser,
     csrf: &CsrfToken,
     status: StatusCode,
+    section: Section,
+    index: bool,
     messages: Messages,
 ) -> Result<Response, AppError> {
-    let site_values = match messages.site_values {
-        Some(values) => values,
-        None => {
-            let site = services::settings::site(&state.db).await?;
-            SiteValues {
-                title: site.title,
-                description: site.description,
-                language: site.language.code().to_string(),
-                timezone: site.timezone_name,
-            }
-        }
+    let locale = super::locale_for(headers, Some(current));
+    let current_locale = current.user.locale.as_deref().unwrap_or("auto");
+    let language = match current_locale {
+        "auto" => super::text(locale, "settings.locale_auto"),
+        code => super::language_name(code).to_string(),
     };
-    let Branding { logo, icon } = site_images::branding(&state.db).await?;
-    let image_error = messages.image_error.map(|e| {
-        context! {
-            kind => e.kind.as_str(),
-            key => e.key,
-            name => e.name,
-            width => e.size.map(|s| s.0),
-            height => e.size.map(|s| s.1),
-        }
-    });
+    let color_mode = super::text(
+        locale,
+        &format!("settings.color_{}", current.user.color_mode),
+    );
+    let summaries = [
+        format!("@{}", current.user.username),
+        format!("{language} · {color_mode}"),
+    ];
+    let sections: Vec<Value> = Section::ALL
+        .iter()
+        .zip(summaries)
+        .map(|(s, summary)| {
+            super::section_entry(s.id(), &super::text(locale, s.title_key()), summary)
+        })
+        .collect();
     let page = super::Page {
         template: "settings.html",
         active: "settings",
         user: Some(current),
         csrf: Some(&csrf.value),
         extra: context! {
+            base => Value::from_safe_string("/admin/settings".to_string()),
+            sections => sections,
+            current => section.id(),
+            current_title => super::text(locale, section.title_key()),
+            index => index,
             saved => messages.saved,
             password_error => messages.password_error,
             username_error => messages.username_error,
@@ -484,33 +391,11 @@ async fn render(
             account_username => &current.user.username,
             locked_minutes => messages.locked_minutes,
             preferences_error => messages.preferences_error,
-            site_error => messages.site_error,
-            site => context! {
-                title => site_values.title,
-                description => site_values.description,
-                language => site_values.language,
-                timezone => site_values.timezone,
-            },
-            current_locale => current.user.locale.as_deref().unwrap_or("auto"),
-            site_logo => logo.as_ref().map(image_ctx),
-            site_icon => icon.as_ref().map(image_ctx),
-            image_error => image_error,
+            current_locale => current_locale,
         },
     };
     let html = super::render_page(state, headers, page)?;
     Ok(csrf.attach((status, html).into_response()))
-}
-
-/// A stored image for the settings page.
-fn image_ctx(image: &SiteImage) -> minijinja::Value {
-    context! {
-        // Built by the server from the kind and a hex hash: nothing to escape.
-        url => minijinja::Value::from_safe_string(image.url()),
-        name => image.original_name.as_str(),
-        width => image.width,
-        height => image.height,
-        size => size_label(image.size),
-    }
 }
 
 /// `512 B`, `24 KB`, `1.4 MB`.
@@ -537,16 +422,10 @@ mod tests {
     }
 
     #[test]
-    fn image_errors_name_the_kind_and_size() {
-        let e = image_error(ImageKind::Icon, "error.image_type", "dir/a.svg", b"<svg/>");
-        assert_eq!(
-            (e.key, e.name.as_str(), e.size),
-            ("error.icon_type", "a.svg", None)
-        );
-        let e = image_error(ImageKind::Logo, "error.image_too_large", "big.png", b"");
-        assert_eq!((e.key, e.size), ("error.image_too_large", None));
-        // A size reason whose size cannot be read falls back to the type one.
-        let e = image_error(ImageKind::Icon, "error.icon_not_square", "x.png", b"junk");
-        assert_eq!((e.key, e.size), ("error.icon_type", None));
+    fn sections_round_trip_their_ids() {
+        for section in Section::ALL {
+            assert_eq!(Section::from_id(section.id()), Some(section));
+        }
+        assert_eq!(Section::from_id("site"), None);
     }
 }

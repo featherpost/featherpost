@@ -204,8 +204,9 @@ async fn admin_more_page() {
     let app = app_with(&[]).await;
     let (status, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[VI]).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("Tải lên, xem thử và đổi theme"));
-    assert!(body.contains(r#"href="/admin/themes""#));
+    assert!(body.contains("Tên, logo, theme, phông chữ"));
+    assert!(body.contains(r#"href="/admin/blog""#));
+    assert!(!body.contains("/admin/themes"));
     assert!(body.contains(r#"href="/admin/more" aria-current="page""#));
     assert!(!body.contains(r#"href="/admin" aria-current="page""#));
 }
@@ -231,15 +232,25 @@ async fn admin_pages_have_no_inline_style_or_script() {
         }
     }
     let app = app_with(&[]).await;
-    for path in ["/admin", "/admin/more", "/admin/settings"] {
+    for path in [
+        "/admin",
+        "/admin/more",
+        "/admin/settings",
+        "/admin/settings/appearance",
+        "/admin/blog",
+        "/admin/blog/logo",
+        "/admin/blog/theme",
+        "/admin/blog/fonts",
+    ] {
         for lang in ["en", "vi"] {
-            let (_, _, body) = get_signed_in(
+            let (status, _, body) = get_signed_in(
                 &app,
                 "localhost",
                 path,
                 &[("accept-language", lang.as_bytes())],
             )
             .await;
+            assert_eq!(status, StatusCode::OK, "{path}");
             // External, same-origin scripts are fine; inline ones are not.
             let body = body.replace(r#"<script src="/admin/assets/"#, "");
             for bad in ["style=", "<style", "<script"] {

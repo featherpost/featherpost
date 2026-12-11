@@ -667,14 +667,7 @@ button.button { cursor: pointer; font-family: inherit; }
   cursor: pointer;
 }
 
-/* Settings page: one card per section. */
-.settings {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 760px;
-}
-
+/* A section card of Blog or Settings. */
 .section {
   display: flex;
   flex-direction: column;
@@ -706,6 +699,86 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 
 .section-form .button { align-self: flex-start; }
+
+/* Blog and Settings: one section at a time. Wide screens show the list of
+   sections on the left and the current one on the right; phones show the
+   list alone on the index, and a section alone (with a back link) on its
+   own page. No script involved. */
+.sections {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: start;
+  gap: 22px 28px;
+}
+.sections-head { grid-column: 1 / -1; justify-content: flex-start; }
+.section-back,
+.sections-current,
+.section-list { display: none; }
+.section-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.section-nav a {
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.section-nav a:hover { background: var(--selected); }
+.section-nav a[aria-current="page"] {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 600;
+}
+.sections-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.sections-body > .section,
+.sections-body > .notice { max-width: 760px; }
+.section-summary {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.section-row .list-text { min-width: 0; }
+/* The logo section has no form above its image rows. */
+.section-head + .image-rows {
+  padding-top: 0;
+  border-top: 0;
+}
+
+@media (max-width: 640px) {
+  .sections {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .section-nav { display: none; }
+  .sections[data-index="true"] .section-list { display: block; }
+  .sections[data-index="true"] .sections-body { display: none; }
+  .sections[data-index="false"] .section-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: -10px 0 -10px -12px;
+    color: var(--text);
+  }
+  .sections[data-index="false"] .sections-head { flex-wrap: nowrap; gap: 4px; }
+  .sections[data-index="false"] .sections-title { display: none; }
+  .sections[data-index="false"] .sections-current { display: inline; }
+  /* The page title already names the section. */
+  .sections[data-index="false"] .section-title { display: none; }
+}
 
 /* Settings › Site: logo and page icon. */
 .image-rows {
@@ -1646,9 +1719,10 @@ button.button { cursor: pointer; font-family: inherit; }
 .theme-upload-hint { margin: -10px 0 0; }
 /* Its messages are items of the page column, so an empty box takes no gap. */
 .theme-messages { display: contents; }
-/* Narrower screens: the options panel goes below the cards. From 1200 px
-   (cards area about 610 px or more) the panel sits beside three cards per
-   row; without a panel the cards keep three per row. */
+/* Narrower screens: the options panel goes below the cards. From 1460 px
+   (cards area about 610 px or more beside the Blog section list) the panel
+   sits beside three cards per row; without a panel the cards keep three
+   per row. */
 .themes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1662,7 +1736,7 @@ button.button { cursor: pointer; font-family: inherit; }
   gap: 14px;
   align-items: start;
 }
-@media (min-width: 1200px) {
+@media (min-width: 1460px) {
   .themes { grid-template-columns: minmax(0, 1fr) 280px; }
   .themes-no-options { grid-template-columns: minmax(0, 1fr); }
   .theme-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

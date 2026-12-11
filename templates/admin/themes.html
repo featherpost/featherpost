@@ -1,9 +1,7 @@
-{% extends "layout.html" %}
+{#- Blog › Theme: included by blog.html. -#}
 {% from "macros.html" import icon %}
-{% block title %}{{ t("nav.themes") }}{% endblock %}
-{% block content %}
-<div class="page-head">
-<h1>{{ t("nav.themes") }}</h1>
+<div class="page-head theme-head">
+<h2 class="section-title">{{ t("blog.section_theme") }}</h2>
 <form class="theme-upload" method="post" action="/admin/themes/upload" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <label class="button button-primary">{{ icon("upload", 18) }}{{ t("themes.upload") }}<input class="visually-hidden" type="file" name="file" accept=".zip,application/zip" required data-auto-submit data-alerts="theme-upload-alerts" data-max-bytes="{{ max_bytes }}" data-too-large="{{ t('error.theme_too_large') }}" aria-describedby="theme-upload-hint"></label>
@@ -88,8 +86,8 @@
 <button class="button" type="submit" formaction="{{ served_base }}/preview" formtarget="_blank">{{ icon("eye", 16) }}{{ t("themes.preview") }}</button>
 </div>
 <p class="hint">{{ t("themes.options_hint") }}</p>
+<p class="hint">{{ t("blog.fonts_hint") }}</p>
 </form>
 </section>
 {%- endif %}
 </div>
-{% endblock %}

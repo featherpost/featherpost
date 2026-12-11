@@ -1,0 +1,103 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list %}
+{% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.blog") }}{% endblock %}
+{% block content %}
+<div class="sections" data-index="{{ 'true' if index else 'false' }}">
+{{ sections_head(t("nav.blog"), base, current_title, index) }}
+{{ section_nav(base, sections, current) }}
+{{ section_list(base, sections) }}
+<div class="sections-body">
+{%- if current == "info" %}
+{% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+<section class="card section" id="info">
+<div class="section-head"><h2 class="section-title">{{ t("blog.section_info") }}</h2><span class="muted">{{ t("settings.site_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/site">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if site_error %}<p class="alert" role="alert">{{ t(site_error) }}</p>{% endif %}
+<div class="field">
+<label for="site-title">{{ t("settings.site_title") }}</label>
+<input id="site-title" name="title" type="text" value="{{ site.title }}" required maxlength="120">
+</div>
+<div class="field">
+<label for="site-description">{{ t("settings.site_description") }}</label>
+<textarea id="site-description" name="description" rows="3" maxlength="300" aria-describedby="site-description-hint">{{ site.description }}</textarea>
+<span class="hint" id="site-description-hint">{{ t("settings.site_description_hint") }}</span>
+</div>
+<div class="field-grid">
+<div class="field">
+<label for="site-language">{{ t("settings.site_language") }}</label>
+<select id="site-language" name="language">
+{%- for value, label in [["vi", "Tiếng Việt"], ["en", "English"]] %}
+<option value="{{ value }}"{% if value == site.language %} selected{% endif %}>{{ label }}</option>
+{%- endfor %}
+</select>
+</div>
+<div class="field">
+<label for="site-timezone">{{ t("settings.site_timezone") }}</label>
+<input id="site-timezone" name="timezone" type="text" value="{{ site.timezone }}" list="site-timezones" required autocomplete="off" spellcheck="false">
+<datalist id="site-timezones">
+{%- for zone in ["UTC", "Asia/Ho_Chi_Minh", "Asia/Bangkok", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Australia/Sydney"] %}
+<option value="{{ zone }}"></option>
+{%- endfor %}
+</datalist>
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+</section>
+{%- elif current == "logo" %}
+{% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+<section class="card section" id="logo">
+<div class="section-head"><h2 class="section-title">{{ t("blog.section_logo") }}</h2><span class="muted">{{ t("blog.logo_desc") }}</span></div>
+<div class="image-rows">
+{% if image_error %}<p class="alert" role="alert">{{ t("settings." ~ image_error.kind ~ "_failed") }} {% if image_error.width is not none %}{{ t(image_error.key, name=image_error.name, width=image_error.width, height=image_error.height) }}{% elif image_error.key in ["error.image_missing", "error.upload_too_large"] %}{{ t(image_error.key) }}{% else %}{{ t(image_error.key, name=image_error.name) }}{% endif %}</p>{% endif %}
+<div class="image-row">
+<span class="image-label" id="logo-label">{{ t("settings.logo") }}</span>
+<span class="image-box{% if not site_logo %} is-empty{% endif %}">
+{%- if site_logo %}<img src="{{ site_logo.url }}" alt="">
+<form method="post" action="/admin/settings/logo/remove" class="image-remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button type="submit" aria-label="{{ t('settings.remove_logo') }}" title="{{ t('settings.remove_logo') }}">{{ icon("close", 12) }}</button>
+</form>
+{%- else %}{{ icon("media", 22) }}{% endif -%}
+</span>
+<span class="image-text">{% if site_logo %}<strong>{{ site_logo.name }}</strong><span class="muted">{{ t("settings.logo_meta", width=site_logo.width, height=site_logo.height, size=site_logo.size) }}</span>{% else %}<strong>{{ t("settings.logo_none") }}</strong><span class="muted">{{ t("settings.logo_none_hint") }}</span>{% endif %}</span>
+<form class="image-upload" method="post" action="/admin/settings/logo" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button{% if not site_logo %} button-primary{% endif %}">{{ icon("upload", 16) }}{% if site_logo %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_image") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-auto-submit data-max-bytes="2097152" data-too-large="{{ t('error.upload_too_large') }}" aria-labelledby="logo-label"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<div class="image-row">
+<span class="image-label" id="icon-label">{{ t("settings.icon") }}</span>
+<span class="image-tab">
+<span class="image-tab-inner">{% if site_icon %}<img src="{{ site_icon.url }}" alt="" width="16" height="16">{% else %}{{ logo_mark(16) }}{% endif %}<span class="image-tab-title">{{ site.title }}</span></span>
+{%- if site_icon %}
+<form method="post" action="/admin/settings/icon/remove" class="image-remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button type="submit" aria-label="{{ t('settings.remove_icon') }}" title="{{ t('settings.remove_icon') }}">{{ icon("close", 12) }}</button>
+</form>
+{%- endif %}
+</span>
+<span class="image-text">{% if site_icon %}<strong>{{ site_icon.name }}</strong><span class="muted">{{ t("settings.icon_meta", width=site_icon.width, height=site_icon.height, size=site_icon.size) }}</span>{% else %}<strong>{{ t("settings.icon_default") }}</strong><span class="muted">{{ t("settings.icon_default_hint") }}</span>{% endif %}</span>
+<form class="image-upload" method="post" action="/admin/settings/icon" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button">{{ icon("upload", 16) }}{% if site_icon %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_icon") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/x-icon" required data-auto-submit data-max-bytes="2097152" data-too-large="{{ t('error.upload_too_large') }}" aria-labelledby="icon-label"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<p class="hint">{{ t("settings.images_hint") }}</p>
+</div>
+</section>
+{%- elif current == "theme" %}
+{% include "themes.html" %}
+{%- else %}
+<section class="card section" id="fonts">
+<div class="section-head"><h2 class="section-title">{{ t("blog.section_fonts") }}</h2></div>
+<p class="muted">{{ t("blog.fonts_soon") }}</p>
+</section>
+{%- endif %}
+<p class="muted">{{ t("settings.audit_note") }}</p>
+</div>
+</div>
+{% endblock %}

@@ -568,7 +568,7 @@ async fn preferences_apply_on_next_page() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(
         headers["location"],
-        "/admin/settings?saved=preferences#appearance"
+        "/admin/settings/appearance?saved=preferences"
     );
     let mut h = with_cookie(&cookie).to_vec();
     h.push(("accept-language", b"en"));
@@ -592,14 +592,15 @@ async fn settings_page_shows_saved_notice() {
     let (status, _, body) = get_with(
         &app,
         "localhost",
-        "/admin/settings?saved=preferences",
+        "/admin/settings/appearance?saved=preferences",
         &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(r#"role="status""#) && body.contains("Đã lưu."));
     assert!(body.contains(USERNAME));
-    assert!(body.contains(r#"id="account""#) && body.contains(r#"id="appearance""#));
+    // One section at a time: the appearance one.
+    assert!(body.contains(r#"id="appearance""#) && !body.contains(r#"id="account""#));
 }
 
 #[tokio::test]
@@ -617,7 +618,7 @@ async fn password_change_signs_out_other_device() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(
         headers["location"],
-        "/admin/settings?saved=password#account"
+        "/admin/settings/account?saved=password"
     );
     assert_eq!(
         get_with(&app, "localhost", "/admin", &with_cookie(&a))
@@ -658,7 +659,7 @@ async fn revoke_sessions_keeps_current() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(
         headers["location"],
-        "/admin/settings?saved=sessions#account"
+        "/admin/settings/account?saved=sessions"
     );
     assert_eq!(
         get_with(&app, "localhost", "/admin", &with_cookie(&a))
@@ -694,7 +695,7 @@ async fn sidebar_shows_account() {
     let app = app_with(&[]).await;
     let (_, _, body) = get_signed_in(&app, "localhost", "/admin", &[]).await;
     assert!(body.contains("Admin") && body.contains(USERNAME));
-    assert!(body.contains(r#"href="/admin/settings#account""#));
+    assert!(body.contains(r#"href="/admin/settings/account""#));
 }
 
 #[tokio::test]
@@ -854,7 +855,13 @@ async fn password_form_is_folded_until_needed() {
 async fn color_mode_labels_fit_one_line() {
     let app = app_with(&[]).await;
     let a = signed_in(&app).await;
-    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    let (_, _, body) = get_with(
+        &app,
+        "localhost",
+        "/admin/settings/appearance",
+        &with_cookie(&a),
+    )
+    .await;
     assert!(body.contains(r#"role="radiogroup" aria-labelledby="color-mode-label""#));
     assert!(body.contains(">System</span>"), "{body}");
     assert!(!body.contains("Follow the system"));
@@ -864,7 +871,13 @@ async fn color_mode_labels_fit_one_line() {
 async fn color_mode_radios_preview_before_save() {
     let app = app_with(&[]).await;
     let a = signed_in(&app).await;
-    let (_, _, body) = get_with(&app, "localhost", "/admin/settings", &with_cookie(&a)).await;
+    let (_, _, body) = get_with(
+        &app,
+        "localhost",
+        "/admin/settings/appearance",
+        &with_cookie(&a),
+    )
+    .await;
     // admin.js switches <html data-color-mode> when one of these changes.
     for value in ["light", "dark", "system"] {
         assert!(
@@ -945,7 +958,7 @@ async fn username_change_needs_password_and_a_free_name() {
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(
         headers["location"],
-        "/admin/settings?saved=username#account"
+        "/admin/settings/account?saved=username"
     );
     let (status, _, _) = login(&app, "Kei.Bui", PASSWORD, "").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
