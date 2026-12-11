@@ -354,7 +354,7 @@
 "coming.hint.storage" = "Dung lượng đĩa, cảnh báo và sao lưu."
 "coming.hint.notifications" = "Cảnh báo về dung lượng, sao lưu và bản cập nhật."
 
-# Settings › Site: logo and page icon
+# Blog › Logo and icon: logo and page icon
 "settings.logo" = "Logo"
 "settings.icon" = "Icon trang"
 "settings.logo_none" = "Chưa có logo"

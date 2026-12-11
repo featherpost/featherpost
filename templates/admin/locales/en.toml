@@ -354,7 +354,7 @@
 "coming.hint.storage" = "Disk usage, alerts and backups."
 "coming.hint.notifications" = "Alerts about storage, backups and updates."
 
-# Settings › Site: logo and page icon
+# Blog › Logo and icon: logo and page icon
 "settings.logo" = "Logo"
 "settings.icon" = "Page icon"
 "settings.logo_none" = "No logo"

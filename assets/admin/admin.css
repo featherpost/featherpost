@@ -785,7 +785,7 @@ button.button { cursor: pointer; font-family: inherit; }
   .sections[data-index="false"] .section-head:not(:has(> :not(.section-title))) { display: none; }
 }
 
-/* Settings › Site: logo and page icon. */
+/* Blog › Logo and icon: logo and page icon. */
 .image-rows {
   display: flex;
   flex-direction: column;

@@ -40,6 +40,7 @@ src/
 │                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens)
 ├── render/
+│   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
 │   ├── markdown.rs    Markdown → editor JSON (pulldown-cmark event stream, mapping table in its docs, bounded size and depth)
@@ -57,6 +58,7 @@ src/
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, CsrfUpload, CsrfUploadToFile (streams a multipart file to disk), PeerAddr
+    ├── fonts.rs       GET /fonts/fonts.css (`?v=<hash>`) and /fonts/{file} (+ `OFL-<id>.txt`): on both hosts, no session, immutable cache with the version parameter, ETag and 304, `nosniff`
     ├── files.rs       FileBody: streams a regular file with its length (pages and media)
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, no-store
@@ -64,14 +66,13 @@ src/
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, settings.rs, dashboard.rs, more.rs, assets.rs,
+    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
                        posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
                        themes.rs (list, upload, activate, preview, delete, options, screenshot),
                        import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
                        media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick)
 (planned)
 ├── repo/, services/   notifications
-├── render/            fonts.rs
 ├── storage/           atomic file writes, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
