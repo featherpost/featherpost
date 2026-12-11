@@ -85,6 +85,7 @@ const KNOWN_REASONS = {
   too_large: "media_reason_too_large",
   unsupported_type: "media_reason_unsupported_type",
   invalid: "media_reason_invalid",
+  image_busy: "media_reason_busy",
 };
 const GENERIC_CODES = new Set(["bad_request", "internal", "csrf"]);
 

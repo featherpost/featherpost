@@ -5,6 +5,8 @@
 //! decode budget):
 //! - `jpeg`: 40 MP RGB JPEG, quality 85, about 10 MiB, or `width height`
 //!   (5164 x 7744: a portrait stored upright);
+//! - `jpeg-916`: a 40 MP 9:16 portrait JPEG (4743 x 8433), the tallest
+//!   usual shape the default budget admits;
 //! - `jpeg-exif6`: the 40 MP JPEG with Exif orientation 6, shown portrait
 //!   (as most phones and cameras store a portrait photo);
 //! - `png-rgba`: 40 MP 8-bit RGBA PNG (smooth, so it stays under the
@@ -31,7 +33,9 @@ const H: u32 = 5164;
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (Some(kind), Some(out)) = (args.next(), args.next().map(PathBuf::from)) else {
-        bail!("usage: bench_image <jpeg|jpeg-exif6|png-rgba|webp|big> <out> [width height]");
+        bail!(
+            "usage: bench_image <jpeg|jpeg-916|jpeg-exif6|png-rgba|webp|big> <out> [width height]"
+        );
     };
     let mut size = args.map(|a| a.parse::<u32>());
     let (pw, ph) = (
@@ -49,6 +53,13 @@ fn main() -> Result<()> {
                 .encode(&textured(pw, ph), pw, ph, ExtendedColorType::Rgb8)
                 .context("cannot encode the JPEG")?;
             (pw, ph)
+        }
+        "jpeg-916" => {
+            let (w, h) = (4743, 8433);
+            JpegEncoder::new_with_quality(create()?, 85)
+                .encode(&textured(w, h), w, h, ExtendedColorType::Rgb8)
+                .context("cannot encode the JPEG")?;
+            (w, h)
         }
         "jpeg-exif6" => {
             let mut jpeg = Vec::new();
@@ -87,7 +98,7 @@ fn main() -> Result<()> {
                 .context("cannot encode the PNG")?;
             (w, h)
         }
-        _ => bail!("unknown kind {kind}: jpeg, png-rgba, webp or big"),
+        _ => bail!("unknown kind {kind}: jpeg, jpeg-916, jpeg-exif6, png-rgba, webp or big"),
     };
     println!("{} ({w} x {h})", out.display());
     Ok(())

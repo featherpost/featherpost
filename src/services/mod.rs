@@ -86,6 +86,20 @@ impl From<ArchiveError> for ServiceError {
     }
 }
 
+impl From<staging::ImageWorkBusy> for ServiceError {
+    /// An image could not be handled now: a refusal with its own message
+    /// (`error.image_busy`), shown as "try again in a moment".
+    fn from(_: staging::ImageWorkBusy) -> Self {
+        Self::Refused {
+            key: IMAGE_BUSY_KEY,
+            detail: None,
+        }
+    }
+}
+
+/// The admin catalog key shown when the image work slot stayed busy.
+pub const IMAGE_BUSY_KEY: &str = "error.image_busy";
+
 /// Clears the public page cache after a change to what the site renders.
 /// Implemented by the page cache in `app.rs` (services may not use it).
 pub trait ClearPages: Send + Sync {

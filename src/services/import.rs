@@ -11,7 +11,9 @@
 //!   or expired id is `NotFound`. Sessions live 24 hours; a user keeps at
 //!   most [`MAX_OPEN_SESSIONS`].
 //! - Work that unpacks or stores runs on a blocking thread that owns the
-//!   heavy upload slot (`staging::upload_permit`) until it ends.
+//!   heavy upload slot (`staging::upload_permit`) until it ends. Each
+//!   image is stored under the image work slot, taken per image, so the
+//!   media job gets a turn between the images of a long import.
 
 pub mod html_refs;
 
@@ -1164,6 +1166,9 @@ fn store_images(
     let mut urls = HashMap::new();
     let mut images = Vec::new();
     for image in &prepared.images {
+        // One image at a time under the image work slot: the media job
+        // gets a turn between them.
+        let _work = staging::image_work_permit_blocking()?;
         let stored = media::store_file(
             media_dir,
             &files_dir.join(&image.path),
@@ -1209,10 +1214,15 @@ async fn write_markdown_post(
     confirm_hook(&parts.media_dir);
     let (media_dir, files_dir) = (parts.media_dir.clone(), dir.join(FILES));
     let images = stored.images.clone();
-    let recopied = blocking(move || -> anyhow::Result<Vec<String>> {
+    let recopied = blocking(move || -> Result<Vec<String>, ServiceError> {
         let mut again = Vec::new();
         for (path, file, checked) in &images {
             if media_dir.join(&file.path).symlink_metadata().is_err() {
+                // Waits for the image work slot inside the write
+                // transaction: rare (a purge removed a file that already
+                // existed), and the media job never holds the slot across a
+                // database call, so the wait is one image's work at most.
+                let _work = staging::image_work_permit_blocking()?;
                 let copy = media::store_file(&media_dir, &files_dir.join(path), checked.format)?;
                 if copy.created_file {
                     again.push(copy.path);

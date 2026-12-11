@@ -76,6 +76,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
 | `WORKER_THREADS` | `2` | Async worker threads |
+| `MEDIA_DECODE_BUDGET_MIB` | `180` | Memory (MiB, 64 to 4096) the pixels of one image may take while its smaller sizes are made. The default fits a 256 MiB container; use about 300 for 512 MiB. Pictures over 40 MP get no smaller sizes whatever the value |
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
 | `RUST_LOG` | `info` | Log filter |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | Signing key of at least 32 bytes, required in `split` and `single` (`openssl rand -hex 32`) |

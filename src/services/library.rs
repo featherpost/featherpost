@@ -25,6 +25,7 @@ use crate::services::image_clean::CleanError;
 use crate::services::images::file_name;
 use crate::services::media::{self, Checked, IMAGE_MAX, ImageProblem};
 use crate::services::posts::Page;
+use crate::services::staging;
 use crate::services::users::User;
 
 /// Images on one page of the library.
@@ -154,6 +155,10 @@ pub enum LibraryError {
     AltTooLong,
     #[error("image refused: {0}")]
     Image(ImageProblem),
+    /// The image work slot stayed busy (a large image is being processed):
+    /// try again in a moment.
+    #[error(transparent)]
+    Busy(#[from] staging::ImageWorkBusy),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -315,7 +320,9 @@ pub async fn delete(db: &Db, media_dir: &Path, actor: &User, id: i64) -> Result<
 /// Store an uploaded image and return its row (the existing row when the
 /// same bytes were uploaded before). The checks and the copy run on a
 /// blocking thread holding a share of the upload slot `permit`, so the
-/// slot stays taken while they run even if the request is dropped.
+/// slot stays taken while they run even if the request is dropped; the
+/// read and the copy also wait for the image work slot (no variant decode
+/// meanwhile, [`staging::image_work_permit_blocking`]).
 /// Audited as `media.upload` (`existing` says the bytes were known).
 pub async fn upload(
     parts: &LibraryParts<'_>,
@@ -380,6 +387,8 @@ fn check_and_store(
                 .unwrap_or(ImageProblem::TooLarge),
         ));
     }
+    // Not while the media job decodes an image (`staging::IMAGE_WORK`).
+    let _work = staging::image_work_permit_blocking()?;
     // Read once: the same bytes are checked, then stored.
     let bytes = media::read_image_file(&file.path)?;
     let checked =
@@ -425,9 +434,15 @@ async fn record(
     {
         let (permit, media_dir) = (Arc::clone(permit), parts.media_dir.clone());
         let (source, format) = (file.path.clone(), checked.format);
-        let again = tokio::task::spawn_blocking(move || {
+        // This waits for the image work slot inside the write transaction:
+        // acceptable because it is rare (a purge must remove the file
+        // between the store and here) and the media job never holds the
+        // slot across a database call, so the wait is one image's work at
+        // most and cannot wait on this transaction.
+        let again = tokio::task::spawn_blocking(move || -> Result<_, LibraryError> {
             let _slot = permit;
-            media::store_file(&media_dir, &source, format)
+            let _work = staging::image_work_permit_blocking()?;
+            Ok(media::store_file(&media_dir, &source, format)?)
         })
         .await
         .context("image upload task failed")??;

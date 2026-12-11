@@ -270,6 +270,7 @@
 "editor.media_reason_unsupported_type" = "only PNG, JPEG, GIF and WebP images are accepted"
 "editor.media_reason_invalid" = "the file is not a valid image, or it has too many pixels"
 "editor.media_reason_other" = "the server did not accept it"
+"editor.media_reason_busy" = "the server is still making sizes of a large image. Try again in a moment"
 "editor.media_hint_before" = "Drag, paste or "
 "editor.media_hint_choose" = "choose an image"
 "editor.media_hint_after" = ". Images are compressed and made in 3 sizes."
@@ -620,3 +621,5 @@
 "error.media_unsupported" = "“{name}”: only PNG, JPEG, GIF and WebP images are accepted."
 "error.media_invalid" = "“{name}” is not a valid image, or it is larger than 16,384 px a side or 100 megapixels."
 "error.alt_too_long" = "The description can be at most 300 characters."
+"media.upload_busy" = "{name} and the files after it were not uploaded: the server is still making sizes of a large image. Try them again in a moment."
+"error.image_busy" = "The server is still making sizes of a large image. Try again in a moment."

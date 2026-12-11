@@ -89,6 +89,7 @@ test("a failed upload carries the server's message as its reason", async () => {
   for (const code of ["too_large", "unsupported_type", "invalid"]) {
     assert.equal(failureReason({ code, reason: "English text" }, t), `<media_reason_${code}>`);
   }
+  assert.equal(failureReason({ code: "image_busy", reason: "English text" }, t), "<media_reason_busy>");
   // An unknown code: the server's message.
   assert.equal(failureReason({ code: "rate_limited", reason: "Slow down." }, t), "Slow down.");
 

@@ -594,6 +594,10 @@ fn check_file(
     if size > IMAGE_MAX {
         return Ok((media::check_image(name, &[], size), false));
     }
+    // The whole file may be read and cleaned in memory: not while the
+    // media job decodes an image (`staging::IMAGE_WORK`), one file at a
+    // time.
+    let _work = staging::image_work_permit_blocking()?;
     let read = |limit: u64| -> Result<Vec<u8>, ServiceError> {
         let file =
             std::fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;

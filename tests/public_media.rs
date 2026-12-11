@@ -13,6 +13,7 @@ use featherpost::services::html_posts;
 use featherpost::services::posts::{self, Draft};
 use featherpost::services::staging;
 use featherpost::services::users::User;
+use featherpost::services::variants::DecodeBudget;
 use image::ImageEncoder;
 use sha2::Digest;
 
@@ -82,6 +83,7 @@ async fn work(app: &TestApp) {
         run_once(
             &app.db,
             &data_dir(app).join("media"),
+            DecodeBudget::default(),
             app.state.pages.as_ref()
         )
         .await

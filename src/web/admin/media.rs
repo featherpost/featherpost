@@ -270,6 +270,11 @@ async fn store_all(
             Err(LibraryError::Image(problem)) => {
                 errors.push(message(locale, problem_key(problem), &name));
             }
+            Err(LibraryError::Busy(_)) => {
+                // The next files would wait as long: they are left out.
+                errors.push(message(locale, "media.upload_busy", &name));
+                break;
+            }
             Err(err) => return Err(library_error(err)),
         }
     }
@@ -296,6 +301,7 @@ fn library_error(err: LibraryError) -> AppError {
         LibraryError::NotFound => AppError::NotFound,
         LibraryError::InUse => AppError::Conflict,
         LibraryError::AltTooLong | LibraryError::Image(_) => AppError::Unprocessable,
+        LibraryError::Busy(_) => AppError::Busy,
         LibraryError::Internal(err) => AppError::Internal(err),
     }
 }
@@ -633,6 +639,12 @@ async fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_image_slot_is_a_503_not_a_refusal() {
+        let err = library_error(LibraryError::Busy(crate::services::staging::ImageWorkBusy));
+        assert!(matches!(err, AppError::Busy));
+    }
 
     #[test]
     fn size_labels_follow_the_language() {

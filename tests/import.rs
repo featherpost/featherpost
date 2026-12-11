@@ -546,6 +546,42 @@ async fn a_markdown_bundle_is_reported_row_by_row() {
 }
 
 #[tokio::test]
+async fn import_analysis_and_confirm_wait_for_the_image_work_slot() {
+    use std::time::Duration;
+    let env = env().await;
+    // The media job holds the slot: the analysis (which reads and cleans
+    // each image) waits, then goes on.
+    let held = staging::image_work_permit().await;
+    let zip = bundle();
+    let started = upload(&env, "trip.zip", &zip);
+    tokio::pin!(started);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), &mut started)
+            .await
+            .is_err(),
+        "the analysis ran during image work"
+    );
+    drop(held);
+    let id = started.await.unwrap();
+
+    // The same for confirm: it waits, then stores the images.
+    let held = staging::image_work_permit().await;
+    let confirmed = confirm(&env, &id, Locale::En);
+    tokio::pin!(confirmed);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(400), &mut confirmed)
+            .await
+            .is_err(),
+        "the confirm stored images during image work"
+    );
+    assert!(media_files(&env).is_empty());
+    drop(held);
+    let created = confirmed.await.unwrap();
+    assert_eq!(created.images_stored, 2);
+    assert_eq!(media_files(&env).len(), 2);
+}
+
+#[tokio::test]
 async fn confirming_a_bundle_stores_the_images_in_place() {
     let env = env().await;
     let id = upload(&env, "trip.zip", &bundle()).await.unwrap();

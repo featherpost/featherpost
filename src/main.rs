@@ -205,6 +205,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let media_jobs = featherpost::jobs::media_variants::spawn(
         database.clone(),
         state.cfg.media_dir(),
+        featherpost::services::variants::DecodeBudget::from_mib(state.cfg.media_decode_budget_mib),
         state.pages.clone(),
         state.media_jobs.clone(),
         stop_rx.clone(),

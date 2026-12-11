@@ -1,8 +1,8 @@
 //! Writing uploaded files to disk safely: into a temporary `.tmp-<random>`
 //! folder first, then renamed into place in one step, so a reader never
 //! sees half an upload. Shared by theme uploads and HTML posts. Also the
-//! app-wide slot of heavy uploads and the sweep of orphaned temporary
-//! folders.
+//! app-wide slot of heavy uploads, the image work slot and the sweep of
+//! orphaned temporary folders.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -30,6 +30,71 @@ pub async fn upload_permit() -> SemaphorePermit<'static> {
 /// The heavy upload slot if it is free now, else `None`.
 pub fn try_upload_permit() -> Option<SemaphorePermit<'static>> {
     UPLOADS.try_acquire().ok()
+}
+
+/// One piece of image work runs at a time, app-wide: storing an image
+/// (read into memory, metadata removed, written), checking the images of
+/// an import (read and cleaned in memory), or the media job's work on one
+/// (cleaning a file stored by v0.2, making its variants). A variant decode
+/// may take up to the decode budget, so a 20 MiB image handled at the same
+/// moment could take the app past its memory limit; the later one waits.
+/// Waiters are served in the order they came (the semaphore is fair, and
+/// blocking waiters queue on it too), so the media job gets a turn between
+/// the images of a long import, and an upload gets one between images of a
+/// long variant backlog.
+///
+/// Order: an upload takes the heavy upload slot first and this one inside
+/// it; the media job takes only this one, never the upload slot, and holds
+/// it only around file and image work (no database access), so neither can
+/// wait on the other in a cycle. The permit is not re-entrant: work that
+/// holds it must not ask for it again.
+static IMAGE_WORK: Semaphore = Semaphore::const_new(1);
+
+/// How long image work on behalf of a request waits for the image work
+/// slot before it gives up with [`ImageWorkBusy`]: a variant decode takes
+/// a few seconds.
+pub const IMAGE_WORK_WAIT: Duration = Duration::from_secs(30);
+
+/// The image work slot stayed taken for [`IMAGE_WORK_WAIT`]: the server is
+/// still busy with a large image. Shown as "try again in a moment".
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the server is still busy with a large image")]
+pub struct ImageWorkBusy;
+
+/// Wait for the image work slot (the media job).
+pub async fn image_work_permit() -> SemaphorePermit<'static> {
+    // The semaphore is never closed.
+    IMAGE_WORK
+        .acquire()
+        .await
+        .expect("image work semaphore is never closed")
+}
+
+/// Wait for the image work slot on a blocking thread (`spawn_blocking`),
+/// at most [`IMAGE_WORK_WAIT`], in line with the other waiters. Outside a
+/// runtime (synchronous unit tests) a small one is made for the wait.
+pub fn image_work_permit_blocking() -> Result<SemaphorePermit<'static>, ImageWorkBusy> {
+    let wait = async {
+        tokio::time::timeout(IMAGE_WORK_WAIT, IMAGE_WORK.acquire())
+            .await
+            .map(|permit| permit.expect("image work semaphore is never closed"))
+    };
+    let waited = match tokio::runtime::Handle::try_current() {
+        // Legal on a blocking thread, which is where this is called.
+        Ok(handle) => handle.block_on(wait),
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .expect("a runtime for the wait")
+            .block_on(wait),
+    };
+    waited.map_err(|_| {
+        tracing::warn!(
+            wait_s = IMAGE_WORK_WAIT.as_secs(),
+            "image work slot still busy: refused for now"
+        );
+        ImageWorkBusy
+    })
 }
 
 /// Prefix of every temporary folder.

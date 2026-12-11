@@ -2,7 +2,9 @@
 //! missing their WebP variants (`variants IS NULL`) or their metadata
 //! removal (`clean = 0`, files stored before it existed), oldest first,
 //! one row at a time. It is the only caller of `variants::make`, so at
-//! most one picture is decoded at a time in the whole app.
+//! most one picture is decoded at a time in the whole app. The cleaning
+//! and the decode each hold the image work slot (`staging`), so no image
+//! upload is stored meanwhile.
 //!
 //! For each row: count the attempt first (a crash counts too, and a row is
 //! left alone after `MAX_VARIANT_ATTEMPTS`), clean the file in place when
@@ -33,7 +35,7 @@ use crate::services::images::{self, ImageFormat};
 use crate::services::media::jobs::{self as media_rows, PendingMedia};
 use crate::services::media::{self, valid_media_path, variant_path};
 use crate::services::staging;
-use crate::services::variants::{self, Skip};
+use crate::services::variants::{self, DecodeBudget, Skip};
 
 /// Wait after a database error before trying again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -50,10 +52,11 @@ enum Step {
 
 /// Work through the pending rows, then wait for `notify` (or, after a
 /// database error, [`RETRY_AFTER`]); until `stop` turns true (or its
-/// sender is dropped).
+/// sender is dropped). Each image is decoded under `budget`.
 pub fn spawn(
     db: Db,
     media_dir: PathBuf,
+    budget: DecodeBudget,
     pages: Arc<dyn ClearPages>,
     notify: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
@@ -63,7 +66,7 @@ pub fn spawn(
             if *stop.borrow() {
                 break;
             }
-            let retry = match step(&db, &media_dir, pages.as_ref()).await {
+            let retry = match step(&db, &media_dir, budget, pages.as_ref()).await {
                 Step::Worked => continue,
                 Step::Idle => None,
                 Step::Failed => Some(RETRY_AFTER),
@@ -87,11 +90,16 @@ pub fn spawn(
 
 /// Close the rows out of attempts, then process the next pending row;
 /// `false` when there is none (or the database cannot be used).
-pub async fn run_once(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> bool {
-    matches!(step(db, media_dir, pages).await, Step::Worked)
+pub async fn run_once(
+    db: &Db,
+    media_dir: &Path,
+    budget: DecodeBudget,
+    pages: &dyn ClearPages,
+) -> bool {
+    matches!(step(db, media_dir, budget, pages).await, Step::Worked)
 }
 
-async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
+async fn step(db: &Db, media_dir: &Path, budget: DecodeBudget, pages: &dyn ClearPages) -> Step {
     if let Err(err) = media_rows::finish_exhausted(db).await {
         tracing::warn!(error = %format!("{err:#}"), "media job: cannot close failed media");
         return Step::Failed;
@@ -110,7 +118,7 @@ async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
     }
     let span = tracing::info_span!("media_job", media = row.id);
     let mut changed = false;
-    let result = process(db, media_dir, &row, &mut changed)
+    let result = process(db, media_dir, budget, &row, &mut changed)
         .instrument(span)
         .await;
     if let Err(err) = result {
@@ -131,39 +139,45 @@ async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
 async fn process(
     db: &Db,
     media_dir: &Path,
+    budget: DecodeBudget,
     row: &PendingMedia,
     changed: &mut bool,
 ) -> anyhow::Result<()> {
     anyhow::ensure!(valid_media_path(&row.path), "unexpected path");
     let format = format_of_mime(&row.mime).context("unexpected type")?;
     let file = media_dir.join(&row.path);
-    let mut bytes = match tokio::fs::read(&file).await {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                media_rows::mark_missing(db, row.id).await?;
-            }
-            return Err(err).with_context(|| format!("cannot read {}", file.display()));
-        }
-    };
 
+    // The image work slot (`staging::IMAGE_WORK`) is taken before the file
+    // is read and let go before any database call: no image upload is
+    // stored while this one is in memory.
     if !row.clean {
+        let work = staging::image_work_permit().await;
+        let bytes = match read_file(&file).await {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                drop(work);
+                return missing(db, row.id, err).await;
+            }
+        };
         let (result, original) =
             blocking(move || (image_clean::clean(format, &bytes), bytes)).await?;
         match result {
             Ok(cleaned) => {
-                if cleaned != original {
+                let bytes = if cleaned != original {
+                    drop(original);
                     let (dir, path, data) = (media_dir.to_path_buf(), row.path.clone(), cleaned);
-                    let data = blocking(move || {
+                    blocking(move || {
                         write_in_place(&dir, &[(path, data.as_slice())]).map(|()| data)
                     })
-                    .await??;
-                    bytes = data;
+                    .await??
                 } else {
-                    bytes = original;
-                }
-                let size = displayed_size(format, &bytes).context("cannot read the size")?;
-                let kept = media_rows::set_clean(db, row.id, size, bytes.len() as u64).await?;
+                    original
+                };
+                let (size, len) = (displayed_size(format, &bytes), bytes.len() as u64);
+                drop(bytes);
+                drop(work);
+                let size = size.context("cannot read the size")?;
+                let kept = media_rows::set_clean(db, row.id, size, len).await?;
                 if !kept {
                     return forget(db, media_dir, &row.path).await;
                 }
@@ -173,9 +187,11 @@ async fn process(
                 // Left as it is; the attempts cap ends the retries. Its
                 // displayed size is still read, for `width`, `height` and
                 // `srcset`.
+                let size = displayed_size(format, &original);
+                drop(original);
+                drop(work);
                 tracing::warn!(media = row.id, error = %err, "media job: cannot clean a file");
-                bytes = original;
-                if let Some(size) = displayed_size(format, &bytes) {
+                if let Some(size) = size {
                     if !media_rows::set_size(db, row.id, size).await? {
                         return forget(db, media_dir, &row.path).await;
                     }
@@ -188,10 +204,20 @@ async fn process(
         return Ok(());
     }
 
+    // No image is stored while this one is read and decoded.
+    let work = staging::image_work_permit().await;
+    let bytes = match read_file(&file).await {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            drop(work);
+            return missing(db, row.id, err).await;
+        }
+    };
     let made = blocking(move || {
+        let _work = work;
         // Give freed memory back first and after: the decode is the peak.
         release_free_memory();
-        let made = variants::make(format, &bytes);
+        let made = variants::make(format, &bytes, budget);
         drop(bytes);
         release_free_memory();
         made
@@ -230,6 +256,22 @@ async fn process(
     }
     *changed = true;
     Ok(())
+}
+
+/// The bytes of a stored file.
+async fn read_file(file: &Path) -> Result<Vec<u8>, (std::io::Error, PathBuf)> {
+    tokio::fs::read(file)
+        .await
+        .map_err(|err| (err, file.to_path_buf()))
+}
+
+/// A stored file could not be read: a missing one marks its row
+/// (`repo::media::mark_missing`); either way the row's work fails.
+async fn missing(db: &Db, id: i64, (err, file): (std::io::Error, PathBuf)) -> anyhow::Result<()> {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        media_rows::mark_missing(db, id).await?;
+    }
+    Err(err).with_context(|| format!("cannot read {}", file.display()))
 }
 
 /// The row went away meanwhile (a purge): remove what this run wrote,
