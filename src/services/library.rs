@@ -380,12 +380,11 @@ fn check_and_store(
                 .unwrap_or(ImageProblem::TooLarge),
         ));
     }
-    let bytes = std::fs::read(&file.path)
-        .with_context(|| format!("cannot read {}", file.path.display()))?;
+    // Read once: the same bytes are checked, then stored.
+    let bytes = media::read_image_file(&file.path)?;
     let checked =
         media::check_image(&file.name, &bytes, bytes.len() as u64).map_err(LibraryError::Image)?;
-    drop(bytes);
-    let stored = media::store_file(media_dir, &file.path, checked.format).map_err(|err| {
+    let stored = media::store_bytes(media_dir, bytes, checked.format).map_err(|err| {
         // Blocks that cannot be parsed: not an image this store takes.
         if err.downcast_ref::<CleanError>().is_some() {
             LibraryError::Image(ImageProblem::Invalid)

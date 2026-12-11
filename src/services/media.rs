@@ -147,44 +147,69 @@ pub(crate) fn store_file(
     source: &Path,
     format: ImageFormat,
 ) -> anyhow::Result<Stored> {
+    let uploaded = read_image_file(source)?;
+    store_bytes(media_dir, uploaded, format)
+        .with_context(|| format!("cannot store {}", source.display()))
+}
+
+/// [`store_file`] for bytes already read (with [`read_image_file`]): they
+/// are dropped as soon as their cleaned copy exists, so at most the two
+/// are held at once. Blocking.
+pub(crate) fn store_bytes(
+    media_dir: &Path,
+    uploaded: Vec<u8>,
+    format: ImageFormat,
+) -> anyhow::Result<Stored> {
     let tmp = staging::temp_dir_in(media_dir);
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-    let result = copy_into_place(media_dir, &tmp, source, format);
+    let result = copy_into_place(media_dir, &tmp, uploaded, format);
     staging::remove_dir(&tmp);
     result
+}
+
+/// The bytes of an image file, at most [`IMAGE_MAX`], in one buffer sized
+/// from the file's length (no doubling while it grows). Blocking.
+pub(crate) fn read_image_file(source: &Path) -> anyhow::Result<Vec<u8>> {
+    let input =
+        std::fs::File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
+    let len = input
+        .metadata()
+        .with_context(|| format!("cannot read {}", source.display()))?
+        .len();
+    anyhow::ensure!(
+        len <= IMAGE_MAX,
+        "{} is over the image limit",
+        source.display()
+    );
+    let mut bytes = Vec::with_capacity(usize::try_from(len)?);
+    // One byte past the limit tells a file that grew since from one that
+    // is exactly at it.
+    input
+        .take(IMAGE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read {}", source.display()))?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= IMAGE_MAX,
+        "{} grew past the image limit",
+        source.display()
+    );
+    Ok(bytes)
 }
 
 fn copy_into_place(
     media_dir: &Path,
     tmp: &Path,
-    source: &Path,
+    uploaded: Vec<u8>,
     format: ImageFormat,
 ) -> anyhow::Result<Stored> {
     let staged = tmp.join("file");
-    let mut input =
-        std::fs::File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
-    // Read once (at most the image limit), hashing the uploaded bytes: the
-    // hash names the file, which holds them without their metadata.
-    let mut hasher = Sha256::new();
-    let mut uploaded = Vec::new();
-    let mut buf = vec![0; 64 * 1024];
-    loop {
-        let n = input
-            .read(&mut buf)
-            .with_context(|| format!("cannot read {}", source.display()))?;
-        if n == 0 {
-            break;
-        }
-        anyhow::ensure!(
-            (uploaded.len() + n) as u64 <= IMAGE_MAX,
-            "{} grew past the image limit",
-            source.display()
-        );
-        hasher.update(&buf[..n]);
-        uploaded.extend_from_slice(&buf[..n]);
-    }
-    let cleaned = image_clean::clean(format, &uploaded)
-        .with_context(|| format!("cannot clean {}", source.display()))?;
+    // The hash of the uploaded bytes names the file, which holds them
+    // without their metadata.
+    let sha256: String = Sha256::digest(&uploaded)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let cleaned = image_clean::clean(format, &uploaded).context("cannot clean the image")?;
     drop(uploaded);
     let turned = is_turned(format, &cleaned);
     let mut output = std::fs::File::create(&staged)
@@ -195,11 +220,7 @@ fn copy_into_place(
         .with_context(|| format!("cannot write {}", staged.display()))?;
     drop(output);
     let size = cleaned.len() as u64;
-    let sha256: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    drop(cleaned);
     let path = format!("{}/{sha256}.{}", &sha256[..2], format.ext());
     let target = media_dir.join(&path);
     if let Some(parent) = target.parent() {
@@ -650,7 +671,8 @@ mod tests {
         let media = root.path().join("media");
         assert!(store_file(&media, &root.path().join("missing"), ImageFormat::Png).is_err());
         assert!(walk(&media).is_empty());
-        assert_eq!(std::fs::read_dir(&media).unwrap().count(), 0);
+        // The source is read before the media folder is touched.
+        assert_eq!(std::fs::read_dir(&media).map_or(0, Iterator::count), 0);
     }
 
     fn walk(dir: &Path) -> Vec<String> {
