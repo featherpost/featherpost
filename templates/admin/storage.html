@@ -52,6 +52,9 @@
 <p class="muted">{{ t("storage.run_note") }} <a href="/admin/storage" data-run-reload>{{ t("storage.run_reload") }}</a></p>
 {%- else %}
 <p class="muted">{{ t("storage.run_result", done=run.done, skipped=run.skipped, size=run.freed|size) }}</p>
+{%- if run.status == "failed" and (run.error_key or run.error) %}
+<p class="run-error">{{ t("storage.run_reason") }} {% if run.error_key %}{{ t(run.error_key) }}{% else %}{{ run.error }}{% endif %}</p>
+{%- endif %}
 {%- endif %}
 </section>
 {%- endif %}

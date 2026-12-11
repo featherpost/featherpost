@@ -12,7 +12,7 @@ use anyhow::Context;
 use crate::repo;
 use crate::services::storage::read_disk;
 
-use super::{CleanupSource, Item, Outcome, Preview, Tool, database_bytes};
+use super::{CleanupSource, Failure, Item, Outcome, Preview, Tool, database_bytes};
 
 /// The largest database compacted (1 GB, decimal).
 pub const MAX_BYTES: u64 = 1_000_000_000;
@@ -97,14 +97,20 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
     Ok(preview)
 }
 
-/// Check again, then VACUUM and checkpoint on the write connection. Freed
-/// is the database's size before minus after.
+/// Check again (a refusal now fails the run with its [`Failure`]), then
+/// VACUUM and checkpoint on the write connection. Freed is the database's
+/// size before minus after.
 pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Outcome> {
     if key != KEY {
         return Ok(Outcome::Skipped);
     }
-    if let Some(reason) = refusal(state).await? {
-        anyhow::bail!("{reason}");
+    if let Some(key) = refusal(state).await? {
+        let failure = if key == TOO_BIG_KEY {
+            Failure::VacuumTooBig
+        } else {
+            Failure::VacuumNoRoom
+        };
+        return Err(failure.into());
     }
     let before = size(state).await?;
     {

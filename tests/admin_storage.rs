@@ -416,7 +416,8 @@ async fn a_vacuum_that_finds_no_room_at_run_time_fails_and_unlocks() {
             .unwrap();
     assert_eq!(status, "failed");
     assert_eq!(done, 0);
-    assert_eq!(error.as_deref(), Some("storage.vacuum_no_room"));
+    // A stable code, not a catalog key or English text.
+    assert_eq!(error.as_deref(), Some("vacuum_no_room"));
 
     let (severity, params): (String, String) = sqlx::query_as(
         "SELECT severity, params FROM notifications WHERE kind = 'cleanup.finished'",
@@ -427,6 +428,16 @@ async fn a_vacuum_that_finds_no_room_at_run_time_fails_and_unlocks() {
     assert_eq!(severity, "warning");
     let params: serde_json::Value = serde_json::from_str(&params).unwrap();
     assert_eq!(params["status"], "failed");
+    assert_eq!(params["error"], "vacuum_no_room");
+    let reason = "không đủ chỗ trống trên ổ để thu gọn";
+    let text = featherpost::services::notifications::text(
+        featherpost::render::i18n::Locale::Vi,
+        "cleanup.finished",
+        &params,
+    );
+    assert!(text.contains(reason), "{text}");
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin/notifications", VI).await;
+    assert!(body.contains(reason), "{body}");
 
     let details: Vec<String> =
         sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'storage.vacuum'")
@@ -441,6 +452,7 @@ async fn a_vacuum_that_finds_no_room_at_run_time_fails_and_unlocks() {
     // The page says so, and the lock is released.
     let (_, _, body) = get_signed_in(&app, HOST, "/admin/storage", VI).await;
     assert!(body.contains("Dừng vì lỗi: Thu gọn database"), "{body}");
+    assert!(body.contains(reason), "the reason is shown: {body}");
     probe(&app, 1_000_000_000_000, 900_000_000_000);
     cleanup::start(&app.state, &user, Tool::Vacuum, vec!["db".into()])
         .await

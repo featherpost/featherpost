@@ -85,7 +85,8 @@ where
 enum Worked {
     /// Every item was handled.
     All,
-    /// An item failed (or panicked): the run ends `failed` with this text.
+    /// An item failed (or panicked): the run ends `failed` with this text
+    /// (a failure code or plain text, `cleanup::failure_text`).
     ItemFailed(String),
     /// The shutdown signal stopped it between items.
     Stopped,
@@ -129,7 +130,7 @@ where
                     error = %format!("{err:#}"),
                     "cleanup: an item failed"
                 );
-                return Ok(Worked::ItemFailed(format!("{err:#}")));
+                return Ok(Worked::ItemFailed(cleanup::failure_text(&err)));
             }
         }
     }

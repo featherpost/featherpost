@@ -240,6 +240,9 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "disk.level" => "notif.disk.warning",
         "post.scheduled_published" => "notif.post_published",
         "theme.installed" => "notif.theme_installed",
+        "cleanup.finished" if param("status") == Some("failed") && param("error").is_some() => {
+            "notif.cleanup_failed_reason"
+        }
         "cleanup.finished" if param("status") == Some("failed") => "notif.cleanup_failed",
         "cleanup.finished" => "notif.cleanup_done",
         "update.available" => "notif.update",
@@ -248,10 +251,14 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
     }
 }
 
-/// A param as text: sizes (`free`, `freed`) in the locale's units,
-/// other numbers and strings as they are.
+/// A param as text: sizes (`free`, `freed`) in the locale's units, a
+/// cleanup failure code (`error`) as its reason in the locale, other
+/// numbers and strings as they are.
 fn param_text(locale: Locale, name: &str, value: &Value) -> String {
     match value {
+        Value::String(s) if name == "error" => crate::services::cleanup::failure_key(s)
+            .and_then(|key| i18n::translate(locale, key))
+            .map_or_else(|| s.clone(), str::to_string),
         Value::String(s) => s.clone(),
         Value::Number(n) if matches!(name, "free" | "freed") => n
             .as_u64()
@@ -318,13 +325,14 @@ pub fn message(
 }
 
 /// Every key [`text_key`] can return.
-pub const TEXT_KEYS: [&str; 9] = [
+pub const TEXT_KEYS: [&str; 10] = [
     "notif.disk.warning",
     "notif.disk.ok",
     "notif.post_published",
     "notif.theme_installed",
     "notif.cleanup_done",
     "notif.cleanup_failed",
+    "notif.cleanup_failed_reason",
     "notif.update",
     "notif.test",
     "notif.unknown",
@@ -507,6 +515,13 @@ mod tests {
         assert_eq!(
             text_key("cleanup.finished", &json!({"status": "failed"})),
             "notif.cleanup_failed"
+        );
+        assert_eq!(
+            text_key(
+                "cleanup.finished",
+                &json!({"status": "failed", "error": "vacuum_too_big"})
+            ),
+            "notif.cleanup_failed_reason"
         );
         assert_eq!(
             text_key("cleanup.finished", &json!({"status": "done"})),

@@ -476,10 +476,11 @@ fn replace(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
 /// the disk is (the usual cause), else with the system's reason.
 fn write_error(file: &Path, err: &std::io::Error) -> anyhow::Error {
     if err.kind() == std::io::ErrorKind::StorageFull {
-        anyhow::anyhow!(
+        // Stored as the code `disk_full` (`cleanup::failure_text`).
+        anyhow::Error::new(super::Failure::DiskFull).context(format!(
             "disk full: cannot write the recompressed {}; the original is kept",
             file.display()
-        )
+        ))
     } else {
         anyhow::anyhow!(
             "cannot write the recompressed {} (disk full or not writable: {err}); the original \

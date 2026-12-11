@@ -99,6 +99,9 @@ fn run_context(run: &RunView) -> Value {
         handled => run.done + run.skipped,
         freed => run.freed_bytes,
         pct => pct,
+        // Why it failed: a catalog key for a known code, else the text.
+        error_key => run.error.as_deref().and_then(cleanup::failure_key),
+        error => &run.error,
     }
 }
 

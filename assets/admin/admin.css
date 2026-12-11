@@ -3039,6 +3039,7 @@ code.system-note { background: transparent; padding: 0; }
 .run-freed,
 .tool-frees { color: var(--chip-published-text); font-weight: 600; }
 .run-progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.run-error { margin: 8px 0 0; color: var(--danger); overflow-wrap: anywhere; }
 .tool-list { margin: 0; padding: 0; list-style: none; }
 .tool-row {
   display: flex;
