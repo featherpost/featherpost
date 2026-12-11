@@ -21,6 +21,7 @@ use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
+use crate::services::backup::remote::drive::DriveEndpoints;
 use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::html_posts::HtmlParts;
@@ -82,6 +83,9 @@ pub struct AppState {
     pub backup_progress: Arc<AtomicU64>,
     /// Set by "Back up now"; the backup job takes it.
     pub backup_manual: Arc<AtomicBool>,
+    /// Google's endpoints for the Drive connection and client; tests put a
+    /// local server in their place.
+    pub drive_endpoints: Arc<DriveEndpoints>,
 }
 
 impl AppState {
@@ -118,6 +122,7 @@ impl AppState {
             backup_wake: Arc::new(tokio::sync::Notify::new()),
             backup_progress: Arc::new(AtomicU64::new(0)),
             backup_manual: Arc::new(AtomicBool::new(false)),
+            drive_endpoints: Arc::new(DriveEndpoints::google()),
         })
     }
 }
@@ -274,6 +279,7 @@ impl AppState {
             wake: &self.backup_wake,
             progress: &self.backup_progress,
             manual: &self.backup_manual,
+            drive: &self.drive_endpoints,
             notify: self.notify_parts(),
         }
     }

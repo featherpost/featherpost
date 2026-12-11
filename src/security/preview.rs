@@ -13,6 +13,10 @@
 //! is `{post_id}.{version}.{expires_at}.{mac}`: `mac` the HMAC-SHA256 of
 //! `{post_id}.{version}.{expires_at}` under a key derived with a third
 //! label, so it is neither a post nor a theme token.
+//!
+//! The Google Drive connect cookie is `{state}.{verifier}.{expires_at}.{mac}`
+//! under a fourth derived key: the OAuth state and PKCE verifier the
+//! callback needs, for [`OAUTH_TTL_SECS`].
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -32,6 +36,12 @@ const THEME_KEY_LABEL: &[u8] = b"featherpost theme preview v1";
 
 /// Domain separation of page preview tokens from post and theme tokens.
 const PAGE_KEY_LABEL: &[u8] = b"featherpost page preview v1";
+
+/// Domain separation of the Drive connect cookie from preview tokens.
+const OAUTH_KEY_LABEL: &[u8] = b"featherpost drive oauth v1";
+
+/// How long a Drive connect may take, in seconds (10 minutes).
+pub const OAUTH_TTL_SECS: i64 = 600;
 
 /// The preview key for a `SESSION_SECRET`: HMAC-SHA256(secret, label).
 pub fn derive_key(secret: &[u8]) -> [u8; 32] {
@@ -167,6 +177,39 @@ pub fn verify_page(key: &[u8; 32], token: &str, now: i64) -> Option<PageToken> {
         return None;
     }
     Some(PageToken { post_id, version })
+}
+
+/// The signed Drive connect cookie value for `state` and `verifier`
+/// (base64url or hex: no `.`), valid until `expires_at`.
+pub fn sign_oauth(key: &[u8; 32], state: &str, verifier: &str, expires_at: i64) -> String {
+    let payload = format!("{state}.{verifier}.{expires_at}");
+    let mut mac = new_mac(&labelled_key(key, OAUTH_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The `(state, verifier)` of a valid Drive connect cookie: signed with the
+/// OAuth key derived from `key`, not expired at `now`, and not expiring
+/// more than [`OAUTH_TTL_SECS`] ahead.
+pub fn verify_oauth(key: &[u8; 32], value: &str, now: i64) -> Option<(String, String)> {
+    let (payload, tag) = value.rsplit_once('.')?;
+    let mut fields = payload.split('.');
+    let state = fields.next().filter(|s| !s.is_empty())?;
+    let verifier = fields.next().filter(|s| !s.is_empty())?;
+    let expires_at = canonical_i64(fields.next()?)?;
+    if fields.next().is_some() {
+        return None;
+    }
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, OAUTH_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    if now > expires_at || expires_at > now.saturating_add(OAUTH_TTL_SECS) {
+        return None;
+    }
+    Some((state.to_string(), verifier.to_string()))
 }
 
 /// HMAC-SHA256(preview key, label): the key of one kind of token.
@@ -402,6 +445,25 @@ mod tests {
             );
             assert_eq!(verify_page(&KEY, &forged, NOW), None);
         }
+    }
+
+    #[test]
+    fn oauth_cookie_round_trips_and_expires() {
+        let value = sign_oauth(&KEY, "abc123", "ver-ifier_x", NOW + OAUTH_TTL_SECS);
+        assert_eq!(
+            verify_oauth(&KEY, &value, NOW),
+            Some(("abc123".to_string(), "ver-ifier_x".to_string()))
+        );
+        assert_eq!(verify_oauth(&KEY, &value, NOW + OAUTH_TTL_SECS + 1), None);
+        assert_eq!(verify_oauth(&[8; 32], &value, NOW), None);
+        // Too far ahead, tampered, or another kind of token.
+        let far = sign_oauth(&KEY, "abc123", "v", NOW + OAUTH_TTL_SECS + 60);
+        assert_eq!(verify_oauth(&KEY, &far, NOW), None);
+        let tampered = value.replacen("abc123", "abc124", 1);
+        assert_eq!(verify_oauth(&KEY, &tampered, NOW), None);
+        let page = sign_page(&KEY, 1, 2, NOW + 60);
+        assert_eq!(verify_oauth(&KEY, &page, NOW), None);
+        assert_eq!(verify_page(&KEY, &value, NOW), None);
     }
 
     #[test]

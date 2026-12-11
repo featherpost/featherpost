@@ -3,6 +3,7 @@
 
 pub mod alerts;
 pub mod check;
+pub mod connect;
 pub mod crypt;
 pub mod manifest;
 pub mod pack;
@@ -27,7 +28,7 @@ use crate::services::ServiceError;
 use crate::services::notifications::NotifyParts;
 use crate::services::users::User;
 use remote::Remote;
-use remote::drive::DriveToken;
+use remote::drive::{DriveEndpoints, DriveToken};
 
 /// Why a backup step failed. [`BackupError::code`] is the stable word stored
 /// in the run history and shown in the admin; `Display` never holds a secret.
@@ -192,6 +193,8 @@ pub struct BackupParts<'a> {
     pub progress: &'a AtomicU64,
     /// Set by "Back up now"; the job takes it.
     pub manual: &'a AtomicBool,
+    /// Google's endpoints (Drive connect and client).
+    pub drive: &'a DriveEndpoints,
     pub notify: NotifyParts<'a>,
 }
 
@@ -366,7 +369,7 @@ pub fn open_remote(parts: &BackupParts<'_>, d: Destination) -> anyhow::Result<Bo
             let token = remote::drive::load_token(&parts.cfg.secrets_dir())?
                 .ok_or(BackupError::NotConfigured)?;
             Ok(Box::new(remote::drive::Drive::new(
-                remote::drive::DriveEndpoints::google(),
+                parts.drive.clone(),
                 client,
                 token,
             )))

@@ -1,7 +1,7 @@
 //! Settings: the account (name, password, other sessions), the admin
-//! language and colour mode, where alerts go, and the system facts with
-//! the daily update check, one section at a time. What readers see of
-//! the blog lives in Blog (`blog.rs`).
+//! language and colour mode, where alerts go, backups, and the system
+//! facts with the daily update check, one section at a time. What readers
+//! see of the blog lives in Blog (`blog.rs`).
 
 use std::time::Instant;
 
@@ -46,6 +46,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/alerts/test",
             get(to_alerts).post(send_test_alert),
         )
+        .route("/admin/settings/backup", get(show_backup).post(save_backup))
         .route("/admin/settings/system", get(show_system).post(save_system))
 }
 
@@ -55,14 +56,16 @@ enum Section {
     Account,
     Appearance,
     Alerts,
+    Backup,
     System,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [
+    const ALL: [Section; 5] = [
         Section::Account,
         Section::Appearance,
         Section::Alerts,
+        Section::Backup,
         Section::System,
     ];
 
@@ -71,6 +74,7 @@ impl Section {
             Section::Account => "account",
             Section::Appearance => "appearance",
             Section::Alerts => "alerts",
+            Section::Backup => "backup",
             Section::System => "system",
         }
     }
@@ -85,6 +89,7 @@ impl Section {
             Section::Account => "settings.account",
             Section::Appearance => "settings.appearance",
             Section::Alerts => "settings.alerts",
+            Section::Backup => "settings.backup",
             Section::System => "settings.system",
         }
     }
@@ -93,6 +98,12 @@ impl Section {
 #[derive(Deserialize)]
 struct SavedQuery {
     saved: Option<String>,
+    /// Backups the next success will remove (after a Backup save).
+    remove: Option<String>,
+    /// A Drive connect that failed (Backup).
+    error: Option<String>,
+    /// What "Back up now" did (Backup).
+    notice: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -127,6 +138,15 @@ struct AlertsForm {
 }
 
 #[derive(Deserialize)]
+struct BackupForm {
+    #[serde(default)]
+    destination: String,
+    every_hours: String,
+    start: String,
+    keep: String,
+}
+
+#[derive(Deserialize)]
 struct SystemForm {
     update_check: Option<String>,
 }
@@ -158,6 +178,15 @@ struct Messages {
     alerts_values: Option<AlertsValues>,
     /// Lines of the "Send test alert" result: (ok, text).
     test_results: Option<Vec<(bool, String)>>,
+    /// Fills `{count}` in the saved message.
+    saved_count: Option<u32>,
+    /// The Backup section's `?error=` and `?notice=` codes.
+    backup_error_code: Option<String>,
+    backup_notice_code: Option<String>,
+    /// The Backup form's error (a catalog key).
+    backup_error: Option<&'static str>,
+    /// The Backup form as typed, after an error.
+    backup_values: Option<super::backup::FormValues>,
 }
 
 async fn show_index(
@@ -167,7 +196,7 @@ async fn show_index(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let messages = saved_messages(query.saved.as_deref());
+    let messages = saved_messages(&query);
     render(
         &state,
         &headers,
@@ -190,7 +219,7 @@ async fn show_section(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let section = Section::from_id(&id).ok_or(AppError::NotFound)?;
-    let messages = saved_messages(query.saved.as_deref());
+    let messages = saved_messages(&query);
     render(
         &state,
         &headers,
@@ -211,7 +240,7 @@ async fn show_alerts(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let messages = saved_messages(query.saved.as_deref());
+    let messages = saved_messages(&query);
     render(
         &state,
         &headers,
@@ -232,7 +261,7 @@ async fn show_system(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let messages = saved_messages(query.saved.as_deref());
+    let messages = saved_messages(&query);
     render(
         &state,
         &headers,
@@ -246,6 +275,74 @@ async fn show_system(
     .await
 }
 
+async fn show_backup(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<SavedQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let messages = saved_messages(&query);
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::OK,
+        Section::Backup,
+        false,
+        messages,
+    )
+    .await
+}
+
+async fn save_backup(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<BackupForm>,
+) -> Result<Response, AppError> {
+    let input = services::backup::SettingsInput {
+        destination: &form.destination,
+        every_hours: &form.every_hours,
+        start: &form.start,
+        keep: &form.keep,
+    };
+    match services::backup::save_settings(&state.backup_parts(), &current.user, &input).await {
+        Ok(outcome) if outcome.will_remove > 0 => Ok(Redirect::to(&format!(
+            "/admin/settings/backup?saved=backup&remove={}",
+            outcome.will_remove
+        ))
+        .into_response()),
+        Ok(_) => Ok(Redirect::to("/admin/settings/backup?saved=backup").into_response()),
+        Err(err) => {
+            let key = super::form_error_key(&err).ok_or(err)?;
+            let messages = Messages {
+                backup_error: Some(key),
+                backup_values: Some(super::backup::FormValues {
+                    destination: form.destination,
+                    every_hours: form.every_hours,
+                    start: form.start,
+                    keep: form.keep,
+                }),
+                ..Messages::default()
+            };
+            render(
+                &state,
+                &headers,
+                &current,
+                &csrf,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Section::Backup,
+                false,
+                messages,
+            )
+            .await
+        }
+    }
+}
+
 async fn save_system(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -255,18 +352,30 @@ async fn save_system(
     Ok(Redirect::to("/admin/settings/system?saved=system").into_response())
 }
 
-fn saved_messages(saved: Option<&str>) -> Messages {
-    let saved = match saved {
+fn saved_messages(query: &SavedQuery) -> Messages {
+    let remove = query
+        .remove
+        .as_deref()
+        .and_then(|n| n.parse::<u32>().ok())
+        .filter(|n| *n > 0);
+    let saved = match query.saved.as_deref() {
         Some("username") => Some("settings.saved_username"),
         Some("password") => Some("settings.saved_password"),
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
         Some("alerts") => Some("settings.saved_alerts"),
         Some("system") => Some("settings.saved_system"),
+        Some("backup") if remove.is_some() => Some("settings.saved_backup_remove"),
+        Some("backup") => Some("settings.saved_backup"),
+        Some("drive_connected") => Some("settings.saved_drive_connected"),
+        Some("drive_disconnected") => Some("settings.saved_drive_disconnected"),
         _ => None,
     };
     Messages {
         saved,
+        saved_count: remove,
+        backup_error_code: query.error.clone(),
+        backup_notice_code: query.notice.clone(),
         ..Messages::default()
     }
 }
@@ -590,11 +699,20 @@ async fn render(
     } else {
         on.join(" · ")
     };
+    let (backup, backup_summary) =
+        super::backup::section_context(state, headers, locale, messages.backup_values).await?;
+    let backup_message = super::backup::message(
+        locale,
+        messages.backup_error_code.as_deref(),
+        messages.backup_notice_code.as_deref(),
+    )
+    .map(|(is_error, text)| context! { is_error => is_error, text => text });
     let system = system_context(state, locale).await?;
     let summaries = [
         format!("@{}", current.user.username),
         format!("{language} · {color_mode}"),
         alerts_summary,
+        backup_summary,
         system.1,
     ];
     let system = system.0;
@@ -648,6 +766,10 @@ async fn render(
                 telegram_configured => telegram_configured,
             },
             test_results => test_results,
+            saved_count => messages.saved_count,
+            backup => backup,
+            backup_message => backup_message,
+            backup_error => messages.backup_error,
             system => system,
         },
     };
@@ -705,11 +827,7 @@ async fn system_context(state: &AppState, locale: Locale) -> Result<(Value, Stri
         Status::Failed => context! { kind => "failed" },
         Status::UpToDate { checked_at } => {
             let site = services::settings::site(&state.db).await?;
-            let local = site.timezone.to_datetime(checked_at);
-            let time = match locale {
-                Locale::Vi => local.strftime("%H:%M %d/%m/%Y").to_string(),
-                _ => local.strftime("%Y-%m-%d %H:%M").to_string(),
-            };
+            let time = super::backup::local_time(locale, &site.timezone, checked_at);
             context! { kind => "latest", time => time }
         }
         Status::Available { version, url } => {

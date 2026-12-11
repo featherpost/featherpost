@@ -4,8 +4,11 @@
 pub mod drive;
 pub mod s3;
 pub mod sigv4;
-#[cfg(test)]
-pub(super) mod stub;
+// A canned HTTP server: the clients' unit tests and the admin's HTTP
+// tests (`tests/*.rs` debug builds); not compiled into release builds.
+#[cfg(any(test, debug_assertions))]
+#[doc(hidden)]
+pub mod stub;
 
 #[cfg(any(test, debug_assertions))]
 #[doc(hidden)]

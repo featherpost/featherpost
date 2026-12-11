@@ -2967,6 +2967,45 @@ code.system-note { background: transparent; padding: 0; }
 .test-ok { color: var(--chip-published-text); }
 .test-failed { color: var(--danger); }
 
+/* Settings › Backup: the destination cards (Drive with its connect or
+   disconnect button beside the radio), the run times, the encryption box
+   (the warning box, green once encrypted) and "Back up now". */
+.backup-place { flex-wrap: wrap; align-items: center; cursor: default; }
+.backup-place-choice {
+  display: flex;
+  flex: 1 1 280px;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+.backup-place-choice input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.backup-place-choice > span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.mode-choice:has(input:disabled) { cursor: default; }
+.backup-connect {
+  display: flex;
+  flex: 0 1 260px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  text-align: right;
+}
+.backup-place .button[disabled],
+.backup-run .button[disabled] { opacity: 0.5; cursor: not-allowed; }
+.backup-times { margin: -6px 0 0; color: var(--text-2); }
+.backup-times + .hint { margin: -10px 0 0; }
+.tool-warning.tone-ok {
+  border-color: var(--chip-published-bg);
+  background: var(--chip-published-bg);
+  color: var(--chip-published-text);
+}
+.backup-check { font-size: 14px; }
+.backup-run { display: flex; flex-direction: column; gap: 10px; }
+.backup-run .hint { margin: 0; }
+@media (max-width: 767px) {
+  .backup-connect { flex-basis: 100%; align-items: flex-start; text-align: left; }
+}
+
 /* Storage: the disk card with the parts bar, the running card, the tool
    list, the side cards, and a tool's preview with its confirm bar. */
 .storage-disk,

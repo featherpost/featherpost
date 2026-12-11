@@ -84,6 +84,25 @@ pub(crate) fn clear_theme_preview_cookie(mode: DeployMode) -> HeaderValue {
     build(mode, THEME_PREVIEW, "", "SameSite=Lax; Max-Age=0")
 }
 
+/// The cookie holding the signed state of a Google Drive connect, from
+/// "Connect" to Google's redirect back (`SameSite=Lax`: that redirect is a
+/// top-level navigation from Google).
+pub(crate) const DRIVE_OAUTH: &str = "fp_drive_oauth";
+
+/// The Drive connect cookie holding `value`, kept for `max_age` seconds.
+pub(crate) fn drive_oauth_cookie(mode: DeployMode, value: &str, max_age: i64) -> HeaderValue {
+    build(
+        mode,
+        DRIVE_OAUTH,
+        value,
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_drive_oauth_cookie(mode: DeployMode) -> HeaderValue {
+    build(mode, DRIVE_OAUTH, "", "SameSite=Lax; Max-Age=0")
+}
+
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
     let secure = if mode == DeployMode::Local {
         ""

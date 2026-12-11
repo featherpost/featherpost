@@ -221,7 +221,7 @@ async fn menu_names_blog_instead_of_themes() {
     assert!(body.contains(r#"href="/admin/blog""#));
     assert!(body.contains("Name, logo, theme, fonts"));
     // minijinja writes "/" as an entity.
-    assert!(body.contains("Sign-in, alerts, language, light&#x2f;dark"));
+    assert!(body.contains("Sign-in, alerts, backups, language, light&#x2f;dark"));
     assert!(!body.contains("/admin/themes"));
     assert!(body.contains(r#"href="/admin/settings/account""#));
 }
