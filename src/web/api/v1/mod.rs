@@ -72,6 +72,15 @@ impl ApiError {
         )
     }
 
+    /// The data disk is at the blocked level: uploads are refused (507).
+    pub fn disk_full() -> Self {
+        Self::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "disk_full",
+            "The disk is almost full. Free some space under Storage to upload again.",
+        )
+    }
+
     fn unauthenticated() -> Self {
         Self::new(
             StatusCode::UNAUTHORIZED,
@@ -110,6 +119,7 @@ impl From<ServiceError> for ApiError {
                     ),
                 }
             }
+            ServiceError::DiskFull { .. } => Self::disk_full(),
             ServiceError::Internal(err) => {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()

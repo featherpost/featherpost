@@ -180,6 +180,13 @@ pub(crate) fn section_entry(id: &str, title: &str, summary: String) -> Value {
     context! { id => id, title => title, summary => summary }
 }
 
+/// The message of an upload refused because the disk is full, with the
+/// used percent. Pages show it with a link to the Storage page (a
+/// `disk_full` flag in their context).
+pub(crate) fn disk_full_text(locale: Locale, percent: u8) -> String {
+    text(locale, crate::services::DISK_FULL_KEY).replace("{percent}", &percent.to_string())
+}
+
 /// The text of `key` in `locale`, or the key itself when it is missing.
 pub(crate) fn text(locale: Locale, key: &str) -> String {
     i18n::translate(locale, key).unwrap_or(key).to_string()

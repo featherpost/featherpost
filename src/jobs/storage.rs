@@ -1,10 +1,12 @@
 //! The storage monitor: reads the data disk and what the blog's files take,
-//! 30 s after start and then every 10 minutes, and keeps the snapshot.
+//! 30 s after start and then every 10 minutes, keeps the snapshot and
+//! runs the disk alert rule.
 
 use std::time::Duration;
 
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
+use crate::services::notifications::Channels;
 use crate::services::storage::{self, Snapshot, StorageSource};
 
 /// Time between runs.
@@ -12,11 +14,20 @@ const PERIOD: Duration = Duration::from_secs(600);
 /// Wait before the first run, so start-up work finishes first.
 const FIRST_DELAY: Duration = Duration::from_secs(30);
 
-/// One run: measure, then store the snapshot (memory and setting).
+/// One run: measure, store the snapshot (memory and setting), then run
+/// the disk alert rule.
 pub async fn tick(state: &impl StorageSource) -> anyhow::Result<Snapshot> {
     let parts = state.storage_parts();
     let snap = storage::measure(&parts).await?;
     storage::store(&parts, snap.clone()).await?;
+    storage::evaluate_alert(
+        &parts,
+        Channels::default(),
+        parts.wake,
+        snap.level,
+        snap.disk,
+    )
+    .await?;
     Ok(snap)
 }
 

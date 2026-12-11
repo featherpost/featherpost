@@ -60,6 +60,8 @@ pub(super) struct Messages {
     saved: Option<(&'static str, String)>,
     /// A refused upload, activation or deletion, ready to show.
     error: Option<String>,
+    /// `error` is the disk-full refusal: it links to the Storage page.
+    disk_full: bool,
     /// A refused option: its key and the message.
     option_error: Option<(String, String)>,
     /// The options form as sent, shown again after an error.
@@ -106,6 +108,15 @@ async fn upload(
     mut upload: CsrfUpload<ThemeUpload>,
 ) -> Result<Response, AppError> {
     let locale = super::locale_for(&headers, Some(&current));
+    if let Some(percent) = upload.disk_full {
+        let messages = Messages {
+            error: Some(super::disk_full_text(locale, percent)),
+            disk_full: true,
+            ..Messages::default()
+        };
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return render(&state, &headers, &current, &csrf, status, messages).await;
+    }
     let permit = upload.take_permit().await;
     let error = match &upload.bytes {
         Err(key) => message(locale, key, None),
@@ -411,6 +422,7 @@ pub(super) async fn section(
         fallback => fallback,
         saved => messages.saved.map(|(key, theme)| context! { key => key, theme => theme }),
         error => messages.error,
+        disk_full => messages.disk_full,
         options => options,
         served_label => if served.key() == BUILTIN_NAME {
             label(locale, BUILTIN_NAME)

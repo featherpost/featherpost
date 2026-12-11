@@ -240,3 +240,150 @@ async fn nothing_is_cached_before_the_first_tick() {
     let app = common::app_with(&[]).await;
     assert!(storage::cached(&app.state.storage_parts()).await.is_none());
 }
+
+/// The `disk.level` notifications, oldest first: (severity, params).
+async fn disk_notices(app: &common::TestApp) -> Vec<(String, serde_json::Value)> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT severity, params FROM notifications WHERE kind = 'disk.level' ORDER BY id",
+    )
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(severity, params)| (severity, serde_json::from_str(&params).unwrap()))
+        .collect()
+}
+
+async fn setting(app: &common::TestApp, key: &str) -> Option<String> {
+    featherpost::repo::settings::get(&app.db.read, key)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_job_stores_ok_silently_then_notifies_a_climb() {
+    let app = common::app_with(&[]).await;
+    probe(&app, 100 * GB, 50 * GB);
+    jobs::storage::tick(&app.state).await.unwrap();
+    assert!(disk_notices(&app).await.is_empty());
+    assert_eq!(
+        setting(&app, "alert_disk_level").await.as_deref(),
+        Some("ok")
+    );
+    assert_eq!(setting(&app, "alert_disk_sent_at").await, None);
+
+    probe(&app, 100 * GB, 15 * GB);
+    jobs::storage::tick(&app.state).await.unwrap();
+    jobs::storage::tick(&app.state).await.unwrap();
+    let notices = disk_notices(&app).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, "warning");
+    assert_eq!(
+        notices[0].1,
+        serde_json::json!({"level": "warning", "percent": 85, "free": 15 * GB})
+    );
+    assert_eq!(
+        setting(&app, "alert_disk_level").await.as_deref(),
+        Some("warning")
+    );
+    assert_eq!(
+        setting(&app, "alert_disk_external").await.as_deref(),
+        Some("1")
+    );
+    let sent: jiff::Timestamp = setting(&app, "alert_disk_sent_at")
+        .await
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(jiff::Timestamp::now().duration_since(sent) < jiff::SignedDuration::from_mins(1));
+
+    // Back to normal is sent at once, as info.
+    probe(&app, 100 * GB, 50 * GB);
+    jobs::storage::tick(&app.state).await.unwrap();
+    let notices = disk_notices(&app).await;
+    assert_eq!(notices.len(), 2);
+    assert_eq!(notices[1].0, "info");
+    assert_eq!(notices[1].1["level"], "ok");
+}
+
+#[tokio::test]
+async fn two_racing_uploads_raise_one_notice() {
+    let app = common::app_with(&[]).await;
+    probe(&app, 100 * GB, 50 * GB);
+    jobs::storage::tick(&app.state).await.unwrap();
+
+    probe(&app, 100 * GB, 4 * GB);
+    let parts = app.state.storage_parts();
+    let (a, b) = tokio::join!(storage::check_upload(&parts), storage::check_upload(&parts));
+    for result in [a, b] {
+        assert!(matches!(
+            result,
+            Err(featherpost::services::ServiceError::DiskFull { percent: 96 })
+        ));
+    }
+    let notices = disk_notices(&app).await;
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, "critical");
+    assert_eq!(notices[0].1["level"], "blocked");
+    // The cached level follows the live reading; the parts are kept.
+    let cached = storage::cached(&parts).await.unwrap();
+    assert_eq!(cached.level, Level::Blocked);
+    assert_eq!(cached.disk.free, 4 * GB);
+    assert!(cached.parts.is_some());
+
+    // A later refusal at the same level raises nothing more.
+    assert!(storage::check_upload(&parts).await.is_err());
+    assert_eq!(disk_notices(&app).await.len(), 1);
+}
+
+#[tokio::test]
+async fn the_gate_passes_below_blocked_and_refuses_little_free_space() {
+    let app = common::app_with(&[]).await;
+    let parts = app.state.storage_parts();
+    probe(&app, 100 * GB, 6 * GB);
+    assert!(storage::check_upload(&parts).await.is_ok());
+    // 50 % used but only 400 MB free.
+    probe(&app, 800_000_000, 400_000_000);
+    assert!(matches!(
+        storage::check_upload(&parts).await,
+        Err(featherpost::services::ServiceError::DiskFull { percent: 50 })
+    ));
+}
+
+#[tokio::test]
+async fn text_saves_and_autosave_pass_when_the_disk_is_full() {
+    let app = common::app_with(&[]).await;
+    let cookie = common::signed_in(&app).await;
+    probe(&app, 100 * GB, 4 * GB);
+    let reply = common::api_post(&app, "localhost", "/api/v1/posts", &cookie, "").await;
+    assert_eq!(reply.0, 201, "{}", reply.2);
+    let id = serde_json::from_str::<serde_json::Value>(&reply.2).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let doc = serde_json::json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}
+    ]});
+    let body = serde_json::json!({"title": "T", "content_json": doc}).to_string();
+    let path = format!("/api/v1/posts/{id}/autosave");
+    let reply = common::api_post(&app, "localhost", &path, &cookie, &body).await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+
+    let content = doc.to_string();
+    let form = serde_urlencoded::to_string([
+        ("_csrf", common::CSRF),
+        ("title", "T2"),
+        ("summary", ""),
+        ("slug", ""),
+        ("tags", ""),
+        ("content_json", &content),
+        ("action", "publish"),
+    ])
+    .unwrap();
+    let path = format!("/admin/posts/{id}");
+    let reply = common::post_form_from(&app, "localhost", &path, &cookie, &form, &[], None).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        format!("/admin/posts/{id}/edit?saved=published")
+    );
+}

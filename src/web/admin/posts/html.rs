@@ -22,7 +22,7 @@ use crate::services::ServiceError;
 use crate::services::html_posts::{self, DisplayMode, HTML_ZIP_MAX, HtmlMeta, HtmlPost};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
-use crate::web::admin::{Page, locale_for, render_page};
+use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
 use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, HtmlUpload, PathParams};
 
 /// Request body limit of an HTML upload: past [`HTML_ZIP_MAX`] the file is
@@ -86,7 +86,7 @@ pub(crate) async fn new_page(
         current: &current,
         csrf: &csrf,
     };
-    render_new(&ctx, StatusCode::OK, None).await
+    render_new(&ctx, StatusCode::OK, None, false).await
 }
 
 /// `POST /admin/posts/html/new`: create a draft from the upload, then go to
@@ -104,6 +104,10 @@ pub(crate) async fn create(
         current: &current,
         csrf: &csrf,
     };
+    if let Some(percent) = upload.disk_full {
+        let error = disk_full_text(ctx.locale(), percent);
+        return render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error), true).await;
+    }
     let permit = upload.take_permit().await;
     let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
@@ -119,13 +123,14 @@ pub(crate) async fn create(
             }
         }
     };
-    render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
+    render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error), false).await
 }
 
 async fn render_new(
     ctx: &Ctx<'_>,
     status: StatusCode,
     error: Option<String>,
+    disk_full: bool,
 ) -> Result<Response, AppError> {
     let page = Page {
         template: "html_new.html",
@@ -134,6 +139,7 @@ async fn render_new(
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             error => error,
+            disk_full => disk_full,
             accept => ACCEPT,
             max_bytes => HTML_ZIP_MAX,
         },
@@ -241,6 +247,12 @@ pub(crate) async fn upload_version(
         current: &current,
         csrf: &csrf,
     };
+    if let Some(percent) = upload.disk_full {
+        let mut view = View::stored(html_posts::get(&state.db, id).await?);
+        view.version_error = Some(disk_full_text(ctx.locale(), percent));
+        view.version_disk_full = true;
+        return render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await;
+    }
     let permit = upload.take_permit().await;
     let error = match upload.bytes {
         Err(key) => message(ctx.locale(), key, None),
@@ -334,6 +346,8 @@ struct View {
     notice: Option<&'static str>,
     /// A refused version upload, ready to show.
     version_error: Option<String>,
+    /// `version_error` is the disk-full refusal (shown with a link).
+    version_disk_full: bool,
 }
 
 impl View {
@@ -354,6 +368,7 @@ impl View {
             saved: None,
             notice: None,
             version_error: None,
+            version_disk_full: false,
             stored,
         }
     }
@@ -421,6 +436,7 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
             saved => view.saved,
             notice => view.notice,
             version_error => &view.version_error,
+            version_disk_full => view.version_disk_full,
             accept => ACCEPT,
             max_bytes => HTML_ZIP_MAX,
         },

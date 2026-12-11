@@ -58,6 +58,10 @@ pub enum ServiceError {
         key: &'static str,
         detail: Option<String>,
     },
+    /// The data disk is at the blocked level: uploads are refused.
+    /// `percent` is the used share shown in the message.
+    #[error("disk full: {percent}%")]
+    DiskFull { percent: u8 },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -99,6 +103,10 @@ impl From<staging::ImageWorkBusy> for ServiceError {
         }
     }
 }
+
+/// The admin catalog key shown when an upload is refused because the disk
+/// is full (`{percent}` is filled from [`ServiceError::DiskFull`]).
+pub const DISK_FULL_KEY: &str = "error.disk_full";
 
 /// The admin catalog key shown when the image work slot stayed busy.
 pub const IMAGE_BUSY_KEY: &str = "error.image_busy";

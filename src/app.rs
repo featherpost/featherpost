@@ -181,6 +181,7 @@ impl AppState {
             snapshot: &self.storage_snapshot,
             probe: &self.disk_probe,
             alert_lock: &self.alert_lock,
+            wake: &self.notify_wake,
         }
     }
 

@@ -13,7 +13,7 @@
 {{ stepper(2) }}
 </div>
 <div class="html-messages" id="import-alerts">
-{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif -%}
+{%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
 </div>
 <div class="import-grid">
 <div class="import-main">

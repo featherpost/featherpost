@@ -17,8 +17,8 @@ use tokio::sync::SemaphorePermit;
 
 use crate::app::AppState;
 use crate::security::tokens;
-use crate::services::staging;
 use crate::services::users::User;
+use crate::services::{DISK_FULL_KEY, ServiceError, staging, storage};
 use crate::web::cookies;
 
 /// The signed-in user, put into the request extensions by the session layer.
@@ -164,6 +164,25 @@ pub(crate) trait UploadKind {
     /// A heavy upload (unpacked on disk): it takes the app-wide upload
     /// slot ([`staging::upload_permit`]) before the body is read.
     const HEAVY: bool;
+    /// Refused while the disk is full ([`storage::check_upload`]), checked
+    /// before the upload slot is taken or the file is read.
+    const GATED: bool;
+}
+
+/// The upload gate for kind `K`: the used percent when the disk is full
+/// and `K` is gated, else `None`.
+async fn disk_full<K: UploadKind>(state: &AppState) -> Option<u8> {
+    if !K::GATED {
+        return None;
+    }
+    match storage::check_upload(&state.storage_parts()).await {
+        Err(ServiceError::DiskFull { percent }) => Some(percent),
+        Err(err) => {
+            tracing::warn!(error = %err, "upload gate failed");
+            None
+        }
+        Ok(()) => None,
+    }
 }
 
 /// A logo or page icon: at most
@@ -176,6 +195,7 @@ impl UploadKind for ImageUpload {
     const TOO_LARGE: &'static str = "error.image_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.upload_too_large";
     const HEAVY: bool = false;
+    const GATED: bool = false;
 }
 
 /// A theme zip: at most
@@ -188,6 +208,7 @@ impl UploadKind for ThemeUpload {
     const TOO_LARGE: &'static str = "error.theme_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.theme_too_large";
     const HEAVY: bool = true;
+    const GATED: bool = true;
 }
 
 /// An HTML post: a `.html` / `.htm` page or a `.zip` bundle, at most
@@ -201,6 +222,7 @@ impl UploadKind for HtmlUpload {
     const TOO_LARGE: &'static str = "error.html_upload_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.html_upload_too_large";
     const HEAVY: bool = true;
+    const GATED: bool = true;
 }
 
 /// An import upload (step 1, or missing images on step 2): at most
@@ -215,6 +237,7 @@ impl UploadKind for ImportUpload {
     const TOO_LARGE: &'static str = "error.import_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.import_too_large";
     const HEAVY: bool = true;
+    const GATED: bool = true;
 }
 
 /// Images for the library: each at most
@@ -229,6 +252,7 @@ impl UploadKind for MediaUpload {
     const TOO_LARGE: &'static str = "error.media_too_large";
     const TOO_LARGE_UNNAMED: &'static str = "error.media_upload_too_large";
     const HEAVY: bool = true;
+    const GATED: bool = true;
 }
 
 /// A `multipart/form-data` upload of one file: a `_csrf` field matching the
@@ -248,6 +272,9 @@ pub(crate) struct CsrfUpload<K: UploadKind = ImageUpload> {
     /// The upload slot, taken before the body was read: `Some` for heavy
     /// kinds, `None` otherwise.
     pub permit: Option<SemaphorePermit<'static>>,
+    /// The used percent when the disk is full: `bytes` is then
+    /// `Err(`[`DISK_FULL_KEY`]`)` and the body was read and dropped.
+    pub disk_full: Option<u8>,
     kind: PhantomData<K>,
 }
 
@@ -255,6 +282,13 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUpload<K> {
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(percent) = disk_full::<K>(state).await {
+            let (mut form, _) = multipart_with_token(req, state).await?;
+            drain(&mut form).await;
+            let mut upload = Self::refused(String::new(), DISK_FULL_KEY);
+            upload.disk_full = Some(percent);
+            return Ok(upload);
+        }
         let permit = if K::HEAVY {
             Some(staging::upload_permit().await)
         } else {
@@ -316,6 +350,7 @@ impl<K: UploadKind> CsrfUpload<K> {
             name,
             bytes: Ok(bytes),
             permit: None,
+            disk_full: None,
             kind: PhantomData,
         })
     }
@@ -325,6 +360,7 @@ impl<K: UploadKind> CsrfUpload<K> {
             name,
             bytes: Err(key),
             permit: None,
+            disk_full: None,
             kind: PhantomData,
         }
     }
@@ -401,6 +437,9 @@ pub(crate) struct CsrfUploadToFile<K: UploadKind> {
     /// Set when the body was refused before the file was reached.
     early: Option<&'static str>,
     permit: Option<SemaphorePermit<'static>>,
+    /// The used percent when the disk is full: the body was read and
+    /// dropped, and `save` / `save_all` refuse with [`DISK_FULL_KEY`].
+    pub disk_full: Option<u8>,
     kind: PhantomData<K>,
 }
 
@@ -440,6 +479,17 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUploadToFile<K> {
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(percent) = disk_full::<K>(state).await {
+            let (mut form, _) = multipart_with_token(req, state).await?;
+            drain(&mut form).await;
+            return Ok(Self {
+                form,
+                early: Some(DISK_FULL_KEY),
+                permit: None,
+                disk_full: Some(percent),
+                kind: PhantomData,
+            });
+        }
         let permit = if K::HEAVY {
             Some(staging::upload_permit().await)
         } else {
@@ -450,6 +500,7 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUploadToFile<K> {
             form,
             early: (token == Token::BodyTooLarge).then_some(K::TOO_LARGE_UNNAMED),
             permit,
+            disk_full: None,
             kind: PhantomData,
         })
     }
@@ -467,6 +518,12 @@ impl<K: UploadKind> FromRequest<AppState> for ApiUploadToFile<K> {
         let (mut parts, body) = req.into_parts();
         CsrfHeader::from_request_parts(&mut parts, state).await?;
         let req = Request::from_parts(parts, body);
+        if disk_full::<K>(state).await.is_some() {
+            if let Ok(mut form) = Multipart::from_request(req, state).await {
+                drain(&mut form).await;
+            }
+            return Err(crate::web::api::v1::ApiError::disk_full());
+        }
         let permit = if K::HEAVY {
             Some(staging::upload_permit().await)
         } else {
@@ -479,6 +536,7 @@ impl<K: UploadKind> FromRequest<AppState> for ApiUploadToFile<K> {
             form,
             early: None,
             permit,
+            disk_full: None,
             kind: PhantomData,
         }))
     }

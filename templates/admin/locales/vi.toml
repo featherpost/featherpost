@@ -663,6 +663,8 @@
 "error.alt_too_long" = "Mô tả tối đa 300 ký tự."
 "media.upload_busy" = "{name} và các file sau nó chưa được tải lên: máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát."
 "error.image_busy" = "Máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát."
+"error.disk_full" = "Ổ đĩa gần đầy ({percent}%). Dọn bớt trong Lưu trữ để tải lên tiếp."
+"error.disk_full_link" = "Mở Lưu trữ"
 
 # Thông báo
 "nav.notifications_unread" = "Thông báo, {n} chưa đọc"

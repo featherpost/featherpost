@@ -663,6 +663,8 @@
 "error.alt_too_long" = "The description can be at most 300 characters."
 "media.upload_busy" = "{name} and the files after it were not uploaded: the server is still making sizes of a large image. Try them again in a moment."
 "error.image_busy" = "The server is still making sizes of a large image. Try again in a moment."
+"error.disk_full" = "The disk is almost full ({percent}%). Free some space under Storage to upload again."
+"error.disk_full_link" = "Open Storage"
 
 # Notifications
 "nav.notifications_unread" = "Notifications, {n} unread"

@@ -730,3 +730,23 @@ async fn import_pages_need_a_session() {
         assert!(headers["location"].starts_with("/admin/login"), "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_full_disk_refuses_import_uploads() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    *app.state.disk_probe.write().unwrap() = Some(featherpost::services::storage::DiskUsage::new(
+        100_000_000_000,
+        4_000_000_000,
+    ));
+    let bytes = zip(&[("post.md", b"# Hi\n\ntext")]);
+    let (status, _, body) = upload_to(&app, &cookie, "/admin/import", "a.zip", &bytes).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body.contains("The disk is almost full (96%)."), "{body}");
+    assert!(
+        body.contains(r#"<a href="/admin/storage">Open Storage</a>"#),
+        "{body}"
+    );
+    // No import session was opened.
+    assert!(!body.contains("/cancel"), "{body}");
+}

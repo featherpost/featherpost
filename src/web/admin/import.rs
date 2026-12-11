@@ -22,7 +22,7 @@ use crate::services::import::{
 use crate::services::{ServiceError, html_posts, media, settings, staging};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
-use crate::web::admin::{Page, locale_for, render_page};
+use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
 use crate::web::extract::{
     CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, ImportUpload, PathParams, Saved,
 };
@@ -117,7 +117,7 @@ async fn upload_page(
     };
     let notice =
         (query.notice.as_deref() == Some("cancelled")).then_some("import.notice_cancelled");
-    render_upload(&ctx, StatusCode::OK, None, notice).await
+    render_upload(&ctx, StatusCode::OK, None, notice, false).await
 }
 
 /// `POST /admin/import`: write the upload into a new session, analyse it,
@@ -135,6 +135,11 @@ async fn upload(
         current: &current,
         csrf: &csrf,
     };
+    if let Some(percent) = upload.disk_full {
+        let error = disk_full_text(ctx.locale(), percent);
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return render_upload(&ctx, status, Some(error), None, true).await;
+    }
     let parts = parts(&state).await?;
     let permit = upload.take_permit().await;
     let user = &current.user;
@@ -192,7 +197,14 @@ async fn upload(
             return Err(AppError::Internal(anyhow::Error::from(error)));
         }
     };
-    render_upload(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error), None).await
+    render_upload(
+        &ctx,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Some(error),
+        None,
+        false,
+    )
+    .await
 }
 
 /// The message of a refused upload, or the error to answer with.
@@ -212,6 +224,7 @@ async fn render_upload(
     status: StatusCode,
     error: Option<String>,
     notice: Option<&'static str>,
+    disk_full: bool,
 ) -> Result<Response, AppError> {
     let parts = parts(ctx.state).await?;
     let sessions: Vec<Value> = import::open_sessions(&parts, &ctx.current.user)
@@ -240,6 +253,7 @@ async fn render_upload(
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             error => error,
+            disk_full => disk_full,
             notice => notice,
             sessions => sessions,
             accept => ACCEPT,
@@ -309,7 +323,7 @@ async fn report_page(
         current: &current,
         csrf: &csrf,
     };
-    show_report(&ctx, &id, StatusCode::OK, None).await
+    show_report(&ctx, &id, StatusCode::OK, None, false).await
 }
 
 /// Step 2 for session `id` with `status` and an optional message about
@@ -319,10 +333,13 @@ async fn show_report(
     id: &str,
     status: StatusCode,
     error: Option<String>,
+    disk_full: bool,
 ) -> Result<Response, AppError> {
     let parts = parts(ctx.state).await?;
     match import::report(&parts, &ctx.current.user, id).await {
-        Ok(ReportState::Open(report)) => render_report(ctx, id, &report, status, error).await,
+        Ok(ReportState::Open(report)) => {
+            render_report(ctx, id, &report, status, error, disk_full).await
+        }
         Ok(ReportState::Confirmed(created)) => {
             Ok(Redirect::to(&post_url(&created)).into_response())
         }
@@ -337,6 +354,7 @@ async fn render_report(
     report: &Report,
     status: StatusCode,
     error: Option<String>,
+    disk_full: bool,
 ) -> Result<Response, AppError> {
     let rows: Vec<Value> = report
         .images
@@ -393,6 +411,7 @@ async fn render_report(
             missing => missing,
             unusable => unusable,
             error => error,
+            disk_full => disk_full,
             entry_url => format!("{base}/entry"),
             files_url => format!("{base}/files"),
             confirm_url => format!("{base}/confirm"),
@@ -433,7 +452,14 @@ async fn set_entry(
         Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(ServiceError::Refused { key, detail }) => {
             let error = message(ctx.locale(), key, detail.as_deref());
-            show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
+            show_report(
+                &ctx,
+                &id,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some(error),
+                false,
+            )
+            .await
         }
         Err(err) => Err(err.into()),
     }
@@ -455,6 +481,11 @@ async fn add_files(
         current: &current,
         csrf: &csrf,
     };
+    if let Some(percent) = upload.disk_full {
+        let error = disk_full_text(ctx.locale(), percent);
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return show_report(&ctx, &id, status, Some(error), true).await;
+    }
     let parts = parts(&state).await?;
     let permit = upload.take_permit().await;
     let user = &current.user;
@@ -493,7 +524,14 @@ async fn add_files(
     match err {
         ServiceError::Refused { key, detail } => {
             let error = message(ctx.locale(), key, detail.as_deref());
-            show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
+            show_report(
+                &ctx,
+                &id,
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Some(error),
+                false,
+            )
+            .await
         }
         // Confirmed meanwhile, or an HTML import: the report page says
         // where things stand.
@@ -537,7 +575,14 @@ async fn confirm(
         Err(err) => match on_report(err) {
             Ok((key, detail)) => {
                 let error = message(ctx.locale(), key, detail.as_deref());
-                show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
+                show_report(
+                    &ctx,
+                    &id,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Some(error),
+                    false,
+                )
+                .await
             }
             Err(err) => Err(err.into()),
         },

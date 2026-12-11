@@ -13,7 +13,7 @@
 <div class="theme-messages" id="theme-upload-alerts"></div>
 <div class="theme-messages">
 {%- if fallback %}<p class="alert" role="alert">{{ t("themes.fallback", theme=fallback) }}</p>{% endif %}
-{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif %}
 {%- if saved %}<p class="notice" role="status">{{ t(saved.key, theme=saved.theme) }}</p>{% endif %}
 </div>
 <div class="themes{% if not options %} themes-no-options{% endif %}">
