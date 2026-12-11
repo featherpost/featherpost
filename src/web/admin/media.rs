@@ -300,9 +300,8 @@ fn library_error(err: LibraryError) -> AppError {
     match err {
         LibraryError::NotFound => AppError::NotFound,
         LibraryError::InUse => AppError::Conflict,
-        LibraryError::AltTooLong | LibraryError::Image(_) | LibraryError::Busy(_) => {
-            AppError::Unprocessable
-        }
+        LibraryError::AltTooLong | LibraryError::Image(_) => AppError::Unprocessable,
+        LibraryError::Busy(_) => AppError::Busy,
         LibraryError::Internal(err) => AppError::Internal(err),
     }
 }
@@ -640,6 +639,12 @@ async fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_image_slot_is_a_503_not_a_refusal() {
+        let err = library_error(LibraryError::Busy(crate::services::staging::ImageWorkBusy));
+        assert!(matches!(err, AppError::Busy));
+    }
 
     #[test]
     fn size_labels_follow_the_language() {

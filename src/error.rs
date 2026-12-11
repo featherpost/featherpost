@@ -15,6 +15,9 @@ pub enum AppError {
     /// The request was understood but refused (HTTP 422), e.g. a theme
     /// that fails its checks; pages show the reason themselves.
     Unprocessable,
+    /// The server is busy for a moment (HTTP 503), e.g. while the media
+    /// job holds the image slot; the request can be sent again.
+    Busy,
     Internal(anyhow::Error),
 }
 
@@ -61,6 +64,10 @@ impl IntoResponse for AppError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "This was refused. Go back and check the form.",
             ),
+            Self::Busy => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The server is busy for a moment. Try again shortly.",
+            ),
             Self::Internal(err) => {
                 tracing::error!(error = ?err, "request failed");
                 (
@@ -98,6 +105,13 @@ mod tests {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(!text.contains("secret"));
         assert_eq!(text, "Something went wrong. Please try again.");
+    }
+
+    #[tokio::test]
+    async fn busy_is_503() {
+        let (status, text) = body(AppError::Busy).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(text, "The server is busy for a moment. Try again shortly.");
     }
 
     #[tokio::test]
