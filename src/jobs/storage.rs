@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
-use crate::services::notifications::Channels;
+use crate::services::notifications;
 use crate::services::storage::{self, Snapshot, StorageSource};
 
 /// Time between runs.
@@ -20,14 +20,8 @@ pub async fn tick(state: &impl StorageSource) -> anyhow::Result<Snapshot> {
     let parts = state.storage_parts();
     let snap = storage::measure(&parts).await?;
     storage::store(&parts, snap.clone()).await?;
-    storage::evaluate_alert(
-        &parts,
-        Channels::default(),
-        parts.wake,
-        snap.level,
-        snap.disk,
-    )
-    .await?;
+    let channels = notifications::channels(parts.db, parts.senders).await?;
+    storage::evaluate_alert(&parts, channels, snap.level, snap.disk).await?;
     Ok(snap)
 }
 

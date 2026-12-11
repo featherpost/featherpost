@@ -74,6 +74,36 @@ pub fn format_bytes(locale: Locale, bytes: u64) -> String {
     }
 }
 
+/// Fill each `{name}` in `template` with `value(name)`, in one pass: a
+/// filled value is never scanned again, so a value holding `{x}` stays as
+/// it is. A placeholder `value` does not know is left untouched.
+pub fn fill(template: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let name_len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let filled = (name_len > 0 && after[name_len..].starts_with('}'))
+            .then(|| value(&after[..name_len]))
+            .flatten();
+        match filled {
+            Some(text) => {
+                out.push_str(&text);
+                rest = &after[name_len + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Every entry whose key starts with `prefix` (e.g. `editor.`), sorted by key,
 /// for strings handed to the admin JavaScript.
 pub fn with_prefix(locale: Locale, prefix: &str) -> BTreeMap<&'static str, &'static str> {
@@ -143,6 +173,18 @@ mod tests {
 
     fn keys(locale: Locale) -> BTreeSet<String> {
         CATALOGS[&locale].keys().cloned().collect()
+    }
+
+    #[test]
+    fn fill_is_one_pass() {
+        let value = |name: &str| match name {
+            "a" => Some("{b}".to_string()),
+            "b" => Some("B".to_string()),
+            _ => None,
+        };
+        assert_eq!(fill("x {a} y {b} {c} {} {", value), "x {b} y B {c} {} {");
+        assert_eq!(fill("", value), "");
+        assert_eq!(fill("ổ {b}đĩa", value), "ổ Bđĩa");
     }
 
     #[test]

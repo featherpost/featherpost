@@ -243,5 +243,8 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `LOG_FORMAT` | text (`json` in Docker) | log output format |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | signing key, at least 32 bytes; required in `split` and `single` (`openssl rand -hex 32`). The `_FILE` form reads it from a file and wins when both are set |
+| `SMTP_URL` | none | alert email server: `smtps://user:pass@host[:465]` (TLS from the start) or `smtp://user:pass@host[:587]` (STARTTLS, required; never plain text). User and password percent-encoded. A value that does not parse stops startup; the error names the variable, never the value |
+| `SMTP_FROM` | none | sender of alert emails (`a@b` or `Name <a@b>`); checked at startup like `SMTP_URL`. Email alerts can be switched on only when both are set |
+| `TELEGRAM_BOT_TOKEN` | none | bot token for Telegram alerts. Secrets (`SMTP_URL`'s password, the token) never appear in logs, pages, the audit log or stored delivery errors |
 
-Planned: `GOOGLE_CLIENT_ID/SECRET`, alert senders (`SMTP_URL`, `SMTP_FROM`, `TELEGRAM_BOT_TOKEN`; recipients are set in admin Settings), backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.
+Alert recipients are set in admin Settings › Alerts. Planned: `GOOGLE_CLIENT_ID/SECRET`, backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.

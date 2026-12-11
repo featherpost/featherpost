@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::render::i18n::{self, Locale};
+use crate::render::i18n::Locale;
 use crate::services::ServiceError;
 use crate::services::notifications::{self, NotificationView, Severity, Tab};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
@@ -69,30 +69,6 @@ struct ListQuery {
     page: Option<String>,
 }
 
-/// A param as text: sizes (`free`, `freed`) in the locale's units,
-/// other numbers and strings as they are.
-fn param_text(locale: Locale, name: &str, value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) if matches!(name, "free" | "freed") => n
-            .as_u64()
-            .map_or_else(|| n.to_string(), |b| i18n::format_bytes(locale, b)),
-        other => other.to_string(),
-    }
-}
-
-/// The text of a notification in `locale`: its catalog string with each
-/// `{name}` filled from the params.
-fn notification_text(locale: Locale, n: &NotificationView) -> String {
-    let mut out = text(locale, notifications::text_key(&n.kind, &n.params));
-    if let Some(params) = n.params.as_object() {
-        for (name, value) in params {
-            out = out.replace(&format!("{{{name}}}"), &param_text(locale, name, value));
-        }
-    }
-    out
-}
-
 /// "5 minutes ago" style text for `created_at` (RFC 3339) seen at `now`.
 fn relative_time(locale: Locale, created_at: &str, now: jiff::Timestamp) -> String {
     let Ok(at) = created_at.parse::<jiff::Timestamp>() else {
@@ -122,7 +98,7 @@ fn item(locale: Locale, n: &NotificationView, now: jiff::Timestamp) -> Value {
     let (source, action) = source_and_action(&n.kind);
     context! {
         id => n.id,
-        text => notification_text(locale, n),
+        text => notifications::text(locale, &n.kind, &n.params),
         severity => n.severity.code(),
         severity_key => match n.severity {
             Severity::Info => None,
@@ -255,23 +231,6 @@ mod tests {
             "3 ngày trước"
         );
         assert_eq!(relative_time(vi, "garbage", now), "garbage");
-    }
-
-    #[test]
-    fn text_fills_params_with_sizes_in_the_locale() {
-        let n = NotificationView {
-            id: 1,
-            kind: "disk.level".into(),
-            severity: Severity::Warning,
-            params: serde_json::json!({"level": "warning", "percent": 82, "free": 7_200_000_000_u64}),
-            read: false,
-            created_at: String::new(),
-            link: None,
-        };
-        let out = notification_text(Locale::Vi, &n);
-        assert!(out.contains("82%"), "{out}");
-        assert!(out.contains("7,2 GB"), "{out}");
-        assert!(!out.contains('{'), "{out}");
     }
 
     #[test]

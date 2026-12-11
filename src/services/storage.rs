@@ -20,6 +20,7 @@ use crate::repo;
 use crate::services::ServiceError;
 use crate::services::media::files_of;
 use crate::services::notifications::{self, Channels, Severity};
+use crate::services::senders::Senders;
 
 /// The setting holding the last snapshot (JSON).
 pub const SNAPSHOT_KEY: &str = "storage_snapshot";
@@ -171,6 +172,8 @@ pub struct StorageParts<'a> {
     pub alert_lock: &'a tokio::sync::Mutex<()>,
     /// Wakes the notification sender after an external notice is queued.
     pub wake: &'a tokio::sync::Notify,
+    /// Which outside channels are configured (for [`notifications::channels`]).
+    pub senders: &'a dyn Senders,
 }
 
 /// What owns the storage monitor's state (the application state): the
@@ -416,7 +419,6 @@ struct AlertState {
 pub async fn evaluate_alert(
     parts: &StorageParts<'_>,
     channels: Channels,
-    wake: &tokio::sync::Notify,
     measured: Level,
     usage: DiskUsage,
 ) -> anyhow::Result<()> {
@@ -456,7 +458,7 @@ pub async fn evaluate_alert(
             .await?;
             tx.commit().await?;
             if external {
-                wake.notify_one();
+                parts.wake.notify_one();
             }
         }
     }
@@ -488,9 +490,11 @@ pub async fn check_upload(parts: &StorageParts<'_>) -> Result<(), ServiceError> 
         if let Err(err) = store(parts, snap).await {
             tracing::warn!(error = %format!("{err:#}"), "upload gate: cannot store the reading");
         }
-        if let Err(err) =
-            evaluate_alert(parts, Channels::default(), parts.wake, measured, usage).await
-        {
+        let alert = async {
+            let channels = notifications::channels(parts.db, parts.senders).await?;
+            evaluate_alert(parts, channels, measured, usage).await
+        };
+        if let Err(err) = alert.await {
             tracing::warn!(error = %format!("{err:#}"), "upload gate: disk alert failed");
         }
     }

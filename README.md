@@ -80,6 +80,9 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
 | `RUST_LOG` | `info` | Log filter |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | Signing key of at least 32 bytes, required in `split` and `single` (`openssl rand -hex 32`) |
+| `SMTP_URL` | none | Mail server for alert emails: `smtps://user:pass@host:465` (TLS) or `smtp://user:pass@host:587` (STARTTLS, required). Percent-encode special characters in the user and password. An invalid value stops startup |
+| `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
+| `TELEGRAM_BOT_TOKEN` | none | Bot token for Telegram alerts (from @BotFather) |
 
 ## CLI
 

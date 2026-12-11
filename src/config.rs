@@ -87,6 +87,76 @@ pub struct Config {
     /// Memory budget, in MiB, of the pixels of one image while the media
     /// job makes its variants (`MEDIA_DECODE_BUDGET_MIB`).
     pub media_decode_budget_mib: u32,
+    /// Alert email server (`SMTP_URL`), checked at start with
+    /// [`SmtpUrl::parse`]; it may hold a password.
+    pub smtp_url: Option<Secret>,
+    /// Sender of alert emails (`SMTP_FROM`), `a@b` or `Name <a@b>`.
+    pub smtp_from: Option<String>,
+    /// Telegram bot token for alerts (`TELEGRAM_BOT_TOKEN`).
+    pub telegram_bot_token: Option<Secret>,
+}
+
+/// How an SMTP connection is secured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmtpSecurity {
+    /// `smtps://`: TLS from the first byte (port 465 by default).
+    Tls,
+    /// `smtp://`: STARTTLS, required (port 587 by default).
+    StartTls,
+}
+
+/// A parsed `SMTP_URL`: `smtps://user:pass@host:465` or
+/// `smtp://user:pass@host:587`. User and password are percent-decoded.
+pub struct SmtpUrl {
+    pub security: SmtpSecurity,
+    pub host: String,
+    pub port: Option<u16>,
+    pub user: Option<String>,
+    pub password: Option<String>,
+    /// The password as written in the URL (percent-encoded), if any.
+    raw_password: Option<String>,
+}
+
+impl SmtpUrl {
+    /// Parse an SMTP URL. The error never quotes the value.
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        let expected = "expected smtps://user:pass@host:465 or smtp://user:pass@host:587";
+        let url =
+            url::Url::parse(text).map_err(|_| anyhow::anyhow!("invalid SMTP_URL ({expected})"))?;
+        let security = match url.scheme() {
+            "smtps" => SmtpSecurity::Tls,
+            "smtp" => SmtpSecurity::StartTls,
+            _ => bail!("invalid SMTP_URL: the scheme must be smtps or smtp ({expected})"),
+        };
+        let host = match url.host_str() {
+            Some(host) if !host.is_empty() => host.trim_start_matches('[').trim_end_matches(']'),
+            _ => bail!("invalid SMTP_URL: no host ({expected})"),
+        };
+        let decode = |s: &str| {
+            percent_encoding::percent_decode_str(s)
+                .decode_utf8_lossy()
+                .into_owned()
+        };
+        let user = Some(url.username()).filter(|u| !u.is_empty()).map(decode);
+        let raw_password = url.password().map(str::to_string);
+        Ok(Self {
+            security,
+            host: host.to_string(),
+            port: url.port(),
+            user,
+            password: raw_password.as_deref().map(decode),
+            raw_password,
+        })
+    }
+
+    /// The password, decoded and as written, to keep out of error texts.
+    pub fn secrets(&self) -> Vec<String> {
+        [self.password.clone(), self.raw_password.clone()]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
 }
 
 impl Config {
@@ -153,6 +223,21 @@ impl Config {
             },
         };
 
+        let smtp_url = non_empty("SMTP_URL");
+        if let Some(url) = &smtp_url {
+            SmtpUrl::parse(url)?;
+        }
+        let smtp_from = non_empty("SMTP_FROM");
+        if let Some(from) = &smtp_from
+            && from.parse::<lettre::message::Mailbox>().is_err()
+        {
+            bail!(
+                "invalid SMTP_FROM (expected an address such as alerts@example.com or \
+                   \"Blog <alerts@example.com>\")"
+            );
+        }
+        let telegram_bot_token = non_empty("TELEGRAM_BOT_TOKEN").map(|v| Secret(v.into_bytes()));
+
         let cfg = Self {
             mode,
             public_host,
@@ -164,6 +249,9 @@ impl Config {
             worker_threads,
             session_secret,
             media_decode_budget_mib,
+            smtp_url: smtp_url.map(|v| Secret(v.into_bytes())),
+            smtp_from,
+            telegram_bot_token,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -390,6 +478,42 @@ mod tests {
         let text = format!("{:?}", split());
         assert!(!text.contains(SECRET));
         assert!(text.contains("Secret(**redacted**)"));
+    }
+
+    #[test]
+    fn smtp_settings_are_checked_without_quoting_them() {
+        for (key, bad) in [
+            ("SMTP_URL", "ftp://x"),
+            ("SMTP_URL", "not a url hunter2"),
+            ("SMTP_URL", "smtps:///nohost"),
+            ("SMTP_FROM", "nobody hunter2"),
+        ] {
+            let err = format!("{:#}", cfg(&[(key, bad)]).unwrap_err());
+            assert!(err.contains(key), "{key}: {err}");
+            assert!(!err.contains(bad), "{key}: {err}");
+        }
+        let c = cfg(&[
+            ("SMTP_URL", "smtps://me%40x.org:p%2Bss@mail.example.com:465"),
+            ("SMTP_FROM", "Blog <alerts@example.com>"),
+            ("TELEGRAM_BOT_TOKEN", "123:ABCsecret"),
+        ])
+        .unwrap();
+        let text = format!("{c:?}");
+        assert!(
+            !text.contains("p%2Bss") && !text.contains("123:ABCsecret"),
+            "{text}"
+        );
+        let url = std::str::from_utf8(c.smtp_url.as_ref().unwrap().expose()).unwrap();
+        let url = SmtpUrl::parse(url).unwrap();
+        assert_eq!(url.security, SmtpSecurity::Tls);
+        assert_eq!(url.host, "mail.example.com");
+        assert_eq!(url.port, Some(465));
+        assert_eq!(url.user.as_deref(), Some("me@x.org"));
+        assert_eq!(url.password.as_deref(), Some("p+ss"));
+        assert_eq!(url.secrets(), ["p+ss", "p%2Bss"]);
+        let plain = SmtpUrl::parse("smtp://mail.example.com").unwrap();
+        assert_eq!(plain.security, SmtpSecurity::StartTls);
+        assert_eq!((plain.port, plain.user, plain.password), (None, None, None));
     }
 
     #[test]

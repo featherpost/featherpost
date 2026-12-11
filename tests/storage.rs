@@ -422,7 +422,6 @@ async fn a_database_failure_is_an_error_not_a_missing_state() {
     let result = storage::evaluate_alert(
         &parts,
         featherpost::services::notifications::Channels::default(),
-        parts.wake,
         Level::Warning,
         usage,
     )

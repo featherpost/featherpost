@@ -2,5 +2,6 @@
 
 pub mod maintenance;
 pub mod media_variants;
+pub mod notify;
 pub mod scheduler;
 pub mod storage;

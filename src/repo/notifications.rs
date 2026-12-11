@@ -137,3 +137,100 @@ pub async fn delete_older_than(db: impl SqliteExecutor<'_>, cutoff: &str) -> any
         .context("cannot delete old notifications")?;
     Ok(done.rows_affected())
 }
+
+/// A pending delivery that is due, with its notification.
+#[derive(Debug, sqlx::FromRow)]
+pub struct DueDelivery {
+    pub id: i64,
+    pub channel: String,
+    pub attempts: i64,
+    pub kind: String,
+    /// JSON object.
+    pub params: String,
+}
+
+/// The oldest pending delivery due at `now` (RFC 3339 UTC, the format of
+/// `next_try_at`), if any.
+pub async fn next_due(
+    db: impl SqliteExecutor<'_>,
+    now: &str,
+) -> anyhow::Result<Option<DueDelivery>> {
+    sqlx::query_as(
+        "SELECT d.id, d.channel, d.attempts, n.kind, n.params \
+         FROM notification_deliveries d JOIN notifications n ON n.id = d.notification_id \
+         WHERE d.status = 'pending' AND d.next_try_at <= ? \
+         ORDER BY d.next_try_at, d.id LIMIT 1",
+    )
+    .bind(now)
+    .fetch_optional(db)
+    .await
+    .context("cannot read the due notification deliveries")
+}
+
+/// Record a delivery as sent at `at`.
+pub async fn delivery_sent(db: impl SqliteExecutor<'_>, id: i64, at: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE notification_deliveries \
+         SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = NULL \
+         WHERE id = ?",
+    )
+    .bind(at)
+    .bind(id)
+    .execute(db)
+    .await
+    .context("cannot record a sent notification")?;
+    Ok(())
+}
+
+/// Record a failed attempt: the new attempt count, `status` (`pending` or
+/// `failed`), the error and the next try.
+pub async fn delivery_failed(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    attempts: i64,
+    status: &str,
+    error: &str,
+    next_try_at: &str,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE notification_deliveries \
+         SET attempts = ?, status = ?, last_error = ?, next_try_at = ? WHERE id = ?",
+    )
+    .bind(attempts)
+    .bind(status)
+    .bind(error)
+    .bind(next_try_at)
+    .bind(id)
+    .execute(db)
+    .await
+    .context("cannot record a failed notification delivery")?;
+    Ok(())
+}
+
+/// One delivery as stored.
+#[derive(Debug, sqlx::FromRow)]
+pub struct Delivery {
+    pub id: i64,
+    pub notification_id: i64,
+    pub channel: String,
+    pub status: String,
+    pub attempts: i64,
+    pub next_try_at: String,
+    pub last_error: Option<String>,
+    pub sent_at: Option<String>,
+}
+
+/// The deliveries of a notification, in queue order.
+pub async fn deliveries(
+    db: impl SqliteExecutor<'_>,
+    notification_id: i64,
+) -> anyhow::Result<Vec<Delivery>> {
+    sqlx::query_as(
+        "SELECT id, notification_id, channel, status, attempts, next_try_at, last_error, sent_at \
+         FROM notification_deliveries WHERE notification_id = ? ORDER BY id",
+    )
+    .bind(notification_id)
+    .fetch_all(db)
+    .await
+    .context("cannot read notification deliveries")
+}

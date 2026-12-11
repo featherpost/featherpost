@@ -4,13 +4,17 @@
 //! The text is not stored: it is rendered at view time from `kind` and
 //! `params` ([`text_key`]) in the reader's language.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 use sqlx::SqliteConnection;
 
 use crate::db::{self, Db};
+use crate::render::i18n::{self, Locale};
 use crate::repo;
-use crate::repo::notifications::Filter;
+use crate::repo::notifications::{DueDelivery, Filter};
 use crate::services::posts::Page;
+use crate::services::senders::{SEND_TIMEOUT, Senders};
 
 /// Notifications per page.
 pub const PER_PAGE: u32 = 30;
@@ -51,6 +55,75 @@ impl Severity {
 pub struct Channels {
     pub email: bool,
     pub telegram: bool,
+}
+
+/// Settings › Alerts, as stored: booleans as JSON `true`/`false`, the
+/// rest as JSON strings (`alert_email_to` comma-separated).
+pub const ALERT_EMAIL_ENABLED_KEY: &str = "alert_email_enabled";
+pub const ALERT_EMAIL_TO_KEY: &str = "alert_email_to";
+pub const ALERT_TELEGRAM_ENABLED_KEY: &str = "alert_telegram_enabled";
+pub const ALERT_TELEGRAM_CHAT_KEY: &str = "alert_telegram_chat";
+pub const ALERT_TELEGRAM_THREAD_KEY: &str = "alert_telegram_thread";
+
+/// Where external notifications go (Settings › Alerts).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AlertSettings {
+    pub email_enabled: bool,
+    pub email_to: Vec<String>,
+    pub telegram_enabled: bool,
+    pub telegram_chat: String,
+    pub telegram_thread: String,
+}
+
+/// The stored alert settings; a missing or unreadable value reads as off
+/// or empty. A database failure is an error.
+pub async fn alert_settings(db: &Db) -> anyhow::Result<AlertSettings> {
+    let found: HashMap<String, Value> = repo::settings::get_many(
+        &db.read,
+        &[
+            ALERT_EMAIL_ENABLED_KEY,
+            ALERT_EMAIL_TO_KEY,
+            ALERT_TELEGRAM_ENABLED_KEY,
+            ALERT_TELEGRAM_CHAT_KEY,
+            ALERT_TELEGRAM_THREAD_KEY,
+        ],
+    )
+    .await?;
+    let on = |key: &str| found.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let text = |key: &str| {
+        found
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    };
+    Ok(AlertSettings {
+        email_enabled: on(ALERT_EMAIL_ENABLED_KEY),
+        email_to: text(ALERT_EMAIL_TO_KEY)
+            .split(',')
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .map(str::to_string)
+            .collect(),
+        telegram_enabled: on(ALERT_TELEGRAM_ENABLED_KEY),
+        telegram_chat: text(ALERT_TELEGRAM_CHAT_KEY),
+        telegram_thread: text(ALERT_TELEGRAM_THREAD_KEY),
+    })
+}
+
+/// The channels an external notification goes to now: enabled in the
+/// settings, configured in the environment, and with recipients.
+pub async fn channels(db: &Db, senders: &dyn Senders) -> anyhow::Result<Channels> {
+    let settings = alert_settings(db).await?;
+    Ok(Channels {
+        email: settings.email_enabled
+            && senders.email_configured()
+            && !settings.email_to.is_empty(),
+        telegram: settings.telegram_enabled
+            && senders.telegram_configured()
+            && !settings.telegram_chat.is_empty(),
+    })
 }
 
 /// Record a notification inside the caller's transaction, so an event that
@@ -153,6 +226,66 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
     }
 }
 
+/// A param as text: sizes (`free`, `freed`) in the locale's units,
+/// other numbers and strings as they are.
+fn param_text(locale: Locale, name: &str, value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Number(n) if matches!(name, "free" | "freed") => n
+            .as_u64()
+            .map_or_else(|| n.to_string(), |b| i18n::format_bytes(locale, b)),
+        other => other.to_string(),
+    }
+}
+
+/// The text of a notification in `locale`: its catalog string with each
+/// `{name}` filled from the params, in one pass.
+pub fn text(locale: Locale, kind: &str, params: &Value) -> String {
+    let key = text_key(kind, params);
+    let template = i18n::translate(locale, key).unwrap_or(key);
+    i18n::fill(template, |name| {
+        params
+            .get(name)
+            .map(|value| param_text(locale, name, value))
+    })
+}
+
+/// A notification as sent outside the admin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// Email subject: `[site] text`.
+    pub subject: String,
+    /// The text, then the admin link when there is one.
+    pub body: String,
+}
+
+/// The outgoing message of a notification in `locale`; the link is
+/// absolute only when the admin's address is known (`admin_base`).
+pub fn message(
+    locale: Locale,
+    site: &str,
+    kind: &str,
+    params: &Value,
+    admin_base: Option<&str>,
+) -> Message {
+    let catalog = |key: &'static str| i18n::translate(locale, key).unwrap_or(key);
+    let text = text(locale, kind, params);
+    let subject = i18n::fill(catalog("notif.out_subject"), |name| match name {
+        "site" => Some(site.to_string()),
+        "text" => Some(text.clone()),
+        _ => None,
+    });
+    let mut body = text;
+    if let (Some(base), Some(path)) = (admin_base, link(kind, params)) {
+        let url = format!("{base}{path}");
+        body.push_str("\n\n");
+        body.push_str(&i18n::fill(catalog("notif.out_open"), |name| {
+            (name == "url").then(|| url.clone())
+        }));
+    }
+    Message { subject, body }
+}
+
 /// Every key [`text_key`] can return.
 pub const TEXT_KEYS: [&str; 8] = [
     "notif.disk.warning",
@@ -202,6 +335,129 @@ pub async fn purge_older_than(db: &Db, cutoff: jiff::Timestamp) -> anyhow::Resul
     repo::notifications::delete_older_than(&db.write, &db::timestamp(cutoff)).await
 }
 
+/// Waits before the next try after attempt 1, 2, … 5 failed.
+pub const RETRY_AFTER: [jiff::SignedDuration; 5] = [
+    jiff::SignedDuration::from_mins(1),
+    jiff::SignedDuration::from_mins(5),
+    jiff::SignedDuration::from_mins(30),
+    jiff::SignedDuration::from_hours(2),
+    jiff::SignedDuration::from_hours(6),
+];
+/// A delivery is `failed` after this many attempts.
+pub const MAX_ATTEMPTS: i64 = 6;
+/// The longest error text kept in `last_error`.
+const MAX_ERROR_CHARS: usize = 500;
+
+/// The parts of the state the notification sender works on.
+pub struct NotifyParts<'a> {
+    pub db: &'a Db,
+    pub senders: &'a dyn Senders,
+    /// Wakes the sender after a commit that queued deliveries.
+    pub wake: &'a tokio::sync::Notify,
+    /// `https://admin-host` for links in outgoing messages, when known.
+    pub admin_base: Option<String>,
+}
+
+/// What owns the sender's state (the application state).
+pub trait NotifySource {
+    /// The parts the sender works on.
+    fn notify_parts(&self) -> NotifyParts<'_>;
+}
+
+/// Send the oldest due delivery, if any; `false` when none is due. A
+/// failed send is recorded (attempt count, redacted error, next try or
+/// `failed`); only a database failure is an error.
+pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyhow::Result<bool> {
+    let Some(due) = repo::notifications::next_due(&parts.db.read, &db::timestamp(now)).await?
+    else {
+        return Ok(false);
+    };
+    match send(parts, &due).await? {
+        Ok(()) => {
+            repo::notifications::delivery_sent(&parts.db.write, due.id, &db::timestamp(now))
+                .await?;
+        }
+        Err(err) => {
+            let error: String = err.chars().take(MAX_ERROR_CHARS).collect();
+            let attempts = due.attempts + 1;
+            let (status, next) = if attempts >= MAX_ATTEMPTS {
+                ("failed", now)
+            } else {
+                let wait = RETRY_AFTER[usize::try_from(attempts - 1).unwrap_or(0)];
+                ("pending", now + wait)
+            };
+            tracing::warn!(
+                delivery = due.id,
+                channel = %due.channel,
+                attempts,
+                status,
+                error = %error,
+                "notification: sending failed"
+            );
+            repo::notifications::delivery_failed(
+                &parts.db.write,
+                due.id,
+                attempts,
+                status,
+                &error,
+                &db::timestamp(next),
+            )
+            .await?;
+        }
+    }
+    Ok(true)
+}
+
+/// Render and send one delivery, in the site language, within
+/// [`SEND_TIMEOUT`]. The inner result is the send's.
+async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Result<(), String>> {
+    let site = crate::services::settings::site(parts.db).await?;
+    let settings = alert_settings(parts.db).await?;
+    let locale = Locale::from_code(site.language.code()).unwrap_or(Locale::En);
+    let params: Value = serde_json::from_str(&due.params).unwrap_or(Value::Null);
+    let msg = message(
+        locale,
+        &site.title,
+        &due.kind,
+        &params,
+        parts.admin_base.as_deref(),
+    );
+    let senders = parts.senders;
+    let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
+    let telegram_text = format!("{}\n\n{}", msg.subject, msg.body);
+    let sending = match due.channel.as_str() {
+        "email" if !settings.email_enabled => return Ok(Err("email alerts are off".into())),
+        "email" if !senders.email_configured() => {
+            return Ok(Err("email is not configured (SMTP_URL, SMTP_FROM)".into()));
+        }
+        "email" if settings.email_to.is_empty() => {
+            return Ok(Err("no email recipients".into()));
+        }
+        "email" => senders.send_email(&settings.email_to, &msg.subject, &msg.body),
+        "telegram" if !settings.telegram_enabled => {
+            return Ok(Err("Telegram alerts are off".into()));
+        }
+        "telegram" if !senders.telegram_configured() => {
+            return Ok(Err("Telegram is not configured (TELEGRAM_BOT_TOKEN)".into()));
+        }
+        "telegram" if settings.telegram_chat.is_empty() => {
+            return Ok(Err("no Telegram chat".into()));
+        }
+        "telegram" => senders.send_telegram(&settings.telegram_chat, thread, &telegram_text),
+        other => return Ok(Err(format!("unknown channel {other:?}"))),
+    };
+    Ok(timed(sending).await)
+}
+
+/// A send that gives up after [`SEND_TIMEOUT`].
+async fn timed(
+    sending: impl std::future::Future<Output = Result<(), String>>,
+) -> Result<(), String> {
+    tokio::time::timeout(SEND_TIMEOUT, sending)
+        .await
+        .unwrap_or_else(|_| Err("timed out after 20 s".to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +482,42 @@ mod tests {
             "notif.cleanup_done"
         );
         assert_eq!(text_key("nope", &json!({})), "notif.unknown");
+    }
+
+    #[test]
+    fn text_fills_params_once_with_sizes_in_the_locale() {
+        let params = json!({"level": "warning", "percent": 82, "free": 7_200_000_000_u64});
+        let out = text(Locale::Vi, "disk.level", &params);
+        assert!(out.contains("82%"), "{out}");
+        assert!(out.contains("7,2 GB"), "{out}");
+        assert!(!out.contains('{'), "{out}");
+        let out = text(
+            Locale::En,
+            "post.scheduled_published",
+            &json!({"title": "{id} x"}),
+        );
+        assert!(out.contains("{id} x"), "{out}");
+    }
+
+    #[test]
+    fn messages_carry_the_site_and_the_admin_link() {
+        let params = json!({"level": "critical", "percent": 91, "free": 900_000_000_u64});
+        let msg = message(
+            Locale::En,
+            "My blog",
+            "disk.level",
+            &params,
+            Some("https://admin.example.com"),
+        );
+        assert!(msg.subject.starts_with("[My blog] "), "{}", msg.subject);
+        assert!(msg.subject.contains("91%"), "{}", msg.subject);
+        assert!(
+            msg.body.contains("https://admin.example.com/admin/storage"),
+            "{}",
+            msg.body
+        );
+        let local = message(Locale::Vi, "B", "disk.level", &params, None);
+        assert!(!local.body.contains("http"), "{}", local.body);
     }
 
     #[test]

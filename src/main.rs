@@ -211,6 +211,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         stop_rx.clone(),
     );
     let storage = featherpost::jobs::storage::spawn(state.clone(), stop_rx.clone());
+    // It starts on the deliveries left pending (a restart).
+    let notify = featherpost::jobs::notify::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -239,6 +241,12 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .is_err()
     {
         tracing::warn!("storage monitor did not stop within 5 s");
+    }
+    if tokio::time::timeout(std::time::Duration::from_secs(5), notify)
+        .await
+        .is_err()
+    {
+        tracing::warn!("notification sender did not stop within 5 s");
     }
     // A picture being processed finishes first; a cut-off row is retried
     // at the next start.

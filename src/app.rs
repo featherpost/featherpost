@@ -22,6 +22,8 @@ use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
 use crate::services::html_posts::HtmlParts;
+use crate::services::notifications::{NotifyParts, NotifySource};
+use crate::services::senders::{RealSenders, Senders};
 use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};
 use crate::web;
@@ -67,6 +69,9 @@ pub struct AppState {
     /// Wakes the notification sender: notify it after a commit that queued
     /// email or Telegram deliveries.
     pub notify_wake: Arc<tokio::sync::Notify>,
+    /// Email and Telegram senders (configured by the environment); tests
+    /// put a fake in their place.
+    pub senders: Arc<dyn Senders>,
 }
 
 impl AppState {
@@ -79,6 +84,7 @@ impl AppState {
             Some(secret) => preview::derive_key(secret.expose()),
             None => preview::random_key(),
         };
+        let senders = RealSenders::new(&cfg).context("cannot set up the alert senders")?;
         Ok(Self {
             cfg: Arc::new(cfg),
             db,
@@ -97,6 +103,7 @@ impl AppState {
             disk_probe: Arc::new(RwLock::new(None)),
             alert_lock: Arc::new(tokio::sync::Mutex::new(())),
             notify_wake: Arc::new(tokio::sync::Notify::new()),
+            senders: Arc::new(senders),
         })
     }
 }
@@ -182,7 +189,29 @@ impl AppState {
             probe: &self.disk_probe,
             alert_lock: &self.alert_lock,
             wake: &self.notify_wake,
+            senders: self.senders.as_ref(),
         }
+    }
+
+    /// The parts of the state the notification sender works on.
+    pub fn notify_parts(&self) -> NotifyParts<'_> {
+        NotifyParts {
+            db: &self.db,
+            senders: self.senders.as_ref(),
+            wake: &self.notify_wake,
+            admin_base: self.admin_base(),
+        }
+    }
+
+    /// `https://{host}` of the admin for links sent outside (the admin
+    /// host in split mode, the one host in single mode); `None` locally.
+    pub fn admin_base(&self) -> Option<String> {
+        let host = match self.cfg.mode {
+            DeployMode::Split => self.cfg.admin_host.as_deref(),
+            DeployMode::Single => self.cfg.public_host.as_deref(),
+            DeployMode::Local => None,
+        };
+        host.map(|host| format!("https://{host}"))
     }
 
     /// The data folders the maintenance job sweeps.
@@ -241,6 +270,12 @@ impl AppState {
 impl StorageSource for AppState {
     fn storage_parts(&self) -> StorageParts<'_> {
         AppState::storage_parts(self)
+    }
+}
+
+impl NotifySource for AppState {
+    fn notify_parts(&self) -> NotifyParts<'_> {
+        AppState::notify_parts(self)
     }
 }
 

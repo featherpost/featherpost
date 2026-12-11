@@ -15,6 +15,7 @@ pub(crate) mod media_html;
 pub mod notifications;
 pub mod posts;
 pub mod search;
+pub mod senders;
 pub mod settings;
 pub mod site_images;
 pub mod slugs;

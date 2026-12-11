@@ -700,3 +700,5 @@
 "notif.cleanup_failed" = "Cleanup stopped with an error after {done} items."
 "notif.update" = "Featherpost {version} is available."
 "notif.unknown" = "Notification."
+"notif.out_subject" = "[{site}] {text}"
+"notif.out_open" = "Open in the admin: {url}"
