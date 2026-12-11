@@ -9,9 +9,11 @@
 #
 # Cases (default jpeg):
 #   jpeg        a 40 MP RGB JPEG;
+#   jpeg-portrait  the 40 MP JPEG with Exif orientation 6 (shown portrait);
+#   jpeg-portrait-stored  a 40 MP JPEG stored portrait (5164 x 7744);
 #   png-rgba    a 40 MP 8-bit RGBA PNG: over the work budget, so it must
 #               get no variants (the original stays the only file served);
-#   png-rgba-max the largest 3:2 RGBA PNG the budget admits (6792 x 4528);
+#   png-rgba-max the largest 3:2 RGBA PNG the budget admits (7188 x 4792);
 #   webp        a 40 MP lossy WebP;
 #   concurrent  the 40 MP JPEG, then, while its variants are being made, a
 #               second upload of about 19 MiB (a PNG of random pixels).
@@ -46,7 +48,7 @@ WARN_MIB=200
 SIDECAR=alpine:3.22
 
 usage() {
-    echo "usage: $0 --image IMAGE [--case jpeg|png-rgba|png-rgba-max|webp|concurrent] [--file FILE]" >&2
+    echo "usage: $0 --image IMAGE [--case jpeg|jpeg-portrait|jpeg-portrait-stored|png-rgba|png-rgba-max|webp|concurrent] [--file FILE]" >&2
     exit 2
 }
 
@@ -64,8 +66,10 @@ done
 [ -n "$IMAGE" ] || usage
 case $CASE in
     jpeg | concurrent) KIND=jpeg EXT=jpg MIME=image/jpeg ;;
+    jpeg-portrait) KIND=jpeg-exif6 EXT=jpg MIME=image/jpeg ;;
+    jpeg-portrait-stored) KIND="jpeg 5164 7744" EXT=jpg MIME=image/jpeg ;;
     png-rgba) KIND=png-rgba EXT=png MIME=image/png ;;
-    png-rgba-max) KIND="png-rgba 6792 4528" EXT=png MIME=image/png ;;
+    png-rgba-max) KIND="png-rgba 7188 4792" EXT=png MIME=image/png ;;
     webp) KIND=webp EXT=webp MIME=image/webp ;;
     *) usage ;;
 esac

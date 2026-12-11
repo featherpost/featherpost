@@ -3,7 +3,10 @@
 //!
 //! Kinds (the 40 MP ones are 7744 x 5164, just under the 40 megapixel
 //! decode budget):
-//! - `jpeg`: 40 MP RGB JPEG, quality 85, about 10 MiB;
+//! - `jpeg`: 40 MP RGB JPEG, quality 85, about 10 MiB, or `width height`
+//!   (5164 x 7744: a portrait stored upright);
+//! - `jpeg-exif6`: the 40 MP JPEG with Exif orientation 6, shown portrait
+//!   (as most phones and cameras store a portrait photo);
 //! - `png-rgba`: 40 MP 8-bit RGBA PNG (smooth, so it stays under the
 //!   20 MiB upload limit; the decoded size is what counts), or
 //!   `width height` (the bench uses the largest the budget admits);
@@ -28,7 +31,7 @@ const H: u32 = 5164;
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let (Some(kind), Some(out)) = (args.next(), args.next().map(PathBuf::from)) else {
-        bail!("usage: bench_image <jpeg|png-rgba|webp|big> <out> [width height]");
+        bail!("usage: bench_image <jpeg|jpeg-exif6|png-rgba|webp|big> <out> [width height]");
     };
     let mut size = args.map(|a| a.parse::<u32>());
     let (pw, ph) = (
@@ -43,8 +46,25 @@ fn main() -> Result<()> {
     let (w, h) = match kind.as_str() {
         "jpeg" => {
             JpegEncoder::new_with_quality(create()?, 85)
+                .encode(&textured(pw, ph), pw, ph, ExtendedColorType::Rgb8)
+                .context("cannot encode the JPEG")?;
+            (pw, ph)
+        }
+        "jpeg-exif6" => {
+            let mut jpeg = Vec::new();
+            JpegEncoder::new_with_quality(&mut jpeg, 85)
                 .encode(&textured(W, H), W, H, ExtendedColorType::Rgb8)
                 .context("cannot encode the JPEG")?;
+            // An APP1 Exif segment with only IFD0 tag 0x0112 = 6, right
+            // after SOI.
+            let mut data = jpeg[..2].to_vec();
+            data.extend_from_slice(&[0xFF, 0xE1, 0x00, 0x22]);
+            data.extend_from_slice(b"Exif\0\0MM\x00\x2a\x00\x00\x00\x08\x00\x01");
+            data.extend_from_slice(&[0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01]);
+            data.extend_from_slice(&[0x00, 0x06, 0, 0, 0, 0, 0, 0]);
+            data.extend_from_slice(&jpeg[2..]);
+            std::fs::write(&out, &data)
+                .with_context(|| format!("cannot write {}", out.display()))?;
             (W, H)
         }
         "png-rgba" => {

@@ -28,10 +28,12 @@ const MAX_DECODE_ALLOC: u64 = 192 * 1024 * 1024;
 
 /// The most memory the pixels of one image may take while its variants
 /// are made ([`work_peak`]): the decoded picture, its 8-bit copy, the
-/// resizer's intermediate and the largest variant. A 40 MP RGB JPEG takes
-/// about 150 MiB; measured with the rest of the app, the peak stays well
-/// under a 256 MiB container (docs/benchmarks.md §4.1).
-const MAX_WORK_BYTES: u64 = 160 * 1024 * 1024;
+/// resizer's intermediate and the largest variant. A 40 MP RGB picture
+/// takes about 150 MiB in landscape and 173 MiB in portrait (stored so, or
+/// turned by Exif: its 1920 px wide variant is taller); a 40 MP RGBA one
+/// about 200 MiB and is refused. Measured with the rest of the app, the
+/// peak stays well under a 256 MiB container (docs/benchmarks.md §4.1).
+const MAX_WORK_BYTES: u64 = 176 * 1024 * 1024;
 
 /// WebP lossy quality of the variants.
 pub(crate) const WEBP_QUALITY: f32 = 80.0;
@@ -264,7 +266,9 @@ fn decode(format: ImageFormat, bytes: &[u8], resized: (u32, u32)) -> Result<Dyna
 /// decoded buffer plus its RGB8 or RGBA8 copy unless it already is one,
 /// then that 8-bit picture with the resizer's intermediate (the source
 /// width at the variant's height, or the variant's width at the source
-/// height) and the variant.
+/// height) and the variant. Both resize orders need about the same
+/// intermediate (the picture scaled one way only), so a portrait picture,
+/// whose variant is taller, needs more than a landscape one.
 fn work_peak(w: u32, h: u32, color: ColorType, (dw, dh): (u32, u32)) -> u64 {
     let pixels = u64::from(w) * u64::from(h);
     let decoded = pixels * u64::from(color.bytes_per_pixel());
@@ -490,6 +494,16 @@ mod tests {
         use image::ColorType;
         let largest = (1920, scaled(5164, 1920, 7744));
         assert!(work_peak(7744, 5164, ColorType::Rgb8, largest) <= MAX_WORK_BYTES);
+        // Portrait: its 1920 px wide variant is 2879 px high, so the
+        // intermediate and the variant are larger.
+        let tall = scaled(7744, 1920, 5164);
+        // Stored portrait.
+        assert!(work_peak(5164, 7744, ColorType::Rgb8, (1920, tall)) <= MAX_WORK_BYTES);
+        // Stored landscape, turned by Exif 6 or 8: the variant as stored.
+        assert!(work_peak(7744, 5164, ColorType::Rgb8, (tall, 1920)) <= MAX_WORK_BYTES);
+        // A tall narrow picture.
+        let narrow = scaled(10000, 1920, 2000);
+        assert!(work_peak(2000, 10000, ColorType::Rgb8, (1920, narrow)) <= MAX_WORK_BYTES);
         assert!(work_peak(7744, 5164, ColorType::Rgba8, largest) > MAX_WORK_BYTES);
         assert!(work_peak(7744, 5164, ColorType::Rgb16, largest) > MAX_WORK_BYTES);
         // 24 MP of 16-bit RGBA: 192 MB decoded plus 96 MB converted.
