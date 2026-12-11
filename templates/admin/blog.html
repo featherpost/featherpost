@@ -1,6 +1,8 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.blog") }}{% endblock %}
+{%- block head %}{% if current == "fonts" %}
+<link rel="stylesheet" href="{{ fonts_css_url }}">{% endif %}{% endblock %}
 {% block content %}
 <div class="sections" data-index="{{ 'true' if index else 'false' }}">
 {{ sections_head(t("nav.blog"), base, current_title, index) }}
@@ -92,9 +94,67 @@
 {%- elif current == "theme" %}
 {% include "themes.html" %}
 {%- else %}
-<section class="card section" id="fonts">
+{% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+<section class="card section section-fonts" id="fonts">
 <div class="section-head"><h2 class="section-title">{{ t("blog.section_fonts") }}</h2></div>
-<p class="muted">{{ t("blog.fonts_soon") }}</p>
+<form class="section-form fonts-form" method="post" action="/admin/blog/fonts" data-fonts="{{ fonts_data }}" data-blog-fonts>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if fonts_error %}<p class="alert" role="alert">{{ t(fonts_error) }}</p>{% endif %}
+<div class="fonts-layout">
+<div class="fonts-controls">
+<p class="muted">{{ t("fonts.desc") }}</p>
+{%- for role, value in [["heading", fonts_heading], ["body", fonts_body]] %}
+<div class="field">
+<label for="fonts-{{ role }}">{{ t("fonts." ~ role) }}</label>
+<select id="fonts-{{ role }}" name="{{ role }}" aria-describedby="fonts-{{ role }}-hint">
+<option value=""{% if not value %} selected{% endif %}>{{ t("fonts.theme_default") }}</option>
+{%- for group in fonts_groups %}
+<optgroup label="{{ group.label }}">
+{%- for family in group.families %}
+<option value="{{ family.name }}"{% if family.name == value %} selected{% endif %}>{{ family.name }}</option>
+{%- endfor %}
+</optgroup>
+{%- endfor %}
+</select>
+<span class="hint" id="fonts-{{ role }}-hint">{{ t("fonts." ~ role ~ "_hint") }}</span>
+</div>
+{%- endfor %}
+<fieldset class="field fonts-scale">
+<legend>{{ t("fonts.scale") }}</legend>
+<div class="segmented">
+{%- for code in fonts_scales %}
+<label><input type="radio" name="scale" value="{{ code }}"{% if code == fonts_scale %} checked{% endif %}><span>{{ t("fonts.scale_" ~ code) }}</span></label>
+{%- endfor %}
+</div>
+<span class="hint">{{ t("fonts.scale_hint") }}</span>
+</fieldset>
+</div>
+<div class="fonts-preview" aria-live="polite">
+<h3 class="fonts-preview-title">{{ t("fonts.preview") }}</h3>
+<p class="muted">{{ t("fonts.preview_note") }}</p>
+<div class="field">
+<label for="fonts-sample">{{ t("fonts.sample") }}</label>
+<input id="fonts-sample" type="text" value="{{ t('fonts.sample_text') }}" maxlength="80" data-sample-input>
+</div>
+{%- for role, p in [["heading", preview_heading], ["body", preview_body]] %}
+<div class="preview-role" data-role="{{ role }}" data-note-text="{{ t('fonts.note_theme') }}">
+<div class="preview-meta"><span class="preview-label">{{ t("fonts.role_" ~ role) }}</span><strong data-name>{{ p.name }}</strong><span class="muted" data-note{% if not p.default %} hidden{% endif %}>{{ t("fonts.note_theme") }}</span></div>
+<p class="preview-big {{ p.class }}" data-font data-sample>{{ t("fonts.sample_text") }}</p>
+<p class="preview-alphabet {{ p.class }}" data-font>Aa Ăă Ââ Bb Đđ Êê Gg Ôô Ơơ Ưư Yy · á à ả ã ạ · 0123456789</p>
+<p class="preview-line {{ p.class }}" data-font><span class="preview-tag">{{ t("fonts.regular") }}</span><span data-sample>{{ t("fonts.sample_text") }}</span></p>
+<p class="preview-line preview-bold {{ p.class }}" data-font><span class="preview-tag">{{ t("fonts.bold") }}</span><span data-sample>{{ t("fonts.sample_text") }}</span></p>
+<p class="preview-line {{ p.class }}{% if p.italic %} preview-italic{% endif %}" data-font data-line="italic"{% if not p.italic %} hidden{% endif %}><span class="preview-tag">{{ t("fonts.italic") }}</span><span data-sample>{{ t("fonts.sample_text") }}</span></p>
+</div>
+{%- endfor %}
+<div class="preview-together scale-{{ fonts_scale }}" data-scale>
+<span class="preview-label">{{ t("fonts.together") }}</span>
+<h4 class="preview-article-title {{ preview_heading.class }}" data-role-class="heading">{{ t("fonts.article_title") }}</h4>
+<p class="{{ preview_body.class }}" data-role-class="body">{{ t("fonts.article_text") }}</p>
+</div>
+</div>
+</div>
+<div class="section-actions fonts-actions"><a class="button" href="/admin/blog/fonts">{{ t("fonts.cancel") }}</a><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
 </section>
 {%- endif %}
 <p class="muted">{{ t("settings.audit_note") }}</p>

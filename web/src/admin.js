@@ -2,6 +2,7 @@
 // the browser's locale and time zone. The server-rendered UTC text stays
 // when JavaScript is off.
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
+import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
 
 (function () {
@@ -175,3 +176,5 @@ import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./medi
       });
   });
 })();
+
+initBlogFonts(document);

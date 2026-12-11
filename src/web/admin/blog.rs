@@ -14,6 +14,8 @@ use serde::Deserialize;
 use super::themes;
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::render::fonts;
+use crate::render::i18n::Locale;
 use crate::services;
 use crate::services::ServiceError;
 use crate::services::site_images::{self, Branding, ImageKind, SiteImage};
@@ -22,6 +24,7 @@ use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, PathPara
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/blog", get(show_index))
+        .route("/admin/blog/fonts", get(show_fonts).post(save_fonts))
         .route("/admin/blog/{section}", get(show_section))
         .route(
             "/admin/settings/site",
@@ -90,6 +93,13 @@ struct SiteForm {
 }
 
 #[derive(Deserialize)]
+struct FontsForm {
+    heading: String,
+    body: String,
+    scale: String,
+}
+
+#[derive(Deserialize)]
 struct Empty {}
 
 /// Notices and errors of the page; each section reads its own.
@@ -101,6 +111,9 @@ pub(super) struct Messages {
     /// The values typed in the info form; the stored ones when `None`.
     site_values: Option<SiteValues>,
     image_error: Option<ImageError>,
+    fonts_error: Option<&'static str>,
+    /// The (heading, body, scale) typed in the fonts form.
+    fonts_values: Option<(String, String, String)>,
     theme: themes::Messages,
 }
 
@@ -161,6 +174,25 @@ async fn show_section(
     show(&state, &headers, &current, &csrf, section, false, query).await
 }
 
+async fn show_fonts(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<PageQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    show(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        Section::Fonts,
+        false,
+        query,
+    )
+    .await
+}
+
 async fn show(
     state: &AppState,
     headers: &HeaderMap,
@@ -177,6 +209,7 @@ async fn show(
         Some("icon") => Some("settings.saved_icon"),
         Some("logo_removed") => Some("settings.saved_logo_removed"),
         Some("icon_removed") => Some("settings.saved_icon_removed"),
+        Some("fonts") => Some("fonts.saved"),
         _ => None,
     };
     let messages = Messages {
@@ -236,6 +269,43 @@ async fn save_site(
                 &csrf,
                 status,
                 Section::Info,
+                false,
+                messages,
+            )
+            .await
+        }
+    }
+}
+
+async fn save_fonts(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<FontsForm>,
+) -> Result<Response, AppError> {
+    let input = services::fonts::FontsInput {
+        heading: &form.heading,
+        body: &form.body,
+        scale: &form.scale,
+    };
+    match services::fonts::save(&state.db, &current.user, &input).await {
+        Ok(()) => Ok(Redirect::to("/admin/blog/fonts?saved=fonts").into_response()),
+        Err(err) => {
+            let key = super::form_error_key(&err).ok_or(err)?;
+            let messages = Messages {
+                fonts_error: Some(key),
+                fonts_values: Some((form.heading, form.body, form.scale)),
+                ..Messages::default()
+            };
+            let status = StatusCode::UNPROCESSABLE_ENTITY;
+            render(
+                &state,
+                &headers,
+                &current,
+                &csrf,
+                status,
+                Section::Fonts,
                 false,
                 messages,
             )
@@ -439,7 +509,7 @@ pub(super) async fn render(
             }
         }
         Section::Theme => themes::section(state, locale, &installed, messages.theme).await?,
-        Section::Fonts => Value::UNDEFINED,
+        Section::Fonts => fonts_context(&fonts, locale, &messages),
     };
 
     let current_title = super::text(locale, &format!("blog.section_{}", section.id()));
@@ -460,6 +530,69 @@ pub(super) async fn render(
     };
     let html = super::render_page(state, headers, page)?;
     Ok(csrf.attach((status, html).into_response()))
+}
+
+/// What the Fonts section shows: the selects, the size and the preview.
+/// A refused form keeps what was typed; the preview follows the selection.
+fn fonts_context(saved: &fonts::FontChoice, locale: Locale, messages: &Messages) -> Value {
+    let (heading, body, scale) = match &messages.fonts_values {
+        Some((h, b, s)) => (h.clone(), b.clone(), s.clone()),
+        None => (
+            saved.heading.map_or(String::new(), |f| f.name.to_string()),
+            saved.body.map_or(String::new(), |f| f.name.to_string()),
+            saved.scale.code().to_string(),
+        ),
+    };
+    let groups: Vec<Value> = [
+        (fonts::Category::Serif, "fonts.serif"),
+        (fonts::Category::Sans, "fonts.sans"),
+    ]
+    .into_iter()
+    .map(|(category, label)| {
+        let families: Vec<Value> = fonts::CATALOG
+            .iter()
+            .filter(|f| f.category == category)
+            .map(|f| context! { name => f.name })
+            .collect();
+        context! { label => super::text(locale, label), families => families }
+    })
+    .collect();
+    let catalog: Vec<serde_json::Value> = fonts::CATALOG
+        .iter()
+        .map(|f| {
+            serde_json::json!({
+                "name": f.name,
+                "class": f.class,
+                "italic": f.faces.iter().any(|face| face.italic),
+            })
+        })
+        .collect();
+    let role = |name: &str| {
+        let family = fonts::family(name);
+        // The theme's own font is previewed as Literata.
+        let shown = family.or_else(|| fonts::family("Literata"));
+        context! {
+            name => shown.map_or("", |f| f.name),
+            class => shown.map_or("", |f| f.class),
+            italic => shown.is_some_and(|f| f.faces.iter().any(|face| face.italic)),
+            default => family.is_none(),
+        }
+    };
+    let scale = fonts::Scale::from_code(&scale).unwrap_or_default();
+    context! {
+        // Built from a fixed path and a hex hash: nothing to escape.
+        fonts_css_url => Value::from_safe_string(saved.stylesheet_url()),
+        fonts_error => messages.fonts_error,
+        saved => messages.saved,
+        fonts_groups => groups,
+        fonts_data => serde_json::Value::Array(catalog).to_string(),
+        fonts_heading => heading.clone(),
+        fonts_body => body.clone(),
+        fonts_scale => scale.code(),
+        fonts_scales => ["small", "normal", "large"],
+        preview_heading => role(&heading),
+        preview_body => role(&body),
+    }
 }
 
 /// A stored image for the logo section.
