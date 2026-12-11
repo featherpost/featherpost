@@ -79,6 +79,8 @@
 "settings.saved_site" = "Đã lưu."
 "error.site_description" = "Mô tả tối đa 300 ký tự."
 "error.site_language" = "Hãy chọn một ngôn ngữ trong danh sách."
+"error.font_family" = "Hãy chọn một font trong danh sách."
+"error.font_scale" = "Hãy chọn một cỡ chữ trong danh sách."
 "error.site_timezone" = "Nhập múi giờ, ví dụ Asia/Ho_Chi_Minh hoặc UTC."
 "settings.saved_username" = "Đã đổi tên tài khoản. Từ giờ đăng nhập bằng tên mới."
 "settings.saved_password" = "Đã đổi mật khẩu. Các thiết bị khác đã bị đăng xuất."

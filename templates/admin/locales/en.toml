@@ -79,6 +79,8 @@
 "settings.saved_site" = "Saved."
 "error.site_description" = "Keep the description to 300 characters or fewer."
 "error.site_language" = "Choose a language from the list."
+"error.font_family" = "Pick a font from the list."
+"error.font_scale" = "Pick a text size from the list."
 "error.site_timezone" = "Enter a time zone such as Asia/Ho_Chi_Minh or UTC."
 "settings.saved_username" = "Username changed. Sign in with the new one from now on."
 "settings.saved_password" = "Password changed. Other devices were signed out."
