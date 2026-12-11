@@ -420,25 +420,16 @@ pub fn head_links(choice: &FontChoice, language: fp_theme::SiteLanguage) -> Stri
 /// Insert `links` before the first `</head>` (ASCII case-insensitive) that
 /// is not inside an HTML comment. Without one the page is returned as is.
 pub fn inject_head(html: &str, links: &str) -> String {
-    let bytes = html.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"<!--") {
-            match html[i + 4..].find("-->") {
-                Some(end) => i += 4 + end + 3,
-                None => break,
-            }
-        } else if bytes[i..].len() >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"</head>") {
+    match fp_theme::head::find_head_end(html) {
+        Some(i) => {
             let mut out = String::with_capacity(html.len() + links.len());
             out.push_str(&html[..i]);
             out.push_str(links);
             out.push_str(&html[i..]);
-            return out;
-        } else {
-            i += 1;
+            out
         }
+        None => html.to_string(),
     }
-    html.to_string()
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { previewState } from "../src/blog_fonts.js";
+import { previewState, blocksEnter } from "../src/blog_fonts.js";
 
 const fonts = [
   { name: "Literata", class: "font-literata", italic: true },
@@ -26,4 +26,11 @@ test("a family maps to its class and italic flag", () => {
   assert.deepEqual(s.heading, { name: "Lora", cls: "font-lora", italic: true, note: "" });
   assert.equal(s.body.italic, false);
   assert.equal(s.scaleClass, "scale-large");
+});
+
+test("Enter blocks the save form except while an IME composes", () => {
+  assert.equal(blocksEnter({ key: "Enter", isComposing: false, keyCode: 13 }), true);
+  assert.equal(blocksEnter({ key: "Enter", isComposing: true, keyCode: 13 }), false);
+  assert.equal(blocksEnter({ key: "Enter", isComposing: false, keyCode: 229 }), false);
+  assert.equal(blocksEnter({ key: "a", isComposing: false, keyCode: 65 }), false);
 });

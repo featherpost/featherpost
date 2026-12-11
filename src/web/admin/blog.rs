@@ -6,7 +6,7 @@
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
@@ -42,8 +42,14 @@ pub(crate) fn routes() -> Router<AppState> {
                 .post(upload_icon)
                 .layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
-        .route("/admin/settings/logo/remove", post(remove_logo))
-        .route("/admin/settings/icon/remove", post(remove_icon))
+        .route(
+            "/admin/settings/logo/remove",
+            get(to_logo).post(remove_logo),
+        )
+        .route(
+            "/admin/settings/icon/remove",
+            get(to_logo).post(remove_icon),
+        )
 }
 
 /// Request body limit of an image upload. Files over

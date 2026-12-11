@@ -407,3 +407,18 @@ fn a_base_without_head_end_warns_no_head_end() {
     let clean = folder(&minimal(), "minimal");
     assert!(clean.warnings.iter().all(|w| w.code != "no_head_end"));
 }
+
+#[test]
+fn a_head_end_only_inside_a_comment_warns_no_head_end() {
+    let dir = copy_minimal();
+    edit(dir.path(), "templates/base.html", |t| {
+        t.replace("</head>", "<!-- </head> -->")
+    });
+    let report = folder(dir.path(), "commented");
+    assert!(report.ok(), "{}", report.to_text());
+    assert!(
+        report.warnings.iter().any(|w| w.code == "no_head_end"),
+        "{}",
+        report.to_text()
+    );
+}

@@ -24,13 +24,20 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/themes", get(show))
         .route(
             "/admin/themes/upload",
-            post(upload).layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+            get(to_section)
+                .post(upload)
+                .layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
         )
-        .route("/admin/themes/options", post(save_options))
+        .route("/admin/themes/options", get(to_section).post(save_options))
         .route("/admin/themes/{key}/activate", post(activate))
         .route("/admin/themes/{key}/preview", post(preview))
         .route("/admin/themes/{key}/delete", post(delete))
         .route("/admin/themes/{key}/screenshot.png", get(screenshot))
+}
+
+/// A reload of a form address after a refused post: back to the section.
+async fn to_section() -> Redirect {
+    Redirect::to("/admin/blog/theme")
 }
 
 /// Request body limit of a theme upload: past [`THEME_ZIP_MAX`] the file is

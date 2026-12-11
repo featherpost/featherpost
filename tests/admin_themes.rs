@@ -560,3 +560,21 @@ async fn theme_uploads_wait_for_the_upload_slot() {
     let reply = pending.await;
     assert_eq!(reply.0, 303, "{}", reply.2);
 }
+
+#[tokio::test]
+async fn get_on_post_only_theme_addresses_redirects_to_the_section() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for path in ["/admin/themes/upload", "/admin/themes/options"] {
+        let (status, headers, _) =
+            get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, 303, "{path}");
+        assert_eq!(headers["location"], "/admin/blog/theme", "{path}");
+        let (_, headers, _) = get_with(&app, HOST, path, &[]).await;
+        assert_ne!(
+            headers.get("location").map(|v| v.as_bytes()),
+            Some(b"/admin/blog/theme".as_slice()),
+            "{path} without a session"
+        );
+    }
+}

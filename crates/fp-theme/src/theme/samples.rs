@@ -493,7 +493,7 @@ impl Theme {
     }
 
     /// The templates (each once, in sample order) whose sample page has no
-    /// `</head>` (ASCII case-insensitive), rendered with the default options
+    /// `</head>` outside HTML comments (ASCII case-insensitive), rendered with the default options
     /// in English. The blog's fonts cannot be added to such a page.
     pub fn templates_without_head_end(&self) -> Vec<&'static str> {
         let options = self.resolve_options(&serde_json::Value::Null);
@@ -507,7 +507,7 @@ impl Theme {
             else {
                 continue;
             };
-            if !html.to_ascii_lowercase().contains("</head>") {
+            if crate::head::find_head_end(&html).is_none() {
                 found.push(page.template);
             }
         }

@@ -355,3 +355,21 @@ fn admin_css_has_one_segmented_control_and_aligned_breakpoints() {
     assert!(css.contains("@media (max-width: 767px) {\n  .sections {"));
     assert!(!css.contains("@media (max-width: 640px) {\n  .sections {"));
 }
+
+#[tokio::test]
+async fn get_on_the_image_remove_addresses_redirects_to_the_logo_section() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for path in ["/admin/settings/logo/remove", "/admin/settings/icon/remove"] {
+        let (status, headers, _) =
+            get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, 303, "{path}");
+        assert_eq!(headers["location"], "/admin/blog/logo", "{path}");
+        let (_, headers, _) = get_with(&app, HOST, path, &[]).await;
+        assert_ne!(
+            headers.get("location").map(|v| v.as_bytes()),
+            Some(b"/admin/blog/logo".as_slice()),
+            "{path} without a session"
+        );
+    }
+}

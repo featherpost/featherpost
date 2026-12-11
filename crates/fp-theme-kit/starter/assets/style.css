@@ -105,7 +105,11 @@ nav ul { list-style: none; margin: 0; padding: 0; }
 /* main.column: .column alone would reset the vertical padding to 0. */
 main.column { padding-top: 2rem; padding-bottom: 3rem; }
 
-h1, h2, h3, h4 { font-family: var(--font-heading, Georgia, serif); line-height: 1.25; }
+h1, h2, h3, h4 { line-height: 1.25; }
+/* The blog's heading font: post titles and the headings inside a post. */
+.post-header h1, .entry-title, .lead-title, .prose h2, .prose h3, .prose h4 {
+  font-family: var(--font-heading, Georgia, serif);
+}
 h1 { font-size: 2.1rem; margin: 0 0 1rem; }
 
 .section-title {

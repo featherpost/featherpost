@@ -5,6 +5,12 @@ var FALLBACK = "Literata";
 // The state of the preview from the chosen values. `form` is
 // { fonts: [{ name, class, italic }], heading, body, scale }; an empty
 // heading or body means the theme's font, previewed as Literata.
+// Enter in the sample box is swallowed so it cannot submit the save form,
+// unless it is the key that commits an IME composition.
+export function blocksEnter(e) {
+  return e.key === "Enter" && !e.isComposing && e.keyCode !== 229;
+}
+
 export function previewState(form) {
   var fonts = form.fonts || [];
   function find(name) {
@@ -73,9 +79,10 @@ export function initBlogFonts(root) {
   form.addEventListener("change", render);
   form.addEventListener("input", render);
   if (sample) {
-    // Enter in the sample text must not save the form.
+    // Enter in the sample text must not save the form, but an Enter that
+    // commits an IME composition (Telex/VNI on Safari) must go through.
     sample.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") e.preventDefault();
+      if (blocksEnter(e)) e.preventDefault();
     });
   }
   render();
