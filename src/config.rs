@@ -131,7 +131,10 @@ pub struct S3Config {
 /// Shortest accepted `BACKUP_PASSPHRASE`, in characters.
 const MIN_PASSPHRASE_CHARS: usize = 12;
 
-fn parse_backup(non_empty: &impl Fn(&str) -> Option<String>) -> anyhow::Result<BackupConfig> {
+fn parse_backup(
+    get: &impl Fn(&str) -> Option<String>,
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<BackupConfig> {
     let google = match (
         non_empty("GOOGLE_CLIENT_ID"),
         non_empty("GOOGLE_CLIENT_SECRET"),
@@ -169,7 +172,8 @@ fn parse_backup(non_empty: &impl Fn(&str) -> Option<String>) -> anyhow::Result<B
         _ => None,
     };
 
-    let passphrase = match non_empty("BACKUP_PASSPHRASE") {
+    // Used exactly as given: no trimming (empty counts as unset).
+    let passphrase = match get("BACKUP_PASSPHRASE").filter(|p| !p.is_empty()) {
         Some(p) if p.chars().count() < MIN_PASSPHRASE_CHARS => {
             bail!("BACKUP_PASSPHRASE needs at least {MIN_PASSPHRASE_CHARS} characters")
         }
@@ -199,8 +203,8 @@ fn parse_s3_endpoint(text: &str) -> anyhow::Result<url::Url> {
         },
         _ => false,
     };
-    if !ok {
-        bail!("invalid BACKUP_S3_ENDPOINT ({expected})");
+    if !ok || !url.username().is_empty() || url.password().is_some() {
+        bail!("invalid BACKUP_S3_ENDPOINT ({expected}; no user name or password in it)");
     }
     Ok(url)
 }
@@ -351,7 +355,7 @@ impl Config {
         }
         let telegram_bot_token = non_empty("TELEGRAM_BOT_TOKEN").map(|v| Secret(v.into_bytes()));
 
-        let backup = parse_backup(&non_empty)?;
+        let backup = parse_backup(&get, &non_empty)?;
 
         let cfg = Self {
             mode,
@@ -694,9 +698,17 @@ mod tests {
         assert!(with("https://x.r2.cloudflarestorage.com").is_ok());
         assert!(with("http://127.0.0.1:9000").is_ok());
         assert!(with("http://localhost:9000").is_ok());
-        for bad in ["http://example.com", "ftp://x", "not a url"] {
+        assert!(with("http://[::1]:9000").is_ok());
+        for bad in [
+            "http://example.com",
+            "ftp://x",
+            "not a url",
+            "https://user:hunter2pw@host.example.com",
+            "https://justuser@host.example.com",
+        ] {
             let err = format!("{:#}", with(bad).unwrap_err());
             assert!(err.contains("BACKUP_S3_ENDPOINT"), "{bad}: {err}");
+            assert!(!err.contains("hunter2pw"), "{bad}: {err}");
         }
     }
 
@@ -713,14 +725,29 @@ mod tests {
     }
 
     #[test]
+    fn passphrase_is_not_trimmed() {
+        let c = cfg(&[("BACKUP_PASSPHRASE", "  pass phrase 12  ")]).unwrap();
+        assert_eq!(c.backup.passphrase.unwrap().expose(), b"  pass phrase 12  ");
+        // 12 characters only counting the spaces still passes: no trimming.
+        assert!(cfg(&[("BACKUP_PASSPHRASE", "    ab    ")]).is_err());
+        assert!(
+            cfg(&[("BACKUP_PASSPHRASE", "")])
+                .unwrap()
+                .backup
+                .passphrase
+                .is_none()
+        );
+    }
+
+    #[test]
     fn google_needs_both() {
         let err = cfg(&[("GOOGLE_CLIENT_ID", "id")]).unwrap_err().to_string();
         assert!(err.contains("GOOGLE_CLIENT_SECRET"), "{err}");
-        let err = cfg(&[("GOOGLE_CLIENT_SECRET", "sec")])
+        let err = cfg(&[("GOOGLE_CLIENT_SECRET", "g-secret-xyz987")])
             .unwrap_err()
             .to_string();
         assert!(err.contains("GOOGLE_CLIENT_ID"), "{err}");
-        assert!(!err.contains("sec\""), "{err}");
+        assert!(!err.contains("g-secret-xyz987"), "{err}");
         let c = cfg(&[("GOOGLE_CLIENT_ID", "id"), ("GOOGLE_CLIENT_SECRET", "sec")]).unwrap();
         let g = c.backup.google.unwrap();
         assert_eq!(g.client_id, "id");
