@@ -75,6 +75,13 @@ where
         close(&db, &run, &err).await;
         return Err(err);
     }
+    // Orphan files go without a row change, so the backup counter would not
+    // see them.
+    if run.done > 0
+        && let Err(err) = crate::repo::backups::bump_content(&db.write).await
+    {
+        tracing::warn!(error = %format!("{err:#}"), "cleanup: cannot bump the backup counter");
+    }
     if let Err(err) = storage::tick(state).await {
         tracing::warn!(error = %format!("{err:#}"), "cleanup: refreshing the storage snapshot failed");
     }
@@ -283,5 +290,36 @@ mod tests {
         cleanup::start(&state, &actor, Tool::Vacuum, vec!["db".into()])
             .await
             .unwrap();
+    }
+
+    async fn seq_after_run(outcome: fn() -> Outcome) -> (i64, i64) {
+        let (_dir, state) = state().await;
+        let actor = user(&state).await;
+        cleanup::start(&state, &actor, Tool::Vacuum, vec!["db".into()])
+            .await
+            .unwrap();
+        let before = crate::repo::backups::content_seq(&state.db.read)
+            .await
+            .unwrap();
+        let step = move |_: AppState, _: Tool, _: Option<i64>, _: String| async move {
+            Ok::<_, anyhow::Error>(outcome())
+        };
+        run_with(&state, None, step).await.unwrap();
+        let after = crate::repo::backups::content_seq(&state.db.read)
+            .await
+            .unwrap();
+        (before, after)
+    }
+
+    #[tokio::test]
+    async fn a_run_that_changed_something_bumps_the_backup_counter() {
+        let (before, after) = seq_after_run(|| Outcome::Done { freed: 1 }).await;
+        assert_eq!(after, before + 1);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_changed_nothing_leaves_the_backup_counter() {
+        let (before, after) = seq_after_run(|| Outcome::Skipped).await;
+        assert_eq!(after, before);
     }
 }

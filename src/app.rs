@@ -152,6 +152,21 @@ impl AppState {
                 "cleanup runs left running were marked interrupted"
             );
         }
+        let interrupted = crate::repo::backups::interrupt_running(&state.db.write)
+            .await
+            .context("cannot close the interrupted backup runs")?;
+        if interrupted > 0 {
+            tracing::warn!(
+                interrupted,
+                "backup runs left running were marked interrupted"
+            );
+        }
+        // Working files of a run that was cut off.
+        match std::fs::remove_dir_all(state.cfg.backup_tmp_dir()) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(%err, "cannot remove the backup working folder"),
+        }
         let snapshot = storage::load(&state.db).await;
         *state
             .storage_snapshot
