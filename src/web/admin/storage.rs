@@ -270,6 +270,7 @@ fn item_context(item: &Item) -> Value {
         used_by => used_by,
         // A media URL of a stored path, as the images library shows it.
         thumb => item.thumb.clone().map(Value::from_safe_string),
+        when => &item.when,
     }
 }
 

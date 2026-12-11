@@ -87,6 +87,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             note: Some("storage.kind_database".into()),
             used_by: Vec::new(),
             thumb: None,
+            when: None,
         }],
     );
     preview.current_bytes = Some(current);

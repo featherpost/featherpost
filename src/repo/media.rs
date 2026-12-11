@@ -118,8 +118,10 @@ pub async fn release_post(
     for media_id in used {
         let path: Option<String> = sqlx::query_scalar(
             "DELETE FROM media WHERE id = ? \
-             AND NOT EXISTS (SELECT 1 FROM post_media WHERE media_id = ?) RETURNING path",
+             AND NOT EXISTS (SELECT 1 FROM post_media WHERE media_id = ?) \
+             AND NOT EXISTS (SELECT 1 FROM posts WHERE cover_media_id = ?) RETURNING path",
         )
+        .bind(media_id)
         .bind(media_id)
         .bind(media_id)
         .fetch_optional(&mut *conn)
@@ -504,18 +506,23 @@ pub async fn delete_unused(conn: &mut SqliteConnection, id: i64) -> anyhow::Resu
     .with_context(|| format!("cannot delete media {id}"))
 }
 
+/// Media row `m` is used only by trashed posts: some trashed post uses it
+/// (in a revision or as its cover), no live post does.
+pub(crate) const TRASHED_ONLY: &str = "(EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                  WHERE pm.media_id = m.id AND p.deleted_at IS NOT NULL) \
+       OR EXISTS (SELECT 1 FROM posts p \
+                  WHERE p.cover_media_id = m.id AND p.deleted_at IS NOT NULL)) \
+     AND NOT EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                     WHERE pm.media_id = m.id AND p.deleted_at IS NULL) \
+     AND NOT EXISTS (SELECT 1 FROM posts p \
+                     WHERE p.cover_media_id = m.id AND p.deleted_at IS NULL)";
+
 /// Paths of the images that only trashed posts use: some trashed post
-/// uses each, no live post does (as an image or as its cover).
+/// uses each (as an image or as its cover), no live post does.
 pub async fn trashed_only_paths(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<Vec<String>> {
-    sqlx::query_scalar(
-        "SELECT m.path FROM media m \
-         WHERE EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
-                       WHERE pm.media_id = m.id AND p.deleted_at IS NOT NULL) \
-           AND NOT EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
-                           WHERE pm.media_id = m.id AND p.deleted_at IS NULL) \
-           AND NOT EXISTS (SELECT 1 FROM posts p \
-                           WHERE p.cover_media_id = m.id AND p.deleted_at IS NULL)",
-    )
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT m.path FROM media m WHERE {TRASHED_ONLY}"
+    )))
     .fetch_all(db)
     .await
     .context("cannot list the images of trashed posts")

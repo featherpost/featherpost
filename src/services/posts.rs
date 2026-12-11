@@ -511,16 +511,32 @@ pub async fn purge(
     actor: &User,
     id: i64,
 ) -> Result<(), ServiceError> {
+    purge_as(db, pages_dir, media_dir, Some(actor.id), id).await
+}
+
+/// [`purge`] on behalf of user `actor` (`None`: no user, e.g. a cleanup
+/// run whose starter was deleted).
+pub async fn purge_as(
+    db: &Db,
+    pages_dir: &Path,
+    media_dir: &Path,
+    actor: Option<i64>,
+    id: i64,
+) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
-    // The cover is one of the post's references: let it go with them.
+    // The cover is one of the post's references: let it go with them
+    // (recorded first, for a cover set without one).
+    if let Some(cover) = post.cover_media_id {
+        repo::media::add_ref(&mut *tx, id, cover).await?;
+    }
     repo::posts::set_cover(&mut *tx, id, None).await?;
     let unused_media = media::release_for_purge(&mut tx, id).await?;
     repo::posts::delete(&mut *tx, id).await?;
     audit(
         &mut tx,
-        Some(actor.id),
+        actor,
         "post.purged",
         id,
         json!({

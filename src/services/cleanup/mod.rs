@@ -28,6 +28,9 @@ use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError};
 
 pub mod largest;
+pub mod orphans;
+pub mod trash;
+pub mod unused;
 pub mod vacuum;
 
 /// The most items a preview lists and a confirm may send.
@@ -64,7 +67,13 @@ impl Tool {
     ];
 
     /// The tools built so far: the Storage page lists only these.
-    pub const BUILT: [Tool; 2] = [Tool::Largest, Tool::Vacuum];
+    pub const BUILT: [Tool; 5] = [
+        Tool::Largest,
+        Tool::UnusedImages,
+        Tool::Trash,
+        Tool::Orphans,
+        Tool::Vacuum,
+    ];
 
     /// The name in the address (`/admin/storage/<slug>`).
     pub fn slug(self) -> &'static str {
@@ -138,6 +147,8 @@ pub struct Item {
     pub used_by: Vec<PostRef>,
     /// A small image URL.
     pub thumb: Option<String>,
+    /// When it happened (RFC 3339): a trashed post's time in the trash.
+    pub when: Option<String>,
 }
 
 /// What a tool would do now.
@@ -239,6 +250,9 @@ pub trait CleanupSource: StorageSource + Send + Sync {
 pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, ServiceError> {
     match tool {
         Tool::Largest => Ok(largest::preview(state).await?),
+        Tool::UnusedImages => Ok(unused::preview(state).await?),
+        Tool::Trash => Ok(trash::preview(state).await?),
+        Tool::Orphans => Ok(orphans::preview(state).await?),
         Tool::Vacuum => Ok(vacuum::preview(state).await?),
         _ => Err(ServiceError::NotFound),
     }
@@ -248,6 +262,9 @@ pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, 
 /// first [`PREVIEW_MAX`]); 0 for a view-only tool or one not built yet.
 pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<u64> {
     match tool {
+        Tool::UnusedImages => unused::estimate(state).await,
+        Tool::Trash => trash::estimate(state).await,
+        Tool::Orphans => orphans::estimate(state).await,
         Tool::Vacuum => vacuum::estimate(state).await,
         _ => Ok(0),
     }
@@ -257,7 +274,8 @@ pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<
 /// [`PREVIEW_MAX`]; repeats are dropped) and wake the runner.
 ///
 /// - `NotFound`: a view-only tool or one not built yet.
-/// - `InvalidInput("storage.items_invalid")`: no key, or too many.
+/// - `InvalidInput("storage.items_invalid")`: no key, too many, or (Orphan
+///   files) a key that is not a path below `media/` or `pages/`.
 /// - `Refused { key }`: the tool cannot run now (the database is too big
 ///   to compact, or the disk has no room for it).
 /// - `Conflict("cleanup_running")`: another run is active.
@@ -278,6 +296,9 @@ pub async fn start(
         .into_iter()
         .filter(|k| seen.insert(k.clone()))
         .collect();
+    if tool == Tool::Orphans && !keys.iter().all(|k| orphans::valid_key(k)) {
+        return Err(ServiceError::InvalidInput(ITEMS_INVALID_KEY));
+    }
     if tool == Tool::Vacuum
         && let Some(key) = vacuum::refusal(state).await?
     {
@@ -304,9 +325,19 @@ pub const RUNNING_CODE: &str = "cleanup_running";
 /// The admin catalog key of a confirm with no item or too many.
 pub const ITEMS_INVALID_KEY: &str = "storage.items_invalid";
 
-/// Act on one confirmed item of `tool`, checking it again first.
-pub async fn run_one(state: &impl CleanupSource, tool: Tool, key: &str) -> anyhow::Result<Outcome> {
+/// Act on one confirmed item of `tool`, checking it again first, on
+/// behalf of user `actor` (the run's starter; audited where the action
+/// audits itself, as a purge does).
+pub async fn run_one(
+    state: &impl CleanupSource,
+    tool: Tool,
+    key: &str,
+    actor: Option<i64>,
+) -> anyhow::Result<Outcome> {
     match tool {
+        Tool::UnusedImages => unused::run_one(state, key).await,
+        Tool::Trash => trash::run_one(state, key, actor).await,
+        Tool::Orphans => orphans::run_one(state, key).await,
         Tool::Vacuum => vacuum::run_one(state, key).await,
         other => anyhow::bail!("the {} tool cannot run", other.code()),
     }
@@ -501,6 +532,7 @@ mod tests {
             note: None,
             used_by: Vec::new(),
             thumb: None,
+            when: None,
         }
     }
 

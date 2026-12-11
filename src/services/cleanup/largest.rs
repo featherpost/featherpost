@@ -41,6 +41,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             note: Some("storage.kind_image".into()),
             used_by,
             thumb: Some(thumb),
+            when: None,
         });
     }
 
@@ -58,6 +59,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
                 kind: row.kind,
             }],
             thumb: None,
+            when: None,
         });
     }
 
@@ -75,6 +77,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
         note: Some("storage.kind_database".into()),
         used_by: Vec::new(),
         thumb: None,
+        when: None,
     });
 
     let mut preview = Preview::new(Tool::Largest, items);

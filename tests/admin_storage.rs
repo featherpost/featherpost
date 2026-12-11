@@ -83,8 +83,11 @@ async fn the_page_shows_the_disk_level_and_parts() {
     assert!(body.contains("File lớn nhất"));
     assert!(body.contains("Thu gọn database"));
     assert!(body.contains("href=\"/admin/storage/vacuum\""));
+    assert!(body.contains("Ảnh không bài nào dùng"));
+    assert!(body.contains("Làm trống thùng rác"));
+    assert!(body.contains("File mồ côi"));
     assert!(
-        !body.contains("Ảnh không bài nào dùng"),
+        !body.contains("/admin/storage/revisions"),
         "a tool not built yet"
     );
     assert!(body.contains("Gửi cảnh báo tới"));
@@ -369,7 +372,7 @@ async fn a_confirm_with_too_many_items_is_refused() {
 #[tokio::test]
 async fn unknown_tools_and_tools_not_built_are_not_found() {
     let app = app_with(&[]).await;
-    for path in ["/admin/storage/nope", "/admin/storage/trash"] {
+    for path in ["/admin/storage/nope", "/admin/storage/revisions"] {
         let (status, _, _) = get_signed_in(&app, HOST, path, &[]).await;
         assert_eq!(status, 404, "{path}");
     }

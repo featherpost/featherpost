@@ -32,13 +32,18 @@ const PERIOD: Duration = Duration::from_secs(60);
 pub async fn run_pending<S: CleanupSource + Clone + 'static>(
     state: &S,
 ) -> anyhow::Result<Option<i64>> {
-    run_with(state, None, |state: S, tool, key: String| async move {
-        cleanup::run_one(&state, tool, &key).await
-    })
+    run_with(
+        state,
+        None,
+        |state: S, tool, actor, key: String| async move {
+            cleanup::run_one(&state, tool, &key, actor).await
+        },
+    )
     .await
 }
 
-/// [`run_pending`] with the step that acts on one item, and a shutdown
+/// [`run_pending`] with the step that acts on one item (given the run's
+/// starter), and a shutdown
 /// signal checked between items (stopping leaves the row `running`).
 async fn run_with<S, F, Fut>(
     state: &S,
@@ -47,7 +52,7 @@ async fn run_with<S, F, Fut>(
 ) -> anyhow::Result<Option<i64>>
 where
     S: CleanupSource + Clone + 'static,
-    F: Fn(S, Tool, String) -> Fut,
+    F: Fn(S, Tool, Option<i64>, String) -> Fut,
     Fut: Future<Output = anyhow::Result<Outcome>> + Send + 'static,
 {
     let db = state.cleanup_parts().db.clone();
@@ -96,7 +101,7 @@ async fn work<S, F, Fut>(
 ) -> anyhow::Result<Worked>
 where
     S: CleanupSource + Clone + 'static,
-    F: Fn(S, Tool, String) -> Fut,
+    F: Fn(S, Tool, Option<i64>, String) -> Fut,
     Fut: Future<Output = anyhow::Result<Outcome>> + Send + 'static,
 {
     let db = state.cleanup_parts().db.clone();
@@ -106,7 +111,7 @@ where
             return Ok(Worked::Stopped);
         }
         // In its own task: a panic is this item's error, not the runner's end.
-        let item = tokio::spawn(step(state.clone(), run.tool, key)).await;
+        let item = tokio::spawn(step(state.clone(), run.tool, run.started_by, key)).await;
         let outcome = match item {
             Ok(outcome) => outcome,
             Err(join) if join.is_panic() => Err(anyhow::anyhow!("the item panicked")),
@@ -150,8 +155,8 @@ pub fn spawn<S: CleanupSource + Clone + 'static>(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
-            let step = |state: S, tool, key: String| async move {
-                cleanup::run_one(&state, tool, &key).await
+            let step = |state: S, tool, actor, key: String| async move {
+                cleanup::run_one(&state, tool, &key, actor).await
             };
             if let Err(err) = run_with(&state, Some(&shutdown), step).await {
                 tracing::warn!(error = %format!("{err:#}"), "cleanup: the run failed");
@@ -222,7 +227,7 @@ mod tests {
         let id = cleanup::start(&state, &actor, Tool::Vacuum, keys)
             .await
             .unwrap();
-        let step = |_: AppState, _: Tool, key: String| async move {
+        let step = |_: AppState, _: Tool, _: Option<i64>, key: String| async move {
             assert_ne!(key, "boom", "injected panic");
             Ok(Outcome::Done { freed: 7 })
         };
@@ -246,7 +251,7 @@ mod tests {
             .await
             .unwrap();
         let (tx, rx) = watch::channel(true);
-        let step = |_: AppState, _: Tool, _: String| async move {
+        let step = |_: AppState, _: Tool, _: Option<i64>, _: String| async move {
             Ok::<_, anyhow::Error>(Outcome::Skipped)
         };
         assert_eq!(run_with(&state, Some(&rx), step).await.unwrap(), Some(id));
@@ -270,7 +275,7 @@ mod tests {
         .execute(&state.db.write)
         .await
         .unwrap();
-        let step = |_: AppState, _: Tool, _: String| async move {
+        let step = |_: AppState, _: Tool, _: Option<i64>, _: String| async move {
             Ok::<_, anyhow::Error>(Outcome::Skipped)
         };
         assert!(run_with(&state, None, step).await.is_err());
