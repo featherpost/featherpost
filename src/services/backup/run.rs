@@ -78,7 +78,7 @@ pub async fn run(
         .await
         .map_err(internal)?
         .ok_or(BackupError::NotConfigured)?;
-    let run_id = take_turn(parts.db, kind, destination, actor).await?;
+    let run_id = take_turn(parts.db, kind.code(), destination, actor).await?;
     let work = parts.cfg.backup_tmp_dir();
     let mut guard = Unfinished {
         db: parts.db.clone(),
@@ -143,7 +143,7 @@ pub async fn run(
 }
 
 /// Remove the working folder; one already gone is fine.
-fn remove_work(work: &Path) -> std::io::Result<()> {
+pub(super) fn remove_work(work: &Path) -> std::io::Result<()> {
     match std::fs::remove_dir_all(work) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
         _ => Ok(()),
@@ -151,7 +151,7 @@ fn remove_work(work: &Path) -> std::io::Result<()> {
 }
 
 /// Polls a future and turns a panic inside it into an `Err`.
-struct CatchUnwind<'a, T>(Pin<Box<dyn Future<Output = T> + Send + 'a>>);
+pub(super) struct CatchUnwind<'a, T>(pub(super) Pin<Box<dyn Future<Output = T> + Send + 'a>>);
 
 impl<T> Future for CatchUnwind<'_, T> {
     type Output = std::thread::Result<T>;
@@ -170,11 +170,11 @@ impl<T> Future for CatchUnwind<'_, T> {
 /// cancelled, or ending the row failed), it marks the row `interrupted` and
 /// empties the working folder in the background, so the next backup or
 /// cleanup is not refused until a restart.
-struct Unfinished {
-    db: Db,
-    run_id: i64,
-    work: PathBuf,
-    armed: bool,
+pub(super) struct Unfinished {
+    pub db: Db,
+    pub run_id: i64,
+    pub work: PathBuf,
+    pub armed: bool,
 }
 
 impl Drop for Unfinished {
@@ -212,7 +212,7 @@ enum Done {
 }
 
 /// A database or task failure inside a run: logged in full, stored as `io`.
-fn internal(err: impl std::fmt::Display) -> BackupError {
+pub(super) fn internal(err: impl std::fmt::Display) -> BackupError {
     tracing::error!(error = %err, "backup run: internal error");
     BackupError::Io(err.to_string())
 }
@@ -220,9 +220,9 @@ fn internal(err: impl std::fmt::Display) -> BackupError {
 /// Insert the `running` row unless a backup or a cleanup run is going. One
 /// transaction on the single write connection, so a cleanup start cannot
 /// slip in between the check and the insert.
-async fn take_turn(
+pub(super) async fn take_turn(
     db: &Db,
-    kind: RunKind,
+    kind: &str,
     destination: Destination,
     actor: Option<&User>,
 ) -> Result<i64, BackupError> {
@@ -234,15 +234,10 @@ async fn take_turn(
     {
         return Err(BackupError::Busy);
     }
-    let id = repo::backups::insert_run(
-        &mut *tx,
-        kind.code(),
-        destination.code(),
-        actor.map(|u| u.id),
-    )
-    .await
-    .map_err(internal)?
-    .ok_or(BackupError::Busy)?;
+    let id = repo::backups::insert_run(&mut *tx, kind, destination.code(), actor.map(|u| u.id))
+        .await
+        .map_err(internal)?
+        .ok_or(BackupError::Busy)?;
     tx.commit().await.map_err(internal)?;
     Ok(id)
 }
@@ -258,7 +253,7 @@ pub(super) fn blocking<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// File work on the blocking pool.
-async fn file_work<T: Send + 'static>(
+pub(super) async fn file_work<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
 ) -> Result<T, BackupError> {
     tokio::task::spawn_blocking(f).await.map_err(internal)?

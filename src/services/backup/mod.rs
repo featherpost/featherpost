@@ -1,6 +1,7 @@
 //! Backups: the parts the rest of the app calls (the change counter, the
 //! run history upkeep, Settings › Backup and the status the admin shows).
 
+pub mod check;
 pub mod crypt;
 pub mod manifest;
 pub mod pack;

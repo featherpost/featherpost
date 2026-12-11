@@ -528,6 +528,28 @@ pub async fn strip_snapshot(path: &std::path::Path) -> anyhow::Result<Vec<String
     Ok(rows)
 }
 
+/// Open a downloaded snapshot read-only: the rows of `PRAGMA
+/// integrity_check` and the number of posts.
+pub async fn inspect_snapshot(path: &std::path::Path) -> anyhow::Result<(Vec<String>, i64)> {
+    use sqlx::Connection as _;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true);
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .context("cannot open the snapshot")?;
+    let rows: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_all(&mut conn)
+        .await
+        .context("cannot check the snapshot")?;
+    let posts = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
+        .fetch_one(&mut conn)
+        .await
+        .context("cannot count the posts of the snapshot")?;
+    let _ = conn.close().await;
+    Ok((rows, posts))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
