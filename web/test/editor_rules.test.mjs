@@ -42,7 +42,7 @@ test("images need an absolute http(s) address or a stored image URL", () => {
 });
 
 test("fonts match render::doc FONTS", () => {
-  assert.deepEqual(FONTS, ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4"]);
+  assert.deepEqual(FONTS, ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4", "Merriweather", "Playfair Display", "Montserrat", "Nunito"]);
 });
 
 test("word count and reading time at 200 words a minute, rounded up, at least 1", () => {

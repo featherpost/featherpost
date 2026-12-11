@@ -32,6 +32,14 @@
 .ProseMirror [style*="font-family: \"Inter\""] { font-family: Inter, system-ui, sans-serif !important; }
 .ProseMirror [style*="font-family: Source Serif 4"],
 .ProseMirror [style*="font-family: \"Source Serif 4\""] { font-family: "Source Serif 4", Georgia, serif !important; }
+.ProseMirror [style*="font-family: Merriweather"],
+.ProseMirror [style*="font-family: \"Merriweather\""] { font-family: "Merriweather", Georgia, serif !important; }
+.ProseMirror [style*="font-family: Playfair Display"],
+.ProseMirror [style*="font-family: \"Playfair Display\""] { font-family: "Playfair Display", Georgia, serif !important; }
+.ProseMirror [style*="font-family: Montserrat"],
+.ProseMirror [style*="font-family: \"Montserrat\""] { font-family: "Montserrat", system-ui, sans-serif !important; }
+.ProseMirror [style*="font-family: Nunito"],
+.ProseMirror [style*="font-family: \"Nunito\""] { font-family: "Nunito", system-ui, sans-serif !important; }
 
 .ProseMirror > * + * { margin-top: 1em; }
 .ProseMirror p { margin: 0; }

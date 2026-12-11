@@ -43,7 +43,15 @@
  {"type":"text","text":" · "},
  {"type":"text","text":"Inter","marks":[{"type":"textStyle","attrs":{"fontFamily":"Inter"}}]},
  {"type":"text","text":" · "},
- {"type":"text","text":"Source Serif 4","marks":[{"type":"textStyle","attrs":{"fontFamily":"Source Serif 4","color":"#2448a8"}}]}
+ {"type":"text","text":"Source Serif 4","marks":[{"type":"textStyle","attrs":{"fontFamily":"Source Serif 4","color":"#2448a8"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Merriweather","marks":[{"type":"textStyle","attrs":{"fontFamily":"Merriweather"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Playfair Display","marks":[{"type":"textStyle","attrs":{"fontFamily":"Playfair Display"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Montserrat","marks":[{"type":"textStyle","attrs":{"fontFamily":"Montserrat"}}]},
+ {"type":"text","text":" · "},
+ {"type":"text","text":"Nunito","marks":[{"type":"textStyle","attrs":{"fontFamily":"Nunito"}}]}
 ]},
 {"type":"bulletList","content":[
  {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Mục thứ nhất"}]}]},

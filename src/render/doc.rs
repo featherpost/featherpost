@@ -64,15 +64,15 @@ pub const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
 /// Kept under serde_json's own limit of 128 so depth errors are ours.
 pub const MAX_DEPTH: usize = 100;
 
-/// Fonts an author may pick: (name in the JSON, CSS class).
-pub const FONTS: &[(&str, &str)] = &[
-    ("Literata", "font-literata"),
-    ("Be Vietnam Pro", "font-be-vietnam-pro"),
-    ("Lora", "font-lora"),
-    ("Noto Serif", "font-noto-serif"),
-    ("Inter", "font-inter"),
-    ("Source Serif 4", "font-source-serif-4"),
-];
+/// Fonts an author may pick: (name in the JSON, CSS class), from the
+/// font catalog.
+pub static FONTS: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
+    std::sync::LazyLock::new(|| {
+        super::fonts::CATALOG
+            .iter()
+            .map(|f| (f.name, f.class))
+            .collect()
+    });
 
 /// Node names `node()` handles. `web/schema.json` must be a subset.
 pub const NODES: &[&str] = &[
@@ -822,6 +822,11 @@ mod tests {
         let lora = style(r#"{"fontFamily":"Lora"}"#);
         assert_eq!(lora.html, r#"<p><span class="font-lora">x</span></p>"#);
         assert_eq!(lora.fonts, ["Lora"]);
+        let merri = style(r#"{"fontFamily":"Merriweather"}"#);
+        assert_eq!(
+            merri.html,
+            r#"<p><span class="font-merriweather">x</span></p>"#
+        );
         let comic = style(r#"{"fontFamily":"Comic Sans"}"#);
         assert!(!comic.html.contains("class="));
         assert!(comic.fonts.is_empty());

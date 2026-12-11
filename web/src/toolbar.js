@@ -4,7 +4,7 @@ import { parseVideoUrl } from "./nodes/embed.js";
 import { CALLOUT_KINDS } from "./nodes/callout.js";
 
 /** Font names `render::doc` accepts (FONTS). */
-export const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4"];
+export const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4", "Merriweather", "Playfair Display", "Montserrat", "Nunito"];
 export const TEXT_COLORS = ["#15171c", "#5d6270", "#b4231a", "#b85c00", "#1d6b4a", "#2448a8", "#6b3fa0", "#a1306b"];
 export const HIGHLIGHTS = ["#fdf0c4", "#d9f2e4", "#dde7fb", "#fbe0e0"];
 /** The spoken name of each palette colour: catalog key `editor.color_<name>`. */
