@@ -2,7 +2,9 @@
 //! missing their WebP variants (`variants IS NULL`) or their metadata
 //! removal (`clean = 0`, files stored before it existed), oldest first,
 //! one row at a time. It is the only caller of `variants::make`, so at
-//! most one picture is decoded at a time in the whole app.
+//! most one picture is decoded at a time in the whole app. The cleaning
+//! and the decode each hold the image work slot (`staging`), so no image
+//! upload is stored meanwhile.
 //!
 //! For each row: count the attempt first (a crash counts too, and a row is
 //! left alone after `MAX_VARIANT_ATTEMPTS`), clean the file in place when
@@ -33,7 +35,7 @@ use crate::services::images::{self, ImageFormat};
 use crate::services::media::jobs::{self as media_rows, PendingMedia};
 use crate::services::media::{self, valid_media_path, variant_path};
 use crate::services::staging;
-use crate::services::variants::{self, Skip};
+use crate::services::variants::{self, DecodeBudget, Skip};
 
 /// Wait after a database error before trying again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -50,10 +52,11 @@ enum Step {
 
 /// Work through the pending rows, then wait for `notify` (or, after a
 /// database error, [`RETRY_AFTER`]); until `stop` turns true (or its
-/// sender is dropped).
+/// sender is dropped). Each image is decoded under `budget`.
 pub fn spawn(
     db: Db,
     media_dir: PathBuf,
+    budget: DecodeBudget,
     pages: Arc<dyn ClearPages>,
     notify: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
@@ -63,7 +66,7 @@ pub fn spawn(
             if *stop.borrow() {
                 break;
             }
-            let retry = match step(&db, &media_dir, pages.as_ref()).await {
+            let retry = match step(&db, &media_dir, budget, pages.as_ref()).await {
                 Step::Worked => continue,
                 Step::Idle => None,
                 Step::Failed => Some(RETRY_AFTER),
@@ -87,11 +90,16 @@ pub fn spawn(
 
 /// Close the rows out of attempts, then process the next pending row;
 /// `false` when there is none (or the database cannot be used).
-pub async fn run_once(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> bool {
-    matches!(step(db, media_dir, pages).await, Step::Worked)
+pub async fn run_once(
+    db: &Db,
+    media_dir: &Path,
+    budget: DecodeBudget,
+    pages: &dyn ClearPages,
+) -> bool {
+    matches!(step(db, media_dir, budget, pages).await, Step::Worked)
 }
 
-async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
+async fn step(db: &Db, media_dir: &Path, budget: DecodeBudget, pages: &dyn ClearPages) -> Step {
     if let Err(err) = media_rows::finish_exhausted(db).await {
         tracing::warn!(error = %format!("{err:#}"), "media job: cannot close failed media");
         return Step::Failed;
@@ -110,7 +118,7 @@ async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
     }
     let span = tracing::info_span!("media_job", media = row.id);
     let mut changed = false;
-    let result = process(db, media_dir, &row, &mut changed)
+    let result = process(db, media_dir, budget, &row, &mut changed)
         .instrument(span)
         .await;
     if let Err(err) = result {
@@ -131,6 +139,7 @@ async fn step(db: &Db, media_dir: &Path, pages: &dyn ClearPages) -> Step {
 async fn process(
     db: &Db,
     media_dir: &Path,
+    budget: DecodeBudget,
     row: &PendingMedia,
     changed: &mut bool,
 ) -> anyhow::Result<()> {
@@ -148,6 +157,9 @@ async fn process(
     };
 
     if !row.clean {
+        // The image work slot (`staging::IMAGE_WORK`) is held while the
+        // file is cleaned and written back, never across a database call.
+        let work = staging::image_work_permit().await;
         let (result, original) =
             blocking(move || (image_clean::clean(format, &bytes), bytes)).await?;
         match result {
@@ -158,8 +170,10 @@ async fn process(
                         write_in_place(&dir, &[(path, data.as_slice())]).map(|()| data)
                     })
                     .await??;
+                    drop(work);
                     bytes = data;
                 } else {
+                    drop(work);
                     bytes = original;
                 }
                 let size = displayed_size(format, &bytes).context("cannot read the size")?;
@@ -170,6 +184,7 @@ async fn process(
                 *changed = true;
             }
             Err(err) => {
+                drop(work);
                 // Left as it is; the attempts cap ends the retries. Its
                 // displayed size is still read, for `width`, `height` and
                 // `srcset`.
@@ -188,10 +203,13 @@ async fn process(
         return Ok(());
     }
 
+    // No image is stored while this one is decoded (`staging::IMAGE_WORK`).
+    let work = staging::image_work_permit().await;
     let made = blocking(move || {
+        let _work = work;
         // Give freed memory back first and after: the decode is the peak.
         release_free_memory();
-        let made = variants::make(format, &bytes);
+        let made = variants::make(format, &bytes, budget);
         drop(bytes);
         release_free_memory();
         made

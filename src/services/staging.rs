@@ -1,8 +1,8 @@
 //! Writing uploaded files to disk safely: into a temporary `.tmp-<random>`
 //! folder first, then renamed into place in one step, so a reader never
 //! sees half an upload. Shared by theme uploads and HTML posts. Also the
-//! app-wide slot of heavy uploads and the sweep of orphaned temporary
-//! folders.
+//! app-wide slot of heavy uploads, the image work slot and the sweep of
+//! orphaned temporary folders.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -30,6 +30,54 @@ pub async fn upload_permit() -> SemaphorePermit<'static> {
 /// The heavy upload slot if it is free now, else `None`.
 pub fn try_upload_permit() -> Option<SemaphorePermit<'static>> {
     UPLOADS.try_acquire().ok()
+}
+
+/// One piece of image work runs at a time, app-wide: storing an image
+/// (read into memory, metadata removed, written) or the media job's work on
+/// one (cleaning a file stored by v0.2, making its variants). A variant
+/// decode may take up to the decode budget, so a 20 MiB upload stored at
+/// the same moment could take the app past its memory limit; the later one
+/// waits. The semaphore hands a freed permit to the longest waiter, so the
+/// media job gets a turn between the images of a long import.
+///
+/// Order: an upload takes the heavy upload slot first and this one inside
+/// it; the media job takes only this one, never the upload slot, and holds
+/// it only around blocking work (no database access), so neither can wait
+/// on the other in a cycle.
+static IMAGE_WORK: Semaphore = Semaphore::const_new(1);
+
+/// How long storing an image waits for the image work slot before it
+/// fails: a variant decode takes a few seconds.
+pub const IMAGE_WORK_WAIT: Duration = Duration::from_secs(30);
+
+/// How often a blocking wait for the image work slot checks it again.
+const IMAGE_WORK_POLL: Duration = Duration::from_millis(5);
+
+/// Wait for the image work slot (the media job).
+pub async fn image_work_permit() -> SemaphorePermit<'static> {
+    // The semaphore is never closed.
+    IMAGE_WORK
+        .acquire()
+        .await
+        .expect("image work semaphore is never closed")
+}
+
+/// Wait for the image work slot on a blocking thread (storing an image),
+/// at most [`IMAGE_WORK_WAIT`]. A queued async waiter (the media job) is
+/// served first: a freed permit goes to it, not to this poll.
+pub fn image_work_permit_blocking() -> anyhow::Result<SemaphorePermit<'static>> {
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(permit) = IMAGE_WORK.try_acquire() {
+            return Ok(permit);
+        }
+        anyhow::ensure!(
+            start.elapsed() < IMAGE_WORK_WAIT,
+            "waited {} s for the image being processed",
+            IMAGE_WORK_WAIT.as_secs()
+        );
+        std::thread::sleep(IMAGE_WORK_POLL);
+    }
 }
 
 /// Prefix of every temporary folder.

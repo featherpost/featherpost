@@ -238,6 +238,7 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `DATA_DIR` | `./data` (`/data` in Docker) | data root |
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite file |
 | `WORKER_THREADS` | `2` | tokio worker threads (min 1) |
+| `MEDIA_DECODE_BUDGET_MIB` | `180` | memory, in MiB, the pixels of one image may take while its smaller sizes are made (whole number, 64 to 4096; anything else stops startup). An image over it keeps only its original. The default fits a 256 MiB container (every 40 MP photo up to 9:16); about 300 suits a 512 MiB one (also 40 MP RGBA). The 40 MP limit does not change ([decision 65](decisions.md)) |
 | `LOG_FORMAT` | text (`json` in Docker) | log output format |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | signing key, at least 32 bytes; required in `split` and `single` (`openssl rand -hex 32`). The `_FILE` form reads it from a file and wins when both are set |

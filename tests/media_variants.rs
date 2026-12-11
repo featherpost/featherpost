@@ -11,6 +11,7 @@ use common::*;
 use featherpost::jobs::media_variants::run_once;
 use featherpost::repo;
 use featherpost::services::posts::{self, Draft};
+use featherpost::services::variants::DecodeBudget;
 use image::ImageEncoder;
 use sha2::Digest;
 
@@ -121,7 +122,13 @@ async fn store(
 }
 
 async fn work(app: &TestApp) -> bool {
-    run_once(&app.db, &media_dir(app), app.state.pages.as_ref()).await
+    run_once(
+        &app.db,
+        &media_dir(app),
+        DecodeBudget::default(),
+        app.state.pages.as_ref(),
+    )
+    .await
 }
 
 type Row = (Option<String>, Option<String>, i64, i64, i64, i64, i64);

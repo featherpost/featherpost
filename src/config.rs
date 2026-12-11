@@ -64,6 +64,14 @@ impl std::fmt::Debug for Secret {
 
 const MIN_SECRET_BYTES: usize = 32;
 
+/// Default of `MEDIA_DECODE_BUDGET_MIB`: what the pixels of one image may
+/// take while its variants are made. 180 MiB fits every 40 MP RGB photo up
+/// to 9:16 and keeps the app under a 256 MiB container (docs/benchmarks.md).
+pub const DEFAULT_MEDIA_DECODE_BUDGET_MIB: u32 = 180;
+
+/// Accepted values of `MEDIA_DECODE_BUDGET_MIB`.
+pub const MEDIA_DECODE_BUDGET_MIB_RANGE: std::ops::RangeInclusive<u32> = 64..=4096;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub mode: DeployMode,
@@ -76,6 +84,9 @@ pub struct Config {
     pub worker_threads: usize,
     /// Signing key (preview links from M4). Required in split and single mode.
     pub session_secret: Option<Secret>,
+    /// Memory budget, in MiB, of the pixels of one image while the media
+    /// job makes its variants (`MEDIA_DECODE_BUDGET_MIB`).
+    pub media_decode_budget_mib: u32,
 }
 
 impl Config {
@@ -129,6 +140,19 @@ impl Config {
         }
         .map(|v| Secret(v.into_bytes()));
 
+        let media_decode_budget_mib = match non_empty("MEDIA_DECODE_BUDGET_MIB") {
+            None => DEFAULT_MEDIA_DECODE_BUDGET_MIB,
+            Some(v) => match v.parse::<u32>() {
+                Ok(mib) if MEDIA_DECODE_BUDGET_MIB_RANGE.contains(&mib) => mib,
+                _ => bail!(
+                    "invalid MEDIA_DECODE_BUDGET_MIB {v:?} (expected a whole number of MiB \
+                     from {} to {})",
+                    MEDIA_DECODE_BUDGET_MIB_RANGE.start(),
+                    MEDIA_DECODE_BUDGET_MIB_RANGE.end()
+                ),
+            },
+        };
+
         let cfg = Self {
             mode,
             public_host,
@@ -139,6 +163,7 @@ impl Config {
             database_path,
             worker_threads,
             session_secret,
+            media_decode_budget_mib,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -270,6 +295,24 @@ mod tests {
         assert_eq!(c.classify(Some("192.168.1.10:3000")), Site::Combined);
         assert_eq!(c.database_path, PathBuf::from("./data/featherpost.db"));
         assert_eq!(c.worker_threads, 2);
+        assert_eq!(c.media_decode_budget_mib, 180);
+    }
+
+    #[test]
+    fn media_decode_budget_is_read_in_range() {
+        let budget = |v: &str| cfg(&[("MEDIA_DECODE_BUDGET_MIB", v)]);
+        assert_eq!(budget("300").unwrap().media_decode_budget_mib, 300);
+        assert_eq!(budget(" 64 ").unwrap().media_decode_budget_mib, 64);
+        assert_eq!(budget("4096").unwrap().media_decode_budget_mib, 4096);
+        assert_eq!(budget("").unwrap().media_decode_budget_mib, 180);
+        for bad in ["63", "4097", "0", "-1", "180MiB", "1.5", "lots"] {
+            let err = budget(bad).unwrap_err().to_string();
+            assert!(
+                err.contains("invalid MEDIA_DECODE_BUDGET_MIB"),
+                "{bad}: {err}"
+            );
+            assert!(err.contains("from 64 to 4096"), "{bad}: {err}");
+        }
     }
 
     #[test]

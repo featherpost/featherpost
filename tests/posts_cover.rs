@@ -11,6 +11,7 @@ use featherpost::services::ServiceError;
 use featherpost::services::library::{self, LibraryError};
 use featherpost::services::posts::{self, Draft};
 use featherpost::services::users::User;
+use featherpost::services::variants::DecodeBudget;
 use image::ImageEncoder;
 use sha2::Digest;
 
@@ -82,6 +83,7 @@ async fn work(app: &TestApp) {
     while run_once(
         &app.db,
         &data_dir(app).join("media"),
+        DecodeBudget::default(),
         app.state.pages.as_ref(),
     )
     .await

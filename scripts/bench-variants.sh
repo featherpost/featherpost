@@ -11,12 +11,17 @@
 #   jpeg        a 40 MP RGB JPEG;
 #   jpeg-portrait  the 40 MP JPEG with Exif orientation 6 (shown portrait);
 #   jpeg-portrait-stored  a 40 MP JPEG stored portrait (5164 x 7744);
+#   jpeg-916    a 40 MP 9:16 portrait JPEG (4743 x 8433), the tallest usual
+#               shape the default budget (180 MiB) admits;
 #   png-rgba    a 40 MP 8-bit RGBA PNG: over the work budget, so it must
 #               get no variants (the original stays the only file served);
-#   png-rgba-max the largest 3:2 RGBA PNG the budget admits (7188 x 4792);
+#   png-rgba-max a 3:2 RGBA PNG near the budget (7188 x 4792: the largest
+#               a 176 MiB budget admits; 180 MiB admits up to 7287 x 4858);
 #   webp        a 40 MP lossy WebP;
 #   concurrent  the 40 MP JPEG, then, while its variants are being made, a
-#               second upload of about 19 MiB (a PNG of random pixels).
+#               second upload of about 19 MiB (a PNG of random pixels). Its
+#               body is read meanwhile; its store waits for the image work
+#               slot, so "still in the worker ... no" is expected.
 # The pictures (7744 x 5164, just under the 40 MP decode budget) are written
 # by `cargo run --release --example bench_image`; --file uses FILE as the
 # 40 MP picture instead (its type must match the case).
@@ -48,7 +53,7 @@ WARN_MIB=200
 SIDECAR=alpine:3.22
 
 usage() {
-    echo "usage: $0 --image IMAGE [--case jpeg|jpeg-portrait|jpeg-portrait-stored|png-rgba|png-rgba-max|webp|concurrent] [--file FILE]" >&2
+    echo "usage: $0 --image IMAGE [--case jpeg|jpeg-portrait|jpeg-portrait-stored|jpeg-916|png-rgba|png-rgba-max|webp|concurrent] [--file FILE]" >&2
     exit 2
 }
 
@@ -68,6 +73,7 @@ case $CASE in
     jpeg | concurrent) KIND=jpeg EXT=jpg MIME=image/jpeg ;;
     jpeg-portrait) KIND=jpeg-exif6 EXT=jpg MIME=image/jpeg ;;
     jpeg-portrait-stored) KIND="jpeg 5164 7744" EXT=jpg MIME=image/jpeg ;;
+    jpeg-916) KIND=jpeg-916 EXT=jpg MIME=image/jpeg ;;
     png-rgba) KIND=png-rgba EXT=png MIME=image/png ;;
     png-rgba-max) KIND="png-rgba 7188 4792" EXT=png MIME=image/png ;;
     webp) KIND=webp EXT=webp MIME=image/webp ;;
@@ -202,8 +208,8 @@ upload_to() {
 START=$(date +%s)
 if [ "$CASE" = concurrent ]; then
     # Both at once: uploads take the upload slot one at a time, so the
-    # second is read, checked and cleaned right after the first is stored,
-    # while the worker decodes the first.
+    # second's body is read right after the first is stored, while the
+    # worker decodes the first; storing it waits for the image work slot.
     upload_to "$WORK/id1" "$PICTURE" "$MIME" "bench.$EXT" &
     first=$!
     sleep 0.2
