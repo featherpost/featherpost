@@ -94,6 +94,115 @@ pub struct Config {
     pub smtp_from: Option<String>,
     /// Telegram bot token for alerts (`TELEGRAM_BOT_TOKEN`).
     pub telegram_bot_token: Option<Secret>,
+    /// Backup destinations and encryption (`GOOGLE_*`, `BACKUP_*`).
+    pub backup: BackupConfig,
+}
+
+/// Backup settings from the environment. Each part is optional.
+#[derive(Debug, Clone)]
+pub struct BackupConfig {
+    /// Google Drive OAuth client (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`).
+    pub google: Option<GoogleClient>,
+    /// S3-compatible destination (`BACKUP_S3_*`).
+    pub s3: Option<S3Config>,
+    /// Encryption passphrase (`BACKUP_PASSPHRASE`, at least 12 characters).
+    pub passphrase: Option<Secret>,
+}
+
+/// The OAuth client of the Google Drive destination.
+#[derive(Debug, Clone)]
+pub struct GoogleClient {
+    pub client_id: String,
+    pub client_secret: Secret,
+}
+
+/// An S3-compatible backup destination.
+#[derive(Debug, Clone)]
+pub struct S3Config {
+    pub endpoint: url::Url,
+    pub bucket: String,
+    pub region: String,
+    pub access_key: String,
+    pub secret_key: Secret,
+    /// Key prefix, always ending in `/`.
+    pub prefix: String,
+}
+
+/// Shortest accepted `BACKUP_PASSPHRASE`, in characters.
+const MIN_PASSPHRASE_CHARS: usize = 12;
+
+fn parse_backup(non_empty: &impl Fn(&str) -> Option<String>) -> anyhow::Result<BackupConfig> {
+    let google = match (
+        non_empty("GOOGLE_CLIENT_ID"),
+        non_empty("GOOGLE_CLIENT_SECRET"),
+    ) {
+        (Some(client_id), Some(secret)) => Some(GoogleClient {
+            client_id,
+            client_secret: Secret(secret.into_bytes()),
+        }),
+        (None, None) => None,
+        (Some(_), None) => bail!("GOOGLE_CLIENT_ID is set but GOOGLE_CLIENT_SECRET is missing"),
+        (None, Some(_)) => bail!("GOOGLE_CLIENT_SECRET is set but GOOGLE_CLIENT_ID is missing"),
+    };
+
+    let s3 = match (
+        non_empty("BACKUP_S3_ENDPOINT"),
+        non_empty("BACKUP_S3_BUCKET"),
+        non_empty("BACKUP_S3_ACCESS_KEY"),
+        non_empty("BACKUP_S3_SECRET_KEY"),
+    ) {
+        (Some(endpoint), Some(bucket), Some(access_key), Some(secret_key)) => {
+            let endpoint = parse_s3_endpoint(&endpoint)?;
+            let mut prefix = non_empty("BACKUP_S3_PREFIX").unwrap_or_else(|| "featherpost/".into());
+            if !prefix.ends_with('/') {
+                prefix.push('/');
+            }
+            Some(S3Config {
+                endpoint,
+                bucket,
+                region: non_empty("BACKUP_S3_REGION").unwrap_or_else(|| "us-east-1".into()),
+                access_key,
+                secret_key: Secret(secret_key.into_bytes()),
+                prefix,
+            })
+        }
+        _ => None,
+    };
+
+    let passphrase = match non_empty("BACKUP_PASSPHRASE") {
+        Some(p) if p.chars().count() < MIN_PASSPHRASE_CHARS => {
+            bail!("BACKUP_PASSPHRASE needs at least {MIN_PASSPHRASE_CHARS} characters")
+        }
+        other => other.map(|p| Secret(p.into_bytes())),
+    };
+
+    Ok(BackupConfig {
+        google,
+        s3,
+        passphrase,
+    })
+}
+
+/// `https://` anywhere, or `http://` only to a loopback host. The error
+/// never quotes the value.
+fn parse_s3_endpoint(text: &str) -> anyhow::Result<url::Url> {
+    let expected = "expected https://host, or http:// to localhost / 127.0.0.1 / [::1]";
+    let url = url::Url::parse(text)
+        .map_err(|_| anyhow::anyhow!("invalid BACKUP_S3_ENDPOINT ({expected})"))?;
+    let ok = match url.scheme() {
+        "https" => url.host_str().is_some_and(|h| !h.is_empty()),
+        "http" => match url.host() {
+            Some(url::Host::Domain(d)) => d == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        },
+        _ => false,
+    };
+    if !ok {
+        bail!("invalid BACKUP_S3_ENDPOINT ({expected})");
+    }
+    Ok(url)
 }
 
 /// How an SMTP connection is secured.
@@ -242,6 +351,8 @@ impl Config {
         }
         let telegram_bot_token = non_empty("TELEGRAM_BOT_TOKEN").map(|v| Secret(v.into_bytes()));
 
+        let backup = parse_backup(&non_empty)?;
+
         let cfg = Self {
             mode,
             public_host,
@@ -256,6 +367,7 @@ impl Config {
             smtp_url: smtp_url.map(|v| Secret(v.into_bytes())),
             smtp_from,
             telegram_bot_token,
+            backup,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -313,6 +425,16 @@ impl Config {
     /// Working space of uploads in progress: `DATA_DIR/tmp`.
     pub fn tmp_dir(&self) -> PathBuf {
         self.data_dir.join("tmp")
+    }
+
+    /// Secrets kept on disk (the Drive token): `DATA_DIR/secrets`.
+    pub fn secrets_dir(&self) -> PathBuf {
+        self.data_dir.join("secrets")
+    }
+
+    /// Working space of backup runs: `DATA_DIR/tmp/backup`.
+    pub fn backup_tmp_dir(&self) -> PathBuf {
+        self.tmp_dir().join("backup")
     }
 
     /// Decide which site a request host belongs to.
@@ -520,6 +642,117 @@ mod tests {
         let plain = SmtpUrl::parse("smtp://mail.example.com").unwrap();
         assert_eq!(plain.security, SmtpSecurity::StartTls);
         assert_eq!((plain.port, plain.user, plain.password), (None, None, None));
+    }
+
+    const S3_VARS: [(&str, &str); 4] = [
+        ("BACKUP_S3_ENDPOINT", "https://x.r2.cloudflarestorage.com"),
+        ("BACKUP_S3_BUCKET", "blog-backups"),
+        ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+        ("BACKUP_S3_SECRET_KEY", "s3-secret-value"),
+    ];
+
+    #[test]
+    fn s3_config_needs_all_four() {
+        let c = cfg(&S3_VARS).unwrap();
+        let s3 = c.backup.s3.expect("all four set");
+        assert_eq!(s3.bucket, "blog-backups");
+        assert_eq!(s3.access_key, "AKIAEXAMPLE");
+        assert_eq!(s3.secret_key.expose(), b"s3-secret-value");
+        for (name, _) in S3_VARS {
+            let vars: Vec<_> = S3_VARS.into_iter().filter(|(k, _)| *k != name).collect();
+            let c = cfg(&vars).unwrap();
+            assert!(c.backup.s3.is_none(), "missing {name}");
+        }
+        assert!(cfg(&[]).unwrap().backup.s3.is_none());
+    }
+
+    #[test]
+    fn s3_defaults() {
+        let s3 = cfg(&S3_VARS).unwrap().backup.s3.unwrap();
+        assert_eq!(s3.region, "us-east-1");
+        assert_eq!(s3.prefix, "featherpost/");
+        let mut vars = S3_VARS.to_vec();
+        vars.extend([
+            ("BACKUP_S3_PREFIX", "blog/main"),
+            ("BACKUP_S3_REGION", "auto"),
+        ]);
+        let s3 = cfg(&vars).unwrap().backup.s3.unwrap();
+        assert_eq!(s3.prefix, "blog/main/");
+        assert_eq!(s3.region, "auto");
+        let mut vars = S3_VARS.to_vec();
+        vars.push(("BACKUP_S3_PREFIX", "blog/"));
+        assert_eq!(cfg(&vars).unwrap().backup.s3.unwrap().prefix, "blog/");
+    }
+
+    #[test]
+    fn s3_endpoint_https_or_loopback_http() {
+        let with = |endpoint: &'static str| {
+            let mut vars = S3_VARS.to_vec();
+            vars[0] = ("BACKUP_S3_ENDPOINT", endpoint);
+            cfg(&vars)
+        };
+        assert!(with("https://x.r2.cloudflarestorage.com").is_ok());
+        assert!(with("http://127.0.0.1:9000").is_ok());
+        assert!(with("http://localhost:9000").is_ok());
+        for bad in ["http://example.com", "ftp://x", "not a url"] {
+            let err = format!("{:#}", with(bad).unwrap_err());
+            assert!(err.contains("BACKUP_S3_ENDPOINT"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn passphrase_min_12() {
+        let err = cfg(&[("BACKUP_PASSPHRASE", "elevenchars")])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(err, "BACKUP_PASSPHRASE needs at least 12 characters");
+        assert!(!err.contains("elevenchars"));
+        let c = cfg(&[("BACKUP_PASSPHRASE", "twelve-chars")]).unwrap();
+        assert_eq!(c.backup.passphrase.unwrap().expose(), b"twelve-chars");
+        assert!(cfg(&[]).unwrap().backup.passphrase.is_none());
+    }
+
+    #[test]
+    fn google_needs_both() {
+        let err = cfg(&[("GOOGLE_CLIENT_ID", "id")]).unwrap_err().to_string();
+        assert!(err.contains("GOOGLE_CLIENT_SECRET"), "{err}");
+        let err = cfg(&[("GOOGLE_CLIENT_SECRET", "sec")])
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("GOOGLE_CLIENT_ID"), "{err}");
+        assert!(!err.contains("sec\""), "{err}");
+        let c = cfg(&[("GOOGLE_CLIENT_ID", "id"), ("GOOGLE_CLIENT_SECRET", "sec")]).unwrap();
+        let g = c.backup.google.unwrap();
+        assert_eq!(g.client_id, "id");
+        assert_eq!(g.client_secret.expose(), b"sec");
+        assert!(cfg(&[]).unwrap().backup.google.is_none());
+    }
+
+    #[test]
+    fn secrets_debug_redacted() {
+        let mut vars = S3_VARS.to_vec();
+        vars.extend([
+            ("GOOGLE_CLIENT_ID", "client-id"),
+            ("GOOGLE_CLIENT_SECRET", "google-secret-value"),
+            ("BACKUP_PASSPHRASE", "passphrase-value-123"),
+        ]);
+        let c = cfg(&vars).unwrap();
+        let text = format!("{:?}", c.backup);
+        for secret in [
+            "s3-secret-value",
+            "google-secret-value",
+            "passphrase-value-123",
+        ] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        assert!(text.contains("Secret(**redacted**)"));
+    }
+
+    #[test]
+    fn backup_dirs() {
+        let c = cfg(&[("DATA_DIR", "/d")]).unwrap();
+        assert_eq!(c.secrets_dir(), PathBuf::from("/d/secrets"));
+        assert_eq!(c.backup_tmp_dir(), PathBuf::from("/d/tmp/backup"));
     }
 
     #[test]
