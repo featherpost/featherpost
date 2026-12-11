@@ -102,8 +102,19 @@ pub async fn add_refs(
     Ok(())
 }
 
+/// Drop every reference of post `post_id` (to be recorded again).
+pub async fn clear_refs(conn: &mut SqliteConnection, post_id: i64) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM post_media WHERE post_id = ?")
+        .bind(post_id)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("cannot clear the media of post {post_id}"))?;
+    Ok(())
+}
+
 /// Drop the references of post `post_id`, then delete the media rows it
-/// used that no other post uses; returns the paths of the deleted rows.
+/// used that no other post uses (in a revision or as its cover); returns
+/// the paths of the deleted rows.
 pub async fn release_post(
     conn: &mut SqliteConnection,
     post_id: i64,
@@ -118,8 +129,10 @@ pub async fn release_post(
     for media_id in used {
         let path: Option<String> = sqlx::query_scalar(
             "DELETE FROM media WHERE id = ? \
-             AND NOT EXISTS (SELECT 1 FROM post_media WHERE media_id = ?) RETURNING path",
+             AND NOT EXISTS (SELECT 1 FROM post_media WHERE media_id = ?) \
+             AND NOT EXISTS (SELECT 1 FROM posts WHERE cover_media_id = ?) RETURNING path",
         )
+        .bind(media_id)
         .bind(media_id)
         .bind(media_id)
         .fetch_optional(&mut *conn)
@@ -305,9 +318,9 @@ pub async fn by_paths(
 
 /// SQL condition: the media row `m` is used by a post (a reference from
 /// any revision, trashed posts included, or a cover). The library queries
-/// below are built from this and other constant fragments only; values
-/// are always bound.
-const USED: &str = "(EXISTS (SELECT 1 FROM post_media pm WHERE pm.media_id = m.id) \
+/// below (and the cleanup tools' in `repo::cleanup`) are built from this
+/// and other constant fragments only; values are always bound.
+pub(crate) const USED: &str = "(EXISTS (SELECT 1 FROM post_media pm WHERE pm.media_id = m.id) \
      OR EXISTS (SELECT 1 FROM posts p WHERE p.cover_media_id = m.id))";
 
 /// A media row as the library shows it.
@@ -491,17 +504,163 @@ pub async fn id_by_sha256(
         .context("cannot read media by hash")
 }
 
-/// Delete media `id` unless a post uses it; returns its path, or `None`
-/// when it was used (or gone: check with [`library_row`] first).
-pub async fn delete_unused(conn: &mut SqliteConnection, id: i64) -> anyhow::Result<Option<String>> {
+/// Delete media `id` unless a post uses it ([`USED`]) and, with `before`
+/// (the stored RFC 3339 form), only when it was created before then;
+/// returns its path, or `None` when it was kept (or gone: check with
+/// [`library_row`] first). One statement: the check and the delete are
+/// atomic.
+pub async fn delete_unused(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    before: Option<&str>,
+) -> anyhow::Result<Option<String>> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM media WHERE id = ? AND NOT EXISTS \
+        "DELETE FROM media WHERE id = ?1 AND (?2 IS NULL OR created_at < ?2) AND NOT EXISTS \
          (SELECT 1 FROM media m WHERE m.id = media.id AND {USED}) RETURNING path"
     )))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .bind(before)
+    .fetch_optional(db)
     .await
     .with_context(|| format!("cannot delete media {id}"))
+}
+
+/// A media row as the "Recompress large originals" tool reads it.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Recompressible {
+    pub id: i64,
+    pub path: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    /// Displayed (oriented) size.
+    pub width: i64,
+    pub height: i64,
+    pub original_name: String,
+    pub variants: Option<String>,
+    /// Its metadata was removed (the media job may still rewrite the file
+    /// and its size while it is `false`).
+    pub clean: bool,
+    pub recompressed_at: Option<String>,
+}
+
+/// The JPEG, PNG and WebP rows wider than `min_width` or larger than
+/// `min_bytes`, from their columns (the tool checks each file's header),
+/// not recompressed before (once is enough: encoding the result again
+/// would only lose quality) and already cleaned (the media job is done
+/// rewriting the file).
+pub async fn recompress_candidates(
+    db: impl sqlx::SqliteExecutor<'_>,
+    min_width: i64,
+    min_bytes: i64,
+) -> anyhow::Result<Vec<Recompressible>> {
+    sqlx::query_as(
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants, clean, \
+         recompressed_at FROM media \
+         WHERE mime IN ('image/jpeg', 'image/png', 'image/webp') \
+         AND (width > ? OR size_bytes > ?) AND recompressed_at IS NULL AND clean = 1",
+    )
+    .bind(min_width)
+    .bind(min_bytes)
+    .fetch_all(db)
+    .await
+    .context("cannot list the images to recompress")
+}
+
+/// Media row `id` as [`recompress_candidates`] reads it, whatever its
+/// size or state (the caller checks `clean` and `recompressed_at`).
+pub async fn recompressible(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+) -> anyhow::Result<Option<Recompressible>> {
+    sqlx::query_as(
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants, clean, \
+         recompressed_at FROM media \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .with_context(|| format!("cannot read media {id}"))
+}
+
+/// Record that the file of media `id` (still at `path`) was recompressed
+/// at `at` (the stored RFC 3339 form): its displayed size, its bytes, and
+/// `clean` (the new file has no metadata but its colour profile).
+/// `sha256` and `path` stay. `false` when the row is gone (or moved).
+pub async fn set_recompressed(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    path: &str,
+    (width, height): (i64, i64),
+    size_bytes: i64,
+    at: &str,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE media SET size_bytes = ?, width = ?, height = ?, recompressed_at = ?, clean = 1 \
+         WHERE id = ? AND path = ?",
+    )
+    .bind(size_bytes)
+    .bind(width)
+    .bind(height)
+    .bind(at)
+    .bind(id)
+    .bind(path)
+    .execute(db)
+    .await
+    .with_context(|| format!("cannot record the recompression of media {id}"))?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Correct the row of a clean, not yet recompressed media `id` (still at
+/// `path`) to its file: displayed size and bytes, as read from the file.
+/// With `recompressed_at` the file is marked recompressed too (it was
+/// replaced by a run whose row update was lost). `false` when no row
+/// matched.
+pub async fn sync_to_file(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    path: &str,
+    (width, height): (i64, i64),
+    size_bytes: i64,
+    recompressed_at: Option<&str>,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE media SET size_bytes = ?, width = ?, height = ?, \
+         recompressed_at = COALESCE(?, recompressed_at) \
+         WHERE id = ? AND path = ? AND clean = 1 AND recompressed_at IS NULL",
+    )
+    .bind(size_bytes)
+    .bind(width)
+    .bind(height)
+    .bind(recompressed_at)
+    .bind(id)
+    .bind(path)
+    .execute(db)
+    .await
+    .with_context(|| format!("cannot correct the size of media {id}"))?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Media row `m` is used only by trashed posts: some trashed post uses it
+/// (in a revision or as its cover), no live post does.
+pub(crate) const TRASHED_ONLY: &str = "(EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                  WHERE pm.media_id = m.id AND p.deleted_at IS NOT NULL) \
+       OR EXISTS (SELECT 1 FROM posts p \
+                  WHERE p.cover_media_id = m.id AND p.deleted_at IS NOT NULL)) \
+     AND NOT EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                     WHERE pm.media_id = m.id AND p.deleted_at IS NULL) \
+     AND NOT EXISTS (SELECT 1 FROM posts p \
+                     WHERE p.cover_media_id = m.id AND p.deleted_at IS NULL)";
+
+/// Paths of the images that only trashed posts use: some trashed post
+/// uses each (as an image or as its cover), no live post does.
+pub async fn trashed_only_paths(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT m.path FROM media m WHERE {TRASHED_ONLY}"
+    )))
+    .fetch_all(db)
+    .await
+    .context("cannot list the images of trashed posts")
 }
 
 #[cfg(test)]

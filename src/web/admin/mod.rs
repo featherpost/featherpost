@@ -23,9 +23,11 @@ mod errors;
 mod import;
 mod media;
 mod more;
+mod notifications;
 mod posts;
 mod settings;
 mod setup;
+mod storage;
 mod themes;
 
 pub(crate) use posts::public_base;
@@ -39,12 +41,14 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
+        .merge(notifications::routes())
         .merge(posts::routes())
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
         .merge(blog::routes())
         .merge(themes::routes())
+        .merge(storage::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.
@@ -111,13 +115,38 @@ pub(crate) fn locale_for(headers: &HeaderMap, user: Option<&CurrentUser>) -> Loc
     i18n::negotiate(accept.as_deref())
 }
 
-/// Render an admin page in the right language and colour mode.
-pub(crate) fn render_page(
+/// Render an admin page in the right language and colour mode. A signed-in
+/// page also reads the unread notification count for the bell (one query).
+pub(crate) async fn render_page(
     state: &AppState,
     headers: &HeaderMap,
     page: Page<'_>,
 ) -> Result<Html<String>, AppError> {
     let locale = locale_for(headers, page.user);
+    let unread = match page.user {
+        // The bell is not worth failing the page for.
+        Some(_) => crate::services::notifications::unread_count(&state.db)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot count unread notifications");
+                0
+            }),
+        None => 0,
+    };
+    // The disk share next to "Lưu trữ", from the cached reading (no disk
+    // access); shown from the warning level up.
+    let storage_nav = match page.user {
+        Some(_) => crate::services::storage::cached(&state.storage_parts())
+            .await
+            .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
+            .map(|snap| {
+                context! {
+                    percent => snap.disk.percent(),
+                    level => snap.level.code(),
+                }
+            }),
+        None => None,
+    };
     let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
     let user = page.user.map(|u| {
         let initial: String = u
@@ -141,6 +170,8 @@ pub(crate) fn render_page(
             active => page.active,
             user => user,
             csrf => page.csrf,
+            unread => unread,
+            storage_nav => storage_nav,
             ..page.extra
         },
     )?;
@@ -164,6 +195,13 @@ pub(crate) fn form_error_key(err: &ServiceError) -> Option<&'static str> {
 /// id in the address, its title, and the one-line summary of the phone list.
 pub(crate) fn section_entry(id: &str, title: &str, summary: String) -> Value {
     context! { id => id, title => title, summary => summary }
+}
+
+/// The message of an upload refused because the disk is full, with the
+/// used percent. Pages show it with a link to the Storage page (a
+/// `disk_full` flag in their context).
+pub(crate) fn disk_full_text(locale: Locale, percent: u8) -> String {
+    text(locale, crate::services::DISK_FULL_KEY).replace("{percent}", &percent.to_string())
 }
 
 /// The text of `key` in `locale`, or the key itself when it is missing.

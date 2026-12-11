@@ -51,6 +51,84 @@ pub fn translate(locale: Locale, key: &str) -> Option<&'static str> {
     CATALOGS.get(&locale)?.get(key).map(String::as_str)
 }
 
+/// A size in decimal units for the admin: GB with one decimal, MB and kB
+/// whole, with the locale's decimal separator (`7,2 GB` in Vietnamese).
+pub fn format_bytes(locale: Locale, bytes: u64) -> String {
+    const KB: u64 = 1_000;
+    const MB: u64 = 1_000_000;
+    const GB: u64 = 1_000_000_000;
+    let text = if bytes >= GB {
+        // Tenths of a GB, rounded half up, in integers.
+        let tenths = (bytes + GB / 20) / (GB / 10);
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    } else if bytes >= MB {
+        format!("{} MB", (bytes + MB / 2) / MB)
+    } else if bytes >= KB {
+        format!("{} kB", (bytes + KB / 2) / KB)
+    } else {
+        format!("{bytes} B")
+    };
+    match locale {
+        Locale::Vi => text.replace('.', ","),
+        Locale::En => text,
+    }
+}
+
+/// `used / total` in one unit for the dashboard tile (`32,8 / 40 GB`): GB
+/// with one decimal, a trailing `.0` dropped, else whole MB.
+pub fn format_bytes_pair(locale: Locale, used: u64, total: u64) -> String {
+    const MB: u64 = 1_000_000;
+    const GB: u64 = 1_000_000_000;
+    let text = if total >= GB {
+        let tenths = |b: u64| (b + GB / 20) / (GB / 10);
+        let num = |t: u64| {
+            if t.is_multiple_of(10) {
+                (t / 10).to_string()
+            } else {
+                format!("{}.{}", t / 10, t % 10)
+            }
+        };
+        format!("{} / {} GB", num(tenths(used)), num(tenths(total)))
+    } else {
+        let mb = |b: u64| (b + MB / 2) / MB;
+        format!("{} / {} MB", mb(used), mb(total))
+    };
+    match locale {
+        Locale::Vi => text.replace('.', ","),
+        Locale::En => text,
+    }
+}
+
+/// Fill each `{name}` in `template` with `value(name)`, in one pass: a
+/// filled value is never scanned again, so a value holding `{x}` stays as
+/// it is. A placeholder `value` does not know is left untouched.
+pub fn fill(template: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let name_len = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        let filled = (name_len > 0 && after[name_len..].starts_with('}'))
+            .then(|| value(&after[..name_len]))
+            .flatten();
+        match filled {
+            Some(text) => {
+                out.push_str(&text);
+                rest = &after[name_len + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Every entry whose key starts with `prefix` (e.g. `editor.`), sorted by key,
 /// for strings handed to the admin JavaScript.
 pub fn with_prefix(locale: Locale, prefix: &str) -> BTreeMap<&'static str, &'static str> {
@@ -105,11 +183,49 @@ pub fn negotiate(accept_language: Option<&str>) -> Locale {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pair_shares_a_unit() {
+        assert_eq!(
+            super::format_bytes_pair(Locale::Vi, 32_800_000_000, 40_000_000_000),
+            "32,8 / 40 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 32_800_000_000, 40_000_000_000),
+            "32.8 / 40 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 300_000_000, 500_000_000),
+            "300 / 500 MB"
+        );
+    }
+
+    #[test]
+    fn format_bytes_uses_decimal_units_and_the_locale_separator() {
+        assert_eq!(super::format_bytes(Locale::Vi, 7_200_000_000), "7,2 GB");
+        assert_eq!(super::format_bytes(Locale::En, 7_200_000_000), "7.2 GB");
+        assert_eq!(super::format_bytes(Locale::En, 999_600_000), "1000 MB");
+        assert_eq!(super::format_bytes(Locale::En, 3_400_000), "3 MB");
+        assert_eq!(super::format_bytes(Locale::En, 1_500), "2 kB");
+        assert_eq!(super::format_bytes(Locale::En, 12), "12 B");
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 
     fn keys(locale: Locale) -> BTreeSet<String> {
         CATALOGS[&locale].keys().cloned().collect()
+    }
+
+    #[test]
+    fn fill_is_one_pass() {
+        let value = |name: &str| match name {
+            "a" => Some("{b}".to_string()),
+            "b" => Some("B".to_string()),
+            _ => None,
+        };
+        assert_eq!(fill("x {a} y {b} {c} {} {", value), "x {b} y B {c} {} {");
+        assert_eq!(fill("", value), "");
+        assert_eq!(fill("ổ {b}đĩa", value), "ổ Bđĩa");
     }
 
     #[test]

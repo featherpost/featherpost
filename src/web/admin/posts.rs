@@ -256,5 +256,5 @@ async fn list(
             next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1)),
         },
     };
-    super::render_page(&state, &headers, page)
+    super::render_page(&state, &headers, page).await
 }

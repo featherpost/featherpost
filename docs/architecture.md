@@ -76,7 +76,7 @@ src/
 ├── storage/           atomic file writes, disk usage
 ├── security/          OIDC
 ├── notify/            email (lettre), webhooks
-└── jobs/              storage monitor (the scheduler and maintenance exist)
+└── jobs/              storage monitor, notify, update check, cleanup runner (with the scheduler, maintenance and media variants)
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
 themes/default/        the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
@@ -194,7 +194,10 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 | Job | Interval | Purpose |
 |-----|----------|---------|
 | scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
-| storage_monitor (planned) | 10 min (+ before uploads) | disk and quota levels, notifications with hysteresis |
+| storage monitor (impl., `jobs::storage`) | 30 s after start, then 10 min (+ the upload gate reads the disk) | read the disk, walk the data folders into parts, store `storage_snapshot`, run the alert rule (`services::storage`), raise `disk.level` notices; stops on graceful shutdown |
+| notify (impl., `jobs::notify`) | 60 s | send due `notification_deliveries` by email and Telegram (`services::senders`) with retries, prune notices older than 90 days |
+| update check (impl., `jobs::update_check`) | first run 60 s after start, then checks every 600 s whether 24 h have passed | only when `update_check` is on: read the latest GitHub release, raise one `update.available` notice per version |
+| cleanup runner (impl., `jobs::cleanup`) | 60 s, and woken when a run starts | run the confirmed items of a storage tool one by one, one run at a time; at start a leftover `running` row becomes `interrupted` |
 | media job (impl., `jobs::media_variants`) | after every store (`Notify`) and at start-up | one row at a time, oldest first, among `variants IS NULL` or `clean = 0` with fewer than 3 attempts: count the attempt, clean a v0.2 file in place, make the WebP variants on a blocking thread (the only image decoder: a 40 MP cap and a pixels budget, 180 MiB by default, `MEDIA_DECODE_BUDGET_MIB`), store the variants JSON or the skip reason, clear the page cache; a row out of attempts is closed with `variant_error` `failed` (or `clean`); stops on graceful shutdown, a cut-off row is retried at the next start |
 | maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown |
 

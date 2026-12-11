@@ -8,6 +8,9 @@
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("dashboard.new_post") }}</a>
 </div>
 </div>
+{%- if storage and storage.banner %}
+<p class="notice storage-banner level-{{ storage.level }}" role="status">{{ t(storage.banner, percent=storage.percent, free=storage.free) }}</p>
+{%- endif %}
 <div class="stats">
 <div class="stat">
 <span class="stat-label">{{ t("dashboard.published") }}</span>
@@ -30,6 +33,15 @@
 <a class="stat stat-link" href="/admin/posts?status=trash">
 <span class="stat-label">{{ t("dashboard.trash") }}</span>
 <span class="stat-value">{{ trash }}</span>
+</a>
+<a class="stat stat-link stat-storage" href="/admin/storage">
+<span class="stat-label">{{ t("dashboard.storage") }}</span>
+{%- if storage %}
+<span class="stat-value">{{ storage.percent }}%</span>
+<span class="stat-note"><span class="level-dot level-{{ storage.level }}"></span>{{ storage.used_total|safe }}</span>
+{%- else %}
+<span class="stat-note">{{ t("dashboard.storage_measuring") }}</span>
+{%- endif %}
 </a>
 </div>
 <section class="card recent">

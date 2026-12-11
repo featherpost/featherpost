@@ -1,6 +1,6 @@
 //! Hourly housekeeping: expired sessions, WAL checkpoint, orphaned
-//! temporary folders, expired import sessions, and the daily and weekly
-//! database checks.
+//! temporary folders, expired import sessions, notifications older than
+//! 90 days, and the daily and weekly database checks.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -60,6 +60,8 @@ pub struct Report {
     pub temp_removed: u64,
     /// Expired import sessions removed.
     pub imports_removed: u64,
+    /// Notifications older than 90 days removed (with their deliveries).
+    pub notifications_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -73,7 +75,8 @@ fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedD
 }
 
 /// One maintenance pass at `now`: purge sessions, sweep temporary folders
-/// older than an hour and expired import sessions, and checkpoint every time, optimize daily, check
+/// older than an hour, expired import sessions and notifications older than
+/// 90 days, and checkpoint every time, optimize daily, check
 /// integrity weekly. A failing step is logged and counted; the remaining
 /// steps still run.
 pub async fn run(
@@ -103,6 +106,14 @@ pub async fn run(
         }
     }
     report.imports_removed = services::import::sweep(&dirs.tmp, now).await;
+    let cutoff = now - services::notifications::KEEP;
+    match services::notifications::purge_older_than(db, cutoff).await {
+        Ok(n) => report.notifications_removed = n,
+        Err(err) => {
+            tracing::warn!(%err, "maintenance: purging old notifications failed");
+            report.failures += 1;
+        }
+    }
     match db.checkpoint().await {
         Ok(()) => report.checkpointed = true,
         Err(err) => {

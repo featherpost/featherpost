@@ -46,8 +46,9 @@ export function createUploadQueue({ upload }) {
 }
 
 /** Send `file` as the one `file` field; resolves with the media item. A
- * failure is an Error with `code` (as `errorCode`) and `reason`, the
- * server's message when it sent one. */
+ * failure is an Error with `code` (as `errorCode`), `reason`, the
+ * server's message when it sent one, and `percent`, the used percent of
+ * the disk when the server refused it as full. */
 export async function sendImage({ fetch, url, csrf }, file) {
   const body = new FormData();
   body.append("file", file, file.name ?? "image");
@@ -75,7 +76,12 @@ export async function sendImage({ fetch, url, csrf }, file) {
 function failure(status, json) {
   const code = errorCode(status, json);
   const message = json?.error?.message;
-  return Object.assign(new Error(code), { code, reason: typeof message === "string" && message ? message : null });
+  const percent = json?.error?.percent;
+  return Object.assign(new Error(code), {
+    code,
+    reason: typeof message === "string" && message ? message : null,
+    percent: Number.isFinite(percent) ? percent : null,
+  });
 }
 
 /** Errors the editor explains in its own words (the server's message is
@@ -91,6 +97,9 @@ const GENERIC_CODES = new Set(["bad_request", "internal", "csrf"]);
 
 /** The words after "Could not upload the image:" for a failed upload. */
 export function failureReason(err, t) {
+  if (err?.code === "disk_full") {
+    return Number.isFinite(err.percent) ? t("media_reason_disk_full", { percent: err.percent }) : t("media_reason_disk_full_plain");
+  }
   const known = KNOWN_REASONS[err?.code];
   if (known) return t(known);
   if (err?.reason && !GENERIC_CODES.has(err?.code)) return err.reason;

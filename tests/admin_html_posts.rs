@@ -879,3 +879,39 @@ async fn pages_need_a_session() {
         assert!(headers["location"].starts_with("/admin/login"), "{path}");
     }
 }
+
+#[tokio::test]
+async fn a_full_disk_refuses_html_uploads_and_new_versions() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let id = create(&app, &cookie).await;
+    *app.state.disk_probe.write().unwrap() = Some(featherpost::services::storage::DiskUsage::new(
+        100_000_000_000,
+        4_000_000_000,
+    ));
+    let posts_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    for path in [
+        "/admin/posts/html/new".to_string(),
+        format!("/admin/posts/{id}/html/versions"),
+    ] {
+        let (status, _, body) = upload(&app, &cookie, &path, "p.html", b"<p>x</p>").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {body}");
+        assert!(
+            body.contains("The disk is almost full (96%)."),
+            "{path}: {body}"
+        );
+        assert!(
+            body.contains(r#"<a href="/admin/storage">Open Storage</a>"#),
+            "{path}: {body}"
+        );
+    }
+    let posts_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(posts_after, posts_before);
+    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 1);
+}

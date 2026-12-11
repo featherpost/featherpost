@@ -126,6 +126,17 @@ The font catalog (`render::fonts`) embeds 93 woff2 files (ten families, three su
 
 The linker drops font files that no code reads, so the middle row understates the cost. The +1.57 MB of the third row predates removing the default theme's own fonts; the last row is the net growth, +1.09 MB (about 6 %), measured as `cargo build --release --locked` of the merge-base with `main` (with `web/dist` built) against the branch head. Reading those bytes does not add resident memory until a file is requested.
 
+### 4.3 Binary size with the alert senders
+
+Email and Telegram alerts add `lettre` 0.11 (builder, SMTP, tokio, rustls with the ring provider and webpki roots; no pool, no hostname lookup) and `ureq` 3 (rustls without its default aws-lc provider, given ring instead, webpki roots; no gzip), plus `rustls` and `percent-encoding` named directly (`url` was already built for ammonia). No OpenSSL, native-tls or aws-lc is linked (`cargo tree -i openssl-sys` finds nothing). `cargo build --release --locked`, `fpost`, `arm64`, same toolchain (2026-12-11):
+
+| Build | `fpost` size |
+|-------|-------------:|
+| Before the senders (storage monitor and notification centre built) | 18,827,328 bytes (18.0 MiB) |
+| With email and Telegram delivery (`jobs::notify`) | 20,818,016 bytes (19.9 MiB), +1,990,688 bytes |
+
+The growth, about +1.99 MB (+10.6 %), is mostly rustls, ring and the webpki root store, shared by both senders and by the update check that follows. It is under the 3 MB budget set for the milestone.
+
 ## 5. Comparison (planned)
 
 Same hardware and dataset size for Ghost (official Docker image + MySQL 8) and WordPress (official image + MariaDB + a page-cache plugin), using their default production setup. Methodology and configuration files are published so others can reproduce the numbers.

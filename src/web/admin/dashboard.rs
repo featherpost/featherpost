@@ -9,6 +9,8 @@ use minijinja::context;
 
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::render::i18n;
+use crate::services::storage::{self, Level};
 use crate::services::{dashboard, settings};
 use crate::web::extract::CurrentUser;
 
@@ -28,7 +30,28 @@ async fn show_dashboard(
 ) -> Result<Html<String>, AppError> {
     let site = settings::site(&state.db).await?;
     // The only place the dashboard reads the clock.
-    let overview = dashboard::overview(&state.db, &site.timezone, jiff::Timestamp::now()).await?;
+    let snapshot = storage::cached(&state.storage_parts()).await;
+    let overview = dashboard::overview(
+        &state.db,
+        &site.timezone,
+        jiff::Timestamp::now(),
+        snapshot.as_ref(),
+    )
+    .await?;
+    let locale = super::locale_for(&headers, Some(&current));
+    let storage = overview.storage.map(|tile| {
+        context! {
+            percent => tile.percent,
+            level => tile.level.code(),
+            used_total => i18n::format_bytes_pair(locale, tile.used, tile.total),
+            free => i18n::format_bytes(locale, tile.free),
+            banner => match tile.level {
+                Level::Ok => None,
+                Level::Blocked => Some("dashboard.storage_blocked"),
+                Level::Warning | Level::Critical => Some("dashboard.storage_warning"),
+            },
+        }
+    });
     let recent: Vec<_> = overview
         .recent
         .iter()
@@ -57,7 +80,8 @@ async fn show_dashboard(
             next_scheduled_at => overview.next_scheduled_at,
             trash => overview.trash,
             recent => recent,
+            storage => storage,
         },
     };
-    super::render_page(&state, &headers, page)
+    super::render_page(&state, &headers, page).await
 }

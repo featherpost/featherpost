@@ -90,6 +90,17 @@ test("a failed upload carries the server's message as its reason", async () => {
     assert.equal(failureReason({ code, reason: "English text" }, t), `<media_reason_${code}>`);
   }
   assert.equal(failureReason({ code: "image_busy", reason: "English text" }, t), "<media_reason_busy>");
+  // A full disk: our own words with the used percent, never the English text.
+  const tv = (key, vars = {}) => `<${key}${vars.percent === undefined ? "" : ` ${vars.percent}`}>`;
+  const full = async () => ({
+    ok: false,
+    status: 507,
+    json: async () => ({ error: { code: "disk_full", message: "The disk is almost full.", percent: 96 } }),
+  });
+  const refused = await sendImage({ fetch: full, url: "/u", csrf: "t" }, new Blob(["x"])).catch((e) => e);
+  assert.equal(refused.percent, 96);
+  assert.equal(failureReason(refused, tv), "<media_reason_disk_full 96>");
+  assert.equal(failureReason({ code: "disk_full", reason: "The disk is almost full." }, tv), "<media_reason_disk_full_plain>");
   // An unknown code: the server's message.
   assert.equal(failureReason({ code: "rate_limited", reason: "Slow down." }, t), "Slow down.");
 

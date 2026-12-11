@@ -292,7 +292,7 @@ pub async fn delete(db: &Db, media_dir: &Path, actor: &User, id: i64) -> Result<
     if repo::media::library_row(&mut *tx, id).await?.is_none() {
         return Err(LibraryError::NotFound);
     }
-    let path = repo::media::delete_unused(&mut tx, id)
+    let path = repo::media::delete_unused(&mut *tx, id, None)
         .await?
         .ok_or(LibraryError::InUse)?;
     let mut files_removed = 0;

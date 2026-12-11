@@ -48,7 +48,7 @@ async fn show_setup(
     if !setup_allowed(&state, &token).await? {
         return Err(AppError::NotFound);
     }
-    let html = render(&state, &headers, &csrf.value, &token, None, None)?;
+    let html = render(&state, &headers, &csrf.value, &token, None, None).await?;
     Ok(csrf.attach(html.into_response()))
 }
 
@@ -98,7 +98,8 @@ async fn create_admin(
                     &form.token,
                     Some(key),
                     Some(&form),
-                )?;
+                )
+                .await?;
                 Ok(csrf.attach((StatusCode::UNPROCESSABLE_ENTITY, html).into_response()))
             }
             None => Err(err.into()),
@@ -106,7 +107,7 @@ async fn create_admin(
     }
 }
 
-fn render(
+async fn render(
     state: &AppState,
     headers: &HeaderMap,
     csrf: &str,
@@ -127,5 +128,5 @@ fn render(
             site_title => form.map(|f| f.site_title.as_str()),
         },
     };
-    super::render_page(state, headers, page)
+    super::render_page(state, headers, page).await
 }

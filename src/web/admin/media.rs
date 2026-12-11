@@ -151,6 +151,9 @@ struct Extras {
     notice: Option<&'static str>,
     /// Refused uploads, ready to show.
     errors: Vec<String>,
+    /// The upload was refused because the disk is full: `errors` holds
+    /// that message, shown with a link to the Storage page.
+    disk_full: bool,
     /// The alt text sent, and why it was refused.
     alt_error: Option<(String, &'static str)>,
 }
@@ -197,6 +200,20 @@ async fn upload(
     mut upload: CsrfUploadToFile<MediaUpload>,
 ) -> Result<Response, AppError> {
     let locale = super::locale_for(&headers, Some(&current));
+    if let Some(percent) = upload.disk_full {
+        let spot = Place {
+            pick: place.pick,
+            ..Place::default()
+        }
+        .spot();
+        let extras = Extras {
+            errors: vec![super::disk_full_text(locale, percent)],
+            disk_full: true,
+            ..Extras::default()
+        };
+        let status = StatusCode::UNPROCESSABLE_ENTITY;
+        return render(&state, &headers, &current, &csrf, &spot, status, extras).await;
+    }
     let permit = Arc::new(upload.take_permit().await);
     let dir = staging::temp_dir_in(&state.cfg.tmp_dir());
     tokio::fs::create_dir_all(&dir)
@@ -407,7 +424,7 @@ async fn render_delete(
             back_url => format!("/admin/media?id={id}"),
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 
@@ -625,6 +642,7 @@ async fn render(
             pick => pick_value,
             notice => extras.notice,
             errors => extras.errors,
+            disk_full => extras.disk_full,
             first => first,
             last => last,
             total => result.total,
@@ -632,7 +650,7 @@ async fn render(
             next_url => (current_page < pages).then(|| spot.url(current_page + 1, &[])),
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 

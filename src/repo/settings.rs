@@ -22,6 +22,16 @@ pub async fn get<T: DeserializeOwned>(
         .with_context(|| format!("setting {key} has an unexpected value"))
 }
 
+/// Read a setting's stored text, undecoded; `None` when the key is missing.
+/// Only a database failure is an error.
+pub async fn get_raw(pool: impl SqliteExecutor<'_>, key: &str) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool)
+        .await
+        .with_context(|| format!("cannot read setting {key}"))
+}
+
 /// Read several settings at once (one statement) and decode their JSON
 /// values; missing keys are absent from the map.
 pub async fn get_many<T: DeserializeOwned>(
@@ -122,6 +132,19 @@ mod tests {
         delete(&db.write, "a").await.unwrap();
         delete(&db.write, "a").await.unwrap();
         assert!(get::<String>(&db.read, "a").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn get_raw_returns_the_stored_text() {
+        let (_dir, db) = test_db().await;
+        set(&db.write, "a", "one").await.unwrap();
+        assert_eq!(
+            get_raw(&db.read, "a").await.unwrap().as_deref(),
+            Some("\"one\"")
+        );
+        assert_eq!(get_raw(&db.read, "nope").await.unwrap(), None);
+        db.read.close().await;
+        assert!(get_raw(&db.read, "a").await.is_err());
     }
 
     #[tokio::test]

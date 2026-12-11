@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- Storage monitor: every 10 minutes the app reads the data disk and the size of images, HTML posts, trash, old revisions, the database and the rest. Levels: warning at 80 % used, critical at 90 %, blocked at 95 % or below 500 MB free. At blocked, uploads of images, HTML posts, imports and theme zips are refused before the file is read (the JSON API answers `507` with `disk_full`); text editing and logo and icon uploads keep working. The dashboard shows a storage card and the admin menu a level dot.
+- Storage page (Storage in the admin menu): a usage bar by part and seven cleanup tools, each with a preview of what it frees and a confirmation: largest files, unused images (unused for 24 hours), empty trash, old revisions (all but the 10 newest of each post not in the trash), recompress large originals (at most 2560 px wide; the original is replaced and cannot be recovered), orphan files and compact the database. One run at a time, with a progress card; each run is audited once. A run stopped by a restart is shown as interrupted.
+- Notification centre (the bell in the admin, `/admin/notifications`): unread count, mark one or all as read, 90 days kept. Text is shown in the reader's language.
+- Disk alerts by email and Telegram: set `SMTP_URL`, `SMTP_FROM` and `TELEGRAM_BOT_TOKEN`, then switch each channel on in Settings › Alerts and give a recipient (up to 10 email addresses; a Telegram chat and optional thread), with a test send (once per 30 s). Alerts are sent from an outbox with retries after 1 min, 5 min, 30 min, 2 h and 6 h. A change to a higher level is sent at once; a change to a lower one waits up to 6 hours (the return to normal is sent at once); a climb to warning within 6 hours of a back-to-normal notice waits for the 6 hours. Migration `0011_storage_notifications.sql`.
+- Optional update check (Settings › System, off by default): once a day the app asks GitHub for the latest release and raises one notice per new version.
+
 - Themes page in the admin: upload a theme as a `.zip`, preview, activate, roll back to an older version and delete, without a restart. Several versions of a theme are kept side by side under `DATA_DIR/themes/`.
 - Safe zip reading shared by uploads: size, entry, unpacked-size and compression-ratio limits, unsafe paths and links refused, one top folder stripped.
 - Theme checks at upload: allowed files only, no JavaScript, no `<script>` or `on…=` in templates, name and version rules, and a render of every template with sample data in English and Vietnamese. Versions are immutable.
@@ -36,6 +42,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Editor: the font menu lists the same fonts, and the writing area uses the blog's fonts and text size; a font picked for a selection still wins.
 
 ### Changed
+- Purging a post now also removes an image that only it used as cover, and keeps an image another post uses as cover. The image library and the "unused images" tool share one "image is used" rule.
+- A stored image can now be rewritten, only by the recompress tool; its hash and file name stay the same.
 - The admin's "Theme" menu item is now "Blog", with the sections Blog info, Logo and icon, Theme and Fonts (`/admin/blog/{info|logo|theme|fonts}`). Settings keeps Account and Admin appearance (`/admin/settings/{account|appearance}`). Each shows one section at a time: a side list on wide screens, a list that opens a section page on phones and tablets. Old addresses (`/admin/themes`, `/admin/settings/site` and others) redirect.
 - The built-in theme (1.1.0) no longer ships its own fonts; it uses the blog's.
 - The posts list has two actions, as designed: "Import content" (Markdown or HTML: a file, a `.zip` or a whole folder) and "Write a post". The separate "New HTML post" button is gone; its upload form stays at `/admin/posts/html/new`.
@@ -62,6 +70,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
 
 ### Security
+- Outbound connections are added for SMTP, Telegram and the optional GitHub release check, over rustls (ring) with no OpenSSL; the SMTP password and the bot token are kept out of logs, pages, the audit log and stored errors (the `ureq` log targets are capped at info). The binary grows by about 2 MB. See [security](docs/security.md#410-outbound-requests).
+- The Mozilla root certificates used for those connections come from `webpki-roots`, under CDLA-Permissive-2.0 (a permissive licence for data), now allowed for that crate only ([decision 78](docs/decisions.md)).
 - Image metadata is removed when an image is stored (library, editor and Markdown imports): EXIF with the GPS location, XMP, IPTC, comments and data hidden after the end of the picture (such as a phone's motion-photo video). The orientation is kept so pictures stay upright. Images stored by earlier versions are cleaned in the background after the upgrade; a file that cannot be read for cleaning is kept as it was and marked in the library.
 - Image decoding has a budget: only one image is decoded at a time in the whole app, pictures over 40 megapixels (or a smaller one whose pixels would take more than 180 MiB, such as a 40 megapixel PNG with transparency; every 40 megapixel photo fits, landscape or portrait up to 9:16) get no smaller sizes, so making the sizes of a large photo stays inside a 256 MiB container. The 180 MiB can be changed with the new `MEDIA_DECODE_BUDGET_MIB` setting (64 to 4096; about 300 for a 512 MiB container); the 40 megapixel limit stays. An image upload (library, editor or import, including the import's check of each image) now waits while a large image's sizes are being made, usually a few seconds, instead of running at the same time; after 30 seconds it asks to try again in a moment (the API answers `503` with the code `image_busy`).
 

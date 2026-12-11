@@ -404,6 +404,31 @@ pub(crate) async fn sync_refs(
     repo::media::add_refs(tx, post_id, &paths).await
 }
 
+/// Record again, from scratch, the media post `post_id` uses: the images
+/// and links of every revision it still has (the autosave included) plus
+/// its cover. References only older revisions or a former cover held go;
+/// the images themselves stay (the "Unused images" tool offers them).
+pub(crate) async fn recompute_refs(tx: &mut SqliteConnection, post_id: i64) -> anyhow::Result<()> {
+    repo::media::clear_refs(tx, post_id).await?;
+    let mut paths = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for content in repo::revisions::contents(tx, post_id).await? {
+        for path in media_paths(&content) {
+            if seen.insert(path.clone()) {
+                paths.push(path);
+            }
+        }
+    }
+    repo::media::add_refs(tx, post_id, &paths).await?;
+    if let Some(cover) = repo::posts::find(&mut *tx, post_id)
+        .await?
+        .and_then(|post| post.cover_media_id)
+    {
+        repo::media::add_ref(&mut *tx, post_id, cover).await?;
+    }
+    Ok(())
+}
+
 /// Inside a purge, before the post row is deleted: drop the post's
 /// references and delete the media rows no other post uses. Returns their
 /// paths; remove the files with [`remove_files`] after the commit.

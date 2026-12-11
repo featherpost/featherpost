@@ -116,6 +116,37 @@ pub async fn list(db: impl SqliteExecutor<'_>, post_id: i64) -> anyhow::Result<V
     .with_context(|| format!("cannot list the versions of post {post_id}"))
 }
 
+/// IDs of the HTML posts in the trash.
+pub async fn trashed_post_ids(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT id FROM posts WHERE kind = 'html' AND deleted_at IS NOT NULL")
+        .fetch_all(db)
+        .await
+        .context("cannot list trashed HTML posts")
+}
+
+/// Delete the versions of post `post_id` past its `keep` newest, never
+/// its live version (the rule is in the statement itself); returns the
+/// numbers and `size_bytes` of the deleted ones. Remove their folders
+/// after the commit.
+pub async fn delete_old(
+    conn: &mut sqlx::SqliteConnection,
+    post_id: i64,
+    keep: i64,
+) -> anyhow::Result<Vec<(i64, i64)>> {
+    sqlx::query_as(
+        "DELETE FROM html_page_versions WHERE post_id = ?1 \
+           AND id IS NOT (SELECT current_html_version_id FROM posts WHERE id = ?1) \
+           AND id NOT IN (SELECT id FROM html_page_versions \
+             WHERE post_id = ?1 ORDER BY version DESC LIMIT ?2) \
+         RETURNING version, size_bytes",
+    )
+    .bind(post_id)
+    .bind(keep)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("cannot delete the old versions of post {post_id}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

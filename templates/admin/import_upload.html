@@ -60,7 +60,7 @@
 <p class="import-phone-note">{{ t("import.mobile_no_folder") }}</p>
 </div>
 <div class="html-messages" id="import-alerts">
-{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif -%}
+{%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
 </div>
 <div class="import-plain">
 <label class="field-label" for="import-file">{{ t("import.file_label") }}</label>

@@ -1,0 +1,94 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.storage") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav.storage") }}</h1>
+</div>
+
+<section class="card storage-disk">
+{%- if disk %}
+<div class="storage-disk-head">
+<h2 class="storage-disk-title"><span class="storage-percent">{{ disk.percent }}%</span> <span class="storage-disk-usage">{{ disk.used|size }} / {{ disk.total|size }}</span></h2>
+<span class="level-chip level-{{ disk.level }}">{{ t("storage.level_" ~ disk.level) }}</span>
+</div>
+{%- if disk.legend %}
+<svg class="parts-bar" viewBox="0 0 {{ disk.bar_width }} 10" preserveAspectRatio="none" role="img" aria-label="{{ t('storage.parts_label') }}">
+<rect class="part-free" x="0" y="0" width="{{ disk.bar_width }}" height="10"/>
+{%- for seg in disk.segments %}
+<rect class="part-{{ seg.key }}" x="{{ seg.x }}" y="0" width="{{ seg.w }}" height="10"/>
+{%- endfor %}
+</svg>
+<ul class="parts-legend">
+{%- for part in disk.legend %}
+<li><span class="part-swatch part-{{ part.key }}" aria-hidden="true"></span>{{ t("storage.part_" ~ part.key) }} · {% if part.key == "revisions" %}≈ {% endif %}{{ part.bytes|size }}</li>
+{%- endfor %}
+<li><span class="part-swatch part-free" aria-hidden="true"></span>{{ t("storage.part_free") }} · {{ disk.free|size }}</li>
+</ul>
+{%- else %}
+<meter class="disk-meter" min="0" max="100" low="80" high="90" optimum="0" value="{{ disk.percent }}">{{ disk.percent }}%</meter>
+{%- endif %}
+<p class="muted">{{ t("storage.measured_at") }} <time datetime="{{ disk.measured_at }}" data-format="datetime">{{ disk.measured_at }}</time> · {{ t("storage.measure_rule") }}</p>
+{%- else %}
+<h2 class="storage-disk-title">{{ t("storage.measuring") }}</h2>
+<p class="muted">{{ t("storage.measuring_hint") }}</p>
+{%- endif %}
+</section>
+
+{%- if run %}
+<section class="card run-card"{% if run.active %} data-run-active data-run-url="/admin/storage/run"{% endif %}>
+<div class="run-head">
+<strong>
+{%- if run.active %}{{ t("storage.run_title", tool=t("storage.tool." ~ run.tool)) }}
+{%- elif run.status == "done" %}{{ t("storage.run_done", tool=t("storage.tool." ~ run.tool)) }}
+{%- elif run.status == "failed" %}{{ t("storage.run_failed", tool=t("storage.tool." ~ run.tool)) }}
+{%- else %}{{ t("storage.run_interrupted", tool=t("storage.tool." ~ run.tool)) }}{% endif -%}
+{%- if run.active %} · <span data-run-count>{{ t("storage.run_count", done=run.handled, total=run.total) }}</span>{% endif -%}
+</strong>
+<span class="run-freed" data-run-freed data-freed-template="{{ t('storage.run_freed') }}">{{ t("storage.run_freed", size=run.freed|size) }}</span>
+</div>
+{%- if run.active %}
+<progress class="run-progress" max="{{ run.total }}" value="{{ run.handled }}" aria-label="{{ t('storage.run_progress') }}" data-run-progress>{{ run.pct }}%</progress>
+<p class="muted">{{ t("storage.run_note") }} <a href="/admin/storage" data-run-reload>{{ t("storage.run_reload") }}</a></p>
+{%- else %}
+<p class="muted">{{ t("storage.run_result", done=run.done, skipped=run.skipped, size=run.freed|size) }}</p>
+{%- if run.status == "failed" and (run.error_key or run.error) %}
+<p class="run-error">{{ t("storage.run_reason") }} {% if run.error_key %}{{ t(run.error_key) }}{% else %}{{ run.error }}{% endif %}</p>
+{%- endif %}
+{%- endif %}
+</section>
+{%- endif %}
+
+<section class="card storage-tools">
+<h2>{{ t("storage.cleanup") }}</h2>
+<ul class="tool-list">
+{%- for tool in tools %}
+<li class="tool-row">
+<div class="tool-text"><strong>{{ t("storage.tool." ~ tool.code) }}</strong><span class="tool-desc">{{ t("storage.desc." ~ tool.code) }}</span></div>
+<span class="tool-frees">{% if tool.view_only %}{{ t("storage.view_only") }}{% else %}{{ t("storage.frees", size=tool.frees|size) }}{% endif %}</span>
+{%- if run and run.active and not tool.view_only %}
+<span class="button is-disabled" aria-disabled="true">{{ icon("eye") }}{{ t("storage.preview") }}</span>
+{%- else %}
+<a class="button" href="/admin/storage/{{ tool.slug }}">{{ icon("eye") }}{{ t("storage.preview") }}</a>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+<p class="muted">{{ t("storage.cleanup_footer") }}</p>
+</section>
+
+<div class="storage-side">
+<section class="card storage-card">
+<h2>{{ t("storage.backup") }}</h2>
+<p class="muted">{{ t("storage.backup_soon") }}</p>
+</section>
+<section class="card storage-card">
+<h2>{{ t("storage.alerts") }}</h2>
+<dl class="info-rows">
+<div class="info-row"><dt>{{ t("storage.alerts_email") }}</dt><dd>{% if alerts.email and alerts.email_to %}{{ alerts.email_to }}{% else %}{{ t("storage.alerts_off") }}{% endif %}</dd></div>
+<div class="info-row"><dt>{{ t("storage.alerts_telegram") }}</dt><dd>{% if alerts.telegram and alerts.telegram_chat %}{{ t("storage.alerts_chat", chat=alerts.telegram_chat) }}{% else %}{{ t("storage.alerts_off") }}{% endif %}</dd></div>
+</dl>
+<a class="storage-link" href="/admin/settings/alerts">{{ t("storage.alerts_link") }}</a>
+</section>
+</div>
+{% endblock %}

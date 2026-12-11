@@ -1,6 +1,7 @@
 //! Saved versions of a rich-text post.
 
-use sqlx::SqliteExecutor;
+use anyhow::Context;
+use sqlx::{SqliteConnection, SqliteExecutor};
 
 /// A revision as stored.
 #[derive(Clone, Debug, sqlx::FromRow)]
@@ -150,6 +151,114 @@ pub async fn list(
     .bind(post_id)
     .fetch_all(db)
     .await?)
+}
+
+/// The text bytes of a revision (`content_json` + `body_html` +
+/// `body_text`, in bytes, not characters).
+const TEXT_BYTES: &str = "(length(CAST(content_json AS BLOB)) \
+     + length(CAST(body_html AS BLOB)) + length(CAST(body_text AS BLOB)))";
+
+/// SQL rows `(post_id, bytes, kind)` (`kind`: `text` for a revision,
+/// `html` for a version), keeping `?1` per post, of posts not in
+/// the trash:
+/// - each old manual revision: past the `?1` newest manual ones of its
+///   post and not the post's current revision (the autosave is never one);
+/// - each old HTML version: past the `?1` newest and not the live one.
+fn old_rows() -> String {
+    format!(
+        "SELECT r.post_id, r.bytes, 'text' AS kind FROM (\
+           SELECT r.id, r.post_id, {TEXT_BYTES} AS bytes, \
+             ROW_NUMBER() OVER (PARTITION BY r.post_id ORDER BY r.id DESC) AS pos \
+           FROM post_revisions r WHERE r.is_autosave = 0) r \
+         JOIN posts p ON p.id = r.post_id \
+         WHERE r.pos > ?1 AND r.id IS NOT p.current_revision_id AND p.deleted_at IS NULL \
+         UNION ALL \
+         SELECT v.post_id, v.size_bytes AS bytes, 'html' AS kind FROM (\
+           SELECT v.id, v.post_id, v.size_bytes, \
+             ROW_NUMBER() OVER (PARTITION BY v.post_id ORDER BY v.version DESC) AS pos \
+           FROM html_page_versions v) v \
+         JOIN posts p ON p.id = v.post_id \
+         WHERE v.pos > ?1 AND v.id IS NOT p.current_html_version_id AND p.deleted_at IS NULL"
+    )
+}
+
+/// A post with old revisions or versions to delete.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct PrunablePost {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    /// How many revisions (text) or versions (HTML) would go.
+    pub count: i64,
+    /// Their text bytes, or the versions' `size_bytes`.
+    pub bytes: i64,
+}
+
+/// The posts not in the trash with more than `keep` manual revisions or
+/// versions (beside the current one), with what would go.
+pub async fn prunable_posts(
+    db: impl SqliteExecutor<'_>,
+    keep: i64,
+) -> anyhow::Result<Vec<PrunablePost>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.id, p.title, p.kind, COUNT(*) AS count, SUM(o.bytes) AS bytes \
+         FROM ({}) o JOIN posts p ON p.id = o.post_id GROUP BY p.id",
+        old_rows()
+    )))
+    .bind(keep)
+    .fetch_all(db)
+    .await
+    .context("cannot list the old revisions")
+}
+
+/// What [`prunable_posts`] would free in all, in one aggregate: the
+/// revisions' text bytes (stored in the database) and the versions'
+/// `size_bytes` (stored under `pages/`).
+pub async fn prunable_bytes(db: impl SqliteExecutor<'_>, keep: i64) -> anyhow::Result<(i64, i64)> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COALESCE(SUM(CASE WHEN o.kind = 'text' THEN o.bytes END), 0), \
+                COALESCE(SUM(CASE WHEN o.kind = 'html' THEN o.bytes END), 0) \
+         FROM ({}) o",
+        old_rows()
+    )))
+    .bind(keep)
+    .fetch_one(db)
+    .await
+    .context("cannot sum the old revisions")
+}
+
+/// Delete the manual revisions of post `post_id` past its `keep` newest
+/// manual ones, never its current revision nor the autosave (the rule is
+/// in the statement itself); returns how many went and their text bytes.
+pub async fn delete_old(
+    conn: &mut SqliteConnection,
+    post_id: i64,
+    keep: i64,
+) -> anyhow::Result<(u64, u64)> {
+    let bytes: Vec<i64> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM post_revisions WHERE post_id = ?1 AND is_autosave = 0 \
+           AND id IS NOT (SELECT current_revision_id FROM posts WHERE id = ?1) \
+           AND id NOT IN (SELECT id FROM post_revisions \
+             WHERE post_id = ?1 AND is_autosave = 0 ORDER BY id DESC LIMIT ?2) \
+         RETURNING {TEXT_BYTES}"
+    )))
+    .bind(post_id)
+    .bind(keep)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("cannot delete the old revisions of post {post_id}"))?;
+    let freed = bytes.iter().map(|b| u64::try_from(*b).unwrap_or(0)).sum();
+    Ok((bytes.len() as u64, freed))
+}
+
+/// The `content_json` of every revision of post `post_id` (the autosave
+/// included).
+pub async fn contents(conn: &mut SqliteConnection, post_id: i64) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar("SELECT content_json FROM post_revisions WHERE post_id = ?")
+        .bind(post_id)
+        .fetch_all(&mut *conn)
+        .await
+        .with_context(|| format!("cannot read the revisions of post {post_id}"))
 }
 
 #[cfg(test)]

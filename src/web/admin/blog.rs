@@ -543,7 +543,7 @@ pub(super) async fn render(
             ..body
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 

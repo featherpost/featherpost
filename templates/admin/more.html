@@ -7,7 +7,7 @@
 {#- Literal paths only: the hrefs below are printed with |safe. -#}
 <nav class="list" aria-label="{{ t('nav.more_label') }}">
 {%- for key, href in [["blog", "/admin/blog"], ["storage", "/admin/storage"], ["settings", "/admin/settings"]] %}
-<a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
+<a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}{% if key == "storage" and storage_nav is defined and storage_nav %} <span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {%- endfor %}
 </nav>
 <form method="post" action="/admin/logout">

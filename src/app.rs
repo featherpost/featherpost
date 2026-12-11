@@ -21,7 +21,11 @@ use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
+use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::html_posts::HtmlParts;
+use crate::services::notifications::{NotifyParts, NotifySource};
+use crate::services::senders::{RealSenders, Senders};
+use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};
 use crate::web;
 use fp_theme::Theme;
@@ -56,6 +60,21 @@ pub struct AppState {
     /// Wakes the media job (`jobs::media_variants`): notify it after a
     /// commit that stored media.
     pub media_jobs: Arc<tokio::sync::Notify>,
+    /// The last storage snapshot (`jobs::storage`), loaded at start from
+    /// the `storage_snapshot` setting.
+    pub storage_snapshot: Arc<RwLock<Option<Snapshot>>>,
+    /// A fixed reading instead of statvfs; tests only.
+    pub disk_probe: Arc<RwLock<Option<DiskUsage>>>,
+    /// Held while the disk alert rule runs: one evaluator at a time.
+    pub alert_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Wakes the notification sender: notify it after a commit that queued
+    /// email or Telegram deliveries.
+    pub notify_wake: Arc<tokio::sync::Notify>,
+    /// Email and Telegram senders (configured by the environment); tests
+    /// put a fake in their place.
+    pub senders: Arc<dyn Senders>,
+    /// Wakes the cleanup runner (`jobs::cleanup`) after a run was started.
+    pub cleanup_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -68,6 +87,7 @@ impl AppState {
             Some(secret) => preview::derive_key(secret.expose()),
             None => preview::random_key(),
         };
+        let senders = RealSenders::new(&cfg).context("cannot set up the alert senders")?;
         Ok(Self {
             cfg: Arc::new(cfg),
             db,
@@ -82,7 +102,28 @@ impl AppState {
             preview_key: Arc::new(preview_key),
             pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
             media_jobs: Arc::new(tokio::sync::Notify::new()),
+            storage_snapshot: Arc::new(RwLock::new(None)),
+            disk_probe: Arc::new(RwLock::new(None)),
+            alert_lock: Arc::new(tokio::sync::Mutex::new(())),
+            notify_wake: Arc::new(tokio::sync::Notify::new()),
+            senders: Arc::new(senders),
+            cleanup_wake: Arc::new(tokio::sync::Notify::new()),
         })
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    /// Pin the disk probe to a healthy reading (10 % used), so the upload
+    /// gate and the disk alerts never depend on the machine running the
+    /// tests (as `tests/common` does). Tests that need another level set
+    /// their own reading afterwards.
+    pub(crate) fn with_healthy_disk(self) -> Self {
+        *self.disk_probe.write().unwrap() = Some(crate::services::storage::DiskUsage::new(
+            1_000_000_000_000,
+            900_000_000_000,
+        ));
+        self
     }
 }
 
@@ -100,6 +141,22 @@ impl AppState {
             .await
             .context("cannot read the active theme setting")?;
         parts.set_active(theme);
+        // A run cut off by the last stop is not resumed: its items already
+        // done stay done; the runner starts after this.
+        let interrupted = cleanup::interrupt_running(&state.db)
+            .await
+            .context("cannot close the interrupted cleanup runs")?;
+        if interrupted > 0 {
+            tracing::warn!(
+                interrupted,
+                "cleanup runs left running were marked interrupted"
+            );
+        }
+        let snapshot = storage::load(&state.db).await;
+        *state
+            .storage_snapshot
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = snapshot;
         Ok(state)
     }
 
@@ -148,6 +205,58 @@ impl AppState {
             media_dir: self.cfg.media_dir(),
             media_jobs: self.media_jobs.as_ref(),
         }
+    }
+
+    /// The parts of the state the storage monitor works on.
+    pub fn storage_parts(&self) -> StorageParts<'_> {
+        StorageParts {
+            db: &self.db,
+            data_dir: &self.cfg.data_dir,
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            database_path: &self.cfg.database_path,
+            snapshot: &self.storage_snapshot,
+            probe: &self.disk_probe,
+            alert_lock: &self.alert_lock,
+            wake: &self.notify_wake,
+            senders: self.senders.as_ref(),
+        }
+    }
+
+    /// The parts of the state the cleanup tools work on.
+    pub fn cleanup_parts(&self) -> CleanupParts<'_> {
+        CleanupParts {
+            db: &self.db,
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            database_path: &self.cfg.database_path,
+            pages: self.pages.as_ref(),
+            wake: &self.cleanup_wake,
+            decode_budget: crate::services::variants::DecodeBudget::from_mib(
+                self.cfg.media_decode_budget_mib,
+            ),
+        }
+    }
+
+    /// The parts of the state the notification sender works on.
+    pub fn notify_parts(&self) -> NotifyParts<'_> {
+        NotifyParts {
+            db: &self.db,
+            senders: self.senders.as_ref(),
+            wake: &self.notify_wake,
+            admin_base: self.admin_base(),
+        }
+    }
+
+    /// `https://{host}` of the admin for links sent outside (the admin
+    /// host in split mode, the one host in single mode); `None` locally.
+    pub fn admin_base(&self) -> Option<String> {
+        let host = match self.cfg.mode {
+            DeployMode::Split => self.cfg.admin_host.as_deref(),
+            DeployMode::Single => self.cfg.public_host.as_deref(),
+            DeployMode::Local => None,
+        };
+        host.map(|host| format!("https://{host}"))
     }
 
     /// The data folders the maintenance job sweeps.
@@ -200,6 +309,24 @@ impl AppState {
     fn setup_token_slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         // The slot holds a plain string; a poisoned lock still holds a usable value.
         self.setup_token.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl StorageSource for AppState {
+    fn storage_parts(&self) -> StorageParts<'_> {
+        AppState::storage_parts(self)
+    }
+}
+
+impl CleanupSource for AppState {
+    fn cleanup_parts(&self) -> CleanupParts<'_> {
+        AppState::cleanup_parts(self)
+    }
+}
+
+impl NotifySource for AppState {
+    fn notify_parts(&self) -> NotifyParts<'_> {
+        AppState::notify_parts(self)
     }
 }
 

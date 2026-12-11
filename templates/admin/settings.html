@@ -64,6 +64,87 @@
 </form>
 </div>
 </section>
+{%- elif current == "alerts" %}
+<section class="card section" id="alerts">
+<div class="section-head"><h2 class="section-title">{{ t("settings.alerts") }}</h2><span class="muted">{{ t("settings.alerts_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/alerts">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if alerts_error %}<p class="alert" role="alert">{{ t(alerts_error) }}</p>{% endif %}
+<div class="alert-channel">
+<label class="check-row"><input type="checkbox" name="email_enabled" value="on"{% if alerts.email_enabled %} checked{% endif %}{% if not alerts.email_configured %} disabled aria-describedby="email-off-hint"{% endif %}><span>{{ t("settings.alerts_email") }}</span></label>
+{%- if not alerts.email_configured %}
+{% if alerts.email_enabled %}<input type="hidden" name="email_enabled" value="on">{% endif %}
+<span class="hint" id="email-off-hint">{{ t("settings.alerts_no_smtp") }}</span>
+{%- endif %}
+<div class="field">
+<label for="email_to">{{ t("settings.alerts_email_to") }}</label>
+<input id="email_to" name="email_to" type="text" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="2600" value="{{ alerts.email_to }}" aria-describedby="email-to-hint">
+<span class="hint" id="email-to-hint">{{ t("settings.alerts_email_to_hint") }}</span>
+</div>
+</div>
+<div class="alert-channel section-split">
+<label class="check-row"><input type="checkbox" name="telegram_enabled" value="on"{% if alerts.telegram_enabled %} checked{% endif %}{% if not alerts.telegram_configured %} disabled aria-describedby="telegram-off-hint"{% endif %}><span>Telegram</span></label>
+{%- if not alerts.telegram_configured %}
+{% if alerts.telegram_enabled %}<input type="hidden" name="telegram_enabled" value="on">{% endif %}
+<span class="hint" id="telegram-off-hint">{{ t("settings.alerts_no_bot") }}</span>
+{%- endif %}
+<div class="field-grid field-grid-2">
+<div class="field">
+<label for="telegram_chat">{{ t("settings.alerts_chat") }}</label>
+<input id="telegram_chat" name="telegram_chat" type="text" autocapitalize="none" spellcheck="false" maxlength="33" value="{{ alerts.telegram_chat }}" aria-describedby="chat-hint">
+<span class="hint" id="chat-hint">{{ t("settings.alerts_chat_hint") }}</span>
+</div>
+<div class="field">
+<label for="telegram_thread">{{ t("settings.alerts_thread") }}</label>
+<input id="telegram_thread" name="telegram_thread" type="text" inputmode="numeric" maxlength="10" value="{{ alerts.telegram_thread }}" aria-describedby="thread-hint">
+<span class="hint" id="thread-hint">{{ t("settings.alerts_thread_hint") }}</span>
+</div>
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+<dl class="info-rows section-split">
+<div class="info-row"><dt>{{ t("settings.alerts_thresholds") }}</dt><dd>{{ t("settings.alerts_thresholds_value") }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.alerts_resend") }}</dt><dd>{{ t("settings.alerts_resend_value") }}</dd></div>
+</dl>
+<form class="section-split alert-test" method="post" action="/admin/settings/alerts/test">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- if test_results %}
+<ul class="test-results" role="status">
+{%- for line in test_results %}
+<li class="{{ 'test-ok' if line.ok else 'test-failed' }}">{{ icon("check" if line.ok else "close", 16) }}<span>{{ line.text }}</span></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<button class="button" type="submit">{{ icon("send") }}{{ t("settings.alerts_test") }}</button>
+<span class="hint">{{ t("settings.alerts_test_hint") }}</span>
+</form>
+</section>
+{%- elif current == "system" %}
+<section class="card section" id="system">
+<div class="section-head"><h2 class="section-title">{{ t("settings.system") }}</h2><span class="muted">{{ t("settings.system_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/system">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="alert-channel">
+<label class="check-row"><input type="checkbox" name="update_check" value="on"{% if system.update_check %} checked{% endif %} aria-describedby="update-check-hint"><span>{{ t("settings.system_update_check") }}</span></label>
+<span class="hint" id="update-check-hint">{{ t("settings.system_update_hint") }}</span>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+<dl class="info-rows system-rows section-split">
+<div class="info-row"><dt>{{ t("settings.system_version") }}<span class="system-note">
+{%- if system.status.kind == "available" %}<a href="{{ system.status.url }}" rel="noopener noreferrer" target="_blank">{{ t("settings.system_available", version=system.status.version) }}</a>
+{%- elif system.status.kind == "latest" %}{{ t("settings.system_up_to_date", time=system.status.time) }}
+{%- elif system.status.kind == "failed" %}{{ t("settings.system_failed") }}
+{%- else %}{{ t("settings.system_unchecked") }}{% endif -%}
+</span></dt><dd>{{ system.version }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.system_mode") }}<code class="system-note">DEPLOY_MODE</code></dt><dd>{{ system.mode }}</dd></div>
+{%- for host in system.hosts %}
+<div class="info-row"><dt>{{ host.label }}<code class="system-note">{{ host.var }}</code></dt><dd>{{ host.value }}</dd></div>
+{%- endfor %}
+<div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
+</dl>
+</section>
 {%- else %}
 <section class="card section" id="appearance">
 <div class="section-head"><h2 class="section-title">{{ t("settings.appearance") }}</h2><span class="muted">{{ t("settings.appearance_desc") }}</span></div>

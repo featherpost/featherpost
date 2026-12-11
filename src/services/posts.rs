@@ -13,6 +13,7 @@ use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
 use crate::services::html_posts::{self, HtmlView};
 use crate::services::media;
+use crate::services::notifications::{self, Channels, Severity};
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
@@ -499,10 +500,12 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 
 /// Delete a trashed post for good, with its revisions and tag links. An
 /// HTML post also loses its versions and, once the rows are gone, its
-/// files in `pages_dir` (`DATA_DIR/pages`). Media the post used that no
-/// other post uses (in any revision) are deleted too, their files in
-/// `media_dir` (`DATA_DIR/media`) after the commit, unless a media row
-/// names the file again by then (an import stored the same bytes).
+/// files in `pages_dir` (`DATA_DIR/pages`). Media the post used (in any
+/// revision, or as its cover) that no other post uses (in any revision, or
+/// as its cover) are deleted too, their files in `media_dir`
+/// (`DATA_DIR/media`) after the commit, unless a media row names the file
+/// again by then (an import stored the same bytes). Audited as
+/// `post.purged` by `actor`.
 pub async fn purge(
     db: &Db,
     pages_dir: &Path,
@@ -510,16 +513,32 @@ pub async fn purge(
     actor: &User,
     id: i64,
 ) -> Result<(), ServiceError> {
+    purge_as(db, pages_dir, media_dir, Some(actor.id), id).await
+}
+
+/// [`purge`] on behalf of user `actor` (`None`: no user, e.g. a cleanup
+/// run whose starter was deleted).
+pub async fn purge_as(
+    db: &Db,
+    pages_dir: &Path,
+    media_dir: &Path,
+    actor: Option<i64>,
+    id: i64,
+) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = trashed_post(&mut tx, id).await?;
     repo::posts::unindex(&mut *tx, id).await?;
-    // The cover is one of the post's references: let it go with them.
+    // The cover is one of the post's references: let it go with them
+    // (recorded first, for a cover set without one).
+    if let Some(cover) = post.cover_media_id {
+        repo::media::add_ref(&mut *tx, id, cover).await?;
+    }
     repo::posts::set_cover(&mut *tx, id, None).await?;
     let unused_media = media::release_for_purge(&mut tx, id).await?;
     repo::posts::delete(&mut *tx, id).await?;
     audit(
         &mut tx,
-        Some(actor.id),
+        actor,
         "post.purged",
         id,
         json!({
@@ -539,7 +558,8 @@ pub async fn purge(
 }
 
 /// Publish every scheduled post whose time has come (called by the
-/// scheduler). Returns the IDs published.
+/// scheduler), with one in-admin notification per post. Returns the IDs
+/// published.
 pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let due = repo::posts::due_scheduled(&mut *tx, &db::timestamp(now)).await?;
@@ -554,6 +574,15 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
             "post.published",
             id,
             json!({ "by": "scheduler" }),
+        )
+        .await?;
+        notifications::raise(
+            &mut tx,
+            "post.scheduled_published",
+            Severity::Info,
+            &json!({ "id": id, "title": post.title }),
+            false,
+            &Channels::default(),
         )
         .await?;
     }

@@ -169,7 +169,7 @@ async fn render(
             setup_hint => setup_hint,
         },
     };
-    super::render_page(state, headers, page)
+    super::render_page(state, headers, page).await
 }
 
 #[derive(Deserialize)]

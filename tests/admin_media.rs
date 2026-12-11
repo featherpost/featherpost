@@ -763,3 +763,57 @@ async fn upload_refusals_are_not_hidden_behind_the_phone_sheet() {
     let (_, body) = page(&app, &cookie, "?id=1").await;
     assert!(body.contains("media-panel is-open"), "{body}");
 }
+
+/// Fix the disk reading at 96 % used (blocked).
+fn disk_full(app: &TestApp) {
+    use featherpost::services::storage::DiskUsage;
+    *app.state.disk_probe.write().unwrap() = Some(DiskUsage::new(100_000_000_000, 4_000_000_000));
+}
+
+#[tokio::test]
+async fn a_full_disk_refuses_library_uploads_with_a_link_to_storage() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    disk_full(&app);
+    let (status, _, body) = upload_files(&app, &cookie, &[("a.png", &png_image(40, 30, 1))]).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        body.contains(
+            "The disk is almost full (96%). Free some space under Storage to upload again."
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<a href="/admin/storage">Open Storage</a>"#),
+        "{body}"
+    );
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    assert!(
+        std::fs::read_dir(app.state.cfg.media_dir())
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true)
+    );
+}
+
+#[tokio::test]
+async fn a_full_disk_still_takes_the_logo() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    disk_full(&app);
+    let (status, headers, body) = post_multipart(
+        &app,
+        HOST,
+        "/admin/settings/logo",
+        &cookie,
+        Some(CSRF),
+        "logo.png",
+        &png(200, 50),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers["location"], "/admin/blog/logo?saved=logo");
+}

@@ -2,7 +2,9 @@
 
 use fp_theme::archive::ArchiveError;
 
+pub mod alerts;
 pub mod auth;
+pub mod cleanup;
 pub mod dashboard;
 pub mod fonts;
 pub mod html_posts;
@@ -12,14 +14,18 @@ pub mod import;
 pub mod library;
 pub mod media;
 pub(crate) mod media_html;
+pub mod notifications;
 pub mod posts;
 pub mod search;
+pub mod senders;
 pub mod settings;
 pub mod site_images;
 pub mod slugs;
 pub mod staging;
+pub mod storage;
 pub mod tags;
 pub mod themes;
+pub mod updates;
 pub mod users;
 pub mod variants;
 
@@ -56,6 +62,10 @@ pub enum ServiceError {
         key: &'static str,
         detail: Option<String>,
     },
+    /// The data disk is at the blocked level: uploads are refused.
+    /// `percent` is the used share shown in the message.
+    #[error("disk full: {percent}%")]
+    DiskFull { percent: u8 },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -97,6 +107,10 @@ impl From<staging::ImageWorkBusy> for ServiceError {
         }
     }
 }
+
+/// The admin catalog key shown when an upload is refused because the disk
+/// is full (`{percent}` is filled from [`ServiceError::DiskFull`]).
+pub const DISK_FULL_KEY: &str = "error.disk_full";
 
 /// The admin catalog key shown when the image work slot stayed busy.
 pub const IMAGE_BUSY_KEY: &str = "error.image_busy";

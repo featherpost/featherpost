@@ -4,6 +4,7 @@
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
 import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
+import { initStorage } from "./storage.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -178,3 +179,4 @@ import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./medi
 })();
 
 initBlogFonts(document);
+initStorage(document);

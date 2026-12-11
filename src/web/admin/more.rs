@@ -27,6 +27,6 @@ async fn show_more(
         csrf: Some(&csrf.value),
         extra: minijinja::Value::UNDEFINED,
     };
-    let html = super::render_page(&state, &headers, page)?;
+    let html = super::render_page(&state, &headers, page).await?;
     Ok(csrf.attach(html.into_response()))
 }

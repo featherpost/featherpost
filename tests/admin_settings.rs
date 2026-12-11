@@ -465,3 +465,469 @@ async fn preferences_error_shows_the_appearance_section() {
     assert!(!reply.2.contains(r#"action="/admin/settings/password""#));
     assert!(reply.2.contains(r#"data-index="false""#));
 }
+
+// --- Settings › Alerts --------------------------------------------------
+
+mod alerts {
+    use super::*;
+    use featherpost::services::notifications;
+    use featherpost::services::senders::{BoxFuture, Senders};
+    use std::sync::Arc;
+
+    /// Senders configured for both channels; Telegram fails with `fail`.
+    /// With `meet`, each send waits (at most 5 s) until the other one has
+    /// started too, and fails with "not at the same time" otherwise.
+    struct Fake {
+        fail: Option<String>,
+        meet: Option<Arc<tokio::sync::Barrier>>,
+    }
+
+    impl Fake {
+        async fn meet(&self) -> Result<(), String> {
+            match &self.meet {
+                Some(barrier) => {
+                    tokio::time::timeout(std::time::Duration::from_secs(5), barrier.wait())
+                        .await
+                        .map(|_| ())
+                        .map_err(|_| "not at the same time".to_string())
+                }
+                None => Ok(()),
+            }
+        }
+    }
+
+    impl Senders for Fake {
+        fn email_configured(&self) -> bool {
+            true
+        }
+        fn telegram_configured(&self) -> bool {
+            true
+        }
+        fn send_email<'a>(
+            &'a self,
+            _to: &'a [String],
+            _subject: &'a str,
+            _body: &'a str,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            Box::pin(self.meet())
+        }
+        fn send_telegram<'a>(
+            &'a self,
+            _chat: &'a str,
+            _thread: Option<&'a str>,
+            _text: &'a str,
+        ) -> BoxFuture<'a, Result<(), String>> {
+            let fail = self.fail.clone();
+            Box::pin(async move {
+                self.meet().await?;
+                fail.map_or(Ok(()), Err)
+            })
+        }
+        fn latest_release(
+            &self,
+        ) -> BoxFuture<'_, Result<featherpost::services::updates::Release, String>> {
+            Box::pin(async { Err("not in this test".to_string()) })
+        }
+    }
+
+    fn with_fake(app: &mut TestApp, fake: Fake) {
+        app.state.senders = Arc::new(fake);
+        app.router = featherpost::app::router(app.state.clone());
+    }
+
+    fn form(email_on: bool, to: &str, tg_on: bool, chat: &str, thread: &str) -> String {
+        let mut body = format!("_csrf={CSRF}");
+        if email_on {
+            body.push_str("&email_enabled=on");
+        }
+        body.push_str(&format!("&email_to={}", urlencoding(to)));
+        if tg_on {
+            body.push_str("&telegram_enabled=on");
+        }
+        body.push_str(&format!(
+            "&telegram_chat={}&telegram_thread={}",
+            urlencoding(chat),
+            urlencoding(thread)
+        ));
+        body
+    }
+
+    fn urlencoding(s: &str) -> String {
+        s.bytes()
+            .map(|b| match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => {
+                    (b as char).to_string()
+                }
+                _ => format!("%{b:02X}"),
+            })
+            .collect()
+    }
+
+    async fn save(app: &TestApp, cookie: &str, body: &str) -> Reply {
+        post_form(
+            app,
+            HOST,
+            "/admin/settings/alerts",
+            cookie,
+            body,
+            Some("http://localhost"),
+        )
+        .await
+    }
+
+    async fn audits(app: &TestApp, action: &str) -> Vec<serde_json::Value> {
+        let rows: Vec<String> =
+            sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = ? ORDER BY id")
+                .bind(action)
+                .fetch_all(&app.db.read)
+                .await
+                .unwrap();
+        rows.iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn saves_and_audits_counts_not_addresses() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let reply = save(
+            &app,
+            &cookie,
+            &form(
+                true,
+                "a@example.com, b@example.com",
+                true,
+                "@my_channel",
+                "42",
+            ),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(reply.1["location"], "/admin/settings/alerts?saved=alerts");
+        let stored = notifications::alert_settings(&app.db).await.unwrap();
+        assert!(stored.email_enabled && stored.telegram_enabled);
+        assert_eq!(stored.email_to, ["a@example.com", "b@example.com"]);
+        assert_eq!(stored.telegram_chat, "@my_channel");
+        assert_eq!(stored.telegram_thread, "42");
+
+        let audit = audits(&app, "settings.alerts").await;
+        assert_eq!(audit.len(), 1);
+        let detail = &audit[0];
+        assert_eq!(detail["email_count"], 2);
+        assert_eq!(detail["telegram_chat"], "@my_channel");
+        assert!(!detail.to_string().contains("example.com"), "{detail}");
+        let changed = detail["changed"].as_array().unwrap();
+        assert!(changed.iter().any(|c| c == "email_to"), "{detail}");
+
+        let reply = save(&app, &cookie, &form(false, "", true, "-1001234567890", "")).await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        let page = get_with(
+            &app,
+            HOST,
+            "/admin/settings/alerts?saved=alerts",
+            &[("cookie", cookie.as_bytes())],
+        )
+        .await;
+        assert_eq!(page.0, 200);
+        assert!(page.2.contains("-1001234567890"));
+        assert!(page.2.contains("role=\"status\""));
+    }
+
+    #[tokio::test]
+    async fn refuses_bad_values_and_stores_nothing() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let eleven: Vec<String> = (0..11).map(|i| format!("u{i}@example.com")).collect();
+        let cases = [
+            (
+                form(true, &eleven.join(","), false, "", ""),
+                "error.alert_email_count",
+            ),
+            (form(true, "a b@c.d", false, "", ""), "error.alert_email"),
+            (form(false, "", true, "@ab", ""), "error.alert_chat"),
+            (
+                form(false, "", true, "-100123", "12a"),
+                "error.alert_thread",
+            ),
+        ];
+        for (body, key) in cases {
+            let reply = save(&app, &cookie, &body).await;
+            assert_eq!(reply.0, 422, "{key}: {}", reply.2);
+            let text =
+                featherpost::render::i18n::translate(featherpost::render::i18n::Locale::En, key)
+                    .unwrap();
+            assert!(
+                reply.2.contains(&text.replace('\'', "&#x27;")),
+                "{key}: {}",
+                reply.2
+            );
+        }
+        // What was typed comes back.
+        let reply = save(&app, &cookie, &form(false, "", true, "@ab", "")).await;
+        assert!(reply.2.contains("value=\"@ab\""), "{}", reply.2);
+        assert_eq!(
+            notifications::alert_settings(&app.db).await.unwrap(),
+            notifications::AlertSettings::default()
+        );
+        assert!(audits(&app, "settings.alerts").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unconfigured_channels_are_disabled_with_a_hint() {
+        let app = app_with(&[]).await;
+        let page = get_signed_in(&app, HOST, "/admin/settings/alerts", &[]).await;
+        assert_eq!(page.0, 200);
+        let html = &page.2;
+        let email = html
+            .split("name=\"email_enabled\"")
+            .nth(1)
+            .unwrap()
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(email.contains("disabled"), "{email}");
+        assert!(html.contains("SMTP_URL"), "{html}");
+        assert!(html.contains("TELEGRAM_BOT_TOKEN"), "{html}");
+        assert!(html.contains("80"), "{html}");
+        assert!(!html.contains("style="), "inline style");
+        // The section is in the menu and the phone list.
+        assert!(html.contains("href=\"/admin/settings/alerts\""), "{html}");
+    }
+
+    #[tokio::test]
+    async fn test_send_shows_results_without_secrets_and_is_rate_limited() {
+        let mut app = app_with(&[("TELEGRAM_BOT_TOKEN", "123456:SECRET-token")]).await;
+        with_fake(
+            &mut app,
+            Fake {
+                fail: Some("chat not found".into()),
+                meet: None,
+            },
+        );
+        let cookie = signed_in(&app).await;
+        let reply = save(
+            &app,
+            &cookie,
+            &form(true, "a@example.com", true, "-1001234567890", ""),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        let test = format!("_csrf={CSRF}");
+        // A Vietnamese admin.
+        let vi = [("accept-language", b"vi".as_slice())];
+        let mut headers: Vec<(&str, &[u8])> = vec![
+            ("content-type", b"application/x-www-form-urlencoded"),
+            ("cookie", cookie.as_bytes()),
+            ("origin", b"http://localhost"),
+        ];
+        headers.extend_from_slice(&vi);
+        let reply = send(
+            &app,
+            axum::http::Method::POST,
+            HOST,
+            "/admin/settings/alerts/test",
+            &headers,
+            &test,
+            None,
+        )
+        .await;
+        assert_eq!(reply.0, 200, "{}", reply.2);
+        assert!(reply.2.contains("Đã gửi email"), "{}", reply.2);
+        assert!(
+            reply.2.contains("Telegram lỗi: chat not found"),
+            "{}",
+            reply.2
+        );
+        assert!(!reply.2.contains("SECRET"), "{}", reply.2);
+        let audit = audits(&app, "alerts.test").await;
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0]["results"]["email"]["ok"], true);
+        assert_eq!(audit[0]["results"]["telegram"]["ok"], false);
+
+        let again = send(
+            &app,
+            axum::http::Method::POST,
+            HOST,
+            "/admin/settings/alerts/test",
+            &headers,
+            &test,
+            None,
+        )
+        .await;
+        assert_eq!(again.0, 429, "{}", again.2);
+        assert!(again.2.contains("Thử lại sau 30 giây"), "{}", again.2);
+        assert_eq!(audits(&app, "alerts.test").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_send_uses_both_channels_at_the_same_time() {
+        let mut app = app_with(&[("TELEGRAM_BOT_TOKEN", "123456:SECRET-token")]).await;
+        with_fake(
+            &mut app,
+            Fake {
+                fail: None,
+                meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
+            },
+        );
+        let cookie = signed_in(&app).await;
+        let reply = save(
+            &app,
+            &cookie,
+            &form(true, "a@example.com", true, "-1001234567890", ""),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/alerts/test",
+            &cookie,
+            &format!("_csrf={CSRF}"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 200, "{}", reply.2);
+        // Sent one after the other, each would wait for the other in vain.
+        let audit = audits(&app, "alerts.test").await;
+        assert_eq!(audit[0]["results"]["email"]["ok"], true, "{audit:?}");
+        assert_eq!(audit[0]["results"]["telegram"]["ok"], true, "{audit:?}");
+    }
+}
+
+// --- Settings › System --------------------------------------------------
+
+mod system {
+    use super::*;
+
+    async fn audits(app: &TestApp) -> Vec<serde_json::Value> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT detail FROM audit_log WHERE action = 'settings.system' ORDER BY id",
+        )
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+        rows.iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect()
+    }
+
+    async fn update_check(app: &TestApp) -> Option<bool> {
+        featherpost::repo::settings::get(&app.db.read, "update_check")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn shows_the_facts_with_their_variables() {
+        let app = split_app().await;
+        let cookie = signed_in(&app).await;
+        let (status, _, body) = get_with(
+            &app,
+            "admin.example.com",
+            "/admin/settings/system",
+            &[("cookie", cookie.as_bytes())],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(env!("CARGO_PKG_VERSION")), "{body}");
+        assert!(body.contains("DATA_DIR"), "{body}");
+        // The page escapes `/` as `&#x2f;`.
+        let dir = data_dir(&app).to_string_lossy().replace('/', "&#x2f;");
+        assert!(body.contains(&format!("<dd>{dir}</dd>")), "{body}");
+        for name in [
+            "DEPLOY_MODE",
+            "PUBLIC_HOST",
+            "ADMIN_HOST",
+            "PAGES_HOST",
+            "blog.example.com",
+            "pages.example.com",
+        ] {
+            assert!(body.contains(name), "{name}: {body}");
+        }
+        // The language follows the browser here: English.
+        assert!(body.contains("Not checked for new versions"), "{body}");
+        assert!(body.contains(r#"action="/admin/settings/system""#));
+        assert!(!body.contains(r#"name="update_check" value="on" checked"#));
+    }
+
+    #[tokio::test]
+    async fn local_mode_lists_no_hosts() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("DATA_DIR"));
+        assert!(!body.contains("PAGES_HOST"), "{body}");
+        assert!(body.contains("Chưa kiểm tra bản mới"), "{body}");
+        // The phone list sums it up with the version.
+        let (_, index) = page_at(&app, &cookie, "/admin/settings").await;
+        assert!(
+            index.contains(&format!("{} · local", env!("CARGO_PKG_VERSION"))),
+            "{index}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_switch_saves_and_is_audited() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        assert_eq!(update_check(&app).await, None);
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            &format!("_csrf={CSRF}&update_check=on"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(reply.1["location"], "/admin/settings/system?saved=system");
+        assert_eq!(update_check(&app).await, Some(true));
+        let (_, body) = page_at(&app, &cookie, "/admin/settings/system?saved=system").await;
+        assert!(
+            body.contains(r#"name="update_check" value="on" checked"#),
+            "{body}"
+        );
+
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            &format!("_csrf={CSRF}"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(update_check(&app).await, Some(false));
+        let audit = audits(&app).await;
+        assert_eq!(audit.len(), 2);
+        assert_eq!(audit[0]["update_check"], true);
+        assert_eq!(audit[1]["update_check"], false);
+    }
+
+    #[tokio::test]
+    async fn the_switch_needs_the_csrf_token() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            "update_check=on",
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 403);
+        assert_eq!(update_check(&app).await, None);
+    }
+}

@@ -29,6 +29,9 @@ allow = [
 exceptions = [
     { allow = ["MPL-2.0"], crate = "cssparser" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    # CDLA-Permissive-2.0 (a permissive licence for data) only for the Mozilla
+    # root certificates that lettre and ureq use for TLS; see decision 78.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
 
 [bans]

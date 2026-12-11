@@ -35,7 +35,7 @@ use crate::services::images::{self, ImageFormat};
 use crate::services::media::jobs::{self as media_rows, PendingMedia};
 use crate::services::media::{self, valid_media_path, variant_path};
 use crate::services::staging;
-use crate::services::variants::{self, DecodeBudget, Skip};
+use crate::services::variants::{self, DecodeBudget, Skip, release_free_memory};
 
 /// Wait after a database error before trying again.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -330,17 +330,6 @@ fn write_synced(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     out.write_all(bytes)
         .and_then(|()| out.sync_all())
         .with_context(|| format!("cannot write {}", file.display()))
-}
-
-/// Return the allocator's free memory to the system (glibc keeps it per
-/// arena otherwise, which adds to the next decode's peak). No-op elsewhere.
-fn release_free_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `malloc_trim` only releases free heap pages; it takes no
-    // pointers and is safe to call from any thread.
-    unsafe {
-        libc::malloc_trim(0);
-    }
 }
 
 /// Run `f` on a blocking thread, in the current span; a panic is an error.

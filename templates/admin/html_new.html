@@ -15,7 +15,7 @@
 <p class="muted">{{ t("html.upload_text") }}</p>
 {#- Filled by admin.js when the picked file is too large to send. #}
 <div class="html-messages" id="html-upload-alerts">
-{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif %}
 </div>
 <form class="html-upload" method="post" action="/admin/posts/html/new" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">

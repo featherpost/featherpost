@@ -54,6 +54,13 @@ async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp
         .await
         .unwrap();
     let state = AppState::start(cfg, database.clone()).await.unwrap();
+    // A healthy disk (10 % used), so the upload gate and the disk alerts
+    // never depend on the machine running the tests; tests that need
+    // another level set their own reading.
+    *state.disk_probe.write().unwrap() = Some(services::storage::DiskUsage::new(
+        1_000_000_000_000,
+        900_000_000_000,
+    ));
     let router = app::router(state.clone());
     TestApp {
         router,

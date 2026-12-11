@@ -312,3 +312,34 @@ async fn signed_out_is_401() {
     let reply = api(&app, Method::PATCH, "/api/v1/media/1", "", r#"{"alt":"x"}"#).await;
     assert_eq!(reply.0, 401);
 }
+
+fn probe(app: &TestApp, total: u64, free: u64) {
+    use featherpost::services::storage::DiskUsage;
+    *app.state.disk_probe.write().unwrap() = Some(DiskUsage::new(total, free));
+}
+
+#[tokio::test]
+async fn upload_on_a_full_disk_is_507_disk_full() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    // 96 % used, then 50 % used with only 400 MB free.
+    for (total, free, percent) in [
+        (100_000_000_000, 4_000_000_000, 96),
+        (800_000_000, 400_000_000, 50),
+    ] {
+        probe(&app, total, free);
+        let reply = upload(&app, &cookie, true, &[("a.jpg", &jpeg(40, 30))]).await;
+        assert_eq!(reply.0, 507, "{}", reply.2);
+        assert_eq!(code(&reply), "disk_full");
+        // The used percent travels with the code, for the editor's message.
+        assert_eq!(json_of(&reply)["error"]["percent"], percent, "{}", reply.2);
+    }
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM media")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    // The CSRF check still comes first.
+    let reply = upload(&app, &cookie, false, &[("a.jpg", &jpeg(40, 30))]).await;
+    assert_eq!(reply.0, 403, "{}", reply.2);
+}

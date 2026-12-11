@@ -1,89 +1,28 @@
-//! Admin error pages and the sections that arrive in a later version.
+//! Admin error pages and the unknown-path 404.
 
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{any, get};
-use axum::{Extension, extract::OriginalUri};
+use axum::routing::any;
 use minijinja::context;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::web::extract::CurrentUser;
 use crate::web::middleware::peek_session_user;
 
 use super::{Page, render_page};
 
-/// A section that has a nav item but no page yet.
-struct ComingSoon {
-    path: &'static str,
-    /// Catalog name: `nav.<section>` and `coming.hint.<section>`.
-    section: &'static str,
-    version: &'static str,
-    /// Item to highlight in the sidebar ("" for none).
-    sidebar: &'static str,
-    /// Item to highlight in the mobile tab bar.
-    tab: &'static str,
-}
-
-const COMING_SOON: [ComingSoon; 2] = [
-    // Storage is under "More" on mobile.
-    ComingSoon {
-        path: "/admin/storage",
-        section: "storage",
-        version: "v0.3",
-        sidebar: "storage",
-        tab: "more",
-    },
-    // Notifications open from the bell, not from the sidebar.
-    ComingSoon {
-        path: "/admin/notifications",
-        section: "notifications",
-        version: "v0.3",
-        sidebar: "",
-        tab: "more",
-    },
-];
-
-/// Routes for the coming-later sections and the unknown-path 404.
-/// Needs a session: merged into the protected router.
+/// The unknown-path 404. Needs a session: merged into the protected
+/// router.
 pub(crate) fn routes() -> Router<AppState> {
-    let mut router = Router::new();
-    for section in &COMING_SOON {
-        router = router.route(section.path, get(coming_soon));
-    }
     // Static routes win over this wildcard, so it only sees unknown paths.
-    router.route("/admin/{*rest}", any(unknown))
+    Router::new().route("/admin/{*rest}", any(unknown))
 }
 
 async fn unknown() -> AppError {
     AppError::NotFound
-}
-
-async fn coming_soon(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    OriginalUri(uri): OriginalUri,
-    headers: HeaderMap,
-) -> Result<Response, AppError> {
-    let soon = COMING_SOON
-        .iter()
-        .find(|soon| soon.path == uri.path())
-        .ok_or(AppError::NotFound)?;
-    let page = Page {
-        template: "coming_soon.html",
-        active: soon.sidebar,
-        user: Some(&current),
-        csrf: None,
-        extra: context! {
-            section => soon.section,
-            version => soon.version,
-            tab_active => soon.tab,
-        },
-    };
-    Ok(render_page(&state, &headers, page)?.into_response())
 }
 
 /// Turn the plain-text error bodies of the admin into a localised page with
@@ -135,7 +74,7 @@ async fn error_page(state: &AppState, headers: &HeaderMap, status: StatusCode) -
         csrf: None,
         extra: context! { status => status.as_u16(), signed_in => user.is_some() },
     };
-    let html = render_page(state, headers, page).ok()?;
+    let html = render_page(state, headers, page).await.ok()?;
     Some((status, html).into_response())
 }
 
@@ -143,6 +82,7 @@ async fn error_page(state: &AppState, headers: &HeaderMap, status: StatusCode) -
 mod tests {
     use super::*;
     use axum::body::Body;
+    use axum::routing::get;
 
     fn plain(status: StatusCode, text: &'static str) -> Response {
         (
@@ -181,7 +121,10 @@ mod tests {
         let database = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
             .unwrap();
-        (dir, AppState::new(cfg, database).unwrap())
+        (
+            dir,
+            AppState::new(cfg, database).unwrap().with_healthy_disk(),
+        )
     }
 
     async fn text(res: Response) -> String {

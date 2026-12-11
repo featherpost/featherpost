@@ -578,3 +578,26 @@ async fn get_on_post_only_theme_addresses_redirects_to_the_section() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_full_disk_refuses_theme_uploads() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    *app.state.disk_probe.write().unwrap() = Some(featherpost::services::storage::DiskUsage::new(
+        100_000_000_000,
+        4_000_000_000,
+    ));
+    let (status, _, body) = upload(&app, &cookie, &theme_zip("paper", "1.0.0")).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body.contains("The disk is almost full (96%)."), "{body}");
+    assert!(
+        body.contains(r#"<a href="/admin/storage">Open Storage</a>"#),
+        "{body}"
+    );
+    assert!(
+        repo::themes::find(&app.db.read, "paper", "1.0.0")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}

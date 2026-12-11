@@ -21,6 +21,7 @@ use fp_theme::{BUILTIN_NAME, Theme, ThemeLoadError, valid_name, valid_version};
 
 use crate::db::Db;
 use crate::repo;
+use crate::services::notifications::{self, Channels, Severity};
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, archive_key, staging};
 
@@ -388,6 +389,15 @@ async fn commit_install(
                 "files": staged.file_count,
                 "sha256": staged.sha256,
             }),
+        )
+        .await?;
+        notifications::raise(
+            &mut tx,
+            "theme.installed",
+            Severity::Info,
+            &json!({ "name": name, "version": version }),
+            false,
+            &Channels::default(),
         )
         .await?;
         tx.commit().await.map_err(anyhow::Error::from)?;
