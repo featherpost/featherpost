@@ -1,0 +1,430 @@
+//! The storage monitor: how full the data disk is, its level, and what the
+//! blog's own files take (the snapshot shown by the admin and refreshed by
+//! `jobs::storage`).
+//!
+//! - The disk reading is `statvfs` on `DATA_DIR`: `free` is the space
+//!   unprivileged users may still write (`f_bavail`), `used = total - free`.
+//! - The level uses the exact ratio; the percent shown is floored.
+//! - The parts come from a walk of `media/` and `pages/` (symlinks are
+//!   never followed) and a few queries: the trash share is moved out of
+//!   images and HTML posts.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+
+use anyhow::Context;
+
+use crate::db::Db;
+use crate::repo;
+use crate::services::media::files_of;
+
+/// The setting holding the last snapshot (JSON).
+pub const SNAPSHOT_KEY: &str = "storage_snapshot";
+
+/// Below this many free bytes the disk is [`Level::Blocked`] whatever its
+/// percent (500 MB, decimal).
+pub const MIN_FREE: u64 = 500_000_000;
+
+/// One reading of the data disk, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiskUsage {
+    pub total: u64,
+    /// Available to unprivileged users (`f_bavail`).
+    pub free: u64,
+    /// `total - free`.
+    pub used: u64,
+}
+
+impl DiskUsage {
+    /// A reading of `total` bytes with `free` available.
+    pub fn new(total: u64, free: u64) -> Self {
+        Self {
+            total,
+            free,
+            used: total.saturating_sub(free),
+        }
+    }
+
+    /// Used share of the disk, floored to a whole percent (0 for an empty
+    /// total).
+    pub fn percent(&self) -> u8 {
+        if self.total == 0 {
+            return 0;
+        }
+        let p = u128::from(self.used) * 100 / u128::from(self.total);
+        u8::try_from(p.min(100)).unwrap_or(100)
+    }
+
+    /// `used / total >= percent / 100`, exactly.
+    fn at_least(&self, percent: u128) -> bool {
+        u128::from(self.used) * 100 >= u128::from(self.total) * percent
+    }
+}
+
+/// How full the disk is, lowest first.
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    /// Below 80 %.
+    Ok,
+    /// From 80 %.
+    Warning,
+    /// From 90 %.
+    Critical,
+    /// From 95 %, or less than [`MIN_FREE`] bytes free: uploads are refused.
+    Blocked,
+}
+
+impl Level {
+    /// The stored form (settings, notification params).
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Warning => "warning",
+            Self::Critical => "critical",
+            Self::Blocked => "blocked",
+        }
+    }
+
+    /// The level of a stored code.
+    pub fn from_code(code: &str) -> Option<Level> {
+        match code {
+            "ok" => Some(Self::Ok),
+            "warning" => Some(Self::Warning),
+            "critical" => Some(Self::Critical),
+            "blocked" => Some(Self::Blocked),
+            _ => None,
+        }
+    }
+}
+
+/// The level of a reading, from the exact used ratio and the free bytes.
+/// A reading with no total (nothing known) is [`Level::Ok`].
+pub fn level(usage: &DiskUsage) -> Level {
+    if usage.total == 0 {
+        Level::Ok
+    } else if usage.free < MIN_FREE || usage.at_least(95) {
+        Level::Blocked
+    } else if usage.at_least(90) {
+        Level::Critical
+    } else if usage.at_least(80) {
+        Level::Warning
+    } else {
+        Level::Ok
+    }
+}
+
+/// Read the disk holding `path`.
+pub fn disk_usage(path: &Path) -> std::io::Result<DiskUsage> {
+    let st = rustix::fs::statvfs(path)?;
+    let total = st.f_blocks.saturating_mul(st.f_frsize);
+    let free = st.f_bavail.saturating_mul(st.f_frsize);
+    Ok(DiskUsage::new(total, free))
+}
+
+/// What the blog's files take, in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Parts {
+    /// `media/`, minus the trash share.
+    pub images: u64,
+    /// `pages/`, minus the trash share.
+    pub html: u64,
+    /// The page files of trashed HTML posts and the images only trashed
+    /// posts use.
+    pub trash: u64,
+    /// What the old-revisions cleanup would delete (an estimate).
+    pub revisions: u64,
+    /// The database file with its `-wal` and `-shm`.
+    pub database: u64,
+    /// Disk used minus all of the above, floored at 0.
+    pub other: u64,
+}
+
+/// One measurement.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Snapshot {
+    pub disk: DiskUsage,
+    pub level: Level,
+    /// `None` when only the disk was read (the walk is skipped).
+    pub parts: Option<Parts>,
+    /// RFC 3339 UTC.
+    pub measured_at: String,
+}
+
+/// The parts of the state the storage monitor works on.
+pub struct StorageParts<'a> {
+    pub db: &'a Db,
+    pub data_dir: &'a Path,
+    pub media_dir: PathBuf,
+    pub pages_dir: PathBuf,
+    pub database_path: &'a Path,
+    /// The last snapshot, in memory.
+    pub snapshot: &'a RwLock<Option<Snapshot>>,
+    /// A fixed reading instead of statvfs; tests only.
+    pub probe: &'a RwLock<Option<DiskUsage>>,
+    /// Held while the disk alert rule runs: one evaluator at a time.
+    pub alert_lock: &'a tokio::sync::Mutex<()>,
+}
+
+/// What owns the storage monitor's state (the application state): the
+/// job works on any such owner.
+pub trait StorageSource {
+    /// The parts the monitor works on.
+    fn storage_parts(&self) -> StorageParts<'_>;
+}
+
+/// Read the data disk (the probe when one is set).
+pub fn read_disk(parts: &StorageParts) -> std::io::Result<DiskUsage> {
+    let probe = *parts.probe.read().unwrap_or_else(|p| p.into_inner());
+    match probe {
+        Some(usage) => Ok(usage),
+        None => disk_usage(parts.data_dir),
+    }
+}
+
+/// Read the disk and work out the parts: the folders are walked on a
+/// blocking thread.
+pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
+    let trashed_html = repo::html_pages::trashed_post_ids(&parts.db.read).await?;
+    let trashed_media = repo::media::trashed_only_paths(&parts.db.read).await?;
+    // Old revisions: the cleanup tool's rule is not there yet, nothing counts.
+    let revisions = 0;
+
+    let disk = read_disk(parts).context("cannot read the data disk")?;
+    let media_dir = parts.media_dir.clone();
+    let pages_dir = parts.pages_dir.clone();
+    let database_path = parts.database_path.to_path_buf();
+    let walked = tokio::task::spawn_blocking(move || {
+        walk_parts(
+            &media_dir,
+            &pages_dir,
+            &database_path,
+            &trashed_html,
+            &trashed_media,
+        )
+    })
+    .await
+    .context("the storage walk stopped")?;
+
+    let mut found = walked;
+    found.revisions = revisions;
+    let sum = found
+        .images
+        .saturating_add(found.html)
+        .saturating_add(found.trash)
+        .saturating_add(found.revisions)
+        .saturating_add(found.database);
+    found.other = disk.used.saturating_sub(sum);
+    Ok(Snapshot {
+        disk,
+        level: level(&disk),
+        parts: Some(found),
+        measured_at: jiff::Timestamp::now().to_string(),
+    })
+}
+
+/// The file parts (all but `revisions` and `other`).
+fn walk_parts(
+    media_dir: &Path,
+    pages_dir: &Path,
+    database_path: &Path,
+    trashed_html: &[i64],
+    trashed_media: &[String],
+) -> Parts {
+    let media_total = dir_size(media_dir);
+    let mut media_trash = 0u64;
+    for path in trashed_media {
+        for file in files_of(path) {
+            media_trash = media_trash.saturating_add(file_size(&media_dir.join(file)));
+        }
+    }
+
+    // pages/<post_id>/…: sizes per post folder.
+    let mut per_post: HashMap<String, u64> = HashMap::new();
+    let mut pages_total = 0u64;
+    if let Ok(entries) = std::fs::read_dir(pages_dir) {
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let size = if kind.is_dir() {
+                dir_size(&entry.path())
+            } else if kind.is_file() {
+                entry.metadata().map(|m| m.len()).unwrap_or(0)
+            } else {
+                0
+            };
+            pages_total = pages_total.saturating_add(size);
+            per_post.insert(entry.file_name().to_string_lossy().into_owned(), size);
+        }
+    }
+    let trashed: HashSet<String> = trashed_html.iter().map(i64::to_string).collect();
+    let html_trash: u64 = per_post
+        .iter()
+        .filter(|(name, _)| trashed.contains(*name))
+        .map(|(_, size)| *size)
+        .sum();
+
+    let mut database = file_size(database_path);
+    for suffix in ["-wal", "-shm"] {
+        let mut name = database_path.as_os_str().to_owned();
+        name.push(suffix);
+        database = database.saturating_add(file_size(Path::new(&name)));
+    }
+
+    Parts {
+        images: media_total.saturating_sub(media_trash),
+        html: pages_total.saturating_sub(html_trash),
+        trash: media_trash.saturating_add(html_trash),
+        revisions: 0,
+        database,
+        other: 0,
+    }
+}
+
+/// The size of a regular file (0 for anything else or a missing file);
+/// a symlink is not followed.
+fn file_size(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_file() => meta.len(),
+        _ => 0,
+    }
+}
+
+/// The bytes of the regular files below `dir`, symlinks not followed.
+/// Unreadable entries count as 0.
+fn dir_size(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // `file_type` does not follow a symlink.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file() {
+                total = total.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+            }
+        }
+    }
+    total
+}
+
+/// Keep `snap` in memory and in the `storage_snapshot` setting.
+pub async fn store(parts: &StorageParts<'_>, snap: Snapshot) -> anyhow::Result<()> {
+    repo::settings::set(&parts.db.write, SNAPSHOT_KEY, &snap).await?;
+    *parts.snapshot.write().unwrap_or_else(|p| p.into_inner()) = Some(snap);
+    Ok(())
+}
+
+/// The last snapshot: from memory, else the stored setting (an unreadable
+/// setting is logged and ignored).
+pub async fn cached(parts: &StorageParts<'_>) -> Option<Snapshot> {
+    if let Some(snap) = parts
+        .snapshot
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+    {
+        return Some(snap);
+    }
+    let snap = load(parts.db).await?;
+    *parts.snapshot.write().unwrap_or_else(|p| p.into_inner()) = Some(snap.clone());
+    Some(snap)
+}
+
+/// The stored snapshot, if any and readable.
+pub(crate) async fn load(db: &Db) -> Option<Snapshot> {
+    match repo::settings::get::<Snapshot>(&db.read, SNAPSHOT_KEY).await {
+        Ok(snap) => snap,
+        Err(err) => {
+            tracing::warn!(error = %format!("{err:#}"), "ignoring the stored storage snapshot");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GB: u64 = 1_000_000_000;
+
+    /// A reading of `total` bytes with `used_permyriad` / 10 000 used.
+    fn at(total: u64, used_permyriad: u64) -> DiskUsage {
+        let used = total / 10_000 * used_permyriad;
+        DiskUsage::new(total, total - used)
+    }
+
+    #[test]
+    fn levels_at_every_boundary() {
+        let total = 1000 * GB;
+        assert_eq!(level(&at(total, 7_999)), Level::Ok);
+        assert_eq!(level(&at(total, 8_000)), Level::Warning);
+        assert_eq!(level(&at(total, 8_999)), Level::Warning);
+        assert_eq!(level(&at(total, 9_000)), Level::Critical);
+        assert_eq!(level(&at(total, 9_499)), Level::Critical);
+        assert_eq!(level(&at(total, 9_500)), Level::Blocked);
+    }
+
+    #[test]
+    fn the_level_uses_the_exact_ratio() {
+        // 79.9999… % is still ok, though it is close to 80.
+        let usage = DiskUsage::new(1000 * GB, 200 * GB + 1);
+        assert_eq!(level(&usage), Level::Ok);
+        assert_eq!(usage.percent(), 79);
+    }
+
+    #[test]
+    fn little_free_space_is_blocked_whatever_the_percent() {
+        assert_eq!(
+            level(&DiskUsage::new(998_000_000, 499_000_000)),
+            Level::Blocked
+        );
+        assert_eq!(
+            level(&DiskUsage::new(1_000_000_000, 500_000_000)),
+            Level::Ok
+        );
+    }
+
+    #[test]
+    fn percent_is_floored() {
+        assert_eq!(at(1000 * GB, 8_290).percent(), 82);
+        assert_eq!(DiskUsage::new(40 * GB, 7_200_000_000).percent(), 82);
+    }
+
+    #[test]
+    fn an_empty_total_is_ok_and_zero_percent() {
+        let usage = DiskUsage::new(0, 0);
+        assert_eq!(usage.percent(), 0);
+        assert_eq!(level(&usage), Level::Ok);
+    }
+
+    #[test]
+    fn level_codes_round_trip() {
+        for l in [Level::Ok, Level::Warning, Level::Critical, Level::Blocked] {
+            assert_eq!(Level::from_code(l.code()), Some(l));
+            assert_eq!(
+                serde_json::to_string(&l).unwrap(),
+                format!("\"{}\"", l.code())
+            );
+        }
+        assert_eq!(Level::from_code("nope"), None);
+        assert!(Level::Ok < Level::Warning && Level::Critical < Level::Blocked);
+    }
+
+    #[test]
+    fn the_real_disk_can_be_read() {
+        let usage = disk_usage(Path::new(".")).unwrap();
+        assert!(usage.total > 0);
+        assert_eq!(usage.used, usage.total - usage.free);
+    }
+}

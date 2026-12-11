@@ -116,6 +116,14 @@ pub async fn list(db: impl SqliteExecutor<'_>, post_id: i64) -> anyhow::Result<V
     .with_context(|| format!("cannot list the versions of post {post_id}"))
 }
 
+/// IDs of the HTML posts in the trash.
+pub async fn trashed_post_ids(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT id FROM posts WHERE kind = 'html' AND deleted_at IS NOT NULL")
+        .fetch_all(db)
+        .await
+        .context("cannot list trashed HTML posts")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

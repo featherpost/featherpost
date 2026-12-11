@@ -504,6 +504,23 @@ pub async fn delete_unused(conn: &mut SqliteConnection, id: i64) -> anyhow::Resu
     .with_context(|| format!("cannot delete media {id}"))
 }
 
+/// Paths of the images that only trashed posts use: some trashed post
+/// uses each, no live post does (as an image or as its cover).
+pub async fn trashed_only_paths(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT m.path FROM media m \
+         WHERE EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                       WHERE pm.media_id = m.id AND p.deleted_at IS NOT NULL) \
+           AND NOT EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \
+                           WHERE pm.media_id = m.id AND p.deleted_at IS NULL) \
+           AND NOT EXISTS (SELECT 1 FROM posts p \
+                           WHERE p.cover_media_id = m.id AND p.deleted_at IS NULL)",
+    )
+    .fetch_all(db)
+    .await
+    .context("cannot list the images of trashed posts")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

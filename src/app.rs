@@ -22,6 +22,7 @@ use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
 use crate::services::html_posts::HtmlParts;
+use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};
 use crate::web;
 use fp_theme::Theme;
@@ -56,6 +57,13 @@ pub struct AppState {
     /// Wakes the media job (`jobs::media_variants`): notify it after a
     /// commit that stored media.
     pub media_jobs: Arc<tokio::sync::Notify>,
+    /// The last storage snapshot (`jobs::storage`), loaded at start from
+    /// the `storage_snapshot` setting.
+    pub storage_snapshot: Arc<RwLock<Option<Snapshot>>>,
+    /// A fixed reading instead of statvfs; tests only.
+    pub disk_probe: Arc<RwLock<Option<DiskUsage>>>,
+    /// Held while the disk alert rule runs: one evaluator at a time.
+    pub alert_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -82,6 +90,9 @@ impl AppState {
             preview_key: Arc::new(preview_key),
             pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
             media_jobs: Arc::new(tokio::sync::Notify::new()),
+            storage_snapshot: Arc::new(RwLock::new(None)),
+            disk_probe: Arc::new(RwLock::new(None)),
+            alert_lock: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 }
@@ -100,6 +111,11 @@ impl AppState {
             .await
             .context("cannot read the active theme setting")?;
         parts.set_active(theme);
+        let snapshot = storage::load(&state.db).await;
+        *state
+            .storage_snapshot
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = snapshot;
         Ok(state)
     }
 
@@ -147,6 +163,20 @@ impl AppState {
             db: &self.db,
             media_dir: self.cfg.media_dir(),
             media_jobs: self.media_jobs.as_ref(),
+        }
+    }
+
+    /// The parts of the state the storage monitor works on.
+    pub fn storage_parts(&self) -> StorageParts<'_> {
+        StorageParts {
+            db: &self.db,
+            data_dir: &self.cfg.data_dir,
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            database_path: &self.cfg.database_path,
+            snapshot: &self.storage_snapshot,
+            probe: &self.disk_probe,
+            alert_lock: &self.alert_lock,
         }
     }
 
@@ -200,6 +230,12 @@ impl AppState {
     fn setup_token_slot(&self) -> std::sync::MutexGuard<'_, Option<String>> {
         // The slot holds a plain string; a poisoned lock still holds a usable value.
         self.setup_token.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+impl StorageSource for AppState {
+    fn storage_parts(&self) -> StorageParts<'_> {
+        AppState::storage_parts(self)
     }
 }
 

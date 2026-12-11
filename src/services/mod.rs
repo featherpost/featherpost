@@ -18,6 +18,7 @@ pub mod settings;
 pub mod site_images;
 pub mod slugs;
 pub mod staging;
+pub mod storage;
 pub mod tags;
 pub mod themes;
 pub mod users;

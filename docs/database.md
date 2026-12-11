@@ -152,7 +152,54 @@ ALTER TABLE media ADD COLUMN clean INTEGER NOT NULL DEFAULT 0 CHECK (clean IN (0
 CREATE INDEX media_created ON media (created_at DESC, id DESC);
 CREATE INDEX media_pending ON media (id) WHERE variants IS NULL OR clean = 0;
 ALTER TABLE posts ADD COLUMN cover_media_id INTEGER REFERENCES media(id) ON DELETE RESTRICT;
+
+-- 0011_storage_notifications.sql: in-admin notifications and their email /
+-- Telegram deliveries, storage cleanup runs, and the recompression mark.
+CREATE TABLE notifications (
+    id         INTEGER PRIMARY KEY,
+    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available
+    severity   TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
+    params     TEXT NOT NULL DEFAULT '{}',   -- JSON for the catalog strings and the link
+    read_at    TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+) STRICT;
+CREATE INDEX notifications_created ON notifications (created_at DESC, id DESC);
+CREATE INDEX notifications_unread ON notifications (id) WHERE read_at IS NULL;
+
+CREATE TABLE notification_deliveries (
+    id              INTEGER PRIMARY KEY,
+    notification_id INTEGER NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,
+    channel         TEXT NOT NULL CHECK (channel IN ('email', 'telegram')),
+    status          TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed')),
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    next_try_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_error      TEXT,
+    sent_at         TEXT
+) STRICT;
+CREATE INDEX notification_deliveries_due ON notification_deliveries (next_try_at) WHERE status = 'pending';
+
+CREATE TABLE cleanup_runs (
+    id          INTEGER PRIMARY KEY,
+    tool        TEXT NOT NULL,     -- unused_images, trash, revisions, recompress, orphans, vacuum
+    status      TEXT NOT NULL CHECK (status IN ('running', 'done', 'failed', 'interrupted')),
+    items       TEXT NOT NULL,     -- JSON array of the IDs/paths confirmed
+    total       INTEGER NOT NULL,
+    done        INTEGER NOT NULL DEFAULT 0,
+    skipped     INTEGER NOT NULL DEFAULT 0,
+    freed_bytes INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    started_by  INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    finished_at TEXT
+) STRICT;
+CREATE UNIQUE INDEX cleanup_runs_one_running ON cleanup_runs (status) WHERE status = 'running';
+
+ALTER TABLE media ADD COLUMN recompressed_at TEXT;
 ```
+
+`notifications` (0011) are shown in the admin; their text is rendered at view time from `kind` + `params` in the reader's language (emails and Telegram messages use the site language). `severity` is `info`, `warning` or `critical`. `notification_deliveries` is the outbox for email and Telegram: one row per channel, `pending` until `sent` or `failed`, retried at `next_try_at`; `last_error` never holds a password or a token. `cleanup_runs` records each run of a storage cleanup tool (`items` is the JSON array of the IDs or paths confirmed); the partial unique index `cleanup_runs_one_running` allows one `running` row app-wide. `media.recompressed_at` (0011) is set when the recompress tool rewrote the file.
+
+The storage monitor (`jobs::storage`, 30 s after start and then every 10 minutes) stores its last measurement in the `storage_snapshot` setting: JSON `{disk: {total, free, used}, level, parts: {images, html, trash, revisions, database, other}, measured_at}` (bytes; `level` is `ok`, `warning`, `critical` or `blocked`; `parts` is `null` when only the disk was read). It is loaded into memory at start, so the admin shows the last reading before the first run.
 
 HTML post version rows are never updated; a rollback only changes `posts.current_html_version_id`. `word_count` and `excerpt` are computed once from the first 100 000 characters of the entry page's text (outside `script`, `style`, `noscript`, `template` and `title`), so lists and feeds never read the files. Purging the post deletes its rows (cascade) and then its `pages/<post_id>/` folder.
 
@@ -190,8 +237,9 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `post_media` (impl. in 0009) | (`post_id`, `media_id`), index `(media_id, post_id)` | added on create, save, autosave and restore, never removed while the post exists; purge removes media no other post uses; the images library's "In use" filter and delete check read it; drives the storage cleanup tool's "unused images" (M13) |
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
 | `themes` (impl. in 0007) | `name`, `version` (UNIQUE together), `size_bytes`, `file_count`, `sha256` (of the zip), `installed_at`, `installed_by` | one row per uploaded version, files under `DATA_DIR/themes/<name>/<version>/`; the built-in `default` theme has no row; rows are never edited, only deleted (not the active one) |
-| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `font_heading`, `font_body` (a catalog family name; unset means the theme's own font), `font_scale` (`small` 0.9375, `large` 1.125; unset means `normal`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage.*`, `notify.*`, `auth.google.*` |
-| `notifications` | `level`, `kind`, `message`, `read_at`, `sent_to` (JSON) | |
+| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `font_heading`, `font_body` (a catalog family name; unset means the theme's own font), `font_scale` (`small` 0.9375, `large` 1.125; unset means `normal`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage_snapshot` (JSON, see §4), `alert_disk_level` and `alert_disk_sent_at` (the last disk level notified and when), `alert_email_enabled`, `alert_email_to`, `alert_telegram_enabled`, `alert_telegram_chat`, `alert_telegram_thread` (where alerts go), `update_check`, `update_latest` (JSON `{version, url, checked_at, error}`), `auth.google.*` |
+| `notifications` (impl. in 0011) | see §4 | `notification_deliveries` holds the email/Telegram sends |
+| `cleanup_runs` (impl. in 0011) | see §4 | one `running` row at a time |
 | `audit_log` | `user_id`, `action`, `target`, `detail` (JSON) | every state-changing admin action |
 | `posts_fts` (impl. in 0003) | FTS5 over title, summary, body; `tokenize='unicode61 remove_diacritics 2'` | accent-insensitive search (Vietnamese included); `rowid` = `posts.id`; indexes every post, public search joins `posts` to filter. `đ`/`Đ` are folded to `d` before indexing and matching, because `remove_diacritics` does not fold them |
 
