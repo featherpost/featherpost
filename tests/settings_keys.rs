@@ -29,6 +29,11 @@ const DYNAMIC: &[(&str, &str, &str)] = &[
     ("services/fonts.rs", "key", "font_heading"),
     // This module's own tests, looping over noisy keys.
     ("repo/backups.rs", "key", "backup_keep"),
+    // The flag a backup alert sets with its notification
+    // (backup_stale_notified or backup_unset_notified).
+    ("services/backup/alerts.rs", "key", "backup_stale_notified"),
+    // The backup job's tests, setting backup keys.
+    ("jobs/backup.rs", "key", "backup_last_scheduled_at"),
 ];
 
 /// Written by a test on purpose with an invalid value.

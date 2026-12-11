@@ -227,6 +227,21 @@ pub fn link(kind: &str, params: &Value) -> Option<String> {
         "theme.installed" => Some("/admin/blog/theme".to_string()),
         "update.available" => Some("/admin/settings/system".to_string()),
         TEST_KIND => Some("/admin/settings/alerts".to_string()),
+        "backup.failed"
+            if params
+                .get("code")
+                .and_then(Value::as_str)
+                .is_some_and(|code| {
+                    crate::services::backup::alerts::AUTH_CODES.contains(&code)
+                }) =>
+        {
+            Some("/admin/settings/backup".to_string())
+        }
+        "backup.failed" | "backup.check_failed" | "backup.check_ok" => {
+            Some("/admin/storage/backups".to_string())
+        }
+        "backup.stale" => Some("/admin/storage".to_string()),
+        "backup.unconfigured" => Some("/admin/settings/backup".to_string()),
         _ => None,
     }
 }
@@ -247,6 +262,11 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "cleanup.finished" => "notif.cleanup_done",
         "update.available" => "notif.update",
         TEST_KIND => "notif.test",
+        "backup.failed" => "notif.backup.failed",
+        "backup.check_failed" => "notif.backup.check_failed",
+        "backup.check_ok" => "notif.backup.check_ok",
+        "backup.stale" => "notif.backup.stale",
+        "backup.unconfigured" => "notif.backup.unconfigured",
         _ => "notif.unknown",
     }
 }
@@ -268,14 +288,19 @@ fn param_text(locale: Locale, name: &str, value: &Value) -> String {
 }
 
 /// The text of a notification in `locale`: its catalog string with each
-/// `{name}` filled from the params, in one pass.
+/// `{name}` filled from the params, in one pass. `{reason}` is the
+/// `backup.error.<code>` text of the `code` param (the code itself when
+/// the catalog has none).
 pub fn text(locale: Locale, kind: &str, params: &Value) -> String {
     let key = text_key(kind, params);
     let template = i18n::translate(locale, key).unwrap_or(key);
-    i18n::fill(template, |name| {
-        params
-            .get(name)
-            .map(|value| param_text(locale, name, value))
+    i18n::fill(template, |name| match params.get(name) {
+        Some(value) => Some(param_text(locale, name, value)),
+        None if name == "reason" => params.get("code").and_then(Value::as_str).map(|code| {
+            i18n::translate(locale, &format!("backup.error.{code}"))
+                .map_or_else(|| code.to_string(), str::to_string)
+        }),
+        None => None,
     })
 }
 
@@ -325,7 +350,7 @@ pub fn message(
 }
 
 /// Every key [`text_key`] can return.
-pub const TEXT_KEYS: [&str; 10] = [
+pub const TEXT_KEYS: [&str; 15] = [
     "notif.disk.warning",
     "notif.disk.ok",
     "notif.post_published",
@@ -335,6 +360,11 @@ pub const TEXT_KEYS: [&str; 10] = [
     "notif.cleanup_failed_reason",
     "notif.update",
     "notif.test",
+    "notif.backup.failed",
+    "notif.backup.check_failed",
+    "notif.backup.check_ok",
+    "notif.backup.stale",
+    "notif.backup.unconfigured",
     "notif.unknown",
 ];
 
@@ -585,6 +615,75 @@ mod tests {
         let local = message(Locale::Vi, "B", "disk.level", &params, None);
         assert_eq!(local.chat, local.subject);
         assert!(!local.body.contains("http"), "{}", local.body);
+    }
+
+    #[test]
+    fn backup_texts_fill_the_reason_from_the_code() {
+        let failed = json!({"run_id": 3, "time": "15:00", "code": "drive_unauthorized"});
+        assert_eq!(
+            text(Locale::Vi, "backup.failed", &failed),
+            "Sao lưu lúc 15:00 thất bại: Google Drive từ chối quyền truy cập. \
+             Kết nối lại trong Cài đặt › Backup."
+        );
+        let out = text(Locale::En, "backup.failed", &failed);
+        assert!(out.contains("15:00") && !out.contains('{'), "{out}");
+        // An unknown code shows as it is.
+        let odd = json!({"time": "15:00", "code": "odd"});
+        assert!(text(Locale::En, "backup.failed", &odd).contains("odd"));
+        let ok = json!({"run_id": 4, "stamp": "08/12 03:00"});
+        assert_eq!(
+            text(Locale::Vi, "backup.check_ok", &ok),
+            "Kiểm tra khôi phục backup (bản 08/12 03:00): đạt."
+        );
+        let bad = json!({"run_id": 4, "stamp": "08/12 03:00", "code": "pack_missing"});
+        let out = text(Locale::Vi, "backup.check_failed", &bad);
+        assert!(out.contains("08/12 03:00") && !out.contains('{'), "{out}");
+    }
+
+    #[test]
+    fn texts_exist_in_both_locales() {
+        let kinds = [
+            ("backup.failed", json!({"code": "network"})),
+            ("backup.check_failed", json!({"code": "integrity"})),
+            ("backup.check_ok", json!({})),
+            ("backup.stale", json!({})),
+            ("backup.unconfigured", json!({})),
+        ];
+        for locale in [Locale::En, Locale::Vi] {
+            for (kind, params) in &kinds {
+                let key = text_key(kind, params);
+                assert_ne!(key, "notif.unknown", "{kind}");
+                assert!(TEXT_KEYS.contains(&key), "{key} not in TEXT_KEYS");
+                assert!(i18n::translate(locale, key).is_some(), "{key}");
+            }
+            for code in crate::services::backup::ERROR_CODES {
+                let key = format!("backup.error.{code}");
+                assert!(i18n::translate(locale, &key).is_some(), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn backup_links() {
+        let failed = |code: &str| link("backup.failed", &json!({ "code": code }));
+        for code in ["drive_unauthorized", "passphrase"] {
+            assert_eq!(failed(code).as_deref(), Some("/admin/settings/backup"));
+        }
+        assert_eq!(failed("network").as_deref(), Some("/admin/storage/backups"));
+        for kind in ["backup.check_failed", "backup.check_ok"] {
+            assert_eq!(
+                link(kind, &json!({})).as_deref(),
+                Some("/admin/storage/backups")
+            );
+        }
+        assert_eq!(
+            link("backup.stale", &json!({})).as_deref(),
+            Some("/admin/storage")
+        );
+        assert_eq!(
+            link("backup.unconfigured", &json!({})).as_deref(),
+            Some("/admin/settings/backup")
+        );
     }
 
     #[test]

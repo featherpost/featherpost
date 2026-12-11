@@ -201,6 +201,34 @@ pub async fn last_run(db: impl SqliteExecutor<'_>, kind: &str) -> anyhow::Result
     .context("cannot read the last backup run")
 }
 
+/// One run.
+pub async fn run_by_id(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<Option<RunRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_COLUMNS} FROM backup_runs WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .context("cannot read a backup run")
+}
+
+/// The newest run of a kind started before run `before` (by id).
+pub async fn previous_run(
+    db: impl SqliteExecutor<'_>,
+    kind: &str,
+    before: i64,
+) -> anyhow::Result<Option<RunRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_COLUMNS} FROM backup_runs WHERE kind = ? AND id < ? \
+         ORDER BY id DESC LIMIT 1"
+    )))
+    .bind(kind)
+    .bind(before)
+    .fetch_optional(db)
+    .await
+    .context("cannot read the previous backup run")
+}
+
 /// The newest finished backup run (scheduled or manual, not a restore
 /// check), whatever its result.
 pub async fn last_finished_backup(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<RunRow>> {

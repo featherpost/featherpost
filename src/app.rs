@@ -364,6 +364,12 @@ impl CleanupSource for AppState {
     }
 }
 
+impl backup::BackupSource for AppState {
+    fn backup_parts(&self) -> BackupParts<'_> {
+        AppState::backup_parts(self)
+    }
+}
+
 impl NotifySource for AppState {
     fn notify_parts(&self) -> NotifyParts<'_> {
         AppState::notify_parts(self)

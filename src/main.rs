@@ -225,6 +225,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         state.cleanup_wake.clone(),
         stop_rx.clone(),
     );
+    // Scheduled and manual backups, the weekly restore check, backup alerts.
+    let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -281,6 +283,15 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .is_err()
     {
         tracing::warn!("media job did not stop within 5 s");
+    }
+    // A backup or restore check in progress is not cut off by the stop
+    // signal; if it outlasts the wait, the process exits under it and the
+    // next start marks its row interrupted and empties its working folder.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), backup_job)
+        .await
+        .is_err()
+    {
+        tracing::warn!("backup job did not stop within 5 s");
     }
     served?;
 

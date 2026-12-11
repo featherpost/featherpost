@@ -1,6 +1,7 @@
 //! Backups: the parts the rest of the app calls (the change counter, the
 //! run history upkeep, Settings › Backup and the status the admin shows).
 
+pub mod alerts;
 pub mod check;
 pub mod crypt;
 pub mod manifest;
@@ -86,6 +87,24 @@ impl BackupError {
     }
 }
 
+/// Every code [`BackupError::code`] returns; each has a
+/// `backup.error.<code>` catalog text.
+pub const ERROR_CODES: [&str; 13] = [
+    "disk_full",
+    "passphrase",
+    "network",
+    "drive_unauthorized",
+    "drive_quota",
+    "s3_denied",
+    "s3_not_found",
+    "pack_missing",
+    "not_configured",
+    "busy",
+    "remote",
+    "io",
+    "integrity",
+];
+
 impl From<std::io::Error> for BackupError {
     fn from(err: std::io::Error) -> Self {
         if err.kind() == std::io::ErrorKind::StorageFull {
@@ -123,6 +142,12 @@ pub const CONFIGURED_AT_KEY: &str = "backup_configured_at";
 pub const LAST_SUCCESS_AT_KEY: &str = "backup_last_success_at";
 pub const LAST_CHECK_AT_KEY: &str = "backup_last_check_at";
 pub const LAST_CHECK_OK_KEY: &str = "backup_last_check_ok";
+/// The "no backup place" notice was raised.
+pub const UNSET_NOTIFIED_KEY: &str = "backup_unset_notified";
+/// When the job last started a scheduled run (the time it looked).
+pub const LAST_SCHEDULED_AT_KEY: &str = "backup_last_scheduled_at";
+/// Time between restore checks.
+pub const CHECK_EVERY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
 
 /// The choices of "Tần suất" (hours between runs).
 pub const EVERY_HOURS: [u8; 4] = [1, 6, 12, 24];
@@ -167,6 +192,12 @@ pub struct BackupParts<'a> {
     /// Set by "Back up now"; the job takes it.
     pub manual: &'a AtomicBool,
     pub notify: NotifyParts<'a>,
+}
+
+/// What owns the backup state (the application state).
+pub trait BackupSource {
+    /// The parts the backup services work on.
+    fn backup_parts(&self) -> BackupParts<'_>;
 }
 
 /// Settings › Backup as stored, with defaults for anything missing or
@@ -367,6 +398,38 @@ async fn sync_configured(db: &Db, any_usable: bool, now: Timestamp) -> anyhow::R
         repo::settings::delete(&db.write, CONFIGURED_AT_KEY).await?;
     }
     Ok(())
+}
+
+/// Whether a scheduled slot is due at `now`: the last slot at or before
+/// `now`, in the site time zone, came after the last scheduled attempt.
+/// With no attempt yet, it is.
+pub async fn scheduled_due(parts: &BackupParts<'_>, now: Timestamp) -> anyhow::Result<bool> {
+    let chosen = settings(parts.db).await?;
+    let site = crate::services::settings::site(parts.db).await?;
+    let slot = schedule::previous_slot(now, &site.timezone, chosen.every_hours, chosen.start);
+    let last: Option<String> = repo::settings::get(&parts.db.read, LAST_SCHEDULED_AT_KEY).await?;
+    Ok(last
+        .and_then(|t| t.parse::<Timestamp>().ok())
+        .is_none_or(|last| slot > last))
+}
+
+/// Remember that a scheduled run started at `now`.
+pub async fn record_scheduled_attempt(db: &Db, now: Timestamp) -> anyhow::Result<()> {
+    repo::settings::set(&db.write, LAST_SCHEDULED_AT_KEY, &crate::db::timestamp(now)).await
+}
+
+/// Whether the restore check is due: none yet, or the last one is at
+/// least [`CHECK_EVERY`] before `now`.
+pub async fn check_due(db: &Db, now: Timestamp) -> anyhow::Result<bool> {
+    let last: Option<String> = repo::settings::get(&db.read, LAST_CHECK_AT_KEY).await?;
+    Ok(last
+        .and_then(|t| t.parse::<Timestamp>().ok())
+        .is_none_or(|last| now.duration_since(last) >= CHECK_EVERY))
+}
+
+/// One backup run.
+pub async fn run_row(db: &Db, id: i64) -> anyhow::Result<Option<RunRow>> {
+    repo::backups::run_by_id(&db.read, id).await
 }
 
 /// Validate and store Settings › Backup, wake the job, and say how many
@@ -609,6 +672,27 @@ mod tests {
         repo::settings::get(&state.db.read, CONFIGURED_AT_KEY)
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn every_error_code_is_listed() {
+        let all = [
+            BackupError::DiskFull,
+            BackupError::Passphrase,
+            BackupError::Network,
+            BackupError::DriveUnauthorized,
+            BackupError::DriveQuota,
+            BackupError::S3Denied,
+            BackupError::S3NotFound,
+            BackupError::PackMissing,
+            BackupError::NotConfigured,
+            BackupError::Busy,
+            BackupError::Remote(String::new()),
+            BackupError::Io(String::new()),
+            BackupError::Integrity(String::new()),
+        ];
+        let codes: Vec<&str> = all.iter().map(BackupError::code).collect();
+        assert_eq!(codes, ERROR_CODES);
     }
 
     #[tokio::test]
