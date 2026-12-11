@@ -53,13 +53,32 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
 /// What pruning every post frees (one SQL aggregate). Also the Storage
 /// page's "old revisions" part.
 pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
-    bytes(state.cleanup_parts().db).await
+    Ok(bytes(state.cleanup_parts().db).await?.total())
 }
 
-/// [`estimate`] from the database alone.
-pub(crate) async fn bytes(db: &Db) -> anyhow::Result<u64> {
-    let bytes = repo::revisions::prunable_bytes(&db.read, KEEP).await?;
-    Ok(u64::try_from(bytes).unwrap_or(0))
+/// What pruning every post frees, by where it is stored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prunable {
+    /// Revision text, inside the database.
+    pub text: u64,
+    /// Version folders, under `pages/`.
+    pub html: u64,
+}
+
+impl Prunable {
+    pub fn total(self) -> u64 {
+        self.text.saturating_add(self.html)
+    }
+}
+
+/// [`estimate`] from the database alone, split by where it is stored.
+pub(crate) async fn bytes(db: &Db) -> anyhow::Result<Prunable> {
+    let (text, html) = repo::revisions::prunable_bytes(&db.read, KEEP).await?;
+    let n = |v: i64| u64::try_from(v).unwrap_or(0);
+    Ok(Prunable {
+        text: n(text),
+        html: n(html),
+    })
 }
 
 /// Prune post `key` as the rule stands now: skipped when it is gone, in

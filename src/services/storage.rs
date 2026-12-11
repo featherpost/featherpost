@@ -128,19 +128,23 @@ pub fn disk_usage(path: &Path) -> std::io::Result<DiskUsage> {
     Ok(DiskUsage::new(total, free))
 }
 
-/// What the blog's files take, in bytes.
+/// What the blog's files take, in bytes. No byte counts in two parts, so
+/// together they make up the disk used.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Parts {
     /// `media/`, minus the trash share.
     pub images: u64,
-    /// `pages/`, minus the trash share.
+    /// `pages/`, minus the trash share and the old versions' share.
     pub html: u64,
     /// The page files of trashed HTML posts and the images only trashed
     /// posts use.
     pub trash: u64,
-    /// What the old-revisions cleanup would delete (an estimate).
+    /// What the old-revisions cleanup would delete (an estimate): the old
+    /// revisions' text (out of `database`) and the old HTML versions (out
+    /// of `html`).
     pub revisions: u64,
-    /// The database file with its `-wal` and `-shm`.
+    /// The database file with its `-wal` and `-shm`, minus the old
+    /// revisions' text (floored at 0).
     pub database: u64,
     /// Disk used minus all of the above, floored at 0.
     pub other: u64,
@@ -215,8 +219,12 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     .await
     .context("the storage walk stopped")?;
 
+    // The old revisions are stored inside the HTML folders and the
+    // database: carved out of them so no byte counts twice.
     let mut found = Parts {
-        revisions,
+        html: walked.html.saturating_sub(revisions.html),
+        database: walked.database.saturating_sub(revisions.text),
+        revisions: revisions.total(),
         ..walked
     };
     let sum = found

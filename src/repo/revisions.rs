@@ -158,21 +158,22 @@ pub async fn list(
 const TEXT_BYTES: &str = "(length(CAST(content_json AS BLOB)) \
      + length(CAST(body_html AS BLOB)) + length(CAST(body_text AS BLOB)))";
 
-/// SQL rows `(post_id, bytes)`, keeping `?1` per post, of posts not in
+/// SQL rows `(post_id, bytes, kind)` (`kind`: `text` for a revision,
+/// `html` for a version), keeping `?1` per post, of posts not in
 /// the trash:
 /// - each old manual revision: past the `?1` newest manual ones of its
 ///   post and not the post's current revision (the autosave is never one);
 /// - each old HTML version: past the `?1` newest and not the live one.
 fn old_rows() -> String {
     format!(
-        "SELECT r.post_id, r.bytes FROM (\
+        "SELECT r.post_id, r.bytes, 'text' AS kind FROM (\
            SELECT r.id, r.post_id, {TEXT_BYTES} AS bytes, \
              ROW_NUMBER() OVER (PARTITION BY r.post_id ORDER BY r.id DESC) AS pos \
            FROM post_revisions r WHERE r.is_autosave = 0) r \
          JOIN posts p ON p.id = r.post_id \
          WHERE r.pos > ?1 AND r.id IS NOT p.current_revision_id AND p.deleted_at IS NULL \
          UNION ALL \
-         SELECT v.post_id, v.size_bytes AS bytes FROM (\
+         SELECT v.post_id, v.size_bytes AS bytes, 'html' AS kind FROM (\
            SELECT v.id, v.post_id, v.size_bytes, \
              ROW_NUMBER() OVER (PARTITION BY v.post_id ORDER BY v.version DESC) AS pos \
            FROM html_page_versions v) v \
@@ -210,10 +211,14 @@ pub async fn prunable_posts(
     .context("cannot list the old revisions")
 }
 
-/// What [`prunable_posts`] would free in all, in one aggregate.
-pub async fn prunable_bytes(db: impl SqliteExecutor<'_>, keep: i64) -> anyhow::Result<i64> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COALESCE(SUM(o.bytes), 0) FROM ({}) o",
+/// What [`prunable_posts`] would free in all, in one aggregate: the
+/// revisions' text bytes (stored in the database) and the versions'
+/// `size_bytes` (stored under `pages/`).
+pub async fn prunable_bytes(db: impl SqliteExecutor<'_>, keep: i64) -> anyhow::Result<(i64, i64)> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT COALESCE(SUM(CASE WHEN o.kind = 'text' THEN o.bytes END), 0), \
+                COALESCE(SUM(CASE WHEN o.kind = 'html' THEN o.bytes END), 0) \
+         FROM ({}) o",
         old_rows()
     )))
     .bind(keep)

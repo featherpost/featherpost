@@ -912,20 +912,80 @@ async fn old_html_versions_go_with_their_folders_and_the_live_page_stays() {
     assert!(framed.2.contains("Version 1 words"));
 }
 
+/// The bytes of the regular files below `dir`.
+fn tree_bytes(dir: &Path) -> u64 {
+    let mut total = 0;
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let meta = entry.metadata().unwrap();
+        if meta.is_dir() {
+            total += tree_bytes(&entry.path());
+        } else if meta.is_file() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
 #[tokio::test]
-async fn the_storage_part_of_old_revisions_is_the_tool_estimate() {
+async fn the_old_revisions_part_is_the_estimate_carved_out_of_html_and_database() {
+    use bytes::Bytes;
+    use featherpost::services::storage::{self, DiskUsage};
+    use featherpost::services::{html_posts, staging};
+
     let app = app_with(&[]).await;
     let user = admin(&app).await;
+    // A text post with 2 old revisions.
     let post = posts::create(&app.db, &user).await.unwrap();
-    for n in 2..=13 {
+    for n in 2..=12 {
         revision(&app, post, &format!("Rev {n}"), EMPTY_DOC).await;
     }
+    // An HTML post with 1 old version.
+    let page = |n: u32| Bytes::from(format!("<html><body><p>Page {n}</p></body></html>"));
+    let html = html_posts::create(
+        &app.state.html_parts(),
+        &user,
+        "page.html",
+        page(1),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
+    for n in 2..=11 {
+        html_posts::add_version(
+            &app.state.html_parts(),
+            &user,
+            html,
+            "page.html",
+            page(n),
+            staging::upload_permit().await,
+        )
+        .await
+        .unwrap();
+    }
+    let old_version = count(
+        &app,
+        &format!(
+            "SELECT size_bytes FROM html_page_versions WHERE post_id = {html} AND version = 1"
+        ),
+    )
+    .await as u64;
+    assert!(old_version > 0);
     let estimate = cleanup::estimate(&app.state, Tool::Revisions)
         .await
         .unwrap();
-    assert!(estimate > 0);
-    let snap = featherpost::services::storage::measure(&app.state.storage_parts())
-        .await
-        .unwrap();
-    assert_eq!(snap.parts.unwrap().revisions, estimate);
+    assert!(estimate > old_version, "text and a version");
+
+    // A disk far larger than the blog: nothing is floored.
+    *app.state.disk_probe.write().unwrap() =
+        Some(DiskUsage::new(1_000_000_000_000, 900_000_000_000));
+    let snap = storage::measure(&app.state.storage_parts()).await.unwrap();
+    let parts = snap.parts.unwrap();
+    assert_eq!(parts.revisions, estimate);
+    // The old version's folder counts in `revisions`, not in `html`.
+    assert_eq!(parts.html + old_version, tree_bytes(&pages_dir(&app)));
+    assert!(parts.database > 0);
+    let sum =
+        parts.images + parts.html + parts.trash + parts.revisions + parts.database + parts.other;
+    assert_eq!(sum, snap.disk.used);
+    assert!(parts.other > 0);
 }
