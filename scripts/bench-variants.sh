@@ -15,8 +15,8 @@
 #               shape the default budget (180 MiB) admits;
 #   png-rgba    a 40 MP 8-bit RGBA PNG: over the work budget, so it must
 #               get no variants (the original stays the only file served);
-#   png-rgba-max a 3:2 RGBA PNG near the budget (7188 x 4792: the largest
-#               a 176 MiB budget admits; 180 MiB admits up to 7287 x 4858);
+#   png-rgba-max the largest 3:2 RGBA PNG the default budget (180 MiB)
+#               admits (7287 x 4858);
 #   webp        a 40 MP lossy WebP;
 #   concurrent  the 40 MP JPEG, then, while its variants are being made, a
 #               second upload of about 19 MiB (a PNG of random pixels). Its
@@ -75,7 +75,7 @@ case $CASE in
     jpeg-portrait-stored) KIND="jpeg 5164 7744" EXT=jpg MIME=image/jpeg ;;
     jpeg-916) KIND=jpeg-916 EXT=jpg MIME=image/jpeg ;;
     png-rgba) KIND=png-rgba EXT=png MIME=image/png ;;
-    png-rgba-max) KIND="png-rgba 7188 4792" EXT=png MIME=image/png ;;
+    png-rgba-max) KIND="png-rgba 7287 4858" EXT=png MIME=image/png ;;
     webp) KIND=webp EXT=webp MIME=image/webp ;;
     *) usage ;;
 esac

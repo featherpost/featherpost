@@ -96,7 +96,7 @@ flowchart LR
     library -->|"row, audit"| repo
     library -.->|"Notify"| job["jobs::media_variants<br/>one image at a time"]
     confirm -.->|"Notify"| job
-    job -->|"clean v0.2 files, variants::make<br/>(40 MP, 192 MiB)"| files
+    job -->|"clean v0.2 files, variants::make<br/>(40 MP; pixels budget 180 MiB by default,<br/>MEDIA_DECODE_BUDGET_MIB; image work slot)"| files
     job -->|"variants JSON, clean, attempts"| repo
     posts["services::posts<br/>create, save, autosave, restore, cover"] -->|"sync_refs: add post_media"| repo
     purge["services::posts::purge"] -->|"release_for_purge (in tx)"| repo

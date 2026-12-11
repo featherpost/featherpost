@@ -270,6 +270,7 @@
 "editor.media_reason_unsupported_type" = "chỉ nhận ảnh PNG, JPEG, GIF và WebP"
 "editor.media_reason_invalid" = "tệp không phải ảnh hợp lệ, hoặc ảnh quá nhiều điểm ảnh"
 "editor.media_reason_other" = "máy chủ không nhận ảnh"
+"editor.media_reason_busy" = "máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát"
 "editor.media_hint_before" = "Kéo thả, dán hoặc "
 "editor.media_hint_choose" = "chọn ảnh"
 "editor.media_hint_after" = ". Ảnh được nén và tạo 3 cỡ."
@@ -620,3 +621,4 @@
 "error.media_unsupported" = "“{name}”: chỉ nhận ảnh PNG, JPEG, GIF và WebP."
 "error.media_invalid" = "“{name}” không phải ảnh hợp lệ, hoặc lớn hơn 16.384 px mỗi cạnh hay 100 megapixel."
 "error.alt_too_long" = "Mô tả tối đa 300 ký tự."
+"error.image_busy" = "Máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát."

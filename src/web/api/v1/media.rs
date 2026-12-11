@@ -85,6 +85,12 @@ impl From<LibraryError> for ApiError {
                 "conflict",
                 "This changed in the meantime. Reload and try again.",
             ),
+            // Logged at warn where the wait ended (`staging`).
+            LibraryError::Busy(_) => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "image_busy",
+                "The server is still making sizes of a large image. Try again in a moment.",
+            ),
             LibraryError::Internal(err) => {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()
@@ -196,4 +202,18 @@ async fn set_alt(
         .map_err(LibraryError::from)?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(row.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_image_slot_is_503_image_busy() {
+        let api = ApiError::from(LibraryError::Busy(crate::services::staging::ImageWorkBusy));
+        assert_eq!(
+            (api.status, api.code),
+            (StatusCode::SERVICE_UNAVAILABLE, "image_busy")
+        );
+    }
 }

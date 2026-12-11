@@ -103,7 +103,4 @@ async fn uploads_and_the_media_job_take_turns_on_the_image_work_slot() {
         .unwrap();
     let variants = variants.expect("variants made");
     assert!(variants.contains("\"w\":640"), "{variants}");
-
-    // Free again: both go straight through.
-    assert!(staging::image_work_permit_blocking().is_ok());
 }

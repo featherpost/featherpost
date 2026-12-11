@@ -155,6 +155,10 @@ pub enum LibraryError {
     AltTooLong,
     #[error("image refused: {0}")]
     Image(ImageProblem),
+    /// The image work slot stayed busy (a large image is being processed):
+    /// try again in a moment.
+    #[error(transparent)]
+    Busy(#[from] staging::ImageWorkBusy),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }
@@ -430,10 +434,15 @@ async fn record(
     {
         let (permit, media_dir) = (Arc::clone(permit), parts.media_dir.clone());
         let (source, format) = (file.path.clone(), checked.format);
-        let again = tokio::task::spawn_blocking(move || {
+        // This waits for the image work slot inside the write transaction:
+        // acceptable because it is rare (a purge must remove the file
+        // between the store and here) and the media job never holds the
+        // slot across a database call, so the wait is one image's work at
+        // most and cannot wait on this transaction.
+        let again = tokio::task::spawn_blocking(move || -> Result<_, LibraryError> {
             let _slot = permit;
             let _work = staging::image_work_permit_blocking()?;
-            media::store_file(&media_dir, &source, format)
+            Ok(media::store_file(&media_dir, &source, format)?)
         })
         .await
         .context("image upload task failed")??;

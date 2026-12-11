@@ -270,6 +270,11 @@ async fn store_all(
             Err(LibraryError::Image(problem)) => {
                 errors.push(message(locale, problem_key(problem), &name));
             }
+            Err(LibraryError::Busy(_)) => {
+                // The next files would wait as long: they are left out.
+                errors.push(message(locale, crate::services::IMAGE_BUSY_KEY, &name));
+                break;
+            }
             Err(err) => return Err(library_error(err)),
         }
     }
@@ -295,7 +300,9 @@ fn library_error(err: LibraryError) -> AppError {
     match err {
         LibraryError::NotFound => AppError::NotFound,
         LibraryError::InUse => AppError::Conflict,
-        LibraryError::AltTooLong | LibraryError::Image(_) => AppError::Unprocessable,
+        LibraryError::AltTooLong | LibraryError::Image(_) | LibraryError::Busy(_) => {
+            AppError::Unprocessable
+        }
         LibraryError::Internal(err) => AppError::Internal(err),
     }
 }
