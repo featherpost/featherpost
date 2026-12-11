@@ -395,3 +395,82 @@ async fn a_confirm_needs_the_csrf_token() {
     assert_eq!(status, 403);
     assert_eq!(count(&app, "SELECT COUNT(*) FROM cleanup_runs").await, 0);
 }
+
+#[tokio::test]
+async fn a_vacuum_that_finds_no_room_at_run_time_fails_and_unlocks() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    // The preview and the confirm pass...
+    let id = cleanup::start(&app.state, &user, Tool::Vacuum, vec!["db".into()])
+        .await
+        .unwrap();
+    // ...then the disk fills before the run.
+    probe(&app, 1_000_000_000_000, 1_000);
+    featherpost::jobs::cleanup::run_pending(&app.state)
+        .await
+        .unwrap();
+    let (status, done, error): (String, i64, Option<String>) =
+        sqlx::query_as("SELECT status, done, error FROM cleanup_runs WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(status, "failed");
+    assert_eq!(done, 0);
+    assert_eq!(error.as_deref(), Some("storage.vacuum_no_room"));
+
+    let (severity, params): (String, String) = sqlx::query_as(
+        "SELECT severity, params FROM notifications WHERE kind = 'cleanup.finished'",
+    )
+    .fetch_one(&app.db.read)
+    .await
+    .unwrap();
+    assert_eq!(severity, "warning");
+    let params: serde_json::Value = serde_json::from_str(&params).unwrap();
+    assert_eq!(params["status"], "failed");
+
+    let details: Vec<String> =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'storage.vacuum'")
+            .fetch_all(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(details.len(), 1);
+    let detail: serde_json::Value = serde_json::from_str(&details[0]).unwrap();
+    assert_eq!(detail["status"], "failed");
+    assert_eq!(detail["items"], serde_json::json!(["db"]));
+
+    // The page says so, and the lock is released.
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin/storage", VI).await;
+    assert!(body.contains("Dừng vì lỗi: Thu gọn database"), "{body}");
+    probe(&app, 1_000_000_000_000, 900_000_000_000);
+    cleanup::start(&app.state, &user, Tool::Vacuum, vec!["db".into()])
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_item_that_no_longer_qualifies_is_skipped_and_counted() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let id = cleanup::start(&app.state, &user, Tool::Vacuum, vec!["other".into()])
+        .await
+        .unwrap();
+    featherpost::jobs::cleanup::run_pending(&app.state)
+        .await
+        .unwrap();
+    let row: (String, i64, i64, i64) =
+        sqlx::query_as("SELECT status, done, skipped, freed_bytes FROM cleanup_runs WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(row, ("done".to_string(), 0, 1, 0));
+    let params: String =
+        sqlx::query_scalar("SELECT params FROM notifications WHERE kind = 'cleanup.finished'")
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    let params: serde_json::Value = serde_json::from_str(&params).unwrap();
+    assert_eq!(params["skipped"], 1);
+    assert_eq!(params["status"], "done");
+}

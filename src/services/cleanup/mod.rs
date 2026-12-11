@@ -390,6 +390,14 @@ pub async fn save_progress(db: &Db, run: &Claimed) -> anyhow::Result<()> {
     repo::cleanup::set_progress(&db.write, run.id, n(run.done), n(run.skipped), n(run.freed)).await
 }
 
+/// Mark run `id` `failed` with `error`, nothing else: the runner's last
+/// resort when the run could not be ended normally, so the tools are not
+/// locked until a restart.
+pub async fn close_failed(db: &Db, id: i64, error: &str) -> anyhow::Result<()> {
+    repo::cleanup::finish(&db.write, id, "failed", Some(error)).await?;
+    Ok(())
+}
+
 /// End `run`: `failed` with `error`, else `done`. In one transaction: the
 /// row, one audit entry `storage.<tool>` (counts, freed bytes, the first
 /// [`AUDIT_MAX`] keys) and the `cleanup.finished` notification (a warning
