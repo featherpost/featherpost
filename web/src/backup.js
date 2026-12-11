@@ -22,22 +22,25 @@ export function runTimes(every, start) {
   return times;
 }
 
-/** The line's text from its template ("Runs at {times} ({zone})"). */
+/** A line's text from its template ("Runs at {times} ({zone})"; the
+ * phone's has no zone). */
 export function runTimesText(template, times, zone) {
   return String(template).split("{times}").join(times.join(" · ")).split("{zone}").join(zone);
 }
 
-/** Wire the line on `doc` when Settings › Backup is shown. */
+/** Wire the lines on `doc` (the long one and the phone's short one) when
+ * Settings › Backup is shown. */
 export function initBackup(doc) {
-  var line = doc.querySelector("[data-run-times]");
+  var lines = doc.querySelectorAll("[data-run-times]");
   var every = doc.querySelector("[data-run-every]");
   var start = doc.querySelector("[data-run-start]");
-  if (!line || !every || !start) return;
-  var template = line.getAttribute("data-template");
-  var zone = line.getAttribute("data-zone");
+  if (!lines.length || !every || !start) return;
   function update() {
     var times = runTimes(every.value, start.value);
-    if (times) line.textContent = runTimesText(template, times, zone);
+    if (!times) return;
+    Array.prototype.forEach.call(lines, function (line) {
+      line.textContent = runTimesText(line.getAttribute("data-template"), times, line.getAttribute("data-zone"));
+    });
   }
   every.addEventListener("change", update);
   start.addEventListener("input", update);

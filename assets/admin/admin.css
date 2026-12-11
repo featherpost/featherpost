@@ -3002,8 +3002,13 @@ code.system-note { background: transparent; padding: 0; }
 .backup-check { font-size: 14px; }
 .backup-run { display: flex; flex-direction: column; gap: 10px; }
 .backup-run .hint { margin: 0; }
+/* The phone shows the shorter texts and the rows of the small screen. */
+.backup-narrow { display: none; }
 @media (max-width: 767px) {
   .backup-connect { flex-basis: 100%; align-items: flex-start; text-align: left; }
+  .backup-wide { display: none; }
+  .backup-narrow { display: revert; }
+  div.backup-narrow { display: flex; }
 }
 
 /* Storage: the disk card with the parts bar, the running card, the tool

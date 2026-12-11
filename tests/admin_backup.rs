@@ -155,6 +155,13 @@ async fn backup_section_renders_states() {
 
     // S3 not configured: the hint, the radio disabled.
     assert!(html.contains("BACKUP_S3_*"));
+    // The phone's shorter lines.
+    assert!(
+        html.contains(">Đã kết nối: owner@gmail.com</span>"),
+        "{html}"
+    );
+    assert!(html.contains("Chưa cấu hình (biến BACKUP_S3_* khi cài)"));
+    assert!(html.contains("<code>fpost restore</code> trước khi khởi động blog (xem hướng dẫn)."));
     assert!(tag_with(&html, "value=\"s3\"").contains(" disabled"));
 
     // S3 configured: the radio can be chosen.
@@ -168,6 +175,7 @@ async fn backup_section_renders_states() {
     // Not encrypted: the amber box.
     assert!(html.contains("Chưa mã hóa."));
     assert!(tag_with(&html, "data-encryption").contains("tone-warn"));
+    assert!(html.contains("Đặt <code>BACKUP_PASSPHRASE</code> khi cài để bật."));
     assert!(!html.contains("Đã mã hóa"));
 
     // Encrypted: the green box.
@@ -344,6 +352,7 @@ async fn connect_redirects_to_google_with_pkce_and_sets_cookie() {
     assert!(set.contains("Secure"), "{set}");
     assert!(set.contains("SameSite=Lax"), "{set}");
     assert!(set.contains("Max-Age=600"), "{set}");
+    assert!(set.contains("Path=/admin/settings/backup/drive;"), "{set}");
     // The verifier is not the challenge.
     assert!(!value.contains(&query(&url, "code_challenge")));
 }
@@ -715,4 +724,63 @@ async fn no_inline_styles() {
     for html in &pages {
         assert!(!html.contains("style="), "{html}");
     }
+}
+
+#[tokio::test]
+async fn other_sections_survive_a_backup_status_error() {
+    let app = app_with(S3).await;
+    let cookie = signed_in(&app).await;
+    sqlx::query("ALTER TABLE backup_runs RENAME TO backup_runs_gone")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    for path in [
+        "/admin/settings",
+        "/admin/settings/account",
+        "/admin/settings/system",
+    ] {
+        let reply = get_with(&app, "localhost", path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(reply.0, 200, "{path}: {}", reply.2);
+    }
+    let reply = get_with(
+        &app,
+        "localhost",
+        "/admin/settings/backup",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 500);
+}
+
+#[tokio::test]
+async fn callback_reports_access_denied() {
+    let mut app = app_with(&split_vars(GOOGLE)).await;
+    let (root, seen) = stub_replies(Vec::new());
+    use_endpoints(&mut app, &root);
+    let cookie = signed_in(&app).await;
+    let (url, set) = start_connect(&app, &cookie).await;
+    let with = format!("{cookie}; {}", set.split(';').next().unwrap());
+    let reply = get_with(
+        &app,
+        ADMIN,
+        &format!(
+            "/admin/settings/backup/drive/callback?error=access_denied&state={}",
+            query(&url, "state")
+        ),
+        &[("cookie", with.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/settings/backup?error=drive_denied"
+    );
+    assert!(reply.1["set-cookie"].contains("fp_drive_oauth=;"));
+    assert!(seen.lock().unwrap().is_empty(), "Google was not called");
+    assert!(!drive_json_exists(&app));
+    let html = page(&app, ADMIN, "/admin/settings/backup?error=drive_denied").await;
+    assert!(
+        html.contains("Không kết nối được Google Drive: quyền truy cập bị từ chối"),
+        "{html}"
+    );
 }

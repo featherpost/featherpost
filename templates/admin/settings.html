@@ -132,10 +132,10 @@
 <fieldset class="mode-choices">
 <legend>{{ t("settings.backup_destination") }}</legend>
 <div class="mode-choice backup-place">
-<label class="backup-place-choice"><input type="radio" name="destination" value="drive"{% if backup.destination == "drive" %} checked{% endif %}{% if not backup.drive_usable %} disabled{% endif %} aria-describedby="drive-hint"><span><strong>Google Drive</strong>
-<span class="muted" id="drive-hint">
+<label class="backup-place-choice"><input type="radio" name="destination" value="drive"{% if backup.destination == "drive" %} checked{% endif %}{% if not backup.drive_usable %} disabled{% endif %}><span><strong>Google Drive</strong>
+<span class="muted">
 {%- if not backup.google_configured %}{{ t("settings.backup_drive_unset") }}
-{%- elif backup.connected_email %}{{ t("settings.backup_drive_connected", email=backup.connected_email, folder=backup.folder) }}
+{%- elif backup.connected_email %}<span class="backup-wide">{{ t("settings.backup_drive_connected", email=backup.connected_email, folder=backup.folder) }}</span><span class="backup-narrow">{{ t("settings.backup_drive_connected_short", email=backup.connected_email) }}</span>
 {%- else %}{{ t("settings.backup_drive_not_connected") }}{% endif -%}
 </span></span></label>
 {%- if backup.connected_email %}
@@ -147,8 +147,8 @@
 </div>
 {%- endif %}
 </div>
-<label class="mode-choice"><input type="radio" name="destination" value="s3"{% if backup.destination == "s3" %} checked{% endif %}{% if not backup.s3_usable %} disabled{% endif %} aria-describedby="s3-hint"><span><strong>{{ t("settings.backup_s3") }}</strong>
-<span class="muted" id="s3-hint">{% if backup.s3 %}{{ t("settings.backup_s3_set", host=backup.s3.host, bucket=backup.s3.bucket) }}{% else %}{{ t("settings.backup_s3_unset") }}{% endif %}</span></span></label>
+<label class="mode-choice"><input type="radio" name="destination" value="s3"{% if backup.destination == "s3" %} checked{% endif %}{% if not backup.s3_usable %} disabled{% endif %}><span><strong>{{ t("settings.backup_s3") }}</strong>
+<span class="muted">{% if backup.s3 %}{{ t("settings.backup_s3_set", host=backup.s3.host, bucket=backup.s3.bucket) }}{% else %}<span class="backup-wide">{{ t("settings.backup_s3_unset") }}</span><span class="backup-narrow">{{ t("settings.backup_s3_unset_short") }}</span>{% endif %}</span></span></label>
 </fieldset>
 <div class="field-grid field-grid-2">
 <div class="field">
@@ -164,14 +164,17 @@
 <input id="backup-start" name="start" type="time" required value="{{ backup.start }}" data-run-start>
 </div>
 </div>
-<p class="hint backup-times" id="backup-times" data-run-times data-template="{{ t('settings.backup_times') }}" data-zone="{{ backup.zone }}" aria-live="polite">{{ t("settings.backup_times", times=backup.times, zone=backup.zone) }}</p>
+<div class="backup-wide">
+<p class="hint backup-times" data-run-times data-template="{{ t('settings.backup_times') }}" data-zone="{{ backup.zone }}" aria-live="polite">{{ t("settings.backup_times", times=backup.times, zone=backup.zone) }}</p>
 <p class="hint">{{ t("settings.backup_times_note") }}</p>
+</div>
+<p class="hint backup-times backup-narrow" data-run-times data-template="{{ t('settings.backup_times_short') }}" data-zone="{{ backup.zone }}" aria-live="polite">{{ t("settings.backup_times_short", times=backup.times) }}</p>
 <div class="field">
 <span class="field-label">{{ t("settings.backup_encryption") }}</span>
 {%- if backup.encrypted %}
 <div class="tool-warning tone-ok" role="note" data-encryption>{{ icon("check", 18) }}<p><strong>{{ t("settings.backup_encrypted") }}</strong> {{ t("settings.backup_encrypted_text") }}</p></div>
 {%- else %}
-<div class="tool-warning tone-warn" role="note" data-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("settings.backup_unencrypted") }}</strong> {{ t("settings.backup_unencrypted_text") }}</p></div>
+<div class="tool-warning tone-warn" role="note" data-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("settings.backup_unencrypted") }}</strong> {{ t("settings.backup_unencrypted_before_" ~ backup.place) }} <code>BACKUP_PASSPHRASE</code> {{ t("settings.backup_unencrypted_after") }}</p></div>
 {%- endif %}
 </div>
 <div class="field-grid field-grid-2">
@@ -182,7 +185,7 @@
 <option value="{{ n }}"{% if n == backup.keep %} selected{% endif %}>{{ t("settings.backup_keep_n", n=n) }}</option>
 {%- endfor %}
 </select>
-<span class="hint" id="keep-hint">{{ t("settings.backup_keep_hint") }}</span>
+<span class="hint" id="keep-hint"><span class="backup-wide">{{ t("settings.backup_keep_hint") }}</span><span class="backup-narrow">{{ t("settings.backup_keep_hint_short") }}</span></span>
 </div>
 <div class="field">
 <span class="field-label">{{ t("settings.backup_check") }}</span>
@@ -192,13 +195,25 @@
 </div>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
 </form>
-<div class="section-split backup-run">
+<div class="section-split backup-run backup-wide">
 <div class="section-buttons">
 <button class="button" type="submit" form="backup-run"{% if not backup.can_run %} disabled{% endif %}>{{ icon("upload") }}{{ t("settings.backup_run") }}</button>
 <a class="button button-quiet" href="/admin/storage/backups">{{ t("settings.backup_history") }}</a>
 </div>
 <p class="hint" role="status">{% if backup.running %}{{ backup.running }}{% else %}{{ backup.status_line }}{% endif %}</p>
 <p class="hint">{{ t("settings.backup_restore_before") }} <code>fpost restore</code> {{ t("settings.backup_restore_after") }}</p>
+</div>
+<div class="section-split backup-run backup-narrow">
+<dl class="info-rows">
+<div class="info-row"><dt>{{ t("settings.backup_last") }}</dt><dd>{{ backup.last or t("settings.backup_last_none") }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.backup_check") }}</dt><dd>{{ backup.check or t("settings.backup_check_none") }}</dd></div>
+</dl>
+{%- if backup.running %}
+<p class="hint">{{ backup.running }}</p>
+{%- endif %}
+<a class="button button-quiet" href="/admin/storage/backups">{{ t("settings.backup_history") }}</a>
+<button class="button button-block" type="submit" form="backup-run"{% if not backup.can_run %} disabled{% endif %}>{{ icon("upload") }}{{ t("settings.backup_run") }}</button>
+<p class="hint">{{ t("settings.backup_restore_short_before") }} <code>fpost restore</code> {{ t("settings.backup_restore_short_after") }}</p>
 </div>
 <form id="drive-connect" method="post" action="/admin/settings/backup/drive/connect" hidden><input type="hidden" name="_csrf" value="{{ csrf }}"></form>
 <form id="drive-disconnect" method="post" action="/admin/settings/backup/drive/disconnect" hidden><input type="hidden" name="_csrf" value="{{ csrf }}"></form>

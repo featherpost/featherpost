@@ -8,7 +8,9 @@ use jiff::Timestamp;
 use serde_json::json;
 
 use super::remote::drive::{self, DriveToken};
-use super::{BackupError, BackupParts, DESTINATION_KEY, Destination, is_loopback_host};
+use super::{
+    BackupError, BackupParts, BackupSource, DESTINATION_KEY, Destination, is_loopback_host,
+};
 use crate::config::DeployMode;
 use crate::repo;
 use crate::security::rate_limit::RateLimiter;
@@ -69,10 +71,32 @@ pub fn start_connect(parts: &BackupParts<'_>, redirect: &str) -> Result<ConnectS
     })
 }
 
-/// The callback's second half (the state already checked): trade `code`
-/// for the refresh token and email, find or create the folder, write
-/// `drive.json`, choose Drive when no destination was chosen, and audit
-/// `backup.drive_connected` (the email counted, not stored).
+/// The callback's second half (the state already checked), detached from
+/// the request: it runs in its own task, so a browser that goes away
+/// mid-way cannot leave `drive.json` written without the rest. See
+/// [`finish_connect`].
+pub async fn connect_detached<S: BackupSource + Send + Sync + 'static>(
+    source: S,
+    actor: User,
+    code: String,
+    verifier: String,
+    redirect: String,
+    now: Timestamp,
+) -> Result<(), BackupError> {
+    tokio::spawn(async move {
+        let parts = source.backup_parts();
+        finish_connect(&parts, &actor, &code, &verifier, &redirect, now).await
+    })
+    .await
+    .map_err(super::run::internal)?
+}
+
+/// Trade `code` for the refresh token and email, find or create the
+/// folder, write `drive.json`, choose Drive when no destination was
+/// chosen, and audit `backup.drive_connected` (the email counted, not
+/// stored). When the database step fails, `drive.json` is removed again,
+/// so the page never shows a connection the error says did not happen.
+/// Call it through [`connect_detached`] from a request.
 pub async fn finish_connect(
     parts: &BackupParts<'_>,
     actor: &User,
@@ -90,6 +114,7 @@ pub async fn finish_connect(
     let ep = parts.drive.clone();
     let secrets_dir = parts.cfg.secrets_dir();
     let (code, verifier, redirect) = (code.to_owned(), verifier.to_owned(), redirect.to_owned());
+    let dir = secrets_dir.clone();
     // Blocking calls to Google, then the file: off the async workers.
     tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
         let (refresh, email) = drive::exchange_code(&ep, &client, &code, &verifier, &redirect)?;
@@ -102,7 +127,7 @@ pub async fn finish_connect(
             folder_id,
             connected_at: crate::db::timestamp(now),
         };
-        drive::save_token(&secrets_dir, &token).map_err(|err| {
+        drive::save_token(&dir, &token).map_err(|err| {
             tracing::error!(err = %format!("{err:#}"), "cannot save the Drive connection");
             BackupError::Io("cannot save the Drive connection".into())
         })
@@ -110,16 +135,28 @@ pub async fn finish_connect(
     .await
     .map_err(super::run::internal)??;
 
-    let db = &parts.db.write;
-    let mut tx = db.begin().await.map_err(super::run::internal)?;
+    if let Err(err) = record_connect(parts, actor).await {
+        if let Err(undo) = drive::delete_token(&secrets_dir) {
+            tracing::error!(err = %format!("{undo:#}"), "cannot remove the Drive connection");
+        }
+        return Err(super::run::internal(format!("{err:#}")));
+    }
+    if let Err(err) = super::sync_configured_at(parts, now).await {
+        tracing::warn!(err = %format!("{err:#}"), "cannot record when backups were set up");
+    }
+    parts.wake.notify_one();
+    Ok(())
+}
+
+/// The database half of a connect: Drive as the default destination and
+/// the audit entry, in one transaction.
+async fn record_connect(parts: &BackupParts<'_>, actor: &User) -> anyhow::Result<()> {
+    let mut tx = parts.db.write.begin().await?;
     let chosen = repo::settings::get::<String>(&mut *tx, DESTINATION_KEY)
-        .await
-        .map_err(super::run::internal)?
+        .await?
         .and_then(|code| Destination::from_code(&code));
     if chosen.is_none() {
-        repo::settings::set(&mut *tx, DESTINATION_KEY, Destination::Drive.code())
-            .await
-            .map_err(super::run::internal)?;
+        repo::settings::set(&mut *tx, DESTINATION_KEY, Destination::Drive.code()).await?;
     }
     repo::audit::insert(
         &mut *tx,
@@ -128,14 +165,18 @@ pub async fn finish_connect(
         Some("settings:backup"),
         &json!({ "email_count": 1 }),
     )
-    .await
-    .map_err(super::run::internal)?;
-    tx.commit().await.map_err(super::run::internal)?;
-    super::sync_configured_at(parts, now)
-        .await
-        .map_err(super::run::internal)?;
-    parts.wake.notify_one();
+    .await?;
+    tx.commit().await?;
     Ok(())
+}
+
+/// [`disconnect`] in its own task, so a browser that goes away mid-way
+/// cannot leave the file deleted without the audit entry.
+pub async fn disconnect_detached<S: BackupSource + Send + Sync + 'static>(
+    source: S,
+    actor: User,
+) -> anyhow::Result<()> {
+    tokio::spawn(async move { disconnect(&source.backup_parts(), &actor).await }).await?
 }
 
 /// Ask Google to forget the refresh token (a failure is ignored), delete
@@ -160,7 +201,9 @@ pub async fn disconnect(parts: &BackupParts<'_>, actor: &User) -> anyhow::Result
         &json!({}),
     )
     .await?;
-    super::sync_configured_at(parts, Timestamp::now()).await?;
+    if let Err(err) = super::sync_configured_at(parts, Timestamp::now()).await {
+        tracing::warn!(err = %format!("{err:#}"), "cannot record when backups were set up");
+    }
     parts.wake.notify_one();
     Ok(())
 }
@@ -249,4 +292,97 @@ pub async fn progress(parts: &BackupParts<'_>) -> anyhow::Result<Progress> {
             started_at: None,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::services::backup::remote::stub::{Reply, stub_replies};
+    use crate::services::backup::tests::{GOOGLE_VARS, app_state, user};
+
+    fn json(body: serde_json::Value) -> Reply {
+        Reply::new(200, body.to_string()).header("content-type", "application/json")
+    }
+
+    async fn audit_count(db: &crate::db::Db, action: &str) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action = ?")
+            .bind(action)
+            .fetch_one(&db.read)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connect_finishes_when_the_request_is_dropped() {
+        use base64::Engine;
+        let (_dir, mut state) = app_state(GOOGLE_VARS).await;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(r#"{"email":"owner@gmail.com"}"#);
+        let (root, _) = stub_replies(vec![
+            json(serde_json::json!({"access_token": "a", "expires_in": 3599,
+                "refresh_token": "1//r", "id_token": format!("h.{payload}.s")})),
+            json(serde_json::json!({"access_token": "b", "expires_in": 3599})),
+            json(serde_json::json!({"files": [{"id": "folder-1"}]})),
+        ]);
+        state.drive_endpoints = Arc::new(drive::DriveEndpoints {
+            auth: format!("{root}auth"),
+            token: format!("{root}token"),
+            api: format!("{root}drive/v3"),
+            upload: format!("{root}upload/drive/v3"),
+            revoke: format!("{root}revoke"),
+        });
+        let actor = user(&state).await;
+        let call = connect_detached(
+            state.clone(),
+            actor,
+            "4/code".into(),
+            "verifier".into(),
+            "http://localhost/cb".into(),
+            Timestamp::now(),
+        );
+        // The request goes away at once: its future is dropped.
+        assert!(tokio::time::timeout(Duration::ZERO, call).await.is_err());
+        for _ in 0..200 {
+            if audit_count(&state.db, "backup.drive_connected").await == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(audit_count(&state.db, "backup.drive_connected").await, 1);
+        let token = drive::load_token(&state.cfg.secrets_dir())
+            .unwrap()
+            .unwrap();
+        assert_eq!(token.folder_id, "folder-1");
+        let chosen = super::super::settings(&state.db).await.unwrap().destination;
+        assert_eq!(chosen, Some(Destination::Drive));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn disconnect_finishes_when_the_request_is_dropped() {
+        let (_dir, mut state) = app_state(GOOGLE_VARS).await;
+        let (root, _) = stub_replies(vec![Reply::new(200, "")]);
+        state.drive_endpoints = Arc::new(drive::DriveEndpoints {
+            revoke: format!("{root}revoke"),
+            ..drive::DriveEndpoints::google()
+        });
+        crate::services::backup::tests::connect_drive(&state);
+        let actor = user(&state).await;
+        let call = disconnect_detached(state.clone(), actor);
+        assert!(tokio::time::timeout(Duration::ZERO, call).await.is_err());
+        for _ in 0..200 {
+            if audit_count(&state.db, "backup.drive_disconnected").await == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(audit_count(&state.db, "backup.drive_disconnected").await, 1);
+        assert!(
+            drive::load_token(&state.cfg.secrets_dir())
+                .unwrap()
+                .is_none()
+        );
+    }
 }

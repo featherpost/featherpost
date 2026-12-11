@@ -699,8 +699,23 @@ async fn render(
     } else {
         on.join(" · ")
     };
-    let (backup, backup_summary) =
-        super::backup::section_context(state, headers, locale, messages.backup_values).await?;
+    // Only Settings › Backup needs the backup status; elsewhere a failure
+    // to read it leaves its line in the phone list empty.
+    let (backup, backup_summary) = match super::backup::section_context(
+        state,
+        headers,
+        locale,
+        messages.backup_values,
+    )
+    .await
+    {
+        Ok(found) => found,
+        Err(err) if section != Section::Backup => {
+            tracing::warn!(?err, "cannot read the backup status");
+            (Value::from(()), String::new())
+        }
+        Err(err) => return Err(err),
+    };
     let backup_message = super::backup::message(
         locale,
         messages.backup_error_code.as_deref(),

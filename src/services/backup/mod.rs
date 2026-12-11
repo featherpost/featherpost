@@ -613,12 +613,12 @@ mod tests {
         ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
         ("BACKUP_S3_SECRET_KEY", "secret-key"),
     ];
-    const GOOGLE_VARS: &[(&str, &str)] = &[
+    pub(super) const GOOGLE_VARS: &[(&str, &str)] = &[
         ("GOOGLE_CLIENT_ID", "id.apps.googleusercontent.com"),
         ("GOOGLE_CLIENT_SECRET", "client-secret"),
     ];
 
-    async fn app_state(vars: &[(&str, &str)]) -> (tempfile::TempDir, AppState) {
+    pub(super) async fn app_state(vars: &[(&str, &str)]) -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().to_string_lossy().into_owned();
         let vars: Vec<(String, String)> = vars
@@ -638,7 +638,7 @@ mod tests {
         (dir, AppState::start(cfg, db).await.unwrap())
     }
 
-    async fn user(state: &AppState) -> User {
+    pub(super) async fn user(state: &AppState) -> User {
         let id = repo::users::insert(&state.db.write, "a@example.com", "A", None)
             .await
             .unwrap();
@@ -648,7 +648,7 @@ mod tests {
             .unwrap()
     }
 
-    fn connect_drive(state: &AppState) {
+    pub(super) fn connect_drive(state: &AppState) {
         let token = DriveToken {
             refresh_token: Secret::new("refresh"),
             email: "owner@gmail.com".into(),

@@ -124,9 +124,16 @@ async fn callback(
             None => failed("drive_redirect"),
             Some(redirect) => {
                 let now = jiff::Timestamp::now();
-                match connect::finish_connect(&parts, &current.user, code, verifier, &redirect, now)
-                    .await
-                {
+                let finished = connect::connect_detached(
+                    state.clone(),
+                    current.user.clone(),
+                    code.to_owned(),
+                    verifier.to_owned(),
+                    redirect,
+                    now,
+                )
+                .await;
+                match finished {
                     Ok(()) => Redirect::to(&format!("{SECTION}?saved=drive_connected")),
                     Err(err) => {
                         tracing::warn!(code = err.code(), "Google Drive connect failed");
@@ -150,7 +157,7 @@ async fn disconnect(
     Extension(current): Extension<CurrentUser>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    connect::disconnect(&state.backup_parts(), &current.user)
+    connect::disconnect_detached(state.clone(), current.user.clone())
         .await
         .map_err(AppError::Internal)?;
     Ok(Redirect::to(&format!("{SECTION}?saved=drive_disconnected")).into_response())
@@ -194,6 +201,44 @@ pub(super) fn local_time(locale: Locale, tz: &TimeZone, at: Timestamp) -> String
     }
 }
 
+/// When something happened (`past`) or will happen, as the status line
+/// says it: "hôm nay 09:02", "hôm qua 21:00", "15:00" (a run later today),
+/// "ngày mai 03:00", else "08/12 03:00".
+fn relative_time(
+    locale: Locale,
+    tz: &TimeZone,
+    at: Timestamp,
+    now: Timestamp,
+    past: bool,
+) -> String {
+    let local = tz.to_datetime(at);
+    let today = tz.to_datetime(now).date();
+    let time = local.strftime("%H:%M").to_string();
+    let date = local.date();
+    let key = if date == today {
+        if !past {
+            return time;
+        }
+        "settings.backup_today"
+    } else if today.yesterday().is_ok_and(|d| d == date) {
+        "settings.backup_yesterday"
+    } else if today.tomorrow().is_ok_and(|d| d == date) {
+        "settings.backup_tomorrow"
+    } else {
+        return format!("{} {time}", short_date(locale, tz, at));
+    };
+    super::text(locale, key).replace("{time}", &time)
+}
+
+/// "08/12" (Vietnamese) or "Dec 8".
+fn short_date(locale: Locale, tz: &TimeZone, at: Timestamp) -> String {
+    let local = tz.to_datetime(at);
+    match locale {
+        Locale::Vi => local.strftime("%d/%m").to_string(),
+        _ => local.strftime("%b %-d").to_string(),
+    }
+}
+
 /// A destination's name in the admin.
 fn destination_name(locale: Locale, d: Destination) -> String {
     match d {
@@ -234,11 +279,15 @@ pub(super) async fn section_context(
         .collect::<Vec<_>>()
         .join(" · ");
 
-    let time = |at: Timestamp| local_time(locale, &site.timezone, at);
+    let tz = &site.timezone;
     let mut line = Vec::new();
-    match status.last_success_at {
-        Some(at) => line
-            .push(super::text(locale, "settings.backup_last_success").replace("{time}", &time(at))),
+    let last = status
+        .last_success_at
+        .map(|at| relative_time(locale, tz, at, now, true));
+    match &last {
+        Some(when) => {
+            line.push(super::text(locale, "settings.backup_last_success").replace("{time}", when))
+        }
         None => line.push(super::text(
             locale,
             if status.destination.is_some() {
@@ -249,10 +298,14 @@ pub(super) async fn section_context(
         )),
     }
     if let Some(at) = status.next_run_at {
-        line.push(super::text(locale, "settings.backup_next").replace("{time}", &time(at)));
+        let when = relative_time(locale, tz, at, now, false);
+        line.push(super::text(locale, "settings.backup_next").replace("{time}", &when));
     }
-    if let Some((at, ok)) = &status.last_check {
-        let when = at.parse::<Timestamp>().map(time).unwrap_or_default();
+    let check = status.last_check.as_ref().map(|(at, ok)| {
+        let date = at
+            .parse::<Timestamp>()
+            .map(|at| short_date(locale, tz, at))
+            .unwrap_or_default();
         let result = super::text(
             locale,
             if *ok {
@@ -261,10 +314,13 @@ pub(super) async fn section_context(
                 "settings.backup_check_failed"
             },
         );
+        (date, result)
+    });
+    if let Some((date, result)) = &check {
         line.push(
             super::text(locale, "settings.backup_last_check")
-                .replace("{time}", &when)
-                .replace("{result}", &result),
+                .replace("{time}", date)
+                .replace("{result}", result),
         );
     }
     let running = status.running.as_ref().map(|(_, sent)| {
@@ -303,6 +359,12 @@ pub(super) async fn section_context(
         can_run => status.destination.is_some(),
         running => running,
         status_line => line.join(" · "),
+        // The phone's rows.
+        last => last,
+        check => check.map(|(date, result)| super::text(locale, "settings.backup_check_row")
+            .replace("{time}", &date)
+            .replace("{result}", &result)),
+        place => if status.destination == Some(Destination::S3) { "s3" } else { "drive" },
     };
     Ok((value, summary))
 }
@@ -333,9 +395,47 @@ pub(super) fn message(
     let (is_error, key) = match notice? {
         "started" => (false, "settings.backup_notice_started"),
         "too_soon" => (true, "settings.backup_notice_too_soon"),
-        "busy" => (true, "backup.error.busy"),
+        "busy" => (true, "settings.backup_notice_busy"),
         "no_destination" => (true, "settings.backup_notice_no_destination"),
         _ => return None,
     };
     Some((is_error, super::text(locale, key)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_times_are_relative_to_today() {
+        let tz = TimeZone::get("Asia/Ho_Chi_Minh").unwrap();
+        // 2026-12-12 10:00 in Ho Chi Minh City.
+        let now: Timestamp = "2026-12-12T03:00:00Z".parse().unwrap();
+        let at = |s: &str| s.parse::<Timestamp>().unwrap();
+        let vi = Locale::Vi;
+        assert_eq!(
+            relative_time(vi, &tz, at("2026-12-12T02:02:00Z"), now, true),
+            "hôm nay 09:02"
+        );
+        assert_eq!(
+            relative_time(vi, &tz, at("2026-12-12T08:00:00Z"), now, false),
+            "15:00"
+        );
+        assert_eq!(
+            relative_time(vi, &tz, at("2026-12-11T14:00:00Z"), now, true),
+            "hôm qua 21:00"
+        );
+        assert_eq!(
+            relative_time(vi, &tz, at("2026-12-12T20:00:00Z"), now, false),
+            "ngày mai 03:00"
+        );
+        assert_eq!(
+            relative_time(vi, &tz, at("2026-12-07T20:00:00Z"), now, true),
+            "08/12 03:00"
+        );
+        assert_eq!(
+            short_date(Locale::En, &tz, at("2026-12-07T20:00:00Z")),
+            "Dec 8"
+        );
+    }
 }
