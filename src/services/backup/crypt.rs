@@ -4,7 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use age::secrecy::SecretString;
 use flate2::Compression;
@@ -85,8 +85,48 @@ pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
     Ok((size, hex(&hash.finalize())))
 }
 
+/// A sibling file that becomes `dst` only on [`Part::commit`]; dropped
+/// otherwise, it is deleted, so a failure leaves nothing behind.
+struct Part {
+    path: PathBuf,
+    done: bool,
+}
+
+impl Part {
+    fn new(dst: &Path) -> Self {
+        let mut name = dst.as_os_str().to_owned();
+        name.push(".part");
+        Self {
+            path: PathBuf::from(name),
+            done: false,
+        }
+    }
+
+    fn create(&self) -> io::Result<File> {
+        File::create(&self.path)
+    }
+
+    fn commit(mut self, dst: &Path) -> io::Result<()> {
+        std::fs::rename(&self.path, dst)?;
+        self.done = true;
+        Ok(())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
 /// `src` → gzip (if `gzip`) → age (if a passphrase) → `dst`. The returned
-/// size and hash are those of `dst`.
+/// size and hash are those of `dst`. `dst` appears only when complete.
+///
+/// A passphrase is only used for output; a plaintext input given to
+/// [`open_file`] with a passphrase set is accepted on purpose (old
+/// unencrypted backup chains stay readable).
 pub fn seal_file(
     src: &Path,
     dst: &Path,
@@ -94,8 +134,9 @@ pub fn seal_file(
     passphrase: Option<&str>,
 ) -> Result<Sealed, BackupError> {
     let mut input = BufReader::with_capacity(BUF, File::open(src)?);
+    let part = Part::new(dst);
     let out = HashWriter {
-        inner: BufWriter::with_capacity(BUF, File::create(dst)?),
+        inner: BufWriter::with_capacity(BUF, part.create()?),
         hash: Sha256::new(),
         size: 0,
     };
@@ -106,13 +147,14 @@ pub fn seal_file(
             let mut recipient = age::scrypt::Recipient::new(SecretString::from(passphrase));
             recipient.set_work_factor(WORK_FACTOR);
             let encryptor = age::Encryptor::with_recipients(std::iter::once(&recipient as _))
-                .map_err(|_| BackupError::Passphrase)?;
+                .expect("a single scrypt recipient is always accepted");
             let sink = encryptor.wrap_output(out)?;
-            finish_age(copy_through(&mut input, sink, gzip)?)?
+            copy_through(&mut input, sink, gzip)?.finish()?
         }
         None => copy_through(&mut input, out, gzip)?,
     };
     out.flush()?;
+    part.commit(dst)?;
     Ok(Sealed {
         size: out.size,
         sha256: hex(&out.hash.finalize()),
@@ -132,11 +174,26 @@ fn copy_through<W: Write>(input: &mut impl Read, sink: W, gzip: bool) -> io::Res
     }
 }
 
-fn finish_age<W: Write>(sink: age::stream::StreamWriter<W>) -> io::Result<W> {
-    sink.finish()
+/// Remembers a failed write, to tell it from a failed read.
+struct Tracked<W> {
+    inner: W,
+    failed: Option<io::Error>,
+}
+
+impl<W: Write> Write for Tracked<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.write(buf).inspect_err(|e| {
+            self.failed = Some(io::Error::new(e.kind(), e.to_string()));
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
 }
 
 /// The reverse of [`seal_file`]. An age file is recognised by its header.
+/// Nothing is created at `dst` unless the whole file decrypts.
 pub fn open_file(
     src: &Path,
     dst: &Path,
@@ -145,9 +202,9 @@ pub fn open_file(
 ) -> Result<(), BackupError> {
     let mut input = BufReader::with_capacity(BUF, File::open(src)?);
     let encrypted = input.fill_buf()?.starts_with(AGE_MAGIC);
-    let mut out = BufWriter::with_capacity(BUF, File::create(dst)?);
 
-    if encrypted {
+    // Check the header and the passphrase before creating anything.
+    let reader: Box<dyn Read> = if encrypted {
         let passphrase = passphrase.ok_or(BackupError::Passphrase)?;
         let decryptor = age::Decryptor::new_buffered(input).map_err(map_decrypt)?;
         let mut identity = age::scrypt::Identity::new(SecretString::from(passphrase));
@@ -155,11 +212,25 @@ pub fn open_file(
         let reader = decryptor
             .decrypt(std::iter::once(&identity as _))
             .map_err(map_decrypt)?;
-        copy_out(BufReader::with_capacity(BUF, reader), &mut out, gzip)?;
+        Box::new(BufReader::with_capacity(BUF, reader))
     } else {
-        copy_out(input, &mut out, gzip)?;
+        Box::new(input)
+    };
+
+    let part = Part::new(dst);
+    let mut out = Tracked {
+        inner: BufWriter::with_capacity(BUF, part.create()?),
+        failed: None,
+    };
+    if let Err(err) = copy_out(reader, &mut out, gzip) {
+        // A failed write is the disk's; a failed read is a damaged file.
+        return Err(match out.failed.take() {
+            Some(write) => write.into(),
+            None => BackupError::Integrity(format!("the file is damaged: {err}")),
+        });
     }
     out.flush()?;
+    part.commit(dst)?;
     Ok(())
 }
 
@@ -178,6 +249,9 @@ fn map_decrypt(err: age::DecryptError) -> BackupError {
         age::DecryptError::DecryptionFailed
         | age::DecryptError::KeyDecryptionFailed
         | age::DecryptError::NoMatchingKeys => BackupError::Passphrase,
+        age::DecryptError::ExcessiveWork { .. } => BackupError::Io(format!(
+            "encrypted with a stronger scrypt setting than this server accepts (max {WORK_FACTOR})"
+        )),
         age::DecryptError::Io(e) => e.into(),
         other => BackupError::Io(format!("cannot read the encrypted file: {other}")),
     }
@@ -193,6 +267,59 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    fn assert_nothing_left(dir: &Path, dst: &Path) {
+        assert!(!dst.exists(), "dst must not exist");
+        let parts: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect();
+        assert!(parts.is_empty(), "left behind: {parts:?}");
+    }
+
+    #[test]
+    fn corrupt_middle_is_integrity_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = random_file(dir.path(), "a", 300_000);
+        let sealed = dir.path().join("a.age");
+        let back = dir.path().join("a.back");
+        seal_file(&src, &sealed, true, Some("correct horse battery")).unwrap();
+        let mut bytes = std::fs::read(&sealed).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 0xff;
+        std::fs::write(&sealed, bytes).unwrap();
+        let err = open_file(&sealed, &back, true, Some("correct horse battery")).unwrap_err();
+        assert_eq!(err.code(), "integrity");
+        assert_nothing_left(dir.path(), &back);
+    }
+
+    #[test]
+    fn too_strong_work_factor_is_a_clear_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealed = dir.path().join("a.age");
+        let back = dir.path().join("a.back");
+        let mut recipient =
+            age::scrypt::Recipient::new(SecretString::from("correct horse battery"));
+        recipient.set_work_factor(16);
+        let enc = age::Encryptor::with_recipients(std::iter::once(&recipient as _)).unwrap();
+        let mut w = enc.wrap_output(File::create(&sealed).unwrap()).unwrap();
+        w.write_all(b"hello").unwrap();
+        w.finish().unwrap();
+        let err = open_file(&sealed, &back, false, Some("correct horse battery")).unwrap_err();
+        assert_eq!(err.code(), "io");
+        assert!(err.to_string().contains("stronger scrypt setting"), "{err}");
+        assert_nothing_left(dir.path(), &back);
+    }
+
+    #[test]
+    fn seal_leaves_no_part_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let sealed = dir.path().join("a.gz");
+        let err = seal_file(&dir.path().join("missing"), &sealed, true, None).unwrap_err();
+        assert_eq!(err.code(), "io");
+        assert_nothing_left(dir.path(), &sealed);
     }
 
     #[test]
@@ -239,6 +366,7 @@ mod tests {
         let err = open_file(&sealed, &back, true, Some("wrong horse battery")).unwrap_err();
         assert_eq!(err.code(), "passphrase");
         assert!(!err.to_string().contains("horse"));
+        assert_nothing_left(dir.path(), &back);
     }
 
     #[test]
@@ -250,6 +378,7 @@ mod tests {
         seal_file(&src, &sealed, true, Some("correct horse battery")).unwrap();
         let err = open_file(&sealed, &back, true, None).unwrap_err();
         assert_eq!(err.code(), "passphrase");
+        assert_nothing_left(dir.path(), &back);
     }
 
     #[test]
