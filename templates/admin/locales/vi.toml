@@ -621,4 +621,5 @@
 "error.media_unsupported" = "“{name}”: chỉ nhận ảnh PNG, JPEG, GIF và WebP."
 "error.media_invalid" = "“{name}” không phải ảnh hợp lệ, hoặc lớn hơn 16.384 px mỗi cạnh hay 100 megapixel."
 "error.alt_too_long" = "Mô tả tối đa 300 ký tự."
+"media.upload_busy" = "{name} và các file sau nó chưa được tải lên: máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát."
 "error.image_busy" = "Máy chủ đang xử lý một ảnh lớn. Thử lại sau giây lát."

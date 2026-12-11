@@ -272,7 +272,7 @@ async fn store_all(
             }
             Err(LibraryError::Busy(_)) => {
                 // The next files would wait as long: they are left out.
-                errors.push(message(locale, crate::services::IMAGE_BUSY_KEY, &name));
+                errors.push(message(locale, "media.upload_busy", &name));
                 break;
             }
             Err(err) => return Err(library_error(err)),
