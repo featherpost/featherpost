@@ -379,6 +379,60 @@ pub fn stylesheet(choice: &FontChoice) -> String {
     css
 }
 
+/// The links every themed page gets: preloads of the body font's regular
+/// face (the subsets the blog's language needs), then the stylesheet.
+pub fn head_links(choice: &FontChoice, language: fp_theme::SiteLanguage) -> String {
+    let version = format!("{:016x}", catalog_version());
+    let subsets: &[Subset] = match language {
+        fp_theme::SiteLanguage::Vi => &[Subset::Vietnamese, Subset::Latin],
+        _ => &[Subset::Latin],
+    };
+    let mut links = String::new();
+    if let Some(family) = choice.body {
+        for subset in subsets {
+            let face = family
+                .faces
+                .iter()
+                .find(|f| f.weight == 400 && !f.italic && f.subset == *subset);
+            if let Some(face) = face {
+                links.push_str(&format!(
+                    "<link rel=\"preload\" href=\"/fonts/{}?v={version}\" as=\"font\" type=\"font/woff2\" crossorigin>\n",
+                    face.file
+                ));
+            }
+        }
+    }
+    links.push_str(&format!(
+        "<link rel=\"stylesheet\" href=\"{}\">\n",
+        choice.stylesheet_url()
+    ));
+    links
+}
+
+/// Insert `links` before the first `</head>` (ASCII case-insensitive) that
+/// is not inside an HTML comment. Without one the page is returned as is.
+pub fn inject_head(html: &str, links: &str) -> String {
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"<!--") {
+            match html[i + 4..].find("-->") {
+                Some(end) => i += 4 + end + 3,
+                None => break,
+            }
+        } else if bytes[i..].len() >= 7 && bytes[i..i + 7].eq_ignore_ascii_case(b"</head>") {
+            let mut out = String::with_capacity(html.len() + links.len());
+            out.push_str(&html[..i]);
+            out.push_str(links);
+            out.push_str(&html[i..]);
+            return out;
+        } else {
+            i += 1;
+        }
+    }
+    html.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

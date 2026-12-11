@@ -379,3 +379,31 @@ fn write_report_prints_text_or_json_and_ignores_a_closed_pipe() {
     let other = std::io::ErrorKind::PermissionDenied;
     assert!(write_report(&mut Failing(other), &report, false).is_err());
 }
+
+#[test]
+fn a_base_without_head_end_warns_no_head_end() {
+    let dir = copy_minimal();
+    edit(dir.path(), "templates/base.html", |t| {
+        t.replace("</head>", "")
+    });
+    let report = folder(dir.path(), "headless");
+    assert!(report.ok(), "{}", report.to_text());
+    let found: Vec<_> = report
+        .warnings
+        .iter()
+        .filter(|w| w.code == "no_head_end")
+        .collect();
+    assert!(!found.is_empty(), "{}", report.to_text());
+    assert!(
+        found[0].message.contains("no </head> in"),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        found[0]
+            .message
+            .contains("the blog's fonts cannot be added")
+    );
+    let clean = folder(&minimal(), "minimal");
+    assert!(clean.warnings.iter().all(|w| w.code != "no_head_end"));
+}
