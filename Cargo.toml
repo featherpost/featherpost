@@ -86,6 +86,11 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 unicode-normalization.workspace = true
 webp = { version = "0.3", default-features = false }
 zip.workspace = true
+# Backups: `age` (scrypt passphrase recipient only, no CLI/plugin/ssh/armor)
+# encrypts backup files in the standard format; `flate2` gzips the database
+# snapshot (already built for zip).
+age = { version = "0.13.0", default-features = false }
+flate2 = "1.1.11"
 # Alert senders (decision 26): SMTP and Telegram over rustls with the
 # ring provider and webpki roots; no OpenSSL, no aws-lc. `url` parses
 # SMTP_URL, `percent-encoding` decodes its user and password (both already
