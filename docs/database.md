@@ -119,7 +119,8 @@ CREATE TABLE html_page_versions (
 
 -- 0009_media.sql: stored images (pulled forward from v0.3 for import).
 -- Files live in DATA_DIR/media/<path>; the same bytes are one file and one
--- row (content-addressed by sha256), and a file is never rewritten.
+-- row (content-addressed by sha256); an upload never rewrites a file (only the
+-- recompress tool does, see decision 76).
 CREATE TABLE media (
     id            INTEGER PRIMARY KEY,
     sha256        TEXT NOT NULL UNIQUE,            -- lowercase hex of the bytes

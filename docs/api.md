@@ -131,8 +131,12 @@ All under `/admin`. Require a session unless noted.
 | `/admin/themes/{key}/screenshot.png` (impl.) | GET | The theme's optional `assets/screenshot.png`, `nosniff`; 404 when it has none |
 | `/admin/themes/{key}/export` | POST | Download a theme as a zip (planned) |
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
-| `/admin/storage` (impl.: placeholder page until v0.3) (+ `/cleanup/{tool}`) | GET, POST | Usage and cleanup tools |
-| `/admin/notifications` (impl.: placeholder page until v0.3) | GET, POST | Notifications |
+| `/admin/storage` (impl.) | GET | Disk level, usage bar by part, the seven tools and the current or last run |
+| `/admin/storage/{tool}` (impl.) | GET, POST | `tool` is `largest`, `unused-images`, `trash`, `revisions`, `recompress`, `orphans` or `vacuum`. GET shows the preview; POST starts a run on the ticked items (repeated `items` fields) and redirects to the Storage page; `409` when a run is already in progress |
+| `/admin/storage/run` (impl.) | GET | The run the page shows, as JSON (`null` when none); the page polls it |
+| `/admin/notifications` (impl.), `/admin/notifications/{id}/read`, `/admin/notifications/read-all` | GET, POST | Notification centre (30 per page); POST marks one (then opens what it is about) or all as read |
+| `/admin/settings/alerts` (impl.), `/admin/settings/alerts/test` | GET, POST | Alert channels and recipients; test send |
+| `/admin/settings/system` (impl.) | GET, POST | Version and the optional daily update check |
 | `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
 
 Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect). Forms, the JSON API and assets keep their own error bodies.
@@ -168,7 +172,7 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 | POST | `/api/v1/media` (impl.) | Image upload from the editor: `multipart/form-data` with exactly one `file` field (more than one, or none, is `400 bad_request`); same checks as the library (PNG, JPEG, GIF, WebP by bytes, at most 20 MiB, never SVG); the same bytes again give the existing record. `201` with a media item. The request body limit of this route is 21 MiB |
 | GET | `/api/v1/media?q=&page=` (impl.) | Media picker for the editor: images newest first, 60 per page; `q` matches the file name and the alt text (case-insensitive for ASCII letters only: SQLite `LIKE`); `page` starts at 1 (past the end is the last page). `200` `{"items": [media item], "page": 1, "has_more": false}` |
 | PATCH | `/api/v1/media/{id}` (impl.) | Set the alt text: body `{"alt": "…"}` (trimmed, at most 300 characters, empty allowed); `200` with the media item. `404 not_found` for an unknown or non-numeric `{id}` |
-| GET | `/api/v1/notifications/unread_count` | Badge count for the notification bell |
+| GET | `/api/v1/notifications/unread_count` (planned) | Badge count for the notification bell; the admin pages render the count on the server today |
 
 A media item is `{"id", "url", "thumb_url", "width", "height", "alt", "name", "bytes", "used"}`: `url` is the stored original (`/media/…`), `thumb_url` the 640 px variant once it exists, else the original, `name` the file name it was first uploaded with, `bytes` the size of the stored original, `used` whether a post (any revision, or a trashed post) or a cover uses it.
 
@@ -182,6 +186,7 @@ Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}
 | 401 | `unauthenticated` | No valid session |
 | 403 | `csrf` | CSRF header missing or wrong, or the same-origin check failed (only that check's rejection is rewritten to this code) |
 | 404 | `not_found` | Unknown post, image or path, including a non-numeric `{id}` |
+| 507 | `disk_full` | The data disk is at the blocked level (95 % used or under 500 MB free): the image upload is refused before the file is read; text saves and autosave are not affected |
 | 409 | `in_trash` | The post is in the trash |
 | 409 | `conflict` | Any other change that does not fit the post's current state ("reload and try again"); the editor stops autosave with its own message |
 | 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`); an image over 20 MiB (or an upload body over 21 MiB) |
