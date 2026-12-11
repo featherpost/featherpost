@@ -1,0 +1,528 @@
+//! Storage cleanup tools: each has a preview (the list the admin confirms)
+//! and a step that acts on one confirmed item.
+//!
+//! - **The preview is the contract.** It lists at most [`PREVIEW_MAX`]
+//!   items, largest first; the confirm posts the ticked keys. Each item is
+//!   checked again just before acting ([`run_one`]): one that no longer
+//!   qualifies is skipped and counted.
+//! - **One run at a time** app-wide: a `running` row in `cleanup_runs`
+//!   (unique index `cleanup_runs_one_running`). Only the tools are locked.
+//! - The background runner (`jobs::cleanup`) works through the keys one at
+//!   a time, storing the progress after each, then [`finish`]es the run:
+//!   one audit entry `storage.<tool>`, a `cleanup.finished` notification.
+//! - At start-up a run left `running` becomes `interrupted`
+//!   ([`interrupt_running`]); items already done stay done.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::db::Db;
+use crate::repo;
+use crate::services::library::PostRef;
+use crate::services::notifications::{self, Channels, Severity};
+use crate::services::storage::StorageSource;
+use crate::services::users::User;
+use crate::services::{ClearPages, ServiceError};
+
+pub mod largest;
+pub mod vacuum;
+
+/// The most items a preview lists and a confirm may send.
+pub const PREVIEW_MAX: usize = 5_000;
+
+/// The most keys listed in a run's audit entry.
+pub const AUDIT_MAX: usize = 200;
+
+/// How long a finished run stays on the Storage page.
+pub const RECENT: jiff::SignedDuration = jiff::SignedDuration::from_mins(10);
+
+/// A cleanup tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Largest,
+    UnusedImages,
+    Trash,
+    Revisions,
+    Recompress,
+    Orphans,
+    Vacuum,
+}
+
+impl Tool {
+    /// Every tool, in the Storage page's order.
+    pub const ALL: [Tool; 7] = [
+        Tool::Largest,
+        Tool::UnusedImages,
+        Tool::Trash,
+        Tool::Revisions,
+        Tool::Recompress,
+        Tool::Orphans,
+        Tool::Vacuum,
+    ];
+
+    /// The tools built so far: the Storage page lists only these.
+    pub const BUILT: [Tool; 2] = [Tool::Largest, Tool::Vacuum];
+
+    /// The name in the address (`/admin/storage/<slug>`).
+    pub fn slug(self) -> &'static str {
+        match self {
+            Tool::Largest => "largest",
+            Tool::UnusedImages => "unused-images",
+            Tool::Trash => "trash",
+            Tool::Revisions => "revisions",
+            Tool::Recompress => "recompress",
+            Tool::Orphans => "orphans",
+            Tool::Vacuum => "vacuum",
+        }
+    }
+
+    /// The stored name (`cleanup_runs.tool`, the audit action
+    /// `storage.<code>`, the notification param `tool`).
+    pub fn code(self) -> &'static str {
+        match self {
+            Tool::Largest => "largest",
+            Tool::UnusedImages => "unused_images",
+            Tool::Trash => "trash",
+            Tool::Revisions => "revisions",
+            Tool::Recompress => "recompress",
+            Tool::Orphans => "orphans",
+            Tool::Vacuum => "vacuum",
+        }
+    }
+
+    /// The tool named `slug` in an address.
+    pub fn from_slug(slug: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.slug() == slug)
+    }
+
+    /// The tool stored as `code`.
+    pub fn from_code(code: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.code() == code)
+    }
+
+    /// Built and listed on the Storage page.
+    pub fn is_built(self) -> bool {
+        Tool::BUILT.contains(&self)
+    }
+
+    /// Only shows a list: nothing to confirm or run.
+    pub fn view_only(self) -> bool {
+        self == Tool::Largest
+    }
+
+    /// A run that acted on an item changed what the blog shows: the page
+    /// cache is cleared after it.
+    pub fn changes_content(self) -> bool {
+        !matches!(self, Tool::Largest | Tool::Vacuum)
+    }
+}
+
+/// One line of a preview.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Item {
+    /// What the confirm posts (an ID, a path, `db`).
+    pub key: String,
+    pub label: String,
+    pub bytes: u64,
+    /// Ticked when the page opens.
+    pub ticked: bool,
+    /// Has a tick box (false: listed only, or acted on as a whole).
+    pub tickable: bool,
+    /// The admin catalog key of a short note (the kind of item, why it is
+    /// not tickable).
+    pub note: Option<String>,
+    /// The posts using it.
+    pub used_by: Vec<PostRef>,
+    /// A small image URL.
+    pub thumb: Option<String>,
+}
+
+/// What a tool would do now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub tool: Tool,
+    /// At most [`PREVIEW_MAX`], largest first.
+    pub items: Vec<Item>,
+    /// Candidates past [`PREVIEW_MAX`]: offered again after this run.
+    pub more: u64,
+    /// What the listed items take (or would free).
+    pub total_bytes: u64,
+    /// The admin catalog key of why the tool cannot run now.
+    pub refused: Option<&'static str>,
+    /// The current size of what the tool works on, when it has one
+    /// (Compact the database: the database).
+    pub current_bytes: Option<u64>,
+}
+
+impl Preview {
+    /// Sort largest first, cap at [`PREVIEW_MAX`] and count the rest.
+    pub fn new(tool: Tool, mut items: Vec<Item>) -> Self {
+        items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.key.cmp(&b.key)));
+        let more = items.len().saturating_sub(PREVIEW_MAX) as u64;
+        items.truncate(PREVIEW_MAX);
+        let total_bytes = items.iter().map(|i| i.bytes).sum();
+        Self {
+            tool,
+            items,
+            more,
+            total_bytes,
+            refused: None,
+            current_bytes: None,
+        }
+    }
+}
+
+/// What acting on one item did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Done, giving back `freed` bytes.
+    Done { freed: u64 },
+    /// It no longer qualifies: left alone and counted.
+    Skipped,
+}
+
+/// A run, for the Storage page and its poller.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunView {
+    pub id: i64,
+    /// The stored code (`vacuum`, `unused_images`, …).
+    pub tool: String,
+    /// `running`, `done`, `failed` or `interrupted`.
+    pub status: String,
+    pub total: u64,
+    pub done: u64,
+    pub skipped: u64,
+    pub freed_bytes: u64,
+    pub error: Option<String>,
+}
+
+impl From<repo::cleanup::Run> for RunView {
+    fn from(run: repo::cleanup::Run) -> Self {
+        let n = |v: i64| u64::try_from(v).unwrap_or(0);
+        Self {
+            id: run.id,
+            tool: run.tool,
+            status: run.status,
+            total: n(run.total),
+            done: n(run.done),
+            skipped: n(run.skipped),
+            freed_bytes: n(run.freed_bytes),
+            error: run.error,
+        }
+    }
+}
+
+/// The parts of the state the cleanup tools work on.
+pub struct CleanupParts<'a> {
+    pub db: &'a Db,
+    pub media_dir: PathBuf,
+    pub pages_dir: PathBuf,
+    pub database_path: &'a Path,
+    /// The public page cache, cleared after a run that changed content.
+    pub pages: &'a dyn ClearPages,
+    /// Wakes the runner (`jobs::cleanup`) after a run was started.
+    pub wake: &'a tokio::sync::Notify,
+}
+
+/// What owns the cleanup tools' state (the application state). It is also
+/// a [`StorageSource`]: tools read the disk, and the runner refreshes the
+/// storage snapshot after a run.
+pub trait CleanupSource: StorageSource + Send + Sync {
+    /// The parts the tools work on.
+    fn cleanup_parts(&self) -> CleanupParts<'_>;
+}
+
+/// The preview of `tool`; `NotFound` for a tool not built yet.
+pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, ServiceError> {
+    match tool {
+        Tool::Largest => Ok(largest::preview(state).await?),
+        Tool::Vacuum => Ok(vacuum::preview(state).await?),
+        _ => Err(ServiceError::NotFound),
+    }
+}
+
+/// What `tool` would free now, counting every candidate (not only the
+/// first [`PREVIEW_MAX`]); 0 for a view-only tool or one not built yet.
+pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<u64> {
+    match tool {
+        Tool::Vacuum => vacuum::estimate(state).await,
+        _ => Ok(0),
+    }
+}
+
+/// Start a run of `tool` on `keys` (the ticked items, at most
+/// [`PREVIEW_MAX`]; repeats are dropped) and wake the runner.
+///
+/// - `NotFound`: a view-only tool or one not built yet.
+/// - `InvalidInput("storage.items_invalid")`: no key, or too many.
+/// - `Refused { key }`: the tool cannot run now (the database is too big
+///   to compact, or the disk has no room for it).
+/// - `Conflict("cleanup_running")`: another run is active.
+pub async fn start(
+    state: &impl CleanupSource,
+    actor: &User,
+    tool: Tool,
+    keys: Vec<String>,
+) -> Result<i64, ServiceError> {
+    if !tool.is_built() || tool.view_only() {
+        return Err(ServiceError::NotFound);
+    }
+    if keys.is_empty() || keys.len() > PREVIEW_MAX {
+        return Err(ServiceError::InvalidInput(ITEMS_INVALID_KEY));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let keys: Vec<String> = keys
+        .into_iter()
+        .filter(|k| seen.insert(k.clone()))
+        .collect();
+    if tool == Tool::Vacuum
+        && let Some(key) = vacuum::refusal(state).await?
+    {
+        return Err(ServiceError::Refused { key, detail: None });
+    }
+    let parts = state.cleanup_parts();
+    let total = i64::try_from(keys.len()).unwrap_or(i64::MAX);
+    let id = repo::cleanup::insert_running(
+        &parts.db.write,
+        tool.code(),
+        &json!(keys),
+        total,
+        Some(actor.id),
+    )
+    .await?
+    .ok_or(ServiceError::Conflict(RUNNING_CODE))?;
+    parts.wake.notify_one();
+    Ok(id)
+}
+
+/// The conflict code of a confirm while another run is active.
+pub const RUNNING_CODE: &str = "cleanup_running";
+
+/// The admin catalog key of a confirm with no item or too many.
+pub const ITEMS_INVALID_KEY: &str = "storage.items_invalid";
+
+/// Act on one confirmed item of `tool`, checking it again first.
+pub async fn run_one(state: &impl CleanupSource, tool: Tool, key: &str) -> anyhow::Result<Outcome> {
+    match tool {
+        Tool::Vacuum => vacuum::run_one(state, key).await,
+        other => anyhow::bail!("the {} tool cannot run", other.code()),
+    }
+}
+
+/// The running run, else the last one that finished within [`RECENT`].
+pub async fn current(db: &Db) -> anyhow::Result<Option<RunView>> {
+    if let Some(run) = repo::cleanup::running(&db.read).await? {
+        return Ok(Some(run.into()));
+    }
+    let since = crate::db::timestamp(jiff::Timestamp::now() - RECENT);
+    Ok(repo::cleanup::finished_since(&db.read, &since)
+        .await?
+        .map(RunView::from))
+}
+
+/// Mark the runs left `running` `interrupted` (at start-up, before the
+/// runner starts); returns how many.
+pub async fn interrupt_running(db: &Db) -> anyhow::Result<u64> {
+    repo::cleanup::interrupt_running(&db.write).await
+}
+
+/// The running run as the runner works on it.
+#[derive(Clone, Debug)]
+pub struct Claimed {
+    pub id: i64,
+    pub tool: Tool,
+    pub keys: Vec<String>,
+    pub started_by: Option<i64>,
+    pub done: u64,
+    pub skipped: u64,
+    pub freed: u64,
+}
+
+impl Claimed {
+    /// The keys not handled yet.
+    pub fn remaining(&self) -> &[String] {
+        let handled = usize::try_from(self.done + self.skipped).unwrap_or(usize::MAX);
+        self.keys.get(handled..).unwrap_or_default()
+    }
+
+    /// Count one item.
+    pub fn record(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Done { freed } => {
+                self.done += 1;
+                self.freed = self.freed.saturating_add(freed);
+            }
+            Outcome::Skipped => self.skipped += 1,
+        }
+    }
+}
+
+/// The running run, if any, ready for the runner. A row whose tool or
+/// items cannot be read is failed and `None` is returned.
+pub async fn claim(db: &Db) -> anyhow::Result<Option<Claimed>> {
+    let Some(run) = repo::cleanup::running(&db.read).await? else {
+        return Ok(None);
+    };
+    let tool = Tool::from_code(&run.tool);
+    let keys = serde_json::from_str::<Vec<String>>(&run.items).ok();
+    let (Some(tool), Some(keys)) = (tool, keys) else {
+        repo::cleanup::finish(&db.write, run.id, "failed", Some("unreadable run")).await?;
+        return Ok(None);
+    };
+    let n = |v: i64| u64::try_from(v).unwrap_or(0);
+    Ok(Some(Claimed {
+        id: run.id,
+        tool,
+        keys,
+        started_by: run.started_by,
+        done: n(run.done),
+        skipped: n(run.skipped),
+        freed: n(run.freed_bytes),
+    }))
+}
+
+/// Store the progress of `run`.
+pub async fn save_progress(db: &Db, run: &Claimed) -> anyhow::Result<()> {
+    let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    repo::cleanup::set_progress(&db.write, run.id, n(run.done), n(run.skipped), n(run.freed)).await
+}
+
+/// End `run`: `failed` with `error`, else `done`. In one transaction: the
+/// row, one audit entry `storage.<tool>` (counts, freed bytes, the first
+/// [`AUDIT_MAX`] keys) and the `cleanup.finished` notification (a warning
+/// when it failed). Then the page cache is cleared when the tool changed
+/// content.
+pub async fn finish(
+    state: &impl CleanupSource,
+    run: &Claimed,
+    error: Option<&str>,
+) -> anyhow::Result<()> {
+    let parts = state.cleanup_parts();
+    let status = if error.is_some() { "failed" } else { "done" };
+    let mut tx = parts.db.write.begin().await?;
+    let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    repo::cleanup::set_progress(&mut *tx, run.id, n(run.done), n(run.skipped), n(run.freed))
+        .await?;
+    if !repo::cleanup::finish(&mut *tx, run.id, status, error).await? {
+        // Marked interrupted meanwhile: nothing more to record.
+        return Ok(());
+    }
+    let listed: Vec<&String> = run.keys.iter().take(AUDIT_MAX).collect();
+    let detail = json!({
+        "run": run.id,
+        "status": status,
+        "total": run.keys.len(),
+        "done": run.done,
+        "skipped": run.skipped,
+        "freed_bytes": run.freed,
+        "items": listed,
+        "items_more": run.keys.len().saturating_sub(AUDIT_MAX),
+    });
+    let action = format!("storage.{}", run.tool.code());
+    repo::audit::insert(
+        &mut *tx,
+        run.started_by,
+        &action,
+        Some(&run.id.to_string()),
+        &detail,
+    )
+    .await
+    .context("cannot audit the cleanup run")?;
+    let severity = if error.is_some() {
+        Severity::Warning
+    } else {
+        Severity::Info
+    };
+    let params = json!({
+        "tool": run.tool.code(),
+        "done": run.done,
+        "skipped": run.skipped,
+        "freed": run.freed,
+        "status": status,
+    });
+    notifications::raise(
+        &mut tx,
+        "cleanup.finished",
+        severity,
+        &params,
+        false,
+        &Channels::default(),
+    )
+    .await?;
+    tx.commit().await?;
+    if run.tool.changes_content() && run.done > 0 {
+        parts.pages.clear_pages();
+    }
+    Ok(())
+}
+
+/// The bytes of the database: the main file and its `-wal` (0 for a
+/// missing file).
+pub(crate) fn database_bytes(path: &Path) -> u64 {
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    size(path).saturating_add(size(Path::new(&wal)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slugs_and_codes_round_trip() {
+        for tool in Tool::ALL {
+            assert_eq!(Tool::from_slug(tool.slug()), Some(tool));
+            assert_eq!(Tool::from_code(tool.code()), Some(tool));
+        }
+        assert_eq!(Tool::UnusedImages.slug(), "unused-images");
+        assert_eq!(Tool::UnusedImages.code(), "unused_images");
+        assert_eq!(Tool::from_slug("nope"), None);
+    }
+
+    fn item(key: &str, bytes: u64) -> Item {
+        Item {
+            key: key.into(),
+            label: key.into(),
+            bytes,
+            ticked: true,
+            tickable: true,
+            note: None,
+            used_by: Vec::new(),
+            thumb: None,
+        }
+    }
+
+    #[test]
+    fn a_preview_is_largest_first_and_capped() {
+        let items = (0..PREVIEW_MAX as u64 + 3)
+            .map(|i| item(&i.to_string(), i))
+            .collect();
+        let p = Preview::new(Tool::Trash, items);
+        assert_eq!(p.items.len(), PREVIEW_MAX);
+        assert_eq!(p.more, 3);
+        assert_eq!(p.items[0].bytes, PREVIEW_MAX as u64 + 2);
+        assert!(p.items.windows(2).all(|w| w[0].bytes >= w[1].bytes));
+    }
+
+    #[test]
+    fn a_claimed_run_resumes_after_the_handled_keys() {
+        let mut run = Claimed {
+            id: 1,
+            tool: Tool::Trash,
+            keys: vec!["a".into(), "b".into(), "c".into()],
+            started_by: None,
+            done: 1,
+            skipped: 0,
+            freed: 0,
+        };
+        assert_eq!(run.remaining(), ["b", "c"]);
+        run.record(Outcome::Skipped);
+        run.record(Outcome::Done { freed: 5 });
+        assert!(run.remaining().is_empty());
+        assert_eq!((run.done, run.skipped, run.freed), (2, 1, 5));
+    }
+}

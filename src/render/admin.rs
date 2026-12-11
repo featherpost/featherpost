@@ -153,10 +153,6 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/notifications.html"),
     ),
     (
-        "coming_soon.html",
-        include_str!("../../templates/admin/coming_soon.html"),
-    ),
-    (
         "auth_layout.html",
         include_str!("../../templates/admin/auth_layout.html"),
     ),
@@ -217,6 +213,14 @@ const TEMPLATES: &[(&str, &str)] = &[
         "media_delete.html",
         include_str!("../../templates/admin/media_delete.html"),
     ),
+    (
+        "storage.html",
+        include_str!("../../templates/admin/storage.html"),
+    ),
+    (
+        "storage_tool.html",
+        include_str!("../../templates/admin/storage_tool.html"),
+    ),
 ];
 
 impl AdminTemplates {
@@ -230,6 +234,7 @@ impl AdminTemplates {
         }
         env.add_function("t", t);
         env.add_function("asset_url", asset_url);
+        env.add_filter("size", size);
         Ok(Self { env })
     }
 
@@ -261,6 +266,16 @@ fn t(state: &State, key: &str, args: Kwargs) -> Result<String, Error> {
     Ok(text)
 }
 
+/// Template filter `bytes|size`: a size in decimal units with the
+/// separator of the render context's `locale` (`7,2 GB`, `3 MB`).
+fn size(state: &State, bytes: u64) -> String {
+    let locale = state
+        .lookup("locale")
+        .and_then(|v| v.as_str().and_then(Locale::from_code))
+        .unwrap_or(Locale::En);
+    i18n::format_bytes(locale, bytes)
+}
+
 /// Template function `asset_url(name)`: cache-busting URL of an admin asset.
 /// Marked safe: built only from registered asset names and a hex hash.
 fn asset_url(name: &str) -> Result<Value, Error> {
@@ -290,6 +305,19 @@ mod tests {
         assert_eq!(out, "Thử quá nhiều lần. Hãy thử lại sau 3 phút.");
         let out = render_str(src, context! { locale => "en" }).unwrap();
         assert_eq!(out, "Too many attempts. Try again in 3 min.");
+    }
+
+    #[test]
+    fn size_uses_the_locale_separator() {
+        let src = "{{ 7200000000|size }}";
+        assert_eq!(
+            render_str(src, context! { locale => "vi" }).unwrap(),
+            "7,2 GB"
+        );
+        assert_eq!(
+            render_str(src, context! { locale => "en" }).unwrap(),
+            "7.2 GB"
+        );
     }
 
     #[test]

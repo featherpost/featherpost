@@ -21,6 +21,7 @@ use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
+use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::html_posts::HtmlParts;
 use crate::services::notifications::{NotifyParts, NotifySource};
 use crate::services::senders::{RealSenders, Senders};
@@ -72,6 +73,8 @@ pub struct AppState {
     /// Email and Telegram senders (configured by the environment); tests
     /// put a fake in their place.
     pub senders: Arc<dyn Senders>,
+    /// Wakes the cleanup runner (`jobs::cleanup`) after a run was started.
+    pub cleanup_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -104,6 +107,7 @@ impl AppState {
             alert_lock: Arc::new(tokio::sync::Mutex::new(())),
             notify_wake: Arc::new(tokio::sync::Notify::new()),
             senders: Arc::new(senders),
+            cleanup_wake: Arc::new(tokio::sync::Notify::new()),
         })
     }
 }
@@ -122,6 +126,17 @@ impl AppState {
             .await
             .context("cannot read the active theme setting")?;
         parts.set_active(theme);
+        // A run cut off by the last stop is not resumed: its items already
+        // done stay done; the runner starts after this.
+        let interrupted = cleanup::interrupt_running(&state.db)
+            .await
+            .context("cannot close the interrupted cleanup runs")?;
+        if interrupted > 0 {
+            tracing::warn!(
+                interrupted,
+                "cleanup runs left running were marked interrupted"
+            );
+        }
         let snapshot = storage::load(&state.db).await;
         *state
             .storage_snapshot
@@ -190,6 +205,18 @@ impl AppState {
             alert_lock: &self.alert_lock,
             wake: &self.notify_wake,
             senders: self.senders.as_ref(),
+        }
+    }
+
+    /// The parts of the state the cleanup tools work on.
+    pub fn cleanup_parts(&self) -> CleanupParts<'_> {
+        CleanupParts {
+            db: &self.db,
+            media_dir: self.cfg.media_dir(),
+            pages_dir: self.cfg.pages_dir(),
+            database_path: &self.cfg.database_path,
+            pages: self.pages.as_ref(),
+            wake: &self.cleanup_wake,
         }
     }
 
@@ -270,6 +297,12 @@ impl AppState {
 impl StorageSource for AppState {
     fn storage_parts(&self) -> StorageParts<'_> {
         AppState::storage_parts(self)
+    }
+}
+
+impl CleanupSource for AppState {
+    fn cleanup_parts(&self) -> CleanupParts<'_> {
+        AppState::cleanup_parts(self)
     }
 }
 

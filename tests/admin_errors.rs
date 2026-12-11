@@ -1,4 +1,4 @@
-//! Admin error pages and the coming-later sections.
+//! Admin error pages and the navigation highlight.
 mod common;
 
 use common::*;
@@ -138,40 +138,7 @@ fn current_items(body: &str, nav: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn coming_soon_sections_render() {
-    let app = app_with(&[]).await;
-    let cookie = signed_in(&app).await;
-    // Path, English name, Vietnamese name, version, English hint, Vietnamese hint.
-    let sections = [(
-        "/admin/storage",
-        "Storage",
-        "Lưu trữ",
-        "v0.3",
-        "Disk usage, alerts and backups.",
-        "Dung lượng đĩa, cảnh báo và sao lưu.",
-    )];
-    for (locale, vi) in [("en", false), ("vi", true)] {
-        featherpost::services::users::set_preferences(&app.db, 1, Some(locale), "system")
-            .await
-            .unwrap();
-        for section in sections {
-            let (name, hint, soon) = if vi {
-                (section.2, section.5, format!("Sẽ có trong {}.", section.3))
-            } else {
-                (section.1, section.4, format!("Coming in {}.", section.3))
-            };
-            let (status, _, body) =
-                get_with(&app, HOST, section.0, &[("cookie", cookie.as_bytes())]).await;
-            assert_eq!(status, 200, "{} {body}", section.0);
-            assert!(body.contains(name), "{} {locale}", section.0);
-            assert!(body.contains(&soon), "{} {locale}", section.0);
-            assert!(body.contains(hint), "{} {locale}", section.0);
-        }
-    }
-}
-
-#[tokio::test]
-async fn coming_soon_sections_highlight_the_right_nav_items() {
+async fn pages_highlight_the_right_nav_items() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     // Path, sidebar item, tab bar item (English labels).

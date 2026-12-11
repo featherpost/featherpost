@@ -1,0 +1,74 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("storage.tool." ~ code) }}{% endblock %}
+{% block content %}
+<div class="page-head storage-head">
+<a class="storage-back" href="/admin/storage" aria-label="{{ t('storage.back') }}">{{ icon("back", 22) }}</a>
+<h1>{{ t("storage.tool." ~ code) }}</h1>
+</div>
+
+{%- if message %}
+<p class="alert" role="alert">{{ t(message) }}</p>
+{%- elif running and not view_only %}
+<p class="notice">{{ t("storage.busy") }}</p>
+{%- endif %}
+{%- if refused and refused != message %}
+<p class="alert" role="alert">{{ t(refused) }}</p>
+{%- endif %}
+
+<section class="card tool-summary">
+<dl class="tool-stats">
+{%- if current_bytes is not none %}
+<div><dt>{{ t("storage.db_size") }}</dt><dd>{{ current_bytes|size }}</dd></div>
+<div><dt>{{ t("storage.db_reclaim") }}</dt><dd class="tool-frees">≈ {{ total_bytes|size }}</dd></div>
+{%- else %}
+<div><dt>{{ t("storage.items") }}</dt><dd>{{ items|length }}</dd></div>
+<div><dt>{% if view_only %}{{ t("storage.total_label") }}{% else %}{{ t("storage.frees_label") }}{% endif %}</dt><dd{% if not view_only %} class="tool-frees"{% endif %}>{% if not view_only %}≈ {% endif %}{{ total_bytes|size }}</dd></div>
+{%- endif %}
+</dl>
+<p class="muted">{{ t("storage.desc." ~ code) }}</p>
+{%- if code == "vacuum" %}
+<p class="muted">{{ t("storage.vacuum_note") }}</p>
+{%- endif %}
+</section>
+
+<form class="tool-form" method="post" action="/admin/storage/{{ slug }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<section class="card tool-items">
+{%- if items %}
+<ul class="tool-item-list">
+{%- for item in items %}
+<li class="tool-item">
+{%- if item.tickable %}
+<label class="tool-tick"><input type="checkbox" name="item" value="{{ item.key }}"{% if item.ticked %} checked{% endif %}><span class="visually-hidden">{{ item.label }}</span></label>
+{%- elif not view_only %}
+<input type="hidden" name="item" value="{{ item.key }}">
+{%- endif %}
+{%- if item.thumb %}<img class="tool-thumb" src="{{ item.thumb }}" alt="" loading="lazy">{% endif %}
+<div class="tool-item-text">
+<strong class="tool-item-name">{{ item.label }}</strong>
+<span class="tool-item-meta">{% if item.note %}{{ t(item.note) }} · {% endif %}{{ item.bytes|size }}</span>
+{%- if view_only %}
+<span class="tool-item-meta">
+{%- if item.used_by %}{{ t("storage.used_by") }}:
+{%- for post in item.used_by %} <a href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a>{% if not loop.last %},{% endif %}{% endfor %}
+{%- elif item.note == "storage.kind_image" %}{{ t("storage.unused") }}{% endif -%}
+</span>
+{%- endif %}
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- if more %}<p class="hint tool-more">{{ t("storage.more", n=more) }}</p>{% endif %}
+{%- else %}
+<p class="muted">{{ t("storage.empty") }}</p>
+{%- endif %}
+</section>
+{%- if not view_only and items and not refused and not running %}
+<div class="confirm-bar">
+<a class="button" href="/admin/storage">{{ t("storage.cancel") }}</a>
+<button class="button button-primary" type="submit">{{ t("storage.confirm." ~ code, n=count) }}</button>
+</div>
+{%- endif %}
+</form>
+{% endblock %}

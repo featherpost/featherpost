@@ -27,6 +27,7 @@ mod notifications;
 mod posts;
 mod settings;
 mod setup;
+mod storage;
 mod themes;
 
 pub(crate) use posts::public_base;
@@ -47,6 +48,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(settings::routes())
         .merge(blog::routes())
         .merge(themes::routes())
+        .merge(storage::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.

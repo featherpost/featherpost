@@ -1,5 +1,6 @@
 //! Background jobs.
 
+pub mod cleanup;
 pub mod maintenance;
 pub mod media_variants;
 pub mod notify;

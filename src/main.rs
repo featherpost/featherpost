@@ -219,6 +219,12 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let notify = featherpost::jobs::notify::spawn(state.clone(), stop_rx.clone());
     // Asks GitHub only while Settings › System has the daily check on.
     let update_check = featherpost::jobs::update_check::spawn(state.clone(), stop_rx.clone());
+    // Runs left `running` were marked interrupted by `AppState::start`.
+    let cleanup = featherpost::jobs::cleanup::spawn(
+        state.clone(),
+        state.cleanup_wake.clone(),
+        stop_rx.clone(),
+    );
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -259,6 +265,14 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .is_err()
     {
         tracing::warn!("update check did not stop within 5 s");
+    }
+    // A cleanup item in progress finishes first; the run left `running` is
+    // marked interrupted at the next start.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
+        .await
+        .is_err()
+    {
+        tracing::warn!("cleanup runner did not stop within 5 s");
     }
     // A picture being processed finishes first; a cut-off row is retried
     // at the next start.
