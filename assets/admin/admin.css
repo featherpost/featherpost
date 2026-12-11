@@ -2759,9 +2759,11 @@ button.media-tile:focus-visible { border-color: var(--accent); }
   .fonts-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .fonts-preview { padding-left: 0; border-left: 0; padding-top: 20px; border-top: 1px solid var(--divider); }
 }
+@media (max-width: 767px) {
+  .fonts-scale .segment span { min-height: 44px; }
+}
 @media (max-width: 640px) {
   .fonts-controls .field select,
   .fonts-preview .field input { min-height: 44px; font-size: 16px; }
-  .fonts-scale .segment span { min-height: 44px; }
   .preview-big { font-size: 28px; }
 }

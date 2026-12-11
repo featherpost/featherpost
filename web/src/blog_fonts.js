@@ -72,4 +72,11 @@ export function initBlogFonts(root) {
   }
   form.addEventListener("change", render);
   form.addEventListener("input", render);
+  if (sample) {
+    // Enter in the sample text must not save the form.
+    sample.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") e.preventDefault();
+    });
+  }
+  render();
 }

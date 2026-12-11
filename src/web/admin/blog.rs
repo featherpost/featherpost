@@ -452,9 +452,18 @@ pub(super) async fn render(
         (None, Some(_)) => "blog.logo_summary_icon",
         (None, None) => "blog.logo_summary_none",
     };
-    let heading = match fonts.heading {
+    let family_name = |family: Option<&crate::render::fonts::Family>| match family {
         Some(family) => family.name.to_string(),
         None => super::text(locale, "fonts.theme_default"),
+    };
+    let heading = if fonts.heading.is_none() && fonts.body.is_none() {
+        family_name(None)
+    } else {
+        format!(
+            "{} / {}",
+            family_name(fonts.heading),
+            family_name(fonts.body)
+        )
     };
     let scale = super::text(locale, &format!("fonts.scale_{}", fonts.scale.code()));
     let summaries = [

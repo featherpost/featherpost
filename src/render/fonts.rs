@@ -6,7 +6,9 @@
 
 use std::sync::OnceLock;
 
-use super::fnv1a64_extend;
+use super::{fnv1a64, fnv1a64_extend};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -320,18 +322,24 @@ impl PartialEq for Family {
 }
 
 impl FontChoice {
-    /// 16 lowercase hex digits covering the catalog and the choice.
+    /// 16 lowercase hex digits of the generated stylesheet, so any change to
+    /// the catalog, the stacks or the CSS format changes the `?v=` too.
+    /// Memoised per choice because pages ask for it on every request.
     pub fn hash(&self) -> String {
-        let mut hash = fnv1a64_extend(0xcbf2_9ce4_8422_2325, &catalog_version().to_le_bytes());
-        for part in [
+        static CACHE: LazyLock<Mutex<HashMap<String, String>>> =
+            LazyLock::new(|| Mutex::new(HashMap::new()));
+        let key = format!(
+            "{}\0{}\0{}",
             self.heading.map_or("", |f| f.name),
             self.body.map_or("", |f| f.name),
-            self.scale.code(),
-        ] {
-            hash = fnv1a64_extend(hash, part.as_bytes());
-            hash = fnv1a64_extend(hash, &[0]);
+            self.scale.code()
+        );
+        if let Some(hit) = CACHE.lock().unwrap().get(&key) {
+            return hit.clone();
         }
-        format!("{hash:016x}")
+        let hash = format!("{:016x}", fnv1a64(stylesheet(self).as_bytes()));
+        CACHE.lock().unwrap().insert(key, hash.clone());
+        hash
     }
 
     pub fn stylesheet_url(&self) -> String {
@@ -600,5 +608,18 @@ mod tests {
         assert_eq!(a.hash().len(), 16);
         assert_ne!(a.hash(), FontChoice::default().hash());
         assert!(a.stylesheet_url().starts_with("/fonts/fonts.css?v="));
+    }
+
+    #[test]
+    fn hash_is_the_hash_of_the_served_stylesheet() {
+        for choice in [
+            FontChoice::default(),
+            chosen("Playfair Display", "Lora", Scale::Large),
+        ] {
+            assert_eq!(
+                choice.hash(),
+                format!("{:016x}", fnv1a64(stylesheet(&choice).as_bytes()))
+            );
+        }
     }
 }

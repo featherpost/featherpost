@@ -75,11 +75,13 @@ pub(crate) async fn resolve(
 }
 
 /// The middleware on the public routes (see the module documentation).
-/// Theme assets and site images do not depend on the theme choice and keep
+/// Theme assets, site images and fonts do not depend on the theme choice and keep
 /// their own caching, so they pass through untouched.
 pub(super) async fn layer(State(state): State<AppState>, req: HttpRequest, next: Next) -> Response {
     let path = req.uri().path();
-    let passthrough = path.starts_with("/assets/") || path.starts_with("/site-image/");
+    let passthrough = path.starts_with("/assets/")
+        || path.starts_with("/site-image/")
+        || path.starts_with("/fonts/");
     let token = cookies::read(req.headers(), cookies::THEME_PREVIEW);
     let (Some(token), false) = (token, passthrough) else {
         return next.run(req).await;

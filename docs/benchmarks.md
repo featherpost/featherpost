@@ -121,9 +121,10 @@ The font catalog (`render::fonts`) embeds 93 woff2 files (ten families, three su
 |-------|-------------:|
 | Before the catalog (`main`) | 17,535,728 bytes (16.7 MiB) |
 | With the catalog, nothing serving it yet | 17,535,760 bytes (+32 bytes) |
-| With the catalog, every file referenced (measured with a temporary call to `catalog_version()`) | 19,104,400 bytes (18.2 MiB), +1.57 MB |
+| With the catalog, every file referenced (measured with a temporary call to `catalog_version()`), the default theme still shipping its own fonts | 19,104,400 bytes (18.2 MiB), +1.57 MB |
+| End of milestone M12 (catalog served, the default theme's own 670,592 bytes of fonts removed) | 18,626,752 bytes (17.8 MiB), +1,091,024 bytes |
 
-The linker drops font files that no code reads, so the middle row understates the cost: the +1.57 MB (about 9 %) is what the binary grows by once the files are served. Reading those bytes does not add resident memory until a file is requested.
+The linker drops font files that no code reads, so the middle row understates the cost. The +1.57 MB of the third row predates removing the default theme's own fonts; the last row is the net growth, +1.09 MB (about 6 %), measured as `cargo build --release --locked` of the merge-base with `main` (with `web/dist` built) against the branch head. Reading those bytes does not add resident memory until a file is requested.
 
 ## 5. Comparison (planned)
 

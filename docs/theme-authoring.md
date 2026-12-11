@@ -104,6 +104,11 @@ check renders. Nothing comes from a database, and nothing is written.
 | anything else | the 404 page, with status 404 |
 | `/_kit` | the kit page: a link to every sample page and the settings form |
 
+Fonts: `fpost-theme dev` renders with your CSS fallbacks only. The server adds
+the blog's fonts stylesheet (`/fonts/fonts.css`) to real pages, so the catalog
+fonts (including the default theme's Literata and Be Vietnam Pro) appear only
+when Featherpost serves the theme.
+
 Covers: the sample post and the front page's lead post have a cover with a
 `srcset`; the post on page 2 has one with an empty `srcset` (an image too
 small for variants); the other posts have none. A theme that never reads

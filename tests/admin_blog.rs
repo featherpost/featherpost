@@ -129,7 +129,7 @@ async fn summaries_follow_the_stored_values() {
     .unwrap();
     let (_, body) = page(&app, &cookie, "/admin/blog").await;
     assert!(body.contains("Logo set, default icon"), "{body}");
-    assert!(body.contains("Lora · Large"), "{body}");
+    assert!(body.contains("Lora &#x2f; Theme default · Large"), "{body}");
 }
 
 #[tokio::test]

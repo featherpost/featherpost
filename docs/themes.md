@@ -269,8 +269,8 @@ Do not ship `@font-face` rules or woff2 files for the catalog families, and do
 not define the `.font-*` classes: the server's stylesheet loads after yours and
 already does both. A theme can still ship its own font files for a font outside
 the catalog. If `base.html` has no `</head>`, the server cannot add the
-stylesheet, the owner's choices do nothing, and `fpost-theme check` and the
-upload report warn with `no_head_end`. Post bodies mark an author's font choice
+stylesheet, the owner's choices do nothing, and `fpost-theme check` (also
+`fpost theme check`) warns with `no_head_end`; the upload report does not. Post bodies mark an author's font choice
 with one of these classes (`font-inter`, `font-source-serif-4`, ...).
 
 ## 8. Previews

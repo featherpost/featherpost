@@ -178,6 +178,30 @@ async fn the_stylesheet_follows_the_choice_and_its_hash() {
 }
 
 #[tokio::test]
+async fn a_theme_preview_cookie_keeps_the_font_caching() {
+    let app = app_with(&[]).await;
+    let choice = featherpost::services::fonts::choice(&app.db).await.unwrap();
+    let token = featherpost::security::preview::sign_theme(
+        &app.state.preview_key,
+        "default",
+        jiff::Timestamp::now().as_second() + 600,
+    );
+    let cookie = format!("fp_theme_preview={token}");
+    for path in [
+        choice.stylesheet_url(),
+        format!("/fonts/{LORA}?v={}", version()),
+    ] {
+        let (status, headers, _) =
+            get_with(&app, "localhost", &path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(
+            headers["cache-control"], "public, max-age=31536000, immutable",
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn both_hosts_serve_fonts_without_a_session() {
     let app = split_app().await;
     for host in [BLOG, ADMIN] {
