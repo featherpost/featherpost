@@ -468,7 +468,7 @@ mod tests {
     fn builtin_theme_loads_and_has_every_template() {
         let theme = Theme::load_builtin().unwrap();
         assert_eq!(theme.name(), "default");
-        assert_eq!(theme.version, "1.0.0");
+        assert_eq!(theme.version, "1.1.0");
         for name in CONTRACT_TEMPLATES {
             assert!(theme.env.get_template(name).is_ok(), "{name}");
         }
