@@ -217,6 +217,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let storage = featherpost::jobs::storage::spawn(state.clone(), stop_rx.clone());
     // It starts on the deliveries left pending (a restart).
     let notify = featherpost::jobs::notify::spawn(state.clone(), stop_rx.clone());
+    // Asks GitHub only while Settings › System has the daily check on.
+    let update_check = featherpost::jobs::update_check::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -251,6 +253,12 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .is_err()
     {
         tracing::warn!("notification sender did not stop within 5 s");
+    }
+    if tokio::time::timeout(std::time::Duration::from_secs(5), update_check)
+        .await
+        .is_err()
+    {
+        tracing::warn!("update check did not stop within 5 s");
     }
     // A picture being processed finishes first; a cut-off row is retried
     // at the next start.

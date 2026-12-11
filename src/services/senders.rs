@@ -1,6 +1,8 @@
 //! Sending notifications outside the admin: email over SMTP (lettre,
 //! rustls) and Telegram over HTTPS (ureq, rustls). Configured by the
 //! environment only (`SMTP_URL`, `SMTP_FROM`, `TELEGRAM_BOT_TOKEN`).
+//! The same HTTPS client asks GitHub for the latest release (the optional
+//! update check).
 //!
 //! Every send gives up after [`SEND_TIMEOUT`], and every error text passes
 //! through [`redact`], so the SMTP password and the bot token never reach
@@ -16,6 +18,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
 use crate::config::{Config, SmtpSecurity, SmtpUrl};
+use crate::services::updates::{RELEASES_URL, Release};
 
 /// How long one send may take.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(20);
@@ -47,6 +50,9 @@ pub trait Senders: Send + Sync {
         thread: Option<&'a str>,
         text: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
+    /// The latest release on GitHub ([`RELEASES_URL`]); no cookies, no
+    /// data about the blog.
+    fn latest_release(&self) -> BoxFuture<'_, Result<Release, String>>;
 }
 
 /// `err` with every non-empty secret replaced by `***`.
@@ -220,6 +226,51 @@ impl Senders for RealSenders {
             }
         })
     }
+
+    fn latest_release(&self) -> BoxFuture<'_, Result<Release, String>> {
+        Box::pin(async move {
+            let agent = self.agent.clone();
+            let call = tokio::task::spawn_blocking(move || release_get(&agent));
+            match tokio::time::timeout(SEND_TIMEOUT, call).await {
+                Ok(Ok(result)) => result.map_err(|err| self.redact(&err)),
+                Ok(Err(_)) => Err("the GitHub request stopped unexpectedly".to_string()),
+                Err(_) => Err("timed out after 20 s".to_string()),
+            }
+        })
+    }
+}
+
+/// The most bytes read of a release reply (its notes can be long).
+const RELEASE_BODY_LIMIT: u64 = 1024 * 1024;
+
+/// Ask GitHub for the latest release (blocking).
+fn release_get(agent: &ureq::Agent) -> Result<Release, String> {
+    let mut response = agent
+        .get(RELEASES_URL)
+        .header("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|err| err.to_string())?;
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}"));
+    }
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(RELEASE_BODY_LIMIT)
+        .read_to_string()
+        .map_err(|err| err.to_string())?;
+    let reply: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "the reply is not JSON".to_string())?;
+    let tag = reply["tag_name"]
+        .as_str()
+        .ok_or_else(|| "the reply has no tag_name".to_string())?;
+    Ok(Release {
+        tag: tag.to_string(),
+        url: reply["html_url"].as_str().unwrap_or_default().to_string(),
+        prerelease: reply["prerelease"].as_bool().unwrap_or(false)
+            || reply["draft"].as_bool().unwrap_or(false),
+    })
 }
 
 /// Post to the Bot API (blocking). The error is the API's `description`,

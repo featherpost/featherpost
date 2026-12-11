@@ -2919,6 +2919,12 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .info-row + .info-row { border-top: 1px solid var(--divider); }
 .info-row dt { color: var(--muted); }
 .info-row dd { margin: 0; font-weight: 600; }
+/* Settings › System: each fact with its environment variable under it. */
+.system-rows .info-row { align-items: flex-start; }
+.system-rows dt { display: flex; flex-direction: column; gap: 2px; }
+.system-rows dd { overflow-wrap: anywhere; text-align: right; }
+.system-note { font-size: 12px; font-weight: 400; color: var(--muted); }
+code.system-note { background: transparent; padding: 0; }
 .alert-test {
   display: flex;
   flex-direction: column;

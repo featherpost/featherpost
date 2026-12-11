@@ -120,6 +120,31 @@
 <span class="hint">{{ t("settings.alerts_test_hint") }}</span>
 </form>
 </section>
+{%- elif current == "system" %}
+<section class="card section" id="system">
+<div class="section-head"><h2 class="section-title">{{ t("settings.system") }}</h2><span class="muted">{{ t("settings.system_desc") }}</span></div>
+<form class="section-form" method="post" action="/admin/settings/system">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="alert-channel">
+<label class="check-row"><input type="checkbox" name="update_check" value="on"{% if system.update_check %} checked{% endif %} aria-describedby="update-check-hint"><span>{{ t("settings.system_update_check") }}</span></label>
+<span class="hint" id="update-check-hint">{{ t("settings.system_update_hint") }}</span>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+</form>
+<dl class="info-rows system-rows section-split">
+<div class="info-row"><dt>{{ t("settings.system_version") }}<span class="system-note">
+{%- if system.status.kind == "available" %}<a href="{{ system.status.url }}" rel="noopener noreferrer" target="_blank">{{ t("settings.system_available", version=system.status.version) }}</a>
+{%- elif system.status.kind == "latest" %}{{ t("settings.system_up_to_date", time=system.status.time) }}
+{%- elif system.status.kind == "failed" %}{{ t("settings.system_failed") }}
+{%- else %}{{ t("settings.system_unchecked") }}{% endif -%}
+</span></dt><dd>{{ system.version }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.system_mode") }}<code class="system-note">DEPLOY_MODE</code></dt><dd>{{ system.mode }}</dd></div>
+{%- for host in system.hosts %}
+<div class="info-row"><dt>{{ host.label }}<code class="system-note">{{ host.var }}</code></dt><dd>{{ host.value }}</dd></div>
+{%- endfor %}
+<div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
+</dl>
+</section>
 {%- else %}
 <section class="card section" id="appearance">
 <div class="section-head"><h2 class="section-title">{{ t("settings.appearance") }}</h2><span class="muted">{{ t("settings.appearance_desc") }}</span></div>

@@ -503,6 +503,11 @@ mod alerts {
             let fail = self.fail.clone();
             Box::pin(async move { fail.map_or(Ok(()), Err) })
         }
+        fn latest_release(
+            &self,
+        ) -> BoxFuture<'_, Result<featherpost::services::updates::Release, String>> {
+            Box::pin(async { Err("not in this test".to_string()) })
+        }
     }
 
     fn with_fake(app: &mut TestApp, fake: Fake) {
@@ -732,5 +737,142 @@ mod alerts {
         assert_eq!(again.0, 429, "{}", again.2);
         assert!(again.2.contains("Thử lại sau 30 giây"), "{}", again.2);
         assert_eq!(audits(&app, "alerts.test").await.len(), 1);
+    }
+}
+
+// --- Settings › System --------------------------------------------------
+
+mod system {
+    use super::*;
+
+    async fn audits(app: &TestApp) -> Vec<serde_json::Value> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT detail FROM audit_log WHERE action = 'settings.system' ORDER BY id",
+        )
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+        rows.iter()
+            .map(|r| serde_json::from_str(r).unwrap())
+            .collect()
+    }
+
+    async fn update_check(app: &TestApp) -> Option<bool> {
+        featherpost::repo::settings::get(&app.db.read, "update_check")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn shows_the_facts_with_their_variables() {
+        let app = split_app().await;
+        let cookie = signed_in(&app).await;
+        let (status, _, body) = get_with(
+            &app,
+            "admin.example.com",
+            "/admin/settings/system",
+            &[("cookie", cookie.as_bytes())],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(env!("CARGO_PKG_VERSION")), "{body}");
+        assert!(body.contains("DATA_DIR"), "{body}");
+        // The page escapes `/` as `&#x2f;`.
+        let dir = data_dir(&app).to_string_lossy().replace('/', "&#x2f;");
+        assert!(body.contains(&format!("<dd>{dir}</dd>")), "{body}");
+        for name in [
+            "DEPLOY_MODE",
+            "PUBLIC_HOST",
+            "ADMIN_HOST",
+            "PAGES_HOST",
+            "blog.example.com",
+            "pages.example.com",
+        ] {
+            assert!(body.contains(name), "{name}: {body}");
+        }
+        // The language follows the browser here: English.
+        assert!(body.contains("Not checked for new versions"), "{body}");
+        assert!(body.contains(r#"action="/admin/settings/system""#));
+        assert!(!body.contains(r#"name="update_check" value="on" checked"#));
+    }
+
+    #[tokio::test]
+    async fn local_mode_lists_no_hosts() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("DATA_DIR"));
+        assert!(!body.contains("PAGES_HOST"), "{body}");
+        assert!(body.contains("Chưa kiểm tra bản mới"), "{body}");
+        // The phone list sums it up with the version.
+        let (_, index) = page_at(&app, &cookie, "/admin/settings").await;
+        assert!(
+            index.contains(&format!("{} · local", env!("CARGO_PKG_VERSION"))),
+            "{index}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_switch_saves_and_is_audited() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        assert_eq!(update_check(&app).await, None);
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            &format!("_csrf={CSRF}&update_check=on"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(reply.1["location"], "/admin/settings/system?saved=system");
+        assert_eq!(update_check(&app).await, Some(true));
+        let (_, body) = page_at(&app, &cookie, "/admin/settings/system?saved=system").await;
+        assert!(
+            body.contains(r#"name="update_check" value="on" checked"#),
+            "{body}"
+        );
+
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            &format!("_csrf={CSRF}"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(update_check(&app).await, Some(false));
+        let audit = audits(&app).await;
+        assert_eq!(audit.len(), 2);
+        assert_eq!(audit[0]["update_check"], true);
+        assert_eq!(audit[1]["update_check"], false);
+    }
+
+    #[tokio::test]
+    async fn the_switch_needs_the_csrf_token() {
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/system",
+            &cookie,
+            "update_check=on",
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 403);
+        assert_eq!(update_check(&app).await, None);
     }
 }

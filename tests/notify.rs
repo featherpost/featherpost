@@ -76,6 +76,11 @@ impl Senders for Fake {
         let target = format!("{chat}/{}", thread.unwrap_or("-"));
         Box::pin(self.answer(("telegram".into(), target, text.into())))
     }
+    fn latest_release(
+        &self,
+    ) -> BoxFuture<'_, Result<featherpost::services::updates::Release, String>> {
+        Box::pin(async { Err("not in this test".to_string()) })
+    }
 }
 
 async fn set(app: &TestApp, key: &str, value: serde_json::Value) {

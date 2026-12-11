@@ -1,5 +1,6 @@
 //! Settings: the account (name, password, other sessions), the admin
-//! language and colour mode, and where alerts go, one section at a time. What readers see of
+//! language and colour mode, where alerts go, and the system facts with
+//! the daily update check, one section at a time. What readers see of
 //! the blog lives in Blog (`blog.rs`).
 
 use std::time::Instant;
@@ -14,6 +15,7 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::render::i18n::Locale;
 use crate::services::{self, ServiceError};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
@@ -44,6 +46,7 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/alerts/test",
             get(to_alerts).post(send_test_alert),
         )
+        .route("/admin/settings/system", get(show_system).post(save_system))
 }
 
 /// The sections, in menu order; the first one is shown on the index.
@@ -52,16 +55,23 @@ enum Section {
     Account,
     Appearance,
     Alerts,
+    System,
 }
 
 impl Section {
-    const ALL: [Section; 3] = [Section::Account, Section::Appearance, Section::Alerts];
+    const ALL: [Section; 4] = [
+        Section::Account,
+        Section::Appearance,
+        Section::Alerts,
+        Section::System,
+    ];
 
     fn id(self) -> &'static str {
         match self {
             Section::Account => "account",
             Section::Appearance => "appearance",
             Section::Alerts => "alerts",
+            Section::System => "system",
         }
     }
 
@@ -75,6 +85,7 @@ impl Section {
             Section::Account => "settings.account",
             Section::Appearance => "settings.appearance",
             Section::Alerts => "settings.alerts",
+            Section::System => "settings.system",
         }
     }
 }
@@ -113,6 +124,11 @@ struct AlertsForm {
     telegram_chat: String,
     #[serde(default)]
     telegram_thread: String,
+}
+
+#[derive(Deserialize)]
+struct SystemForm {
+    update_check: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +225,36 @@ async fn show_alerts(
     .await
 }
 
+async fn show_system(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<SavedQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let messages = saved_messages(query.saved.as_deref());
+    render(
+        &state,
+        &headers,
+        &current,
+        &csrf,
+        StatusCode::OK,
+        Section::System,
+        false,
+        messages,
+    )
+    .await
+}
+
+async fn save_system(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    CsrfForm(form): CsrfForm<SystemForm>,
+) -> Result<Response, AppError> {
+    services::updates::set_enabled(&state.db, &current.user, form.update_check.is_some()).await?;
+    Ok(Redirect::to("/admin/settings/system?saved=system").into_response())
+}
+
 fn saved_messages(saved: Option<&str>) -> Messages {
     let saved = match saved {
         Some("username") => Some("settings.saved_username"),
@@ -216,6 +262,7 @@ fn saved_messages(saved: Option<&str>) -> Messages {
         Some("sessions") => Some("settings.saved_sessions"),
         Some("preferences") => Some("settings.saved_preferences"),
         Some("alerts") => Some("settings.saved_alerts"),
+        Some("system") => Some("settings.saved_system"),
         _ => None,
     };
     Messages {
@@ -543,11 +590,14 @@ async fn render(
     } else {
         on.join(" · ")
     };
+    let system = system_context(state, locale).await?;
     let summaries = [
         format!("@{}", current.user.username),
         format!("{language} · {color_mode}"),
         alerts_summary,
+        system.1,
     ];
+    let system = system.0;
     let alert_values = messages.alerts_values.unwrap_or_else(|| AlertsValues {
         email_enabled: alerts.email_enabled,
         email_to: alerts.email_to.join(", "),
@@ -598,10 +648,86 @@ async fn render(
                 telegram_configured => telegram_configured,
             },
             test_results => test_results,
+            system => system,
         },
     };
     let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
+}
+
+/// Settings › System: the facts (each with its environment variable),
+/// the switch and the version row; and the phone list's summary
+/// (`0.3.0 · split`, plus the newer version when there is one).
+async fn system_context(state: &AppState, locale: Locale) -> Result<(Value, String), AppError> {
+    use crate::config::DeployMode;
+    use services::updates::{self, Status};
+
+    let cfg = &state.cfg;
+    let mode = match cfg.mode {
+        DeployMode::Split => "split",
+        DeployMode::Single => "single",
+        DeployMode::Local => "local",
+    };
+    let mut hosts = Vec::new();
+    let host = |label: &str, var: &str, value: &Option<String>| {
+        value.as_ref().map(|value| {
+            context! { label => super::text(locale, label), var => var, value => value }
+        })
+    };
+    match cfg.mode {
+        DeployMode::Split => {
+            hosts.extend(host(
+                "settings.system_blog",
+                "PUBLIC_HOST",
+                &cfg.public_host,
+            ));
+            hosts.extend(host("settings.system_admin", "ADMIN_HOST", &cfg.admin_host));
+            hosts.extend(host("settings.system_pages", "PAGES_HOST", &cfg.pages_host));
+        }
+        DeployMode::Single => {
+            hosts.extend(host(
+                "settings.system_blog",
+                "PUBLIC_HOST",
+                &cfg.public_host,
+            ));
+        }
+        DeployMode::Local => {}
+    }
+    let enabled = updates::enabled(&state.db)
+        .await
+        .map_err(ServiceError::from)?;
+    let status = updates::status(&state.db)
+        .await
+        .map_err(ServiceError::from)?;
+    let mut summary = format!("{} · {mode}", updates::VERSION);
+    let status = match status {
+        Status::Unchecked => context! { kind => "unchecked" },
+        Status::Failed => context! { kind => "failed" },
+        Status::UpToDate { checked_at } => {
+            let site = services::settings::site(&state.db).await?;
+            let local = site.timezone.to_datetime(checked_at);
+            let time = match locale {
+                Locale::Vi => local.strftime("%H:%M %d/%m/%Y").to_string(),
+                _ => local.strftime("%Y-%m-%d %H:%M").to_string(),
+            };
+            context! { kind => "latest", time => time }
+        }
+        Status::Available { version, url } => {
+            let more = super::text(locale, "settings.system_summary_available")
+                .replace("{version}", &version);
+            summary.push_str(&format!(" · {more}"));
+            context! { kind => "available", version => version, url => url }
+        }
+    };
+    let value = context! {
+        version => updates::VERSION,
+        mode => mode,
+        hosts => hosts,
+        data_dir => cfg.data_dir.to_string_lossy(),
+        update_check => enabled,
+        status => status,
+    };
+    Ok((value, summary))
 }
 
 /// `512 B`, `24 KB`, `1.4 MB`.

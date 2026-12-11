@@ -24,6 +24,7 @@ pub mod staging;
 pub mod storage;
 pub mod tags;
 pub mod themes;
+pub mod updates;
 pub mod users;
 pub mod variants;
 
