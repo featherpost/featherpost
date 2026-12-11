@@ -423,6 +423,111 @@ pub async fn count_objects(
         .context("cannot count the backup objects")
 }
 
+/// Whether an object of `destination` already uses `stamp`.
+pub async fn stamp_taken(
+    db: impl SqliteExecutor<'_>,
+    destination: &str,
+    stamp: &str,
+) -> anyhow::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM backup_objects WHERE destination = ? AND stamp = ?)",
+    )
+    .bind(destination)
+    .bind(stamp)
+    .fetch_one(db)
+    .await
+    .context("cannot look up a backup stamp")
+}
+
+/// The objects with these ids, oldest first.
+pub async fn objects_by_ids(
+    db: impl SqliteExecutor<'_>,
+    ids: &[i64],
+) -> anyhow::Result<Vec<ObjectRow>> {
+    let ids = serde_json::to_string(ids)?;
+    sqlx::query_as(
+        "SELECT id, destination, chain, kind, name, remote_id, stamp, size, sha256, unreadable \
+         FROM backup_objects WHERE id IN (SELECT value FROM json_each(?)) ORDER BY stamp, id",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await
+    .context("cannot read the backup objects")
+}
+
+/// The packs a manifest needs.
+pub async fn manifest_pack_ids(
+    db: impl SqliteExecutor<'_>,
+    manifest_id: i64,
+) -> anyhow::Result<Vec<i64>> {
+    sqlx::query_scalar("SELECT pack_id FROM backup_manifest_packs WHERE manifest_id = ?")
+        .bind(manifest_id)
+        .fetch_all(db)
+        .await
+        .context("cannot read the packs of a manifest")
+}
+
+/// Forget these sent files (gone from the data folder, or left out of the
+/// last backup).
+pub async fn delete_sent_files(
+    conn: &mut SqliteConnection,
+    paths: &[String],
+) -> anyhow::Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM backup_files WHERE path IN (SELECT value FROM json_each(?))")
+        .bind(serde_json::to_string(paths)?)
+        .execute(conn)
+        .await
+        .context("cannot forget sent files")?;
+    Ok(())
+}
+
+/// A consistent copy of the database at `to` (`VACUUM INTO`, which reads
+/// only: run it on the read pool).
+pub async fn vacuum_into(db: impl SqliteExecutor<'_>, to: &std::path::Path) -> anyhow::Result<()> {
+    sqlx::query("VACUUM INTO ?")
+        .bind(to.to_string_lossy().into_owned())
+        .execute(db)
+        .await
+        .context("cannot copy the database")?;
+    Ok(())
+}
+
+/// Remove what must not leave the machine from the database copy at `path`
+/// (sessions, delivery errors) with `secure_delete` on, compact it, and
+/// return the lines of its `PRAGMA integrity_check` (`["ok"]` when sound).
+/// Uses its own connection to the copy.
+pub async fn strip_snapshot(path: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    use sqlx::Connection as _;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .foreign_keys(false);
+    let mut conn = SqliteConnection::connect_with(&options)
+        .await
+        .context("cannot open the database copy")?;
+    for statement in [
+        "PRAGMA secure_delete = ON",
+        "DELETE FROM sessions",
+        "DELETE FROM notification_deliveries",
+        "VACUUM",
+    ] {
+        sqlx::query(statement)
+            .execute(&mut conn)
+            .await
+            .with_context(|| format!("cannot clean the database copy ({statement})"))?;
+    }
+    let rows: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_all(&mut conn)
+        .await
+        .context("cannot check the database copy")?;
+    conn.close()
+        .await
+        .context("cannot close the database copy")?;
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

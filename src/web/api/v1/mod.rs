@@ -106,7 +106,7 @@ impl From<ServiceError> for ApiError {
                 "in_trash",
                 "This post is in the trash.",
             ),
-            ServiceError::Conflict(_) => Self::new(
+            ServiceError::Conflict(_) | ServiceError::BackupRunning => Self::new(
                 StatusCode::CONFLICT,
                 "conflict",
                 "This changed in the meantime. Reload and try again.",

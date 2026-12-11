@@ -1,0 +1,1228 @@
+//! One backup run (spec "The run", steps 1 to 9): the turn with cleanup,
+//! the chain, the skip test, the snapshot, the packs, the upload, the
+//! bookkeeping and retention.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use jiff::Timestamp;
+
+use super::manifest::{self, FileEntry, Manifest, ObjRef, WalkedFile};
+use super::pack::{PACK_LIMIT, PackBuilder};
+use super::remote::Remote;
+use super::{BackupError, BackupParts, Destination, LAST_SUCCESS_AT_KEY, crypt, retention};
+use crate::db::Db;
+use crate::repo;
+use crate::repo::backups::{NewObject, RunCounts, SentFile};
+use crate::services::users::User;
+
+/// Who started a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunKind {
+    Scheduled,
+    Manual,
+}
+
+impl RunKind {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Scheduled => "scheduled",
+            Self::Manual => "manual",
+        }
+    }
+}
+
+/// How a run ended. A run that could not start (another run or a cleanup
+/// holds the turn, no destination) is an `Err` of [`run`] instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    Success { run_id: i64, stamp: String },
+    Skipped { run_id: i64 },
+    Failed { run_id: i64, code: &'static str },
+}
+
+/// Free disk a run needs beyond the size of the database.
+pub const DISK_MARGIN: u64 = 256 * 1024 * 1024;
+
+/// Change counter at the last good run.
+pub const LAST_SEQ_KEY: &str = "backup_last_seq";
+/// `<destination>:<key_id>:<stamp of the chain's first run>`.
+pub const CHAIN_KEY: &str = "backup_chain";
+pub const KEY_ID_KEY: &str = "backup_key_id";
+pub const LAST_GOOD_AT_KEY: &str = "backup_last_good_at";
+pub const STALE_NOTIFIED_KEY: &str = "backup_stale_notified";
+
+/// Run a backup to the active destination through `remote`.
+///
+/// `Err(Busy)` when another backup or a cleanup run holds the turn and
+/// `Err(NotConfigured)` without a destination; both leave no run row. Every
+/// other failure ends the run row as `failed` and is `Ok(Failed)`.
+pub async fn run(
+    parts: &BackupParts<'_>,
+    remote: &dyn Remote,
+    kind: RunKind,
+    actor: Option<&User>,
+    now: Timestamp,
+) -> Result<RunOutcome, BackupError> {
+    let destination = super::active(parts)
+        .await
+        .map_err(internal)?
+        .ok_or(BackupError::NotConfigured)?;
+    let run_id = take_turn(parts.db, kind, destination, actor).await?;
+    parts.progress.store(0, Ordering::Relaxed);
+    let work = parts.cfg.backup_tmp_dir();
+
+    let mut counts = RunCounts::default();
+    let result = steps(
+        parts,
+        remote,
+        kind,
+        destination,
+        run_id,
+        now,
+        &work,
+        &mut counts,
+    )
+    .await;
+
+    // Step 9: nothing stays in the working folder, whatever happened.
+    let clean = work.clone();
+    let removed = tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&clean) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    })
+    .await;
+    if let Ok(Err(err)) | Err(err) = removed.map_err(std::io::Error::other) {
+        tracing::warn!(%err, "cannot empty the backup working folder");
+    }
+
+    let db = &parts.db.write;
+    match result {
+        Ok(Done::Skipped) => {
+            repo::backups::finish_run(db, run_id, "skipped", &counts, None, None)
+                .await
+                .map_err(internal)?;
+            Ok(RunOutcome::Skipped { run_id })
+        }
+        Ok(Done::Success(stamp)) => {
+            repo::backups::finish_run(db, run_id, "success", &counts, Some(&stamp), None)
+                .await
+                .map_err(internal)?;
+            Ok(RunOutcome::Success { run_id, stamp })
+        }
+        Err(err) => {
+            let code = err.code();
+            tracing::warn!(run_id, code, error = %err, "backup run failed");
+            repo::backups::finish_run(db, run_id, "failed", &counts, None, Some(code))
+                .await
+                .map_err(internal)?;
+            Ok(RunOutcome::Failed { run_id, code })
+        }
+    }
+}
+
+enum Done {
+    Skipped,
+    Success(String),
+}
+
+/// A database or task failure inside a run: logged in full, stored as `io`.
+fn internal(err: impl std::fmt::Display) -> BackupError {
+    tracing::error!(error = %err, "backup run: internal error");
+    BackupError::Io(err.to_string())
+}
+
+/// Insert the `running` row unless a backup or a cleanup run is going. One
+/// transaction on the single write connection, so a cleanup start cannot
+/// slip in between the check and the insert.
+async fn take_turn(
+    db: &Db,
+    kind: RunKind,
+    destination: Destination,
+    actor: Option<&User>,
+) -> Result<i64, BackupError> {
+    let mut tx = db.write.begin().await.map_err(internal)?;
+    if repo::cleanup::running(&mut *tx)
+        .await
+        .map_err(internal)?
+        .is_some()
+    {
+        return Err(BackupError::Busy);
+    }
+    let id = repo::backups::insert_run(
+        &mut *tx,
+        kind.code(),
+        destination.code(),
+        actor.map(|u| u.id),
+    )
+    .await
+    .map_err(internal)?
+    .ok_or(BackupError::Busy)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(id)
+}
+
+/// Run a remote call off the async workers where the runtime allows it
+/// (the server's multi-thread runtime); inline otherwise (unit tests).
+pub(super) fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
+/// File work on the blocking pool.
+async fn file_work<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
+) -> Result<T, BackupError> {
+    tokio::task::spawn_blocking(f).await.map_err(internal)?
+}
+
+/// The first stamp at or after `now` that no object of `destination` uses:
+/// names are never uploaded twice (Drive would keep both).
+async fn free_stamp(
+    db: &Db,
+    destination: Destination,
+    mut now: Timestamp,
+) -> Result<String, BackupError> {
+    loop {
+        let stamp = manifest::stamp(now);
+        if !repo::backups::stamp_taken(&db.read, destination.code(), &stamp)
+            .await
+            .map_err(internal)?
+        {
+            return Ok(stamp);
+        }
+        now += jiff::SignedDuration::from_secs(1);
+    }
+}
+
+/// Upload one local file and record it; returns its object id.
+#[allow(clippy::too_many_arguments)]
+async fn upload(
+    parts: &BackupParts<'_>,
+    remote: &dyn Remote,
+    destination: Destination,
+    chain: &str,
+    stamp: &str,
+    kind: &str,
+    name: &str,
+    file: &Path,
+    counts: &mut RunCounts,
+) -> Result<(i64, ObjRef), BackupError> {
+    let path = file.to_path_buf();
+    let (size, sha256) = file_work(move || Ok(crypt::sha256_file(&path)?)).await?;
+    let remote_id = blocking(|| remote.put(name, file, size, &sha256))?;
+    let mut conn = parts.db.write.acquire().await.map_err(internal)?;
+    let id = repo::backups::insert_object(
+        &mut conn,
+        &NewObject {
+            destination: destination.code().to_string(),
+            chain: chain.to_string(),
+            kind: kind.to_string(),
+            name: name.to_string(),
+            remote_id,
+            stamp: stamp.to_string(),
+            size: i64::try_from(size).unwrap_or(i64::MAX),
+            sha256: sha256.clone(),
+            unreadable: false,
+        },
+    )
+    .await
+    .map_err(internal)?;
+    counts.bytes_sent += i64::try_from(size).unwrap_or(i64::MAX);
+    parts.progress.fetch_add(size, Ordering::Relaxed);
+    let _ = std::fs::remove_file(file);
+    Ok((
+        id,
+        ObjRef {
+            name: name.to_string(),
+            size,
+            sha256,
+            db_size: None,
+        },
+    ))
+}
+
+/// `src` sealed (gzip if asked, age when a passphrase is set) into `dst`.
+async fn seal(
+    src: PathBuf,
+    dst: PathBuf,
+    gzip: bool,
+    passphrase: Option<String>,
+) -> Result<(), BackupError> {
+    file_work(move || {
+        crypt::seal_file(&src, &dst, gzip, passphrase.as_deref())?;
+        let _ = std::fs::remove_file(&src);
+        Ok(())
+    })
+    .await
+}
+
+/// One pack built from the head of `todo`: the files it holds, the files
+/// dropped (gone or changing while read), and the files left for the next
+/// pack.
+struct Built {
+    added: Vec<WalkedFile>,
+    dropped: usize,
+    rest: Vec<WalkedFile>,
+}
+
+fn build_pack(
+    data_dir: &Path,
+    work: &Path,
+    dst: &Path,
+    mut todo: Vec<WalkedFile>,
+) -> Result<Built, BackupError> {
+    let mut builder = PackBuilder::new(data_dir, work)?;
+    let mut added = Vec::new();
+    let mut dropped = 0;
+    let mut taken = 0;
+    for file in &todo {
+        if builder.size() >= PACK_LIMIT {
+            break;
+        }
+        taken += 1;
+        if builder.add(&file.path)? {
+            added.push(file.clone());
+        } else {
+            dropped += 1;
+        }
+    }
+    let rest = todo.split_off(taken);
+    if added.is_empty() {
+        drop(builder);
+    } else {
+        builder.finish(dst)?;
+    }
+    Ok(Built {
+        added,
+        dropped,
+        rest,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn steps(
+    parts: &BackupParts<'_>,
+    remote: &dyn Remote,
+    kind: RunKind,
+    destination: Destination,
+    run_id: i64,
+    now: Timestamp,
+    work: &Path,
+    counts: &mut RunCounts,
+) -> Result<Done, BackupError> {
+    let db = parts.db;
+    let cfg = parts.cfg;
+
+    // 1. Preconditions.
+    let passphrase = match &cfg.backup.passphrase {
+        Some(secret) => Some(
+            std::str::from_utf8(secret.expose())
+                .map_err(|_| BackupError::Passphrase)?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let encrypted = passphrase.is_some();
+    let db_size = std::fs::metadata(&cfg.database_path)?.len();
+    if free_bytes(&cfg.data_dir)? < db_size.saturating_add(DISK_MARGIN) {
+        return Err(BackupError::DiskFull);
+    }
+
+    // 2. Chain: a new one when the destination or the key changed since
+    // the last success.
+    let key_id = crypt::key_id(passphrase.as_deref());
+    let stamp = free_stamp(db, destination, now).await?;
+    let stored: Option<String> = repo::settings::get(&db.read, CHAIN_KEY)
+        .await
+        .map_err(internal)?;
+    let prefix = format!("{}:{key_id}:", destination.code());
+    let (chain, new_chain) = match stored {
+        Some(chain) if chain.starts_with(&prefix) => (chain, false),
+        _ => (format!("{prefix}{stamp}"), true),
+    };
+    let sent: HashMap<String, SentFile> = if new_chain {
+        HashMap::new()
+    } else {
+        repo::backups::sent_files(&db.read)
+            .await
+            .map_err(internal)?
+    };
+
+    // 3. Skip test (scheduled runs): nothing changed in the database or
+    // the files since the last good run of this chain.
+    let seq = repo::backups::content_seq(&db.read)
+        .await
+        .map_err(internal)?;
+    let data_dir = cfg.data_dir.clone();
+    let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
+    let is_new = |f: &WalkedFile| {
+        sent.get(&f.path)
+            .is_none_or(|s| i64::try_from(f.size).ok() != Some(s.size) || s.mtime_ns != f.mtime_ns)
+    };
+    let new_files: Vec<WalkedFile> = walked.iter().filter(|f| is_new(f)).cloned().collect();
+    if kind == RunKind::Scheduled && !new_chain && new_files.is_empty() {
+        let last_seq: Option<i64> = repo::settings::get(&db.read, LAST_SEQ_KEY)
+            .await
+            .map_err(internal)?;
+        let same_set = walked.len() == sent.len();
+        if last_seq == Some(seq) && same_set {
+            let mut tx = db.write.begin().await.map_err(internal)?;
+            repo::settings::set(
+                &mut *tx,
+                LAST_GOOD_AT_KEY,
+                &crate::db::timestamp(Timestamp::now()),
+            )
+            .await
+            .map_err(internal)?;
+            repo::settings::delete(&mut *tx, STALE_NOTIFIED_KEY)
+                .await
+                .map_err(internal)?;
+            tx.commit().await.map_err(internal)?;
+            return Ok(Done::Skipped);
+        }
+    }
+
+    // 4. Snapshot: a copy of the database without sessions and delivery
+    // errors, gzipped and sealed.
+    std::fs::create_dir_all(work)?;
+    let raw = work.join(format!("{stamp}.db"));
+    repo::backups::vacuum_into(&db.read, &raw)
+        .await
+        .map_err(internal)?;
+    let rows = repo::backups::strip_snapshot(&raw)
+        .await
+        .map_err(internal)?;
+    if rows != ["ok"] {
+        return Err(BackupError::Integrity(format!(
+            "the database copy: {}",
+            rows.join("; ")
+        )));
+    }
+    let snapshot_db_size = std::fs::metadata(&raw)?.len();
+    let snapshot_file = work.join(format!("{stamp}.db.gz.sealed"));
+    seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
+
+    // 5 and 6. New files into packs, each uploaded before the next is built.
+    let mut new_packs: Vec<(i64, ObjRef)> = Vec::new();
+    let mut sent_now: Vec<(WalkedFile, usize)> = Vec::new();
+    let mut todo = new_files;
+    let mut n = 0u32;
+    while !todo.is_empty() {
+        n += 1;
+        let zip = work.join(format!("pack-{n}.zip"));
+        let (data_dir, work_dir, dst) = (cfg.data_dir.clone(), work.to_path_buf(), zip.clone());
+        let built = file_work(move || build_pack(&data_dir, &work_dir, &dst, todo)).await?;
+        todo = built.rest;
+        if built.dropped > 0 {
+            tracing::info!(
+                run_id,
+                files = built.dropped,
+                "files changed or vanished while read; the next run sends them"
+            );
+        }
+        if built.added.is_empty() {
+            continue;
+        }
+        let file = if encrypted {
+            let sealed = work.join(format!("pack-{n}.zip.sealed"));
+            seal(zip, sealed.clone(), false, passphrase.clone()).await?;
+            sealed
+        } else {
+            zip
+        };
+        let name = manifest::pack_name(&stamp, n, encrypted);
+        let (id, obj) = upload(
+            parts,
+            remote,
+            destination,
+            &chain,
+            &stamp,
+            "pack",
+            &name,
+            &file,
+            counts,
+        )
+        .await?;
+        let index = new_packs.len();
+        new_packs.push((id, obj));
+        sent_now.extend(built.added.into_iter().map(|f| (f, index)));
+    }
+    counts.files_new = i64::try_from(sent_now.len()).unwrap_or(i64::MAX);
+
+    let (_, mut snapshot) = upload(
+        parts,
+        remote,
+        destination,
+        &chain,
+        &stamp,
+        "snapshot",
+        &manifest::snapshot_name(&stamp, encrypted),
+        &snapshot_file,
+        counts,
+    )
+    .await?;
+    snapshot.db_size = Some(snapshot_db_size);
+    counts.db_bytes = i64::try_from(snapshot.size).unwrap_or(i64::MAX);
+
+    // The manifest: every current file, earlier ones from their packs.
+    let sent_now_paths: HashMap<&str, usize> = sent_now
+        .iter()
+        .map(|(f, i)| (f.path.as_str(), *i))
+        .collect();
+    let old_pack_ids: Vec<i64> = {
+        let mut ids: Vec<i64> = walked
+            .iter()
+            .filter(|f| !is_new(f))
+            .map(|f| sent[&f.path].pack_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let old_packs = repo::backups::objects_by_ids(&db.read, &old_pack_ids)
+        .await
+        .map_err(internal)?;
+    let mut pack_ids = Vec::new();
+    let mut packs = Vec::new();
+    let mut index_of: HashMap<i64, u32> = HashMap::new();
+    for obj in &old_packs {
+        pack_ids.push(obj.id);
+        packs.push(ObjRef {
+            name: obj.name.clone(),
+            size: u64::try_from(obj.size).unwrap_or(0),
+            sha256: obj.sha256.clone(),
+            db_size: None,
+        });
+        index_of.insert(obj.id, packs.len() as u32);
+    }
+    let first_new = packs.len();
+    for (id, obj) in &new_packs {
+        pack_ids.push(*id);
+        packs.push(obj.clone());
+    }
+    let mut files = Vec::new();
+    for f in &walked {
+        let pack = match sent_now_paths.get(f.path.as_str()) {
+            Some(i) => (first_new + i + 1) as u32,
+            None if !is_new(f) => match index_of.get(&sent[&f.path].pack_id) {
+                Some(i) => *i,
+                None => continue,
+            },
+            // Dropped from this run's packs.
+            None => continue,
+        };
+        files.push(FileEntry {
+            path: f.path.clone(),
+            size: f.size,
+            mtime_ns: f.mtime_ns,
+            pack,
+        });
+    }
+    let doc = Manifest {
+        format: Manifest::FORMAT,
+        stamp: stamp.clone(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        encrypted,
+        key_id: key_id.clone(),
+        snapshot,
+        packs,
+        files,
+    };
+    let json = work.join(format!("{stamp}.json"));
+    let body = serde_json::to_vec(&doc).map_err(internal)?;
+    std::fs::write(&json, body)?;
+    let manifest_file = work.join(format!("{stamp}.json.gz.sealed"));
+    seal(json, manifest_file.clone(), true, passphrase.clone()).await?;
+    let (manifest_id, _) = upload(
+        parts,
+        remote,
+        destination,
+        &chain,
+        &stamp,
+        "manifest",
+        &manifest::manifest_name(&stamp, encrypted),
+        &manifest_file,
+        counts,
+    )
+    .await?;
+
+    // 7. Success: the files sent, the links, the chain and the counter, in
+    // one transaction.
+    let in_manifest: HashSet<&str> = doc.files.iter().map(|f| f.path.as_str()).collect();
+    let gone: Vec<String> = sent
+        .keys()
+        .filter(|p| !in_manifest.contains(p.as_str()))
+        .cloned()
+        .collect();
+    let rows: Vec<(String, i64, i64, i64)> = sent_now
+        .iter()
+        .map(|(f, i)| {
+            (
+                f.path.clone(),
+                i64::try_from(f.size).unwrap_or(i64::MAX),
+                f.mtime_ns,
+                new_packs[*i].0,
+            )
+        })
+        .collect();
+    let mut tx = db.write.begin().await.map_err(internal)?;
+    repo::backups::link_manifest_packs(&mut tx, manifest_id, &pack_ids)
+        .await
+        .map_err(internal)?;
+    if new_chain {
+        repo::backups::clear_sent_files(&mut *tx)
+            .await
+            .map_err(internal)?;
+    } else {
+        repo::backups::delete_sent_files(&mut tx, &gone)
+            .await
+            .map_err(internal)?;
+    }
+    repo::backups::upsert_sent_files(&mut tx, &rows)
+        .await
+        .map_err(internal)?;
+    let at = crate::db::timestamp(Timestamp::now());
+    repo::settings::set(&mut *tx, LAST_SUCCESS_AT_KEY, &at)
+        .await
+        .map_err(internal)?;
+    repo::settings::set(&mut *tx, LAST_GOOD_AT_KEY, &at)
+        .await
+        .map_err(internal)?;
+    repo::settings::set(&mut *tx, LAST_SEQ_KEY, &seq)
+        .await
+        .map_err(internal)?;
+    repo::settings::set(&mut *tx, CHAIN_KEY, &chain)
+        .await
+        .map_err(internal)?;
+    repo::settings::set(&mut *tx, KEY_ID_KEY, &key_id)
+        .await
+        .map_err(internal)?;
+    repo::settings::delete(&mut *tx, STALE_NOTIFIED_KEY)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+
+    // 8. Retention; its failures are logged and retried next time.
+    let keep = super::settings(db).await.map_err(internal)?.keep;
+    match retention::apply(parts, remote, destination, keep).await {
+        Ok((removed, freed)) => {
+            counts.removed = i64::from(removed);
+            counts.freed_bytes = i64::try_from(freed).unwrap_or(i64::MAX);
+        }
+        Err(err) => tracing::warn!(error = %format!("{err:#}"), "backup retention failed"),
+    }
+    Ok(Done::Success(stamp))
+}
+
+/// Free bytes on the data disk (a test may set them).
+fn free_bytes(data_dir: &Path) -> Result<u64, BackupError> {
+    #[cfg(test)]
+    if let Some(free) = tests::FAKE_FREE.with(std::cell::Cell::get) {
+        return Ok(free);
+    }
+    Ok(crate::services::storage::disk_usage(data_dir)?.free)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::app::AppState;
+    use crate::config::{Config, Secret};
+    use crate::services::backup::KEEP_KEY;
+    use crate::services::backup::remote::test_support::FsRemote;
+
+    thread_local! {
+        /// Free disk bytes [`free_bytes`] reports instead of the real ones.
+        pub(in crate::services::backup) static FAKE_FREE: Cell<Option<u64>> =
+            const { Cell::new(None) };
+    }
+
+    const S3_VARS: &[(&str, &str)] = &[
+        ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
+        ("BACKUP_S3_BUCKET", "b"),
+        ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+        ("BACKUP_S3_SECRET_KEY", "secret-key"),
+    ];
+
+    /// A blog with S3 configured (no passphrase) and an `FsRemote`.
+    pub(in crate::services::backup) struct Fixture {
+        pub dir: tempfile::TempDir,
+        pub state: AppState,
+        pub remote: FsRemote,
+    }
+
+    impl Fixture {
+        pub async fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("data").to_string_lossy().into_owned();
+            let cfg = Config::from_lookup(|key| {
+                if key == "DATA_DIR" {
+                    return Some(data.clone());
+                }
+                S3_VARS
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            })
+            .unwrap();
+            let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
+                .await
+                .unwrap();
+            let state = AppState::start(cfg, db).await.unwrap();
+            let remote = FsRemote::new(dir.path().join("remote"));
+            Self { dir, state, remote }
+        }
+
+        pub fn write(&self, rel: &str, body: &[u8]) {
+            let path = self.state.cfg.data_dir.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+
+        pub fn remove(&self, rel: &str) {
+            std::fs::remove_file(self.state.cfg.data_dir.join(rel)).unwrap();
+        }
+
+        /// A run at `hours` after a fixed start.
+        pub async fn run_with(&self, cfg: &Config, kind: RunKind, hours: i64) -> RunOutcome {
+            let parts = BackupParts {
+                cfg,
+                ..self.state.backup_parts()
+            };
+            let now: Timestamp = "2026-12-12T09:00:00Z".parse().unwrap();
+            run(
+                &parts,
+                &self.remote,
+                kind,
+                None,
+                now + jiff::SignedDuration::from_hours(hours),
+            )
+            .await
+            .unwrap()
+        }
+
+        pub async fn run(&self, kind: RunKind, hours: i64) -> RunOutcome {
+            self.run_with(&self.state.cfg, kind, hours).await
+        }
+
+        pub fn remote_names(&self, prefix: &str) -> Vec<String> {
+            self.remote
+                .list(prefix)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.name)
+                .collect()
+        }
+
+        pub async fn objects(&self, kind: &str) -> Vec<repo::backups::ObjectRow> {
+            repo::backups::objects_of_kind(&self.state.db.read, "s3", kind)
+                .await
+                .unwrap()
+        }
+
+        pub async fn set_keep(&self, keep: u16) {
+            repo::settings::set(&self.state.db.write, KEEP_KEY, &keep)
+                .await
+                .unwrap();
+        }
+
+        /// The manifest of `stamp`, read back from the remote.
+        pub fn manifest(&self, stamp: &str, passphrase: Option<&str>) -> Manifest {
+            let name = manifest::manifest_name(stamp, passphrase.is_some());
+            let got = self.dir.path().join("got.json");
+            crypt::open_file(
+                &self.dir.path().join("remote").join(name),
+                &got,
+                true,
+                passphrase,
+            )
+            .unwrap();
+            serde_json::from_slice(&std::fs::read(got).unwrap()).unwrap()
+        }
+
+        pub fn calls(&self) -> Vec<String> {
+            self.remote.calls.lock().unwrap().clone()
+        }
+    }
+
+    fn success(outcome: &RunOutcome) -> String {
+        match outcome {
+            RunOutcome::Success { stamp, .. } => stamp.clone(),
+            other => panic!("expected a success, got {other:?}"),
+        }
+    }
+
+    fn base_files(f: &Fixture) {
+        f.write("media/ab/1.jpg", b"one");
+        f.write("media/ab/2.jpg", b"two two");
+        f.write("media/cd/3.webp", b"three");
+        f.write("pages/1/v1/index.html", b"<p>page</p>");
+    }
+
+    async fn sent_count(f: &Fixture) -> usize {
+        repo::backups::sent_files(&f.state.db.read)
+            .await
+            .unwrap()
+            .len()
+    }
+
+    fn tmp_backup_empty(f: &Fixture) -> bool {
+        let dir = f.state.cfg.backup_tmp_dir();
+        !dir.exists() || std::fs::read_dir(dir).unwrap().next().is_none()
+    }
+
+    #[tokio::test]
+    async fn first_run_uploads_everything() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        let outcome = f.run(RunKind::Manual, 0).await;
+        let stamp = success(&outcome);
+        assert_eq!(stamp, "20261212T090000Z");
+
+        assert_eq!(
+            f.remote_names(""),
+            [
+                "manifests/20261212T090000Z.json.gz",
+                "packs/20261212T090000Z-1.zip",
+                "snapshots/20261212T090000Z.db.gz",
+            ]
+        );
+        assert_eq!(f.objects("pack").await.len(), 1);
+        assert_eq!(f.objects("snapshot").await.len(), 1);
+        assert_eq!(f.objects("manifest").await.len(), 1);
+        assert_eq!(sent_count(&f).await, 4);
+
+        let m = f.manifest(&stamp, None);
+        assert_eq!(m.files.len(), 4);
+        assert_eq!(m.packs.len(), 1);
+        assert!(m.files.iter().all(|e| e.pack == 1));
+        assert_eq!(m.key_id, "plain");
+        assert!(!m.encrypted);
+        assert!(m.snapshot.db_size.unwrap() > 0);
+
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.status, "success");
+        assert_eq!(run.kind, "manual");
+        assert_eq!(run.files_new, 4);
+        assert_eq!(run.stamp.as_deref(), Some(stamp.as_str()));
+        let total: i64 = f
+            .remote
+            .list("")
+            .unwrap()
+            .iter()
+            .map(|e| e.size as i64)
+            .sum();
+        assert_eq!(run.bytes_sent, total);
+        assert_eq!(run.db_bytes, f.objects("snapshot").await[0].size);
+        let good: Option<String> = repo::settings::get(&f.state.db.read, LAST_GOOD_AT_KEY)
+            .await
+            .unwrap();
+        assert!(good.is_some());
+        assert!(tmp_backup_empty(&f));
+        assert_eq!(
+            f.state.backup_progress.load(Ordering::Relaxed),
+            total as u64
+        );
+    }
+
+    #[tokio::test]
+    async fn second_run_sends_only_new_files() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        success(&f.run(RunKind::Manual, 0).await);
+        f.write("media/ef/5.jpg", b"five");
+        let stamp = success(&f.run(RunKind::Manual, 1).await);
+
+        let packs = f.objects("pack").await;
+        assert_eq!(packs.len(), 2);
+        let second = dir_entries(&f.dir.path().join("remote").join(&packs[1].name));
+        assert_eq!(second, ["media/ef/5.jpg"]);
+
+        let m = f.manifest(&stamp, None);
+        assert_eq!(m.files.len(), 5);
+        assert_eq!(m.packs.len(), 2);
+        let new = m.files.iter().find(|e| e.path == "media/ef/5.jpg").unwrap();
+        assert_eq!(m.packs[new.pack as usize - 1].name, packs[1].name);
+        let old = m.files.iter().find(|e| e.path == "media/ab/1.jpg").unwrap();
+        assert_eq!(m.packs[old.pack as usize - 1].name, packs[0].name);
+        assert_eq!(sent_count(&f).await, 5);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.files_new, 1);
+    }
+
+    fn dir_entries(zip: &Path) -> Vec<String> {
+        let archive = zip::ZipArchive::new(std::fs::File::open(zip).unwrap()).unwrap();
+        archive
+            .file_names()
+            .map(|n| n.unwrap().into_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn removed_file_leaves_the_manifest_and_sent_files() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        success(&f.run(RunKind::Manual, 0).await);
+        f.remove("media/ab/2.jpg");
+        let stamp = success(&f.run(RunKind::Manual, 1).await);
+        let m = f.manifest(&stamp, None);
+        assert_eq!(m.files.len(), 3);
+        assert_eq!(sent_count(&f).await, 3);
+        assert_eq!(f.objects("pack").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn scheduled_run_skips_without_change() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        success(&f.run(RunKind::Scheduled, 0).await);
+        repo::settings::delete(&f.state.db.write, LAST_GOOD_AT_KEY)
+            .await
+            .unwrap();
+        let before = f.calls().len();
+
+        let outcome = f.run(RunKind::Scheduled, 6).await;
+        let RunOutcome::Skipped { run_id } = outcome else {
+            panic!("expected a skip, got {outcome:?}");
+        };
+        assert_eq!(f.calls().len(), before, "nothing uploaded");
+        let row = repo::backups::last_run(&f.state.db.read, "scheduled")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((row.id, row.status.as_str()), (run_id, "skipped"));
+        let good: Option<String> = repo::settings::get(&f.state.db.read, LAST_GOOD_AT_KEY)
+            .await
+            .unwrap();
+        assert!(good.is_some());
+
+        // A manual run never skips.
+        success(&f.run(RunKind::Manual, 7).await);
+        assert_eq!(f.objects("manifest").await.len(), 2);
+
+        // A content change or a new file means a scheduled run backs up.
+        repo::users::insert(&f.state.db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        success(&f.run(RunKind::Scheduled, 12).await);
+        f.write("media/zz/9.jpg", b"nine");
+        success(&f.run(RunKind::Scheduled, 18).await);
+        f.remove("media/zz/9.jpg");
+        success(&f.run(RunKind::Scheduled, 24).await);
+    }
+
+    #[tokio::test]
+    async fn snapshot_has_no_sessions_or_deliveries() {
+        let f = Fixture::new().await;
+        let db = &f.state.db;
+        let user = repo::users::insert(&db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        let post = repo::posts::insert(&db.write, user).await.unwrap();
+        sqlx::query("INSERT INTO sessions (id, user_id, expires_at) VALUES ('hash', ?, 'x')")
+            .bind(user)
+            .execute(&db.write)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO notifications (kind, severity) VALUES ('k', 'info')")
+            .execute(&db.write)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO notification_deliveries (notification_id, channel, last_error) \
+             VALUES (1, 'email', 'smtp said no')",
+        )
+        .execute(&db.write)
+        .await
+        .unwrap();
+
+        let mut cfg = (*f.state.cfg).clone();
+        cfg.backup.passphrase = Some(Secret::new("a passphrase of words"));
+        let stamp = success(&f.run_with(&cfg, RunKind::Manual, 0).await);
+
+        let sealed = f
+            .dir
+            .path()
+            .join("remote")
+            .join(manifest::snapshot_name(&stamp, true));
+        let copy = f.dir.path().join("copy.db");
+        assert_eq!(
+            crypt::open_file(&sealed, &copy, true, None)
+                .unwrap_err()
+                .code(),
+            "passphrase"
+        );
+        crypt::open_file(&sealed, &copy, true, Some("a passphrase of words")).unwrap();
+        let m = f.manifest(&stamp, Some("a passphrase of words"));
+        assert_eq!(
+            m.snapshot.db_size,
+            Some(std::fs::metadata(&copy).unwrap().len())
+        );
+
+        use sqlx::Connection as _;
+        let mut conn =
+            sqlx::SqliteConnection::connect(&format!("sqlite://{}?mode=ro", copy.display()))
+                .await
+                .unwrap();
+        let count = |table: &str| format!("SELECT COUNT(*) FROM {table}");
+        for (table, want) in [
+            ("sessions", 0),
+            ("notification_deliveries", 0),
+            ("notifications", 1),
+        ] {
+            let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(count(table)))
+                .fetch_one(&mut conn)
+                .await
+                .unwrap();
+            assert_eq!(n, want, "{table}");
+        }
+        let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM posts")
+            .fetch_all(&mut conn)
+            .await
+            .unwrap();
+        assert_eq!(ids, [post]);
+        // The live database keeps its rows.
+        let live: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+            .fetch_one(&db.read)
+            .await
+            .unwrap();
+        assert_eq!(live, 1);
+    }
+
+    #[tokio::test]
+    async fn key_change_starts_new_chain() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        success(&f.run(RunKind::Manual, 0).await);
+        let mut cfg = (*f.state.cfg).clone();
+        cfg.backup.passphrase = Some(Secret::new("a passphrase of words"));
+        let stamp = success(&f.run_with(&cfg, RunKind::Manual, 1).await);
+
+        let m = f.manifest(&stamp, Some("a passphrase of words"));
+        assert_eq!(m.files.len(), 4);
+        assert_eq!(m.packs.len(), 1);
+        assert!(m.packs[0].name.starts_with(&format!("packs/{stamp}-")));
+        assert_eq!(m.key_id, crypt::key_id(Some("a passphrase of words")));
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.files_new, 4);
+        let chain: String = repo::settings::get(&f.state.db.read, CHAIN_KEY)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(chain, format!("s3:{}:{stamp}", m.key_id));
+
+        // No manifest's packs span two chains.
+        for manifest in f.objects("manifest").await {
+            let ids = repo::backups::manifest_pack_ids(&f.state.db.read, manifest.id)
+                .await
+                .unwrap();
+            for pack in repo::backups::objects_by_ids(&f.state.db.read, &ids)
+                .await
+                .unwrap()
+            {
+                assert_eq!(pack.chain, manifest.chain);
+            }
+        }
+        // Same key again: the chain goes on.
+        f.write("media/ef/5.jpg", b"five");
+        success(&f.run_with(&cfg, RunKind::Manual, 2).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.files_new, 1);
+    }
+
+    #[tokio::test]
+    async fn failed_run_deletes_nothing() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        f.set_keep(7).await;
+        for h in 0..7 {
+            success(&f.run(RunKind::Manual, h).await);
+        }
+        let sent_before = repo::backups::sent_files(&f.state.db.read).await.unwrap();
+        let names_before = f.remote_names("");
+        f.write("media/ef/5.jpg", b"five");
+        *f.remote.fail_on.lock().unwrap() =
+            Some(("put manifests/".into(), BackupError::DriveUnauthorized));
+
+        let outcome = f.run(RunKind::Manual, 7).await;
+        let RunOutcome::Failed { run_id, code } = outcome else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(code, "drive_unauthorized");
+        assert!(!f.calls().iter().any(|c| c.starts_with("delete")));
+        let names = f.remote_names("");
+        assert!(names_before.iter().all(|n| names.contains(n)));
+        assert_eq!(
+            repo::backups::sent_files(&f.state.db.read).await.unwrap(),
+            sent_before
+        );
+        // What was stored is recorded, for retention to remove later.
+        assert_eq!(f.objects("pack").await.len(), 2);
+        assert_eq!(f.objects("snapshot").await.len(), 8);
+        assert_eq!(f.objects("manifest").await.len(), 7);
+        let row = repo::backups::last_finished_backup(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.id, run_id);
+        assert_eq!(row.status, "failed");
+        assert_eq!(row.error.as_deref(), Some("drive_unauthorized"));
+        assert!(tmp_backup_empty(&f));
+    }
+
+    #[tokio::test]
+    async fn run_refuses_without_room() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        let db_size = std::fs::metadata(&f.state.cfg.database_path).unwrap().len();
+        FAKE_FREE.with(|c| c.set(Some(db_size + DISK_MARGIN - 1)));
+        let outcome = f.run(RunKind::Manual, 0).await;
+        FAKE_FREE.with(|c| c.set(None));
+        let RunOutcome::Failed { code, .. } = outcome else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(code, "disk_full");
+        assert!(f.calls().is_empty());
+        assert!(tmp_backup_empty(&f));
+        let row = repo::backups::last_finished_backup(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.error.as_deref(), Some("disk_full"));
+    }
+
+    #[tokio::test]
+    async fn same_second_gets_the_next_stamp() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        assert_eq!(
+            success(&f.run(RunKind::Manual, 0).await),
+            "20261212T090000Z"
+        );
+        assert_eq!(
+            success(&f.run(RunKind::Manual, 0).await),
+            "20261212T090001Z"
+        );
+    }
+
+    #[tokio::test]
+    async fn busy_while_cleanup_running() {
+        let f = Fixture::new().await;
+        repo::cleanup::insert_running(
+            &f.state.db.write,
+            "trash",
+            &serde_json::json!(["1"]),
+            1,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let err = run(
+            &f.state.backup_parts(),
+            &f.remote,
+            RunKind::Manual,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "busy");
+        assert!(
+            repo::backups::last_run(&f.state.db.read, "manual")
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // And while another backup runs.
+        sqlx::query("UPDATE cleanup_runs SET status = 'done'")
+            .execute(&f.state.db.write)
+            .await
+            .unwrap();
+        repo::backups::insert_run(&f.state.db.write, "scheduled", "s3", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let err = run(
+            &f.state.backup_parts(),
+            &f.remote,
+            RunKind::Manual,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "busy");
+    }
+
+    #[tokio::test]
+    async fn cleanup_refused_while_backup_running() {
+        use crate::services::ServiceError;
+        use crate::services::cleanup::{self, Tool};
+        let f = Fixture::new().await;
+        let id = repo::users::insert(&f.state.db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        let user = repo::users::find_by_id(&f.state.db.read, id)
+            .await
+            .unwrap()
+            .unwrap();
+        repo::backups::insert_run(&f.state.db.write, "manual", "s3", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let err = cleanup::start(&f.state, &user, Tool::Revisions, vec!["1".into()])
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ServiceError::BackupRunning), "{err:?}");
+        assert!(
+            repo::cleanup::running(&f.state.db.read)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn without_destination_nothing_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_string_lossy().into_owned();
+        let cfg = Config::from_lookup(|key| (key == "DATA_DIR").then(|| data.clone())).unwrap();
+        let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
+            .await
+            .unwrap();
+        let state = AppState::start(cfg, db).await.unwrap();
+        let remote = FsRemote::new(dir.path().join("remote"));
+        let err = run(
+            &state.backup_parts(),
+            &remote,
+            RunKind::Manual,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "not_configured");
+    }
+}

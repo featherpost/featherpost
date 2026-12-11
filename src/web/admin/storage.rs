@@ -231,6 +231,7 @@ async fn confirm(
     let message = match cleanup::start(&state, &current.user, tool, keys).await {
         Ok(_) => return Ok(Redirect::to("/admin/storage").into_response()),
         Err(ServiceError::Conflict(_)) => ("storage.busy", StatusCode::CONFLICT),
+        Err(ServiceError::BackupRunning) => ("storage.backup_running", StatusCode::CONFLICT),
         Err(ServiceError::InvalidInput(key)) => (key, StatusCode::UNPROCESSABLE_ENTITY),
         Err(ServiceError::Refused { key, .. }) => (key, StatusCode::UNPROCESSABLE_ENTITY),
         Err(err) => return Err(err.into()),

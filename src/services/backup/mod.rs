@@ -5,6 +5,8 @@ pub mod crypt;
 pub mod manifest;
 pub mod pack;
 pub mod remote;
+pub mod retention;
+pub mod run;
 pub mod schedule;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

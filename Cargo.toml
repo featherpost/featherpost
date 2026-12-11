@@ -123,6 +123,13 @@ opt-level = 3
 [profile.dev.package.blake2]
 opt-level = 3
 
+# age's scrypt (work factor 15) takes seconds unoptimised; keep backup tests fast.
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3
+
 # Image decoding and resizing are far too slow unoptimised; keep tests fast.
 [profile.dev.package.fast_image_resize]
 opt-level = 3
