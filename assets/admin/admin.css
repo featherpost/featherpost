@@ -3084,6 +3084,21 @@ code.system-note { background: transparent; padding: 0; }
 .tool-item-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-item-meta { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .tool-more { margin: 0; }
+.tool-item-size { flex: none; font-size: 13px; white-space: nowrap; }
+.tool-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.tool-warning .icon { flex: none; margin-top: 2px; }
+.tool-warning p { margin: 0; }
 .confirm-bar {
   position: sticky;
   bottom: 0;
@@ -3104,5 +3119,7 @@ code.system-note { background: transparent; padding: 0; }
   .tool-text { flex: 1; min-width: 0; }
   .tool-row .tool-frees { min-width: 0; font-size: 13px; white-space: nowrap; }
   .tool-row .button { padding: 0 10px; min-height: 44px; }
+  /* "5,8 MB → ≈ 1,1 MB" on two lines beside the name. */
+  .tool-item-size { max-width: 76px; font-size: 12px; text-align: right; white-space: normal; }
   .parts-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
 }

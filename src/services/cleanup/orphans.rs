@@ -303,6 +303,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             used_by: Vec::new(),
             thumb: None,
             when: None,
+            resize: None,
         })
         .collect();
     Ok(Preview::new(Tool::Orphans, items))

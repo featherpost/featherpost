@@ -29,6 +29,8 @@
 <p class="muted">{{ t("storage.desc." ~ code) }}</p>
 {%- if code == "vacuum" %}
 <p class="muted">{{ t("storage.vacuum_note") }}</p>
+{%- elif code == "recompress" %}
+<div class="tool-warning" role="note">{{ icon("warning", 18) }}<p><strong>{{ t("storage.recompress_lost") }}</strong> {{ t("storage.recompress_warning") }}</p></div>
 {%- endif %}
 </section>
 
@@ -41,13 +43,21 @@
 <li class="tool-item">
 {%- if item.tickable %}
 <label class="tool-tick"><input type="checkbox" name="item" value="{{ item.key }}"{% if item.ticked %} checked{% endif %}><span class="visually-hidden">{{ item.label }}</span></label>
-{%- elif not view_only %}
+{%- elif whole %}
 <input type="hidden" name="item" value="{{ item.key }}">
 {%- endif %}
 {%- if item.thumb %}<img class="tool-thumb" src="{{ item.thumb }}" alt="" loading="lazy">{% endif %}
 <div class="tool-item-text">
 <strong class="tool-item-name">{{ item.label or t("posts.untitled") }}</strong>
+{%- if item.resize %}
+<span class="tool-item-meta">{% if item.resize.to_w %}{{ t("storage.resize_to", w=item.resize.w, h=item.resize.h, to=item.resize.to_w) }}{% else %}{{ t("storage.keep_size", w=item.resize.w, h=item.resize.h) }}{% endif %}
+{%- if item.note %} · {{ t(item.note) }}{% endif %}
+{%- if item.used_by %} · {{ t("storage.used_by") }}:
+{%- for post in item.used_by %} <a href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a>{% if not loop.last %},{% endif %}{% endfor %}{% endif -%}
+</span>
+{%- else %}
 <span class="tool-item-meta">{% if item.note %}{{ t(item.note, n=item.count) }}{% if item.when %} <time datetime="{{ item.when }}" data-format="date">{{ item.when[:10] }}</time>{% endif %} · {% endif %}{{ item.bytes|size }}</span>
+{%- endif %}
 {%- if view_only %}
 <span class="tool-item-meta">
 {%- if item.used_by %}{{ t("storage.used_by") }}:
@@ -56,6 +66,9 @@
 </span>
 {%- endif %}
 </div>
+{%- if item.resize %}
+<span class="tool-item-size">{% if item.resize.after is not none %}{{ t("storage.size_after", size=item.resize.size|size, after=item.resize.after|size) }}{% else %}{{ item.resize.size|size }}{% endif %}</span>
+{%- endif %}
 </li>
 {%- endfor %}
 </ul>
@@ -69,6 +82,9 @@
 <a class="button" href="/admin/storage">{{ t("storage.cancel") }}</a>
 <button class="button button-primary" type="submit">{{ t("storage.confirm." ~ code, n=count) }}</button>
 </div>
+{%- endif %}
+{%- if code == "recompress" %}
+<p class="hint">{{ t("storage.recompress_note") }}</p>
 {%- endif %}
 </form>
 {% endblock %}

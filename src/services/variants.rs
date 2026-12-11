@@ -120,20 +120,8 @@ pub(crate) fn make(
     if is_animated(format, bytes)? {
         return Err(Skip::Animated);
     }
-    let orientation = match format {
-        ImageFormat::Jpeg => crate::services::image_clean::jpeg_orientation(bytes)
-            .and_then(|o| u8::try_from(o).ok())
-            .and_then(Orientation::from_exif)
-            .unwrap_or(Orientation::NoTransforms),
-        _ => Orientation::NoTransforms,
-    };
-    let turned = matches!(
-        orientation,
-        Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH
-    );
+    let orientation = orientation_of(format, bytes);
+    let turned = quarter_turn(orientation);
     // Width as shown, from the header: a small picture is not decoded.
     let (head_w, head_h) = if turned { (h, w) } else { (w, h) };
     if head_w <= VARIANT_WIDTHS[0] {
@@ -230,9 +218,32 @@ fn scaled(side: u32, num: u32, den: u32) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX).max(1)
 }
 
+/// The Exif orientation of a JPEG (none for the other formats).
+fn orientation_of(format: ImageFormat, bytes: &[u8]) -> Orientation {
+    match format {
+        ImageFormat::Jpeg => crate::services::image_clean::jpeg_orientation(bytes)
+            .and_then(|o| u8::try_from(o).ok())
+            .and_then(Orientation::from_exif)
+            .unwrap_or(Orientation::NoTransforms),
+        _ => Orientation::NoTransforms,
+    }
+}
+
+/// Whether `orientation` turns the picture a quarter (width and height
+/// swap when it is shown).
+fn quarter_turn(orientation: Orientation) -> bool {
+    matches!(
+        orientation,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    )
+}
+
 /// Whether the file holds an animation: a GIF with more than one image,
-/// a WebP whose VP8X header has the animation flag.
-fn is_animated(format: ImageFormat, bytes: &[u8]) -> Result<bool, Skip> {
+/// a WebP whose VP8X header has the animation flag. Header only.
+pub(crate) fn is_animated(format: ImageFormat, bytes: &[u8]) -> Result<bool, Skip> {
     match format {
         ImageFormat::Gif => Ok(gif_frames(bytes)? > 1),
         ImageFormat::Webp => {
@@ -279,6 +290,24 @@ fn decode(
     resized: (u32, u32),
     budget: DecodeBudget,
 ) -> Result<DynamicImage, Skip> {
+    let decoder = decoder(format, bytes, budget)?;
+    let (w, h) = decoder.dimensions();
+    if work_peak(w, h, decoder.color_type(), resized) > budget.work_bytes {
+        return Err(Skip::TooManyPixels);
+    }
+    DynamicImage::from_decoder(decoder).map_err(|e| {
+        tracing::warn!(error = %e, "image variant: cannot decode");
+        Skip::Decode
+    })
+}
+
+/// The decoder of `bytes` under the allocation limit of `budget`, with
+/// its header read (nothing decoded yet).
+fn decoder(
+    format: ImageFormat,
+    bytes: &[u8],
+    budget: DecodeBudget,
+) -> Result<impl ImageDecoder + '_, Skip> {
     let format = match format {
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
         ImageFormat::Png => image::ImageFormat::Png,
@@ -290,16 +319,10 @@ fn decode(
     limits.max_alloc = Some(budget.max_alloc());
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    let refused = |e: image::ImageError| {
-        tracing::warn!(error = %e, "image variant: cannot decode");
+    reader.into_decoder().map_err(|e| {
+        tracing::debug!(error = %e, "image: cannot read the header");
         Skip::Decode
-    };
-    let decoder = reader.into_decoder().map_err(refused)?;
-    let (w, h) = decoder.dimensions();
-    if work_peak(w, h, decoder.color_type(), resized) > budget.work_bytes {
-        return Err(Skip::TooManyPixels);
-    }
-    DynamicImage::from_decoder(decoder).map_err(refused)
+    })
 }
 
 /// Bytes of pixels held at once to make the variants of a `w`×`h`
@@ -327,6 +350,23 @@ fn work_peak(w: u32, h: u32, color: ColorType, (dw, dh): (u32, u32)) -> u64 {
 
 /// `image` turned upright and encoded as lossy WebP.
 fn encode(image: &Image<'_>, alpha: bool, orientation: Orientation) -> Result<Vec<u8>, Skip> {
+    let upright = upright(image, alpha, orientation)?;
+    let (w, h) = (upright.width(), upright.height());
+    let encoder = if alpha {
+        webp::Encoder::from_rgba(upright.as_bytes(), w, h)
+    } else {
+        webp::Encoder::from_rgb(upright.as_bytes(), w, h)
+    };
+    let memory = encoder.encode_simple(false, WEBP_QUALITY).map_err(|e| {
+        tracing::warn!(error = ?e, width = w, "image variant: WebP encoding failed");
+        Skip::Decode
+    })?;
+    Ok(memory.to_vec())
+}
+
+/// A resized `image` (premultiplied when `alpha`, see [`make`]) back to
+/// plain alpha and turned upright.
+fn upright(image: &Image<'_>, alpha: bool, orientation: Orientation) -> Result<DynamicImage, Skip> {
     let (w, h) = (image.width(), image.height());
     let mut raw = image.buffer().to_vec();
     if alpha {
@@ -348,17 +388,203 @@ fn encode(image: &Image<'_>, alpha: bool, orientation: Orientation) -> Result<Ve
         DynamicImage::ImageRgb8(RgbImage::from_raw(w, h, raw).ok_or(Skip::Decode)?)
     };
     upright.apply_orientation(orientation);
-    let (w, h) = (upright.width(), upright.height());
-    let encoder = if alpha {
-        webp::Encoder::from_rgba(upright.as_bytes(), w, h)
+    Ok(upright)
+}
+
+/// Return the allocator's free memory to the system (glibc keeps it per
+/// arena otherwise, which adds to the next decode's peak). No-op elsewhere.
+pub(crate) fn release_free_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `malloc_trim` only releases free heap pages; it takes no
+    // pointers and is safe to call from any thread.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// JPEG quality, and WebP lossy quality, of a recompressed original.
+pub(crate) const RECOMPRESS_QUALITY: u8 = 85;
+
+/// What recompressing an original makes of it: its size as shown, and
+/// the size it gets (at most the given width; the same when narrower).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Shrink {
+    pub w: u32,
+    pub h: u32,
+    pub to_w: u32,
+    pub to_h: u32,
+}
+
+impl Shrink {
+    /// It gets narrower (else it is only encoded again).
+    pub(crate) fn resized(&self) -> bool {
+        self.to_w != self.w
+    }
+}
+
+/// Whether a `format` file can be recompressed to at most `max_w` px wide
+/// (as shown) under `budget`, from its header alone: nothing is decoded.
+///
+/// - `Animated`: an animated WebP (or GIF).
+/// - `TooManyPixels`: more than [`MAX_DECODE_PIXELS`], or the work
+///   ([`work_peak`]: the decoded picture, its 8-bit copy, the resizer's
+///   intermediate and the result; three times the 8-bit picture when it
+///   keeps its size, which also covers turning it upright and the
+///   encoder) is over the budget.
+/// - `Decode`: the header cannot be read.
+///
+/// A leading part of the file is enough when it holds the whole header.
+pub(crate) fn decodable(
+    format: ImageFormat,
+    bytes: &[u8],
+    budget: DecodeBudget,
+    max_w: u32,
+) -> Result<Shrink, Skip> {
+    let (w, h) = images::dimensions(bytes).ok_or(Skip::Decode)?;
+    if u64::from(w) * u64::from(h) > MAX_DECODE_PIXELS {
+        return Err(Skip::TooManyPixels);
+    }
+    if is_animated(format, bytes)? {
+        return Err(Skip::Animated);
+    }
+    let turned = quarter_turn(orientation_of(format, bytes));
+    let (up_w, up_h) = if turned { (h, w) } else { (w, h) };
+    let (to_w, to_h) = if up_w > max_w {
+        (max_w, scaled(up_h, max_w, up_w))
     } else {
-        webp::Encoder::from_rgb(upright.as_bytes(), w, h)
+        (up_w, up_h)
     };
-    let memory = encoder.encode_simple(false, WEBP_QUALITY).map_err(|e| {
-        tracing::warn!(error = ?e, width = w, "image variant: WebP encoding failed");
+    let stored = if turned { (to_h, to_w) } else { (to_w, to_h) };
+    let decoder = decoder(format, bytes, budget)?;
+    let (dw, dh) = decoder.dimensions();
+    if work_peak(dw, dh, decoder.color_type(), stored) > budget.work_bytes {
+        return Err(Skip::TooManyPixels);
+    }
+    Ok(Shrink {
+        w: up_w,
+        h: up_h,
+        to_w,
+        to_h,
+    })
+}
+
+/// `bytes` (a JPEG, PNG or WebP file) recompressed in its own format:
+/// decoded under `budget` ([`decodable`] first), turned upright (Exif),
+/// resized to at most `max_w` px wide (Lanczos3) and encoded again: JPEG
+/// at quality [`RECOMPRESS_QUALITY`] with no metadata, PNG at the best
+/// compression, WebP lossy at quality [`RECOMPRESS_QUALITY`]. A picture
+/// of more than 8 bits per channel comes out as 8 bits. Pure and
+/// blocking.
+pub(crate) fn shrink(
+    format: ImageFormat,
+    bytes: &[u8],
+    budget: DecodeBudget,
+    max_w: u32,
+) -> Result<(Shrink, Vec<u8>), Skip> {
+    let plan = decodable(format, bytes, budget, max_w)?;
+    let orientation = orientation_of(format, bytes);
+    let turned = quarter_turn(orientation);
+    let stored = if turned {
+        (plan.to_h, plan.to_w)
+    } else {
+        (plan.to_w, plan.to_h)
+    };
+    let decoded = decode(format, bytes, stored, budget)?;
+    let alpha = decoded.color().has_alpha();
+    let picture = if plan.resized() {
+        let (src_w, src_h) = (decoded.width(), decoded.height());
+        let (pixels, pixel_type) = if alpha {
+            (decoded.into_rgba8().into_raw(), PixelType::U8x4)
+        } else {
+            (decoded.into_rgb8().into_raw(), PixelType::U8x3)
+        };
+        let mut source = Image::from_vec_u8(src_w, src_h, pixels, pixel_type).map_err(|e| {
+            tracing::warn!(error = %e, "recompress: pixel buffer refused");
+            Skip::Decode
+        })?;
+        if alpha {
+            MulDiv::default()
+                .multiply_alpha_inplace(&mut source)
+                .map_err(|e| {
+                    tracing::warn!(error = %e, "recompress: alpha refused");
+                    Skip::Decode
+                })?;
+        }
+        let mut resized = Image::new(stored.0, stored.1, pixel_type);
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
+            .use_alpha(false);
+        Resizer::new()
+            .resize(&source, &mut resized, &options)
+            .map_err(|e| {
+                tracing::warn!(error = %e, "recompress: resize failed");
+                Skip::Decode
+            })?;
+        drop(source);
+        upright(&resized, alpha, orientation)?
+    } else {
+        let mut picture = if alpha {
+            DynamicImage::ImageRgba8(decoded.into_rgba8())
+        } else {
+            DynamicImage::ImageRgb8(decoded.into_rgb8())
+        };
+        picture.apply_orientation(orientation);
+        picture
+    };
+    let (to_w, to_h) = (picture.width(), picture.height());
+    let out = encode_as(format, &picture)?;
+    Ok((Shrink { to_w, to_h, ..plan }, out))
+}
+
+/// `picture` (RGB8 or RGBA8) encoded as a `format` file.
+fn encode_as(format: ImageFormat, picture: &DynamicImage) -> Result<Vec<u8>, Skip> {
+    use image::ImageEncoder;
+    use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+    let (w, h) = (picture.width(), picture.height());
+    let alpha = picture.color().has_alpha();
+    let failed = |e: &dyn std::fmt::Debug| {
+        tracing::warn!(error = ?e, width = w, "recompress: encoding failed");
         Skip::Decode
-    })?;
-    Ok(memory.to_vec())
+    };
+    let mut out = Vec::new();
+    match format {
+        ImageFormat::Jpeg => {
+            // A JPEG has no alpha; the encoder writes no metadata.
+            let rgb;
+            let pixels = if alpha {
+                rgb = picture.to_rgb8();
+                rgb.as_raw().as_slice()
+            } else {
+                picture.as_bytes()
+            };
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, RECOMPRESS_QUALITY)
+                .write_image(pixels, w, h, image::ExtendedColorType::Rgb8)
+                .map_err(|e| failed(&e))?;
+        }
+        ImageFormat::Png => {
+            let color = if alpha {
+                image::ExtendedColorType::Rgba8
+            } else {
+                image::ExtendedColorType::Rgb8
+            };
+            PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive)
+                .write_image(picture.as_bytes(), w, h, color)
+                .map_err(|e| failed(&e))?;
+        }
+        ImageFormat::Webp => {
+            let encoder = if alpha {
+                webp::Encoder::from_rgba(picture.as_bytes(), w, h)
+            } else {
+                webp::Encoder::from_rgb(picture.as_bytes(), w, h)
+            };
+            let memory = encoder
+                .encode_simple(false, f32::from(RECOMPRESS_QUALITY))
+                .map_err(|e| failed(&e))?;
+            out = memory.to_vec();
+        }
+        ImageFormat::Gif | ImageFormat::Ico => return Err(Skip::Decode),
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -391,6 +617,82 @@ mod tests {
     fn decode_webp(bytes: &[u8]) -> image::DynamicImage {
         assert!(bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP");
         image::load_from_memory_with_format(bytes, image::ImageFormat::WebP).unwrap()
+    }
+
+    #[test]
+    fn shrink_scales_a_wide_jpeg_upright_to_the_width() {
+        // Stored 2000×1500 with orientation 6: shown 1500×2000.
+        let (plan, out) = shrink(
+            ImageFormat::Jpeg,
+            &red_corner_jpeg(6),
+            DecodeBudget::default(),
+            1000,
+        )
+        .unwrap();
+        assert_eq!(
+            (plan.w, plan.h, plan.to_w, plan.to_h),
+            (1500, 2000, 1000, 1333)
+        );
+        assert!(crate::services::image_clean::jpeg_orientation(&out).is_none());
+        let img = image::load_from_memory_with_format(&out, image::ImageFormat::Jpeg)
+            .unwrap()
+            .to_rgb8();
+        assert_eq!((img.width(), img.height()), (1000, 1333));
+        // The red corner shows top right, as on the turned original.
+        let red = |p: &Rgb<u8>| p[0] > 200 && p[1] < 60;
+        assert!(red(img.get_pixel(995, 5)));
+        assert!(!red(img.get_pixel(5, 5)));
+    }
+
+    #[test]
+    fn shrink_keeps_a_narrow_png_and_its_alpha() {
+        let (plan, out) = shrink(
+            ImageFormat::Png,
+            &png_rgba(1000, 800),
+            DecodeBudget::default(),
+            2560,
+        )
+        .unwrap();
+        assert!(!plan.resized());
+        let img = image::load_from_memory_with_format(&out, image::ImageFormat::Png).unwrap();
+        assert_eq!((img.width(), img.height()), (1000, 800));
+        assert!(img.color().has_alpha());
+    }
+
+    #[test]
+    fn decodable_reads_the_header_only() {
+        // Header only: nothing could be decoded.
+        assert_eq!(
+            decodable(
+                ImageFormat::Jpeg,
+                &fixtures::jpeg(8000, 6000),
+                DecodeBudget::default(),
+                2560
+            )
+            .unwrap_err(),
+            Skip::TooManyPixels
+        );
+        let mut animated = fixtures::webp(3000, 2000);
+        animated[20] |= 0x02;
+        assert_eq!(
+            decodable(ImageFormat::Webp, &animated, DecodeBudget::default(), 2560).unwrap_err(),
+            Skip::Animated
+        );
+        // The first part of a real file is enough.
+        let full = jpeg(3000, 2000);
+        let plan = decodable(
+            ImageFormat::Jpeg,
+            &full[..full.len() / 2],
+            DecodeBudget::default(),
+            2560,
+        )
+        .unwrap();
+        assert_eq!((plan.w, plan.to_w, plan.to_h), (3000, 2560, 1707));
+        // 3000×2000 RGB needs about 37 MB: over a 32 MiB budget.
+        assert_eq!(
+            decodable(ImageFormat::Jpeg, &full, DecodeBudget::from_mib(32), 2560).unwrap_err(),
+            Skip::TooManyPixels
+        );
     }
 
     #[test]

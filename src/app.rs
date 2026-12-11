@@ -217,6 +217,9 @@ impl AppState {
             database_path: &self.cfg.database_path,
             pages: self.pages.as_ref(),
             wake: &self.cleanup_wake,
+            decode_budget: crate::services::variants::DecodeBudget::from_mib(
+                self.cfg.media_decode_budget_mib,
+            ),
         }
     }
 

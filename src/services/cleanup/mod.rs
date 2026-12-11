@@ -29,6 +29,7 @@ use crate::services::{ClearPages, ServiceError};
 
 pub mod largest;
 pub mod orphans;
+pub mod recompress;
 pub mod revisions;
 pub mod trash;
 pub mod unused;
@@ -68,14 +69,7 @@ impl Tool {
     ];
 
     /// The tools built so far: the Storage page lists only these.
-    pub const BUILT: [Tool; 6] = [
-        Tool::Largest,
-        Tool::UnusedImages,
-        Tool::Trash,
-        Tool::Revisions,
-        Tool::Orphans,
-        Tool::Vacuum,
-    ];
+    pub const BUILT: [Tool; 7] = Tool::ALL;
 
     /// The name in the address (`/admin/storage/<slug>`).
     pub fn slug(self) -> &'static str {
@@ -124,6 +118,13 @@ impl Tool {
         self == Tool::Largest
     }
 
+    /// Acts on its untickable items as a whole (Compact the database):
+    /// the confirm posts them. Another tool's untickable item is listed
+    /// only, and refused at run time if it is posted anyway.
+    pub fn acts_on_whole(self) -> bool {
+        self == Tool::Vacuum
+    }
+
     /// A run that acted on an item changed what the blog shows: the page
     /// cache is cleared after it.
     pub fn changes_content(self) -> bool {
@@ -154,6 +155,23 @@ pub struct Item {
     pub thumb: Option<String>,
     /// When it happened (RFC 3339): a trashed post's time in the trash.
     pub when: Option<String>,
+    /// What recompressing it makes of it (Recompress large originals).
+    pub resize: Option<Resize>,
+}
+
+/// An image as "Recompress large originals" lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Resize {
+    /// Its size as shown, in pixels.
+    pub w: u32,
+    pub h: u32,
+    /// The width it gets; `None` when it keeps its size (only encoded
+    /// again).
+    pub to_w: Option<u32>,
+    /// Its bytes now.
+    pub size: u64,
+    /// ≈ its bytes after (an estimate); `None` when it cannot be done.
+    pub after: Option<u64>,
 }
 
 /// What a tool would do now.
@@ -241,6 +259,8 @@ pub struct CleanupParts<'a> {
     pub pages: &'a dyn ClearPages,
     /// Wakes the runner (`jobs::cleanup`) after a run was started.
     pub wake: &'a tokio::sync::Notify,
+    /// The memory one image decode may take (`MEDIA_DECODE_BUDGET_MIB`).
+    pub decode_budget: crate::services::variants::DecodeBudget,
 }
 
 /// What owns the cleanup tools' state (the application state). It is also
@@ -251,16 +271,16 @@ pub trait CleanupSource: StorageSource + Send + Sync {
     fn cleanup_parts(&self) -> CleanupParts<'_>;
 }
 
-/// The preview of `tool`; `NotFound` for a tool not built yet.
+/// The preview of `tool`.
 pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, ServiceError> {
     match tool {
         Tool::Largest => Ok(largest::preview(state).await?),
         Tool::UnusedImages => Ok(unused::preview(state).await?),
         Tool::Trash => Ok(trash::preview(state).await?),
         Tool::Revisions => Ok(revisions::preview(state).await?),
+        Tool::Recompress => Ok(recompress::preview(state).await?),
         Tool::Orphans => Ok(orphans::preview(state).await?),
         Tool::Vacuum => Ok(vacuum::preview(state).await?),
-        _ => Err(ServiceError::NotFound),
     }
 }
 
@@ -271,6 +291,7 @@ pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<
         Tool::UnusedImages => unused::estimate(state).await,
         Tool::Trash => trash::estimate(state).await,
         Tool::Revisions => revisions::estimate(state).await,
+        Tool::Recompress => recompress::estimate(state).await,
         Tool::Orphans => orphans::estimate(state).await,
         Tool::Vacuum => vacuum::estimate(state).await,
         _ => Ok(0),
@@ -345,6 +366,7 @@ pub async fn run_one(
         Tool::UnusedImages => unused::run_one(state, key).await,
         Tool::Trash => trash::run_one(state, key, actor).await,
         Tool::Revisions => revisions::run_one(state, key).await,
+        Tool::Recompress => recompress::run_one(state, key, actor).await,
         Tool::Orphans => orphans::run_one(state, key).await,
         Tool::Vacuum => vacuum::run_one(state, key).await,
         other => anyhow::bail!("the {} tool cannot run", other.code()),
@@ -542,6 +564,7 @@ mod tests {
             used_by: Vec::new(),
             thumb: None,
             when: None,
+            resize: None,
         }
     }
 

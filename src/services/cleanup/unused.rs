@@ -52,6 +52,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
                 used_by: Vec::new(),
                 thumb: Some(thumb),
                 when: None,
+                resize: None,
             }
         })
         .collect();

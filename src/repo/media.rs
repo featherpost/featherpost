@@ -525,6 +525,84 @@ pub async fn delete_unused(
     .with_context(|| format!("cannot delete media {id}"))
 }
 
+/// A media row as the "Recompress large originals" tool reads it.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct Recompressible {
+    pub id: i64,
+    pub path: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    /// Displayed (oriented) size.
+    pub width: i64,
+    pub height: i64,
+    pub original_name: String,
+    pub variants: Option<String>,
+}
+
+/// The JPEG, PNG and WebP rows wider than `min_width` or larger than
+/// `min_bytes`, from their columns (the tool checks each file's header),
+/// not recompressed before (once is enough: encoding the result again
+/// would only lose quality).
+pub async fn recompress_candidates(
+    db: impl sqlx::SqliteExecutor<'_>,
+    min_width: i64,
+    min_bytes: i64,
+) -> anyhow::Result<Vec<Recompressible>> {
+    sqlx::query_as(
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants FROM media \
+         WHERE mime IN ('image/jpeg', 'image/png', 'image/webp') \
+         AND (width > ? OR size_bytes > ?) AND recompressed_at IS NULL",
+    )
+    .bind(min_width)
+    .bind(min_bytes)
+    .fetch_all(db)
+    .await
+    .context("cannot list the images to recompress")
+}
+
+/// Media row `id` as [`recompress_candidates`] reads it, whatever its size.
+pub async fn recompressible(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+) -> anyhow::Result<Option<Recompressible>> {
+    sqlx::query_as(
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants FROM media \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .with_context(|| format!("cannot read media {id}"))
+}
+
+/// Record that the file of media `id` (still at `path`) was recompressed
+/// at `at` (the stored RFC 3339 form): its displayed size, its bytes, and
+/// `clean` (the new file has no metadata). `sha256` and `path` stay.
+/// `false` when the row is gone (or moved).
+pub async fn set_recompressed(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    path: &str,
+    (width, height): (i64, i64),
+    size_bytes: i64,
+    at: &str,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE media SET size_bytes = ?, width = ?, height = ?, recompressed_at = ?, clean = 1 \
+         WHERE id = ? AND path = ?",
+    )
+    .bind(size_bytes)
+    .bind(width)
+    .bind(height)
+    .bind(at)
+    .bind(id)
+    .bind(path)
+    .execute(db)
+    .await
+    .with_context(|| format!("cannot record the recompression of media {id}"))?;
+    Ok(done.rows_affected() > 0)
+}
+
 /// Media row `m` is used only by trashed posts: some trashed post uses it
 /// (in a revision or as its cover), no live post does.
 pub(crate) const TRASHED_ONLY: &str = "(EXISTS (SELECT 1 FROM post_media pm JOIN posts p ON p.id = pm.post_id \

@@ -272,6 +272,13 @@ fn item_context(item: &Item) -> Value {
         // A media URL of a stored path, as the images library shows it.
         thumb => item.thumb.clone().map(Value::from_safe_string),
         when => &item.when,
+        resize => item.resize.map(|r| context! {
+            w => r.w,
+            h => r.h,
+            to_w => r.to_w,
+            size => r.size,
+            after => r.after,
+        }),
     }
 }
 
@@ -292,10 +299,13 @@ async fn render_tool(
         .map_err(AppError::Internal)?;
     let running = run.as_ref().is_some_and(|r| r.status == "running");
     let items: Vec<Value> = preview.items.iter().map(item_context).collect();
+    // What the confirm acts on as the page opens: the ticked items, and a
+    // tool's whole (Compact the database).
+    let whole = tool.acts_on_whole();
     let count = preview
         .items
         .iter()
-        .filter(|i| i.ticked || !i.tickable)
+        .filter(|i| i.ticked || (whole && !i.tickable))
         .count();
     let page = Page {
         template: "storage_tool.html",
@@ -307,6 +317,7 @@ async fn render_tool(
             slug => tool.slug(),
             code => tool.code(),
             view_only => tool.view_only(),
+            whole => whole,
             items => items,
             count => count,
             more => preview.more,

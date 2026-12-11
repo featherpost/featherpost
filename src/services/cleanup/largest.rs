@@ -43,6 +43,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             used_by,
             thumb: Some(thumb),
             when: None,
+            resize: None,
         });
     }
 
@@ -62,6 +63,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             }],
             thumb: None,
             when: None,
+            resize: None,
         });
     }
 
@@ -81,6 +83,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
         used_by: Vec::new(),
         thumb: None,
         when: None,
+        resize: None,
     });
 
     let mut preview = Preview::new(Tool::Largest, items);

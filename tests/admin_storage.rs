@@ -87,10 +87,7 @@ async fn the_page_shows_the_disk_level_and_parts() {
     assert!(body.contains("Làm trống thùng rác"));
     assert!(body.contains("File mồ côi"));
     assert!(body.contains("href=\"/admin/storage/revisions\""));
-    assert!(
-        !body.contains("/admin/storage/recompress"),
-        "a tool not built yet"
-    );
+    assert!(body.contains("href=\"/admin/storage/recompress\""));
     assert!(body.contains("Gửi cảnh báo tới"));
     assert!(body.contains("/admin/settings/alerts"));
     assert!(
@@ -371,12 +368,10 @@ async fn a_confirm_with_too_many_items_is_refused() {
 }
 
 #[tokio::test]
-async fn unknown_tools_and_tools_not_built_are_not_found() {
+async fn unknown_tools_are_not_found() {
     let app = app_with(&[]).await;
-    for path in ["/admin/storage/nope", "/admin/storage/recompress"] {
-        let (status, _, _) = get_signed_in(&app, HOST, path, &[]).await;
-        assert_eq!(status, 404, "{path}");
-    }
+    let (status, _, _) = get_signed_in(&app, HOST, "/admin/storage/nope", &[]).await;
+    assert_eq!(status, 404);
     let (status, _, json) = get_signed_in(&app, HOST, "/admin/storage/run", &[]).await;
     assert_eq!(status, 200);
     assert_eq!(json, "null");
