@@ -137,9 +137,15 @@ async fn process(
     anyhow::ensure!(valid_media_path(&row.path), "unexpected path");
     let format = format_of_mime(&row.mime).context("unexpected type")?;
     let file = media_dir.join(&row.path);
-    let mut bytes = tokio::fs::read(&file)
-        .await
-        .with_context(|| format!("cannot read {}", file.display()))?;
+    let mut bytes = match tokio::fs::read(&file).await {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                media_rows::mark_missing(db, row.id).await?;
+            }
+            return Err(err).with_context(|| format!("cannot read {}", file.display()));
+        }
+    };
 
     if !row.clean {
         let (result, original) =
@@ -156,22 +162,25 @@ async fn process(
                 } else {
                     bytes = original;
                 }
-                let (w, h) = images::dimensions(&bytes).context("cannot read the size")?;
-                let (w, h) = if media::is_turned(format, &bytes) {
-                    (h, w)
-                } else {
-                    (w, h)
-                };
-                let kept = media_rows::set_clean(db, row.id, (w, h), bytes.len() as u64).await?;
+                let size = displayed_size(format, &bytes).context("cannot read the size")?;
+                let kept = media_rows::set_clean(db, row.id, size, bytes.len() as u64).await?;
                 if !kept {
                     return forget(db, media_dir, &row.path).await;
                 }
                 *changed = true;
             }
             Err(err) => {
-                // Left as it is; the attempts cap ends the retries.
+                // Left as it is; the attempts cap ends the retries. Its
+                // displayed size is still read, for `width`, `height` and
+                // `srcset`.
                 tracing::warn!(media = row.id, error = %err, "media job: cannot clean a file");
                 bytes = original;
+                if let Some(size) = displayed_size(format, &bytes) {
+                    if !media_rows::set_size(db, row.id, size).await? {
+                        return forget(db, media_dir, &row.path).await;
+                    }
+                    *changed = true;
+                }
             }
         }
     }
@@ -229,6 +238,17 @@ async fn forget(db: &Db, media_dir: &Path, path: &str) -> anyhow::Result<()> {
     tracing::info!(path, "media job: the image was deleted meanwhile");
     media::remove_unused_files(db, media_dir, vec![path.to_string()]).await;
     Ok(())
+}
+
+/// The size of an image as shown: width and height swapped for a JPEG
+/// turned by its Exif orientation.
+fn displayed_size(format: ImageFormat, bytes: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = images::dimensions(bytes)?;
+    Some(if media::is_turned(format, bytes) {
+        (h, w)
+    } else {
+        (w, h)
+    })
 }
 
 fn format_of_mime(mime: &str) -> Option<ImageFormat> {

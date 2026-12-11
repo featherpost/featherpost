@@ -167,20 +167,57 @@ pub async fn next_pending(
 
 /// Close the rows that used up their attempts: `variants` becomes `[]`
 /// when still NULL, and `variant_error` `clean` when the file still has its
-/// metadata (it is served as it is), else `failed`. Returns how many rows
-/// changed; a closed row is not changed again.
+/// metadata (it is served as it is), else `failed` (also for a file that
+/// was missing, see [`mark_missing`]). Returns how many rows changed; a
+/// closed row is not changed again.
 pub async fn finish_exhausted(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<u64> {
-    let done = sqlx::query(
-        "UPDATE media SET variants = COALESCE(variants, '[]'), \
-         variant_error = CASE WHEN clean = 0 THEN 'clean' ELSE 'failed' END \
-         WHERE variant_attempts >= ? \
-         AND (variants IS NULL OR (clean = 0 AND variant_error IS NOT 'clean'))",
-    )
-    .bind(MAX_VARIANT_ATTEMPTS)
-    .execute(db)
-    .await
-    .context("cannot close media out of attempts")?;
+    let done = sqlx::query(FINISH_EXHAUSTED)
+        .bind(MAX_VARIANT_ATTEMPTS)
+        .execute(db)
+        .await
+        .context("cannot close media out of attempts")?;
     Ok(done.rows_affected())
+}
+
+/// The statement of [`finish_exhausted`]. The `variants IS NULL OR
+/// clean = 0` term repeats the `media_pending` index's condition word for
+/// word, so SQLite reads that (small) index instead of every row.
+const FINISH_EXHAUSTED: &str = "UPDATE media SET variants = COALESCE(variants, '[]'), \
+     variant_error = CASE WHEN clean = 0 AND variant_error IS NOT 'failed' \
+     THEN 'clean' ELSE 'failed' END \
+     WHERE (variants IS NULL OR clean = 0) AND variant_attempts >= ? \
+     AND (variants IS NULL OR (clean = 0 AND variant_error IS NOT 'clean' \
+     AND variant_error IS NOT 'failed'))";
+
+/// The file of media `id` was missing: `variant_error` becomes `failed`
+/// until a later attempt stores something, so a row closed out of attempts
+/// says `failed`, not `clean` (there is no file to serve as it is).
+pub async fn mark_missing(db: impl sqlx::SqliteExecutor<'_>, id: i64) -> anyhow::Result<()> {
+    sqlx::query("UPDATE media SET variant_error = 'failed' WHERE id = ?")
+        .bind(id)
+        .execute(db)
+        .await
+        .with_context(|| format!("cannot mark media {id} missing"))?;
+    Ok(())
+}
+
+/// Store the displayed size of media `id` (a file that could not be
+/// cleaned keeps its bytes, but its size is read again); `false` when the
+/// row is gone.
+pub async fn set_size(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    width: i64,
+    height: i64,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query("UPDATE media SET width = ?, height = ? WHERE id = ?")
+        .bind(width)
+        .bind(height)
+        .bind(id)
+        .execute(db)
+        .await
+        .with_context(|| format!("cannot store the size of media {id}"))?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// Count an attempt on media `id` (before the work starts, so a crash
@@ -465,4 +502,27 @@ pub async fn delete_unused(conn: &mut SqliteConnection, id: i64) -> anyhow::Resu
     .fetch_optional(&mut *conn)
     .await
     .with_context(|| format!("cannot delete media {id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_db;
+
+    #[tokio::test]
+    async fn closing_exhausted_rows_reads_the_pending_index() {
+        let (_dir, db) = test_db().await;
+        use sqlx::Row;
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {FINISH_EXHAUSTED}"
+        )))
+        .bind(MAX_VARIANT_ATTEMPTS)
+        .fetch_all(&db.read)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get::<String, _>("detail"))
+        .collect();
+        assert!(plan.iter().any(|d| d.contains("media_pending")), "{plan:?}");
+    }
 }

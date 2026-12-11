@@ -411,3 +411,47 @@ async fn an_old_file_that_cannot_be_cleaned_is_kept_and_marked() {
     assert!(!work(&app).await);
     assert_eq!(row(&app, id).await.1.as_deref(), Some("clean"));
 }
+
+#[tokio::test]
+async fn an_old_file_that_cannot_be_cleaned_still_gets_its_displayed_size() {
+    let app = app_with(&[]).await;
+    // Turned (orientation 6), and cut before its end marker: the cleaner
+    // refuses it, the header still says 400 × 300.
+    let whole = with_app1(&jpeg(400, 300), &gps_exif(6));
+    let cut = &whole[..whole.len() - 2];
+    let (id, _) = store(&app, cut, "jpg", "image/jpeg", (400, 300), false).await;
+    while work(&app).await {}
+    let (variants, error, attempts, clean, width, height, _) = row(&app, id).await;
+    assert_eq!((clean, width, height), (0, 300, 400), "displayed size");
+    assert!(variants.is_some());
+    assert_eq!(error.as_deref(), Some("clean"));
+    assert_eq!(attempts, 3);
+}
+
+#[tokio::test]
+async fn an_old_row_whose_file_is_gone_ends_as_failed() {
+    let app = app_with(&[]).await;
+    let (id, path) = store(
+        &app,
+        &jpeg(800, 600),
+        "jpg",
+        "image/jpeg",
+        (800, 600),
+        false,
+    )
+    .await;
+    std::fs::remove_file(media_dir(&app).join(&path)).unwrap();
+    while work(&app).await {}
+    let (variants, error, attempts, clean, ..) = row(&app, id).await;
+    assert_eq!(
+        (variants.as_deref(), error.as_deref(), attempts, clean),
+        (Some("[]"), Some("failed"), 3, 0)
+    );
+    // Closed: not changed again.
+    assert_eq!(
+        featherpost::repo::media::finish_exhausted(&app.db.write)
+            .await
+            .unwrap(),
+        0
+    );
+}

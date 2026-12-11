@@ -301,6 +301,20 @@ pub(crate) mod jobs {
         repo::set_variants(&db.write, id, json, error).await
     }
 
+    /// The file of media `id` was missing (see `repo::media::mark_missing`).
+    pub(crate) async fn mark_missing(db: &Db, id: i64) -> anyhow::Result<()> {
+        repo::mark_missing(&db.write, id).await
+    }
+
+    /// Store the displayed size of media `id`; `false` when the row is gone.
+    pub(crate) async fn set_size(
+        db: &Db,
+        id: i64,
+        (width, height): (u32, u32),
+    ) -> anyhow::Result<bool> {
+        repo::set_size(&db.write, id, width.into(), height.into()).await
+    }
+
     /// Mark media `id` clean with its displayed size and file size;
     /// `false` when the row is gone.
     pub(crate) async fn set_clean(
