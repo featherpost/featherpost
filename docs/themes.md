@@ -232,12 +232,46 @@ URL when the theme loads, so fonts and images are cached forever too.
 `data:`, `http(s):`, `//` and `#` references are left alone.
 
 Fonts are self-hosted; a theme must not load anything from another origin.
-The built-in theme ships Be Vietnam Pro (interface), Literata (articles),
-Inter and Source Serif 4 (the extra post-font choices); each is woff2 in the
-`latin`, `latin-ext` and `vietnamese` subsets with its SIL Open Font License
-file (`OFL-<family>.txt`). Lora and Noto Serif are fallback stacks only. Post bodies mark an author's
-font choice with a class from `render::doc::FONTS` (`font-inter`,
-`font-source-serif-4`, ...); a theme styles those classes.
+
+### Fonts
+
+The server provides the fonts, not the theme. The blog owner picks a heading
+font, a body font and a text size in Blog › Fonts, from ten families built
+into the server: Literata, Be Vietnam Pro, Lora, Noto Serif, Inter, Source
+Serif 4, Merriweather, Playfair Display, Montserrat and Nunito (each in the
+`latin`, `latin-ext` and `vietnamese` subsets, with its SIL Open Font License
+file at `/fonts/OFL-<family>.txt`).
+
+Before the first `</head>` of every page it renders (after the theme's
+stylesheet) the server inserts a preload of the body font's regular face (only
+when a body font is chosen) and `<link rel="stylesheet"
+href="/fonts/fonts.css?v=...">`. That stylesheet declares an `@font-face` for
+every face, a class per family (`.font-literata`, `.font-be-vietnam-pro`, ...)
+for the fonts an author picks inside a post, and a `:root` block with three
+variables. A variable exists only when the owner chose something:
+
+| Variable | Value | Use it for |
+|---|---|---|
+| `--font-heading` | a family and its fallback stack | post titles (article and lists) and headings inside a post |
+| `--font-body` | a family and its fallback stack | article text, excerpts, the lead paragraph, quotes |
+| `--font-scale` | `0.9375` (small) or `1.125` (large) | multiply the size of everything inside the post text; absent means normal |
+
+Always give a fallback: `font-family: var(--font-heading, Georgia, serif)`
+and `font-size: calc(19px * var(--font-scale, 1))`. When the owner picks
+"Theme default", the variable is absent and the fallback, your own font choice,
+applies. The same values are in `site.fonts` for templates.
+
+Leave the interface alone: the site name, the menu, dates, buttons and the
+footer keep the theme's own UI font, and page chrome does not scale with
+`--font-scale`.
+
+Do not ship `@font-face` rules or woff2 files for the catalog families, and do
+not define the `.font-*` classes: the server's stylesheet loads after yours and
+already does both. A theme can still ship its own font files for a font outside
+the catalog. If `base.html` has no `</head>`, the server cannot add the
+stylesheet, the owner's choices do nothing, and `fpost-theme check` and the
+upload report warn with `no_head_end`. Post bodies mark an author's font choice
+with one of these classes (`font-inter`, `font-source-serif-4`, ...).
 
 ## 8. Previews
 

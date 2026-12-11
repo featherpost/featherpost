@@ -94,7 +94,7 @@ async fn page_lists_the_builtin_theme_as_active() {
     let builtin = card(&body, "default");
     assert!(builtin.contains("chip-published"), "{builtin}");
     assert!(builtin.contains("Active"));
-    assert!(builtin.contains("1.0.0"));
+    assert!(builtin.contains("1.1.0"));
     assert!(builtin.contains(r#"action="/admin/themes/default/preview""#));
     assert!(builtin.contains(r#"target="_blank""#));
     // The built-in theme cannot be deleted, and it is already active.

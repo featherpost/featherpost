@@ -1,87 +1,5 @@
 /* Featherpost default theme. No script. */
 
-/* Be Vietnam Pro (UI), SIL Open Font License: fonts/OFL-be-vietnam-pro.txt. */
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-vietnamese-400-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-vietnamese-500-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-ext-500-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 500;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-500-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-vietnamese-600-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-ext-600-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/be-vietnam-pro-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
 :root {
   --paper: #fbfaf7;
   --ink: #15171c;
@@ -97,279 +15,6 @@
   --ui: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --serif: Literata, Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-}
-
-/* Literata (articles, headings), SIL Open Font License: fonts/OFL-literata.txt. */
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-vietnamese-400-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/literata-vietnamese-600-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/literata-latin-ext-600-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 600;
-  font-display: swap;
-  src: url("fonts/literata-latin-600-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/literata-vietnamese-700-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/literata-latin-ext-700-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/literata-latin-700-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-vietnamese-400-italic.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-latin-ext-400-italic.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Literata";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/literata-latin-400-italic.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-/* Inter and Source Serif 4 (post fonts an author may pick), SIL Open Font License:
-   fonts/OFL-inter.txt, fonts/OFL-source-serif-4.txt. */
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-vietnamese-400-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/inter-vietnamese-700-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/inter-latin-ext-700-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/inter-latin-700-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-vietnamese-400-italic.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-latin-ext-400-italic.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Inter";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/inter-latin-400-italic.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-vietnamese-400-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-ext-400-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-400-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/source-serif-4-vietnamese-700-normal.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-ext-700-normal.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: normal;
-  font-weight: 700;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-700-normal.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-vietnamese-400-italic.woff2") format("woff2");
-  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-ext-400-italic.woff2") format("woff2");
-  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
-}
-
-@font-face {
-  font-family: "Source Serif 4";
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url("fonts/source-serif-4-latin-400-italic.woff2") format("woff2");
-  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
 }
 
 *,
@@ -684,7 +329,7 @@ main.wrap {
 
 .lead-title {
   margin: 0 0 16px;
-  font-family: var(--serif);
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
   font-size: 36px;
   font-weight: 700;
   line-height: 1.2;
@@ -702,6 +347,7 @@ main.wrap {
 }
 
 .lead-summary {
+  font-family: var(--font-body, Literata, Georgia, "Times New Roman", serif);
   margin: 0 0 16px;
   font-size: 17px;
   color: var(--muted);
@@ -723,13 +369,14 @@ main.wrap {
 
 .post-row-title {
   margin: 6px 0 8px;
-  font-family: var(--serif);
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
   font-size: 24px;
   font-weight: 600;
   line-height: 1.3;
 }
 
 .post-row .summary {
+  font-family: var(--font-body, Literata, Georgia, "Times New Roman", serif);
   margin: 0 0 10px;
   color: var(--muted);
 }
@@ -903,7 +550,7 @@ main.wrap {
 
 .post-title {
   margin: 8px 0 16px;
-  font-family: var(--serif);
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
   font-size: 42px;
   font-weight: 700;
   line-height: 1.15;
@@ -913,8 +560,8 @@ main.wrap {
 
 .prose {
   max-width: var(--article);
-  font-family: var(--serif);
-  font-size: 19px;
+  font-family: var(--font-body, Literata, Georgia, "Times New Roman", serif);
+  font-size: calc(19px * var(--font-scale, 1));
   line-height: 1.75;
   overflow-wrap: break-word;
 }
@@ -957,24 +604,24 @@ main.wrap {
 .prose h2,
 .prose h3,
 .prose h4 {
-  font-family: var(--serif);
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
   line-height: 1.3;
   margin: 1.8em 0 0.6em;
   scroll-margin-top: 24px;
 }
 
 .prose h2 {
-  font-size: 28px;
+  font-size: calc(28px * var(--font-scale, 1));
   font-weight: 700;
 }
 
 .prose h3 {
-  font-size: 23px;
+  font-size: calc(23px * var(--font-scale, 1));
   font-weight: 600;
 }
 
 .prose h4 {
-  font-size: 19px;
+  font-size: calc(19px * var(--font-scale, 1));
   font-weight: 600;
 }
 
@@ -1024,7 +671,7 @@ main.wrap {
   border-radius: 8px;
   background: var(--code-bg);
   color: var(--ink);
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   line-height: 1.6;
 }
 
@@ -1039,7 +686,7 @@ main.wrap {
   overflow-x: auto;
   border-collapse: collapse;
   font-family: var(--ui);
-  font-size: 15px;
+  font-size: calc(15px * var(--font-scale, 1));
   line-height: 1.5;
 }
 
@@ -1078,7 +725,7 @@ main.wrap {
   margin-top: 8px;
   color: var(--meta);
   font-family: var(--ui);
-  font-size: 14px;
+  font-size: calc(14px * var(--font-scale, 1));
   text-align: center;
 }
 
@@ -1109,7 +756,7 @@ main.wrap {
   border-left: 4px solid var(--accent);
   border-radius: 6px;
   background: var(--code-bg);
-  font-size: 17px;
+  font-size: calc(17px * var(--font-scale, 1));
 }
 
 .prose .callout > :last-child {
@@ -1148,33 +795,6 @@ main.wrap {
   text-align: justify;
 }
 
-/* Fonts an author may pick (render::doc::FONTS). Lora and Noto Serif are
-   fallback stacks only; the other four (Literata, Be Vietnam Pro, Inter and
-   Source Serif 4) ship with the theme. */
-.font-literata {
-  font-family: Literata, Georgia, serif;
-}
-
-.font-be-vietnam-pro {
-  font-family: "Be Vietnam Pro", system-ui, sans-serif;
-}
-
-.font-inter {
-  font-family: Inter, system-ui, sans-serif;
-}
-
-.font-source-serif-4 {
-  font-family: "Source Serif 4", Georgia, serif;
-}
-
-.font-lora {
-  font-family: Lora, Georgia, serif;
-}
-
-.font-noto-serif {
-  font-family: "Noto Serif", Georgia, serif;
-}
-
 .neighbours {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1211,7 +831,7 @@ main.wrap {
 }
 
 .neighbour-title {
-  font-family: var(--serif);
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.35;
@@ -1405,7 +1025,7 @@ main.wrap {
   }
 
   .prose {
-    font-size: 18px;
+    font-size: calc(18px * var(--font-scale, 1));
   }
 
   .tags a,

@@ -404,7 +404,7 @@ pub fn theme_files(name: &str, version: &str) -> Vec<(String, Vec<u8>)> {
         if path == "theme.toml" {
             *bytes = text()
                 .replace(r#"name = "default""#, &format!(r#"name = "{name}""#))
-                .replace(r#"version = "1.0.0""#, &format!(r#"version = "{version}""#))
+                .replace(r#"version = "1.1.0""#, &format!(r#"version = "{version}""#))
                 .into_bytes();
         } else if path == "templates/index.html" {
             *bytes = text()

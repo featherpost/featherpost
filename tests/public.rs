@@ -31,20 +31,9 @@ async fn theme_asset_is_immutable() {
     assert!(headers["cache-control"].contains("immutable"));
     assert_eq!(headers["content-type"], "text/css; charset=utf-8");
     assert!(!body.is_empty());
-    // Fonts are linked through hashed URLs too, and served.
-    let start = body
-        .find(r#"url("/assets/default/"#)
-        .expect("hashed font URL")
-        + r#"url(""#.len();
-    let font = &body[start..start + body[start..].find('"').unwrap()];
-    assert!(font.ends_with(".woff2"), "{font}");
-    let (status, headers, _) = get(&app, "localhost", font).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(headers["content-type"], "font/woff2");
-    assert!(
-        !body.contains(r#"url("fonts/"#),
-        "every font URL is rewritten"
-    );
+    // The theme ships no fonts: the app's stylesheet provides them.
+    assert!(!body.contains("@font-face"));
+    assert!(!body.contains("fonts/"));
 }
 
 #[tokio::test]
@@ -755,29 +744,15 @@ async fn search_marks_matches_and_keeps_the_query_in_the_header() {
 }
 
 #[tokio::test]
-async fn stylesheet_serves_literata_and_post_fonts() {
+async fn the_theme_reads_the_font_variables_the_app_provides() {
     let app = app_with(&[]).await;
     let url = stylesheet_url(&app).await;
     let (_, _, css) = get(&app, "localhost", &url).await;
-    for family in ["Literata", "Inter", "Source Serif 4"] {
-        assert!(
-            css.contains(&format!(r#"font-family: "{family}""#)),
-            "{family}"
-        );
-    }
-    assert!(css.contains(".font-inter {"));
-    assert!(css.contains(".font-source-serif-4 {"));
-    let slug = "-latin-400-normal.woff2";
-    for prefix in ["literata", "inter", "source-serif-4"] {
-        let needle = format!("{prefix}{slug}");
-        let at = css.find(&needle).unwrap_or_else(|| panic!("{needle}"));
-        let start = css[..at].rfind(r#"url(""#).unwrap() + r#"url(""#.len();
-        let font = &css[start..at + needle.len()];
-        assert!(font.starts_with("/assets/default/"), "{font}");
-        let (status, headers, _) = get(&app, "localhost", font).await;
-        assert_eq!(status, StatusCode::OK, "{font}");
-        assert_eq!(headers["content-type"], "font/woff2");
-    }
+    assert!(css.contains("var(--font-heading,"));
+    assert!(css.contains("var(--font-body,"));
+    assert!(css.contains("var(--font-scale, 1)"));
+    let (_, _, home) = get(&app, "localhost", "/").await;
+    assert!(home.contains("/fonts/fonts.css?v="), "{home}");
 }
 
 // ---- Feed, sitemap and robots.txt ----
