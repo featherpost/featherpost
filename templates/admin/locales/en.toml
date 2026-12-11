@@ -361,6 +361,8 @@
 "editor.media_reason_invalid" = "the file is not a valid image, or it has too many pixels"
 "editor.media_reason_other" = "the server did not accept it"
 "editor.media_reason_busy" = "the server is still making sizes of a large image. Try again in a moment"
+"editor.media_reason_disk_full" = "the disk is almost full ({percent}%). Free some space under Storage to upload again"
+"editor.media_reason_disk_full_plain" = "the disk is almost full. Free some space under Storage to upload again"
 "editor.media_hint_before" = "Drag, paste or "
 "editor.media_hint_choose" = "choose an image"
 "editor.media_hint_after" = ". Images are compressed and made in 3 sizes."

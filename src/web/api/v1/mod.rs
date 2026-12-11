@@ -37,6 +37,8 @@ pub(crate) struct ApiError {
     pub status: StatusCode,
     pub code: &'static str,
     message: Cow<'static, str>,
+    /// The used percent of the data disk, sent with `disk_full`.
+    percent: Option<u8>,
 }
 
 impl ApiError {
@@ -45,6 +47,7 @@ impl ApiError {
             status,
             code,
             message: Cow::Borrowed(message),
+            percent: None,
         }
     }
 
@@ -72,13 +75,17 @@ impl ApiError {
         )
     }
 
-    /// The data disk is at the blocked level: uploads are refused (507).
-    pub fn disk_full() -> Self {
-        Self::new(
-            StatusCode::INSUFFICIENT_STORAGE,
-            "disk_full",
-            "The disk is almost full. Free some space under Storage to upload again.",
-        )
+    /// The data disk is at the blocked level (`percent` used): uploads are
+    /// refused (507). The body carries `percent` next to `code`.
+    pub fn disk_full(percent: u8) -> Self {
+        Self {
+            percent: Some(percent),
+            ..Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "disk_full",
+                "The disk is almost full. Free some space under Storage to upload again.",
+            )
+        }
     }
 
     fn unauthenticated() -> Self {
@@ -117,9 +124,10 @@ impl From<ServiceError> for ApiError {
                     message: Cow::Borrowed(
                         i18n::translate(Locale::En, key).unwrap_or("The input is not valid."),
                     ),
+                    percent: None,
                 }
             }
-            ServiceError::DiskFull { .. } => Self::disk_full(),
+            ServiceError::DiskFull { percent } => Self::disk_full(percent),
             ServiceError::Internal(err) => {
                 tracing::error!(error = ?err, "api request failed");
                 Self::internal()
@@ -163,7 +171,11 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = json!({"error": {"code": self.code, "message": self.message}});
+        let mut error = json!({"code": self.code, "message": self.message});
+        if let Some(percent) = self.percent {
+            error["percent"] = json!(percent);
+        }
+        let body = json!({ "error": error });
         (self.status, axum::Json(body)).into_response()
     }
 }

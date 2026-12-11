@@ -518,11 +518,11 @@ impl<K: UploadKind> FromRequest<AppState> for ApiUploadToFile<K> {
         let (mut parts, body) = req.into_parts();
         CsrfHeader::from_request_parts(&mut parts, state).await?;
         let req = Request::from_parts(parts, body);
-        if disk_full::<K>(state).await.is_some() {
+        if let Some(percent) = disk_full::<K>(state).await {
             if let Ok(mut form) = Multipart::from_request(req, state).await {
                 drain(&mut form).await;
             }
-            return Err(crate::web::api::v1::ApiError::disk_full());
+            return Err(crate::web::api::v1::ApiError::disk_full(percent));
         }
         let permit = if K::HEAVY {
             Some(staging::upload_permit().await)
