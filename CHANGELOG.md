@@ -57,7 +57,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 - Image metadata is removed when an image is stored (library, editor and Markdown imports): EXIF with the GPS location, XMP, IPTC, comments and data hidden after the end of the picture (such as a phone's motion-photo video). The orientation is kept so pictures stay upright. Images stored by earlier versions are cleaned in the background after the upgrade; a file that cannot be read for cleaning is kept as it was and marked in the library.
-- Image decoding has a budget: only one image is decoded at a time in the whole app, pictures over 40 megapixels (or a smaller one whose pixels would take more than 176 MiB, such as a 40 megapixel PNG with transparency; every 40 megapixel photo fits, portrait too) get no smaller sizes, so making the sizes of a large photo stays inside a 256 MiB container.
+- Image decoding has a budget: only one image is decoded at a time in the whole app, pictures over 40 megapixels (or a smaller one whose pixels would take more than 176 MiB, such as a 40 megapixel PNG with transparency; every 40 megapixel photo in the usual shapes fits, portrait too, up to 9:16) get no smaller sizes, so making the sizes of a large photo stays inside a 256 MiB container.
 
 ## [0.1.0] - UNRELEASED-DATE
 
