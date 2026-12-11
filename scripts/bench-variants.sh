@@ -1,14 +1,23 @@
 #!/bin/sh
 # Memory check of image variant making: runs the image in Docker with a
-# 256 MiB memory limit (no swap), uploads a 40 megapixel JPEG through the
-# API, waits until the background worker has made its WebP variants and
-# reports the peak memory of the container.
+# 256 MiB memory limit (no swap), uploads a 40 megapixel picture through
+# the API, waits until the background worker has made its WebP variants
+# and reports the peak memory of the container.
 #
 #   docker build -t featherpost:bench .
-#   sh scripts/bench-variants.sh --image featherpost:bench [--jpeg FILE]
+#   sh scripts/bench-variants.sh --image featherpost:bench [--case CASE] [--file FILE]
 #
-# Without --jpeg the test picture (7744 x 5164, just under the 40 MP decode
-# budget) is written by `cargo run --example bench_jpeg`.
+# Cases (default jpeg):
+#   jpeg        a 40 MP RGB JPEG;
+#   png-rgba    a 40 MP 8-bit RGBA PNG: over the work budget, so it must
+#               get no variants (the original stays the only file served);
+#   png-rgba-max the largest 3:2 RGBA PNG the budget admits (6792 x 4528);
+#   webp        a 40 MP lossy WebP;
+#   concurrent  the 40 MP JPEG, then, while its variants are being made, a
+#               second upload of about 19 MiB (a PNG of random pixels).
+# The pictures (7744 x 5164, just under the 40 MP decode budget) are written
+# by `cargo run --release --example bench_image`; --file uses FILE as the
+# 40 MP picture instead (its type must match the case).
 #
 # Three numbers are printed:
 #   - peak RSS of the fpost process (VmHWM in /proc, read from a sidecar
@@ -37,20 +46,29 @@ WARN_MIB=200
 SIDECAR=alpine:3.22
 
 usage() {
-    echo "usage: $0 --image IMAGE [--jpeg FILE]" >&2
+    echo "usage: $0 --image IMAGE [--case jpeg|png-rgba|png-rgba-max|webp|concurrent] [--file FILE]" >&2
     exit 2
 }
 
 IMAGE=
-JPEG=
+CASE=jpeg
+PICTURE=
 while [ $# -gt 0 ]; do
     case $1 in
         --image) [ $# -ge 2 ] || usage; IMAGE=$2; shift 2 ;;
-        --jpeg) [ $# -ge 2 ] || usage; JPEG=$2; shift 2 ;;
+        --case) [ $# -ge 2 ] || usage; CASE=$2; shift 2 ;;
+        --file | --jpeg) [ $# -ge 2 ] || usage; PICTURE=$2; shift 2 ;;
         *) usage ;;
     esac
 done
 [ -n "$IMAGE" ] || usage
+case $CASE in
+    jpeg | concurrent) KIND=jpeg EXT=jpg MIME=image/jpeg ;;
+    png-rgba) KIND=png-rgba EXT=png MIME=image/png ;;
+    png-rgba-max) KIND="png-rgba 6792 4528" EXT=png MIME=image/png ;;
+    webp) KIND=webp EXT=webp MIME=image/webp ;;
+    *) usage ;;
+esac
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # Inside the repo, not the system temp dir (see smoke-modes.sh: Docker on
@@ -79,11 +97,23 @@ fail() {
     exit 1
 }
 
-if [ -z "$JPEG" ]; then
-    JPEG="$WORK/40mp.jpg"
-    (cd "$ROOT" && cargo run --quiet --locked --example bench_jpeg -- "$JPEG")
+# make_picture OUT KIND [WIDTH HEIGHT]
+make_picture() {
+    out=$1
+    shift
+    (cd "$ROOT" && cargo run --quiet --release --locked --example bench_image -- "$1" "$out" ${2:+"$2"} ${3:+"$3"})
+}
+if [ -z "$PICTURE" ]; then
+    PICTURE="$WORK/picture.$EXT"
+    # shellcheck disable=SC2086 # KIND holds the kind and its size.
+    make_picture "$PICTURE" $KIND
 fi
-echo "test picture: $JPEG ($(wc -c <"$JPEG" | tr -d ' ') bytes)"
+echo "test picture ($CASE): $PICTURE ($(wc -c <"$PICTURE" | tr -d ' ') bytes)"
+if [ "$CASE" = concurrent ]; then
+    SECOND="$WORK/big.png"
+    make_picture "$SECOND" big
+    echo "second upload: $SECOND ($(wc -c <"$SECOND" | tr -d ' ') bytes)"
+fi
 
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 BASE="http://127.0.0.1:$PORT"
@@ -128,31 +158,90 @@ curl -fsS -o /dev/null -b "$JAR" -c "$JAR" -H "Host: localhost" -H "Origin: http
     --data-urlencode "_csrf=$(csrf)" --data-urlencode "username=$USERNAME" \
     --data-urlencode "password=$PASSWORD" "$BASE/admin/login"
 
-START=$(date +%s)
-status=$(curl -sS -o "$WORK/upload.json" -w '%{http_code}' -b "$JAR" \
-    -H "Host: localhost" -H "Origin: http://localhost" -H "X-CSRF-Token: $(csrf)" \
-    -F "file=@$JPEG;type=image/jpeg;filename=bench.jpg" "$BASE/api/v1/media")
-[ "$status" = "201" ] || fail "upload answered $status: $(cat "$WORK/upload.json")"
-ID=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/upload.json")
-echo "uploaded: media $ID"
+# upload FILE MIME NAME: POST it to the API; prints the media ID.
+upload() {
+    status=$(curl -sS -o "$WORK/upload.json" -w '%{http_code}' -b "$JAR" \
+        -H "Host: localhost" -H "Origin: http://localhost" -H "X-CSRF-Token: $(csrf)" \
+        -F "file=@$1;type=$2;filename=$3" "$BASE/api/v1/media")
+    [ "$status" = "201" ] || fail "upload answered $status: $(cat "$WORK/upload.json")"
+    python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/upload.json"
+}
 
-# The item's thumb_url becomes the 640 px variant once the worker is done.
-i=0
-while :; do
-    curl -fsS -o "$WORK/list.json" -b "$JAR" -H "Host: localhost" "$BASE/api/v1/media" \
-        || fail "server stopped answering"
-    ready=$(python3 -c '
+# wait_ready ID: until the item's thumb_url is its 640 px variant (the
+# worker is done with it).
+wait_ready() {
+    i=0
+    while :; do
+        curl -fsS -o "$WORK/list.json" -b "$JAR" -H "Host: localhost" "$BASE/api/v1/media" \
+            || fail "server stopped answering"
+        ready=$(python3 -c '
 import json, sys
 items = {i["id"]: i for i in json.load(open(sys.argv[1]))["items"]}
 item = items.get(int(sys.argv[2]))
-print("yes" if item and item["thumb_url"] != item["url"] else "no")' "$WORK/list.json" "$ID")
-    [ "$ready" = "yes" ] && break
-    [ "$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")" = "false" ] \
-        || fail "the container was killed for memory"
-    i=$((i + 1))
-    [ "$i" -le 300 ] || fail "no variants after 5 minutes"
-    sleep 1
-done
+print("yes" if item and item["thumb_url"] != item["url"] else "no")' "$WORK/list.json" "$1")
+        [ "$ready" = "yes" ] && return 0
+        [ "$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")" = "false" ] \
+            || fail "the container was killed for memory"
+        i=$((i + 1))
+        [ "$i" -le 300 ] || fail "no variants for media $1 after 5 minutes"
+        sleep 1
+    done
+}
+
+# upload_to OUT FILE MIME NAME: upload, the ID into OUT (for a background run).
+upload_to() {
+    out=$1
+    shift
+    upload "$@" >"$out"
+}
+
+START=$(date +%s)
+if [ "$CASE" = concurrent ]; then
+    # Both at once: uploads take the upload slot one at a time, so the
+    # second is read, checked and cleaned right after the first is stored,
+    # while the worker decodes the first.
+    upload_to "$WORK/id1" "$PICTURE" "$MIME" "bench.$EXT" &
+    first=$!
+    sleep 0.2
+    WORK2="$WORK/second"
+    mkdir -p "$WORK2"
+    (WORK=$WORK2 upload_to "$WORK2/id" "$SECOND" image/png big.png) &
+    second=$!
+    wait "$first" || fail "first upload failed"
+    ID=$(cat "$WORK/id1")
+    wait "$second" || fail "second upload failed"
+    ID2=$(cat "$WORK2/id")
+    # Whether the first picture's variants were still being made when the
+    # second upload had been stored (else the run did not overlap).
+    curl -fsS -o "$WORK/list.json" -b "$JAR" -H "Host: localhost" "$BASE/api/v1/media" \
+        || fail "server stopped answering"
+    overlap=$(python3 -c '
+import json, sys
+items = {i["id"]: i for i in json.load(open(sys.argv[1]))["items"]}
+item = items[int(sys.argv[2])]
+print("yes" if item["thumb_url"] == item["url"] else "no")' "$WORK/list.json" "$ID")
+    echo "uploaded media $ID and $ID2; first picture still in the worker after the second was stored: $overlap"
+else
+    ID=$(upload "$PICTURE" "$MIME" "bench.$EXT")
+    echo "uploaded: media $ID"
+fi
+if [ "$CASE" = png-rgba ]; then
+    # Refused before decoding: give the worker time, then check that the
+    # item still points at its original.
+    sleep 15
+    curl -fsS -o "$WORK/list.json" -b "$JAR" -H "Host: localhost" "$BASE/api/v1/media" \
+        || fail "server stopped answering"
+    python3 -c '
+import json, sys
+items = {i["id"]: i for i in json.load(open(sys.argv[1]))["items"]}
+item = items[int(sys.argv[2])]
+sys.exit(0 if item["thumb_url"] == item["url"] else 1)' "$WORK/list.json" "$ID" \
+        || fail "an image over the budget got variants"
+    echo "no variants, as expected (over the work budget)"
+else
+    wait_ready "$ID"
+fi
+if [ "$CASE" = concurrent ]; then wait_ready "$ID2"; fi
 echo "variants made in about $(($(date +%s) - START)) s"
 
 [ "$(docker inspect -f '{{.State.OOMKilled}}' "$CONTAINER")" = "false" ] \

@@ -10,7 +10,7 @@
 use std::io::Cursor;
 
 use fast_image_resize::images::Image;
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use fast_image_resize::{FilterType, MulDiv, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::metadata::Orientation;
 use image::{ColorType, DynamicImage, ImageDecoder, ImageReader, Limits, RgbImage, RgbaImage};
 
@@ -23,8 +23,15 @@ pub(crate) const VARIANT_WIDTHS: [u32; 3] = crate::render::media_url::VARIANT_WI
 /// The most pixels (width × height from the header) that are decoded.
 pub(crate) const MAX_DECODE_PIXELS: u64 = 40_000_000;
 
-/// The most memory one decode may allocate.
+/// The most memory one decode may allocate (`image::Limits`).
 const MAX_DECODE_ALLOC: u64 = 192 * 1024 * 1024;
+
+/// The most memory the pixels of one image may take while its variants
+/// are made ([`work_peak`]): the decoded picture, its 8-bit copy, the
+/// resizer's intermediate and the largest variant. A 40 MP RGB JPEG takes
+/// about 150 MiB; measured with the rest of the app, the peak stays well
+/// under a 256 MiB container (docs/benchmarks.md §4.1).
+const MAX_WORK_BYTES: u64 = 160 * 1024 * 1024;
 
 /// WebP lossy quality of the variants.
 pub(crate) const WEBP_QUALITY: f32 = 80.0;
@@ -90,10 +97,24 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
             | Orientation::Rotate270FlipH
     );
     // Width as shown, from the header: a small picture is not decoded.
-    if (if turned { h } else { w }) <= VARIANT_WIDTHS[0] {
+    let (head_w, head_h) = if turned { (h, w) } else { (w, h) };
+    if head_w <= VARIANT_WIDTHS[0] {
         return Err(Skip::Small);
     }
-    let decoded = decode(format, bytes)?;
+    // The largest variant, as stored (before turning upright).
+    let largest = VARIANT_WIDTHS
+        .iter()
+        .rev()
+        .copied()
+        .find(|&vw| vw < head_w)
+        .unwrap_or(VARIANT_WIDTHS[0]);
+    let largest_h = scaled(head_h, largest, head_w);
+    let resized = if turned {
+        (largest_h, largest)
+    } else {
+        (largest, largest_h)
+    };
+    let decoded = decode(format, bytes, resized)?;
     let (src_w, src_h) = (decoded.width(), decoded.height());
     // Width and height as shown.
     let (up_w, up_h) = if turned {
@@ -115,29 +136,53 @@ pub(crate) fn make(format: ImageFormat, bytes: &[u8]) -> Result<Vec<Variant>, Sk
         tracing::warn!(error = %e, "image variant: pixel buffer refused");
         Skip::Decode
     })?;
+    // Colours are resized multiplied by alpha. The resizer would make a
+    // premultiplied copy of the whole picture; it is done in place instead,
+    // and each variant is divided back when it is encoded.
+    if alpha {
+        MulDiv::default()
+            .multiply_alpha_inplace(&mut source)
+            .map_err(|e| {
+                tracing::warn!(error = %e, "image variant: alpha refused");
+                Skip::Decode
+            })?;
+    }
     let mut resizer = Resizer::new();
-    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
+    let options = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3))
+        .use_alpha(false);
 
-    let mut variants = Vec::new();
+    // Every size is resized first, each from the next larger one, and the
+    // full picture and the resizer's buffers are let go before anything is
+    // encoded: the WebP encoder (its alpha plane above all) needs tens of
+    // MiB of its own.
+    let mut resized_all: Vec<(u32, u32, Image<'static>)> = Vec::new();
     for &vw in VARIANT_WIDTHS.iter().rev().filter(|&&vw| vw < up_w) {
         let vh = scaled(up_h, vw, up_w);
         let (dw, dh) = if turned { (vh, vw) } else { (vw, vh) };
         let mut resized = Image::new(dw, dh, pixel_type);
-        resizer
-            .resize(&source, &mut resized, &options)
-            .map_err(|e| {
-                tracing::warn!(error = %e, width = vw, "image variant: resize failed");
-                Skip::Decode
-            })?;
-        variants.push(Variant {
-            w: vw,
-            h: vh,
-            bytes: encode(&resized, alpha, orientation)?,
-        });
-        // The next, smaller variant is made from this one.
-        source = resized;
+        let from = resized_all.last().map_or(&source, |(_, _, img)| img);
+        resizer.resize(from, &mut resized, &options).map_err(|e| {
+            tracing::warn!(error = %e, width = vw, "image variant: resize failed");
+            Skip::Decode
+        })?;
+        if resized_all.is_empty() {
+            // The largest is made: the picture and the big buffers go.
+            source = Image::new(1, 1, pixel_type);
+            resizer.reset_internal_buffers();
+        }
+        resized_all.push((vw, vh, resized));
     }
-    variants.reverse();
+    drop(source);
+    drop(resizer);
+    let mut variants = Vec::with_capacity(resized_all.len());
+    while let Some((w, h, image)) = resized_all.pop() {
+        variants.push(Variant {
+            w,
+            h,
+            bytes: encode(&image, alpha, orientation)?,
+        });
+    }
     Ok(variants)
 }
 
@@ -187,9 +232,10 @@ fn gif_frames(bytes: &[u8]) -> Result<usize, Skip> {
 }
 
 /// The picture decoded under the allocation limit (a JPEG as RGB8).
-/// The decoder's colour type is read first: when the decoded picture plus
-/// its 8-bit copy would not fit in [`MAX_DECODE_ALLOC`], nothing is decoded.
-fn decode(format: ImageFormat, bytes: &[u8]) -> Result<DynamicImage, Skip> {
+/// The decoder's colour type is read first: when making the variants
+/// (the largest `resized` as stored) would take more than
+/// [`MAX_WORK_BYTES`] ([`work_peak`]), nothing is decoded.
+fn decode(format: ImageFormat, bytes: &[u8], resized: (u32, u32)) -> Result<DynamicImage, Skip> {
     let format = match format {
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
         ImageFormat::Png => image::ImageFormat::Png,
@@ -207,29 +253,50 @@ fn decode(format: ImageFormat, bytes: &[u8]) -> Result<DynamicImage, Skip> {
     };
     let decoder = reader.into_decoder().map_err(refused)?;
     let (w, h) = decoder.dimensions();
-    if decode_peak(w, h, decoder.color_type()) > MAX_DECODE_ALLOC {
+    if work_peak(w, h, decoder.color_type(), resized) > MAX_WORK_BYTES {
         return Err(Skip::TooManyPixels);
     }
     DynamicImage::from_decoder(decoder).map_err(refused)
 }
 
-/// Bytes held at once to decode a `w`×`h` picture of `color`: the decoded
-/// buffer, plus its RGB8 or RGBA8 copy unless it already is one.
-fn decode_peak(w: u32, h: u32, color: ColorType) -> u64 {
+/// Bytes of pixels held at once to make the variants of a `w`×`h`
+/// picture of `color` whose largest variant is `dw`×`dh` (as stored): the
+/// decoded buffer plus its RGB8 or RGBA8 copy unless it already is one,
+/// then that 8-bit picture with the resizer's intermediate (the source
+/// width at the variant's height, or the variant's width at the source
+/// height) and the variant.
+fn work_peak(w: u32, h: u32, color: ColorType, (dw, dh): (u32, u32)) -> u64 {
     let pixels = u64::from(w) * u64::from(h);
     let decoded = pixels * u64::from(color.bytes_per_pixel());
+    let bpp = if color.has_alpha() { 4 } else { 3 };
+    let eight_bit = pixels * bpp;
     let copy = match color {
         ColorType::Rgb8 | ColorType::Rgba8 => 0,
-        c if c.has_alpha() => pixels * 4,
-        _ => pixels * 3,
+        _ => eight_bit,
     };
-    decoded + copy
+    let (w, h, dw, dh) = (u64::from(w), u64::from(h), u64::from(dw), u64::from(dh));
+    let intermediate = (w * dh).max(dw * h) * bpp;
+    let variant = dw * dh * bpp;
+    (decoded + copy).max(eight_bit + intermediate + variant)
 }
 
 /// `image` turned upright and encoded as lossy WebP.
 fn encode(image: &Image<'_>, alpha: bool, orientation: Orientation) -> Result<Vec<u8>, Skip> {
     let (w, h) = (image.width(), image.height());
-    let raw = image.buffer().to_vec();
+    let mut raw = image.buffer().to_vec();
+    if alpha {
+        // Resized premultiplied (see `make`): back to plain alpha.
+        let mut plain = Image::from_slice_u8(w, h, &mut raw, PixelType::U8x4).map_err(|e| {
+            tracing::warn!(error = %e, "image variant: pixel buffer refused");
+            Skip::Decode
+        })?;
+        MulDiv::default()
+            .divide_alpha_inplace(&mut plain)
+            .map_err(|e| {
+                tracing::warn!(error = %e, "image variant: alpha refused");
+                Skip::Decode
+            })?;
+    }
     let mut upright = if alpha {
         DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, raw).ok_or(Skip::Decode)?)
     } else {
@@ -405,17 +472,48 @@ mod tests {
     }
 
     #[test]
-    fn decode_peak_counts_the_8_bit_copy() {
+    fn work_peak_counts_the_copy_the_intermediate_and_the_variant() {
         use image::ColorType;
-        assert_eq!(decode_peak(10, 10, ColorType::Rgb8), 300);
-        assert_eq!(decode_peak(10, 10, ColorType::Rgba8), 400);
-        assert_eq!(decode_peak(10, 10, ColorType::L8), 100 + 300);
-        assert_eq!(decode_peak(10, 10, ColorType::La8), 200 + 400);
-        assert_eq!(decode_peak(10, 10, ColorType::Rgb16), 600 + 300);
-        assert_eq!(decode_peak(10, 10, ColorType::Rgba16), 800 + 400);
+        // 10 x 10 to 5 x 4: intermediate max(10 x 4, 5 x 10) = 50 pixels,
+        // variant 20 pixels.
+        let small = (5, 4);
+        assert_eq!(work_peak(10, 10, ColorType::Rgb8, small), 300 + 150 + 60);
+        assert_eq!(work_peak(10, 10, ColorType::Rgba8, small), 400 + 200 + 80);
+        assert_eq!(work_peak(10, 10, ColorType::L8, small), 300 + 150 + 60);
+        // Decoding a 16-bit picture and its 8-bit copy is the peak here.
+        assert_eq!(work_peak(10, 10, ColorType::Rgba16, small), 800 + 400);
+        assert_eq!(work_peak(10, 10, ColorType::Rgb16, small), 600 + 300);
+    }
+
+    #[test]
+    fn a_40_mp_rgb_picture_fits_the_budget_and_40_mp_rgba_does_not() {
+        use image::ColorType;
+        let largest = (1920, scaled(5164, 1920, 7744));
+        assert!(work_peak(7744, 5164, ColorType::Rgb8, largest) <= MAX_WORK_BYTES);
+        assert!(work_peak(7744, 5164, ColorType::Rgba8, largest) > MAX_WORK_BYTES);
+        assert!(work_peak(7744, 5164, ColorType::Rgb16, largest) > MAX_WORK_BYTES);
         // 24 MP of 16-bit RGBA: 192 MB decoded plus 96 MB converted.
-        assert!(decode_peak(6000, 4000, ColorType::Rgba16) > MAX_DECODE_ALLOC);
-        assert!(decode_peak(6000, 4000, ColorType::Rgb8) <= MAX_DECODE_ALLOC);
+        assert!(work_peak(6000, 4000, ColorType::Rgba16, (1920, 1280)) > MAX_WORK_BYTES);
+    }
+
+    #[test]
+    fn rgba_over_the_budget_gets_no_variants() {
+        // 40 MP of RGBA is refused before it is decoded.
+        let (w, h) = (7744, 5164);
+        let img = RgbaImage::from_pixel(w, h, Rgba([10, 20, 30, 128]));
+        let mut out = Vec::new();
+        image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(img.as_raw(), w, h, image::ExtendedColorType::Rgba8)
+        .unwrap();
+        drop(img);
+        assert_eq!(
+            make(ImageFormat::Png, &out).unwrap_err(),
+            Skip::TooManyPixels
+        );
     }
 
     /// CRC-32 (PNG chunks).
