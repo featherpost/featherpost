@@ -106,7 +106,12 @@ impl From<ServiceError> for ApiError {
                 "in_trash",
                 "This post is in the trash.",
             ),
-            ServiceError::Conflict(_) | ServiceError::BackupRunning => Self::new(
+            ServiceError::BackupRunning => Self::new(
+                StatusCode::CONFLICT,
+                "backup_running",
+                "A backup is running. Try again when it finishes.",
+            ),
+            ServiceError::Conflict(_) => Self::new(
                 StatusCode::CONFLICT,
                 "conflict",
                 "This changed in the meantime. Reload and try again.",
@@ -215,5 +220,15 @@ mod tests {
             );
         }
         assert_eq!(ApiError::from(ServiceError::NotFound).code, "not_found");
+    }
+
+    #[test]
+    fn backup_running_has_its_own_code() {
+        let api = ApiError::from(ServiceError::BackupRunning);
+        assert_eq!(
+            (api.status, api.code),
+            (StatusCode::CONFLICT, "backup_running")
+        );
+        assert!(api.message.contains("Try again"));
     }
 }

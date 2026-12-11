@@ -3,8 +3,12 @@
 //! bookkeeping and retention.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
+use std::task::{Context, Poll};
 
 use jiff::Timestamp;
 
@@ -57,7 +61,12 @@ pub const STALE_NOTIFIED_KEY: &str = "backup_stale_notified";
 ///
 /// `Err(Busy)` when another backup or a cleanup run holds the turn and
 /// `Err(NotConfigured)` without a destination; both leave no run row. Every
-/// other failure ends the run row as `failed` and is `Ok(Failed)`.
+/// other failure, a panic included, ends the run row as `failed` and is
+/// `Ok(Failed)`.
+///
+/// Callers run it in its own task (`tokio::spawn`), not from a request
+/// that can be cancelled. If the future is dropped anyway, the row becomes
+/// `interrupted` and the working folder is emptied in the background.
 pub async fn run(
     parts: &BackupParts<'_>,
     remote: &dyn Remote,
@@ -70,11 +79,17 @@ pub async fn run(
         .map_err(internal)?
         .ok_or(BackupError::NotConfigured)?;
     let run_id = take_turn(parts.db, kind, destination, actor).await?;
-    parts.progress.store(0, Ordering::Relaxed);
     let work = parts.cfg.backup_tmp_dir();
+    let mut guard = Unfinished {
+        db: parts.db.clone(),
+        run_id,
+        work: work.clone(),
+        armed: true,
+    };
+    parts.progress.store(0, Ordering::Relaxed);
 
     let mut counts = RunCounts::default();
-    let result = steps(
+    let result = CatchUnwind(Box::pin(steps(
         parts,
         remote,
         kind,
@@ -83,33 +98,36 @@ pub async fn run(
         now,
         &work,
         &mut counts,
-    )
-    .await;
+    )))
+    .await
+    .unwrap_or_else(|_| {
+        tracing::error!(run_id, "backup run panicked");
+        Err(BackupError::Io(
+            "the backup run stopped on an internal error".into(),
+        ))
+    });
 
     // Step 9: nothing stays in the working folder, whatever happened.
     let clean = work.clone();
-    let removed = tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&clean) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
-    })
-    .await;
-    if let Ok(Err(err)) | Err(err) = removed.map_err(std::io::Error::other) {
-        tracing::warn!(%err, "cannot empty the backup working folder");
+    match tokio::task::spawn_blocking(move || remove_work(&clean)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::warn!(%err, "cannot empty the backup working folder"),
+        Err(err) => tracing::warn!(%err, "cannot empty the backup working folder"),
     }
 
     let db = &parts.db.write;
-    match result {
+    let outcome = match result {
         Ok(Done::Skipped) => {
             repo::backups::finish_run(db, run_id, "skipped", &counts, None, None)
                 .await
                 .map_err(internal)?;
-            Ok(RunOutcome::Skipped { run_id })
+            RunOutcome::Skipped { run_id }
         }
         Ok(Done::Success(stamp)) => {
             repo::backups::finish_run(db, run_id, "success", &counts, Some(&stamp), None)
                 .await
                 .map_err(internal)?;
-            Ok(RunOutcome::Success { run_id, stamp })
+            RunOutcome::Success { run_id, stamp }
         }
         Err(err) => {
             let code = err.code();
@@ -117,8 +135,74 @@ pub async fn run(
             repo::backups::finish_run(db, run_id, "failed", &counts, None, Some(code))
                 .await
                 .map_err(internal)?;
-            Ok(RunOutcome::Failed { run_id, code })
+            RunOutcome::Failed { run_id, code }
         }
+    };
+    guard.armed = false;
+    Ok(outcome)
+}
+
+/// Remove the working folder; one already gone is fine.
+fn remove_work(work: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(work) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
+/// Polls a future and turns a panic inside it into an `Err`.
+struct CatchUnwind<'a, T>(Pin<Box<dyn Future<Output = T> + Send + 'a>>);
+
+impl<T> Future for CatchUnwind<'_, T> {
+    type Output = std::thread::Result<T>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let inner = &mut self.get_mut().0;
+        match std::panic::catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(cx))) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    }
+}
+
+/// Armed while a run row is `running`. Dropped armed (the run future was
+/// cancelled, or ending the row failed), it marks the row `interrupted` and
+/// empties the working folder in the background, so the next backup or
+/// cleanup is not refused until a restart.
+struct Unfinished {
+    db: Db,
+    run_id: i64,
+    work: PathBuf,
+    armed: bool,
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let (db, run_id, work) = (self.db.clone(), self.run_id, self.work.clone());
+        handle.spawn(async move {
+            if let Err(err) = tokio::task::spawn_blocking(move || remove_work(&work)).await {
+                tracing::warn!(%err, "cannot empty the backup working folder");
+            }
+            if let Err(err) = repo::backups::finish_run(
+                &db.write,
+                run_id,
+                "interrupted",
+                &RunCounts::default(),
+                None,
+                None,
+            )
+            .await
+            {
+                tracing::error!(run_id, error = %format!("{err:#}"), "cannot end a stopped backup run");
+            }
+        });
     }
 }
 
@@ -372,13 +456,9 @@ async fn steps(
         let same_set = walked.len() == sent.len();
         if last_seq == Some(seq) && same_set {
             let mut tx = db.write.begin().await.map_err(internal)?;
-            repo::settings::set(
-                &mut *tx,
-                LAST_GOOD_AT_KEY,
-                &crate::db::timestamp(Timestamp::now()),
-            )
-            .await
-            .map_err(internal)?;
+            repo::settings::set(&mut *tx, LAST_GOOD_AT_KEY, &crate::db::timestamp(now))
+                .await
+                .map_err(internal)?;
             repo::settings::delete(&mut *tx, STALE_NOTIFIED_KEY)
                 .await
                 .map_err(internal)?;
@@ -389,6 +469,9 @@ async fn steps(
 
     // 4. Snapshot: a copy of the database without sessions and delivery
     // errors, gzipped and sealed.
+    // Only one run at a time: whatever is in the working folder is left
+    // over (`VACUUM INTO` refuses an existing file).
+    remove_work(work)?;
     std::fs::create_dir_all(work)?;
     let raw = work.join(format!("{stamp}.db"));
     repo::backups::vacuum_into(&db.read, &raw)
@@ -587,7 +670,7 @@ async fn steps(
     repo::backups::upsert_sent_files(&mut tx, &rows)
         .await
         .map_err(internal)?;
-    let at = crate::db::timestamp(Timestamp::now());
+    let at = crate::db::timestamp(now);
     repo::settings::set(&mut *tx, LAST_SUCCESS_AT_KEY, &at)
         .await
         .map_err(internal)?;
@@ -1202,6 +1285,119 @@ pub(super) mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    async fn row_status(f: &Fixture, run_id: i64) -> String {
+        repo::backups::runs_page(&f.state.db, 1, 100)
+            .await
+            .unwrap()
+            .0
+            .into_iter()
+            .find(|r| r.id == run_id)
+            .unwrap()
+            .status
+    }
+
+    #[tokio::test]
+    async fn panic_in_remote_fails_the_run() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        *f.remote.on_put.lock().unwrap() = Some(Box::new(|_| panic!("remote bug")));
+        let outcome = f.run(RunKind::Manual, 0).await;
+        let RunOutcome::Failed { run_id, code } = outcome else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(code, "io");
+        assert_eq!(row_status(&f, run_id).await, "failed");
+        assert!(tmp_backup_empty(&f));
+        // The turn is free again.
+        success(&f.run(RunKind::Manual, 1).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropped_run_is_interrupted_and_cleaned() {
+        let f = std::sync::Arc::new(Fixture::new().await);
+        base_files(&f);
+        let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        *f.remote.on_put.lock().unwrap() = Some(Box::new(move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        }));
+        let running = f.clone();
+        let task = tokio::spawn(async move { running.run(RunKind::Manual, 0).await });
+        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
+            .await
+            .unwrap();
+        // The run is inside its first upload, with the snapshot on disk.
+        assert!(!tmp_backup_empty(&f));
+        task.abort();
+        release_tx.send(()).unwrap();
+        assert!(task.await.unwrap_err().is_cancelled());
+
+        let run_id = repo::backups::last_run(&f.state.db.read, "manual")
+            .await
+            .unwrap()
+            .unwrap()
+            .id;
+        for _ in 0..200 {
+            if row_status(&f, run_id).await != "running" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(row_status(&f, run_id).await, "interrupted");
+        for _ in 0..200 {
+            if tmp_backup_empty(&f) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(tmp_backup_empty(&f));
+        success(&f.run(RunKind::Manual, 1).await);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_on_the_server_runtime() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        let stamp = success(&f.run(RunKind::Manual, 0).await);
+        assert_eq!(f.manifest(&stamp, None).files.len(), 4);
+    }
+
+    #[tokio::test]
+    async fn leftover_work_files_are_replaced() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        // A copy left by a stop at the same stamp: `VACUUM INTO` would
+        // refuse to overwrite it.
+        let work = f.state.cfg.backup_tmp_dir();
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("20261212T090000Z.db"), b"old").unwrap();
+        std::fs::write(work.join("pack-1.zip"), b"old").unwrap();
+        success(&f.run(RunKind::Manual, 0).await);
+        assert!(tmp_backup_empty(&f));
+    }
+
+    #[tokio::test]
+    async fn good_times_use_the_run_time() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        success(&f.run(RunKind::Scheduled, 0).await);
+        let at: String = repo::settings::get(&f.state.db.read, LAST_SUCCESS_AT_KEY)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(at, "2026-12-12T09:00:00.000Z");
+        assert!(matches!(
+            f.run(RunKind::Scheduled, 6).await,
+            RunOutcome::Skipped { .. }
+        ));
+        let good: String = repo::settings::get(&f.state.db.read, LAST_GOOD_AT_KEY)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(good, "2026-12-12T15:00:00.000Z");
     }
 
     #[tokio::test]

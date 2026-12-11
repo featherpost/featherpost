@@ -806,7 +806,7 @@
 "storage.run_result" = "{done} done, {skipped} skipped, {size} freed."
 "storage.run_reason" = "Reason:"
 "storage.busy" = "Another tool is running. Wait for it to finish, then try again."
-"storage.backup_running" = "A backup is running"
+"storage.backup_running" = "A backup is running. Try again when it finishes."
 "storage.alerts" = "Send alerts to"
 "storage.alerts_email" = "Email"
 "storage.alerts_telegram" = "Telegram"

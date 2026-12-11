@@ -806,7 +806,7 @@
 "storage.run_result" = "{done} mục xong, {skipped} bỏ qua, giải phóng {size}."
 "storage.run_reason" = "Lý do:"
 "storage.busy" = "Đang chạy một công cụ khác. Chờ xong rồi thử lại."
-"storage.backup_running" = "Đang sao lưu"
+"storage.backup_running" = "Đang sao lưu. Thử lại khi sao lưu xong."
 "storage.alerts" = "Gửi cảnh báo tới"
 "storage.alerts_email" = "Email"
 "storage.alerts_telegram" = "Telegram"

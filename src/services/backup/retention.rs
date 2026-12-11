@@ -307,6 +307,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retention_hold_rule_deletes_released_packs_only() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        f.set_keep(7).await;
+        // An unreadable manifest that stays kept (newest stamp).
+        let mut conn = f.state.db.write.acquire().await.unwrap();
+        repo::backups::insert_object(
+            &mut conn,
+            &NewObject {
+                destination: "s3".into(),
+                chain: "s3:0123456789abcdef:20991231T000000Z".into(),
+                kind: "manifest".into(),
+                name: "manifests/20991231T000000Z.json.gz.age".into(),
+                remote_id: None,
+                stamp: "20991231T000000Z".into(),
+                size: 10,
+                sha256: "00".into(),
+                unreadable: true,
+            },
+        )
+        .await
+        .unwrap();
+        drop(conn);
+
+        let base = runs(&f, 0..1).await;
+        // Run 1 sends A, run 2 no longer has it: pack 1 is needed by
+        // backup 1 only.
+        f.write("media/x/a.jpg", b"a");
+        let with_a = runs(&f, 1..2).await;
+        f.remove("media/x/a.jpg");
+        runs(&f, 2..3).await;
+        // A failed run leaves an orphan pack.
+        f.write("media/x/b.jpg", b"b");
+        *f.remote.fail_on.lock().unwrap() = Some(("put manifests/".into(), BackupError::Network));
+        f.run(RunKind::Manual, 3).await;
+        let orphan = f.objects("pack").await.last().unwrap().clone();
+        runs(&f, 4..9).await;
+
+        // Backups 0 and 1 aged out. Pack 1 was released by backup 1 and no
+        // kept backup needs it: deleted despite the hold. The orphan pack
+        // is held; pack 0 is needed by every kept backup.
+        let manifests = stamps(&f, "manifest").await;
+        assert_eq!(manifests.len(), 7);
+        assert!(!manifests.contains(&base[0]) && !manifests.contains(&with_a[0]));
+        let packs = stamps(&f, "pack").await;
+        assert!(!packs.contains(&with_a[0]), "released pack kept: {packs:?}");
+        assert!(packs.contains(&base[0]));
+        assert!(packs.contains(&orphan.stamp));
+        assert!(f.remote_names(&format!("packs/{}", with_a[0])).is_empty());
+        assert_eq!(f.remote_names(&orphan.name).len(), 1);
+        // Every pack a kept readable backup names is still there.
+        for m in f.objects("manifest").await.iter().filter(|m| !m.unreadable) {
+            for p in &f.manifest(&m.stamp, None).packs {
+                assert_eq!(f.remote_names(&p.name).len(), 1, "{} is gone", p.name);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn retention_retries_failed_delete() {
         let f = Fixture::new().await;
         base_files(&f);
