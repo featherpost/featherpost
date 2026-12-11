@@ -33,6 +33,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             } else {
                 "storage.trashed".into()
             }),
+            count: None,
             used_by: Vec::new(),
             thumb: None,
             when: Some(post.deleted_at),

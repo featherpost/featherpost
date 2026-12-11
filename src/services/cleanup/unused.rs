@@ -48,6 +48,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
                 ticked: true,
                 tickable: true,
                 note: None,
+                count: None,
                 used_by: Vec::new(),
                 thumb: Some(thumb),
                 when: None,

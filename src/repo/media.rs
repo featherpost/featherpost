@@ -102,6 +102,16 @@ pub async fn add_refs(
     Ok(())
 }
 
+/// Drop every reference of post `post_id` (to be recorded again).
+pub async fn clear_refs(conn: &mut SqliteConnection, post_id: i64) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM post_media WHERE post_id = ?")
+        .bind(post_id)
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("cannot clear the media of post {post_id}"))?;
+    Ok(())
+}
+
 /// Drop the references of post `post_id`, then delete the media rows it
 /// used that no other post uses (in a revision or as its cover); returns
 /// the paths of the deleted rows.

@@ -29,6 +29,7 @@ use crate::services::{ClearPages, ServiceError};
 
 pub mod largest;
 pub mod orphans;
+pub mod revisions;
 pub mod trash;
 pub mod unused;
 pub mod vacuum;
@@ -67,10 +68,11 @@ impl Tool {
     ];
 
     /// The tools built so far: the Storage page lists only these.
-    pub const BUILT: [Tool; 5] = [
+    pub const BUILT: [Tool; 6] = [
         Tool::Largest,
         Tool::UnusedImages,
         Tool::Trash,
+        Tool::Revisions,
         Tool::Orphans,
         Tool::Vacuum,
     ];
@@ -143,6 +145,9 @@ pub struct Item {
     /// The admin catalog key of a short note (the kind of item, why it is
     /// not tickable).
     pub note: Option<String>,
+    /// The `{n}` of the note, when it has one (Old revisions: how many
+    /// revisions or versions go).
+    pub count: Option<u64>,
     /// The posts using it.
     pub used_by: Vec<PostRef>,
     /// A small image URL.
@@ -252,6 +257,7 @@ pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, 
         Tool::Largest => Ok(largest::preview(state).await?),
         Tool::UnusedImages => Ok(unused::preview(state).await?),
         Tool::Trash => Ok(trash::preview(state).await?),
+        Tool::Revisions => Ok(revisions::preview(state).await?),
         Tool::Orphans => Ok(orphans::preview(state).await?),
         Tool::Vacuum => Ok(vacuum::preview(state).await?),
         _ => Err(ServiceError::NotFound),
@@ -264,6 +270,7 @@ pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<
     match tool {
         Tool::UnusedImages => unused::estimate(state).await,
         Tool::Trash => trash::estimate(state).await,
+        Tool::Revisions => revisions::estimate(state).await,
         Tool::Orphans => orphans::estimate(state).await,
         Tool::Vacuum => vacuum::estimate(state).await,
         _ => Ok(0),
@@ -337,6 +344,7 @@ pub async fn run_one(
     match tool {
         Tool::UnusedImages => unused::run_one(state, key).await,
         Tool::Trash => trash::run_one(state, key, actor).await,
+        Tool::Revisions => revisions::run_one(state, key).await,
         Tool::Orphans => orphans::run_one(state, key).await,
         Tool::Vacuum => vacuum::run_one(state, key).await,
         other => anyhow::bail!("the {} tool cannot run", other.code()),
@@ -530,6 +538,7 @@ mod tests {
             ticked: true,
             tickable: true,
             note: None,
+            count: None,
             used_by: Vec::new(),
             thumb: None,
             when: None,

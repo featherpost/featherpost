@@ -39,6 +39,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             ticked: false,
             tickable: false,
             note: Some("storage.kind_image".into()),
+            count: None,
             used_by,
             thumb: Some(thumb),
             when: None,
@@ -53,6 +54,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             ticked: false,
             tickable: false,
             note: Some("storage.kind_html".into()),
+            count: None,
             used_by: vec![PostRef {
                 id: row.post_id,
                 title: row.title,
@@ -75,6 +77,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
         ticked: false,
         tickable: false,
         note: Some("storage.kind_database".into()),
+        count: None,
         used_by: Vec::new(),
         thumb: None,
         when: None,

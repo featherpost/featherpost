@@ -267,6 +267,7 @@ fn item_context(item: &Item) -> Value {
         ticked => item.ticked,
         tickable => item.tickable,
         note => &item.note,
+        count => item.count,
         used_by => used_by,
         // A media URL of a stored path, as the images library shows it.
         thumb => item.thumb.clone().map(Value::from_safe_string),

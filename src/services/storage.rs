@@ -197,8 +197,7 @@ pub fn read_disk(parts: &StorageParts) -> std::io::Result<DiskUsage> {
 pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     let trashed_html = repo::html_pages::trashed_post_ids(&parts.db.read).await?;
     let trashed_media = repo::media::trashed_only_paths(&parts.db.read).await?;
-    // Old revisions: the cleanup tool's rule is not there yet, nothing counts.
-    let revisions = 0;
+    let revisions = crate::services::cleanup::revisions::bytes(parts.db).await?;
 
     let disk = read_disk(parts).context("cannot read the data disk")?;
     let media_dir = parts.media_dir.clone();
@@ -216,8 +215,10 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     .await
     .context("the storage walk stopped")?;
 
-    let mut found = walked;
-    found.revisions = revisions;
+    let mut found = Parts {
+        revisions,
+        ..walked
+    };
     let sum = found
         .images
         .saturating_add(found.html)
@@ -233,7 +234,7 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     })
 }
 
-/// The file parts (all but `revisions` and `other`).
+/// The file parts (`revisions` and `other` left at 0).
 fn walk_parts(
     media_dir: &Path,
     pages_dir: &Path,
@@ -286,9 +287,8 @@ fn walk_parts(
         images: media_total.saturating_sub(media_trash),
         html: pages_total.saturating_sub(html_trash),
         trash: media_trash.saturating_add(html_trash),
-        revisions: 0,
         database,
-        other: 0,
+        ..Parts::default()
     }
 }
 

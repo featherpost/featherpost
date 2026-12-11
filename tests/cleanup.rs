@@ -604,3 +604,328 @@ async fn orphans_never_follow_links() {
     assert_eq!(outcome, Outcome::Skipped);
     assert!(outside.join("f.png").exists());
 }
+
+// ---- Old revisions ----
+
+/// Add manual revision `title` to text post `post` with `content` (TipTap
+/// JSON); returns its ID.
+async fn revision(app: &TestApp, post: i64, title: &str, content: &str) -> i64 {
+    let user = admin(app).await;
+    repo::revisions::insert(
+        &app.db.write,
+        &repo::revisions::NewRevision {
+            post_id: post,
+            title,
+            content_json: content,
+            body_html: "<p>old text</p>",
+            body_text: "old text",
+            fonts_used: "[]",
+            word_count: 2,
+            outline_json: "[]",
+            author_id: user.id,
+        },
+    )
+    .await
+    .unwrap()
+}
+
+const EMPTY_DOC: &str = r#"{"type":"doc","content":[]}"#;
+
+/// The manual revision IDs of `post`, oldest first.
+async fn manual_ids(app: &TestApp, post: i64) -> Vec<i64> {
+    sqlx::query_scalar(
+        "SELECT id FROM post_revisions WHERE post_id = ? AND is_autosave = 0 ORDER BY id",
+    )
+    .bind(post)
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn old_revisions_keep_the_ten_newest_the_current_and_the_autosave() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    // The first revision is the only one showing image 1.
+    let (only_old, old_path) = image(&app, 1, 25).await;
+    let (cover, _) = image(&app, 2, 25).await;
+    let post = post_using(&app, "Long history", &old_path).await;
+    posts::set_cover(&app.db, &user, post, Some(cover))
+        .await
+        .unwrap();
+    for n in 2..=15 {
+        revision(&app, post, &format!("Rev {n}"), EMPTY_DOC).await;
+    }
+    let ids = manual_ids(&app, post).await;
+    assert_eq!(ids.len(), 15);
+    // The current revision is the third oldest.
+    exec(
+        &app,
+        &format!(
+            "UPDATE posts SET current_revision_id = {} WHERE id = {post}",
+            ids[2]
+        ),
+    )
+    .await;
+    let autosave = repo::revisions::upsert_autosave(
+        &app.db.write,
+        &repo::revisions::NewRevision {
+            post_id: post,
+            title: "Autosave",
+            content_json: EMPTY_DOC,
+            body_html: "",
+            body_text: "",
+            fonts_used: "[]",
+            word_count: 0,
+            outline_json: "[]",
+            author_id: user.id,
+        },
+    )
+    .await
+    .unwrap()
+    .0;
+    // A post with exactly 10 manual revisions has nothing to prune.
+    let short = posts::create(&app.db, &user).await.unwrap();
+    for n in 2..=10 {
+        revision(&app, short, &format!("Short {n}"), EMPTY_DOC).await;
+    }
+    assert_eq!(manual_ids(&app, short).await.len(), 10);
+
+    let pruned = [ids[0], ids[1], ids[3], ids[4]];
+    let expected_bytes = count(
+        &app,
+        &format!(
+            "SELECT SUM(length(CAST(content_json AS BLOB)) + length(CAST(body_html AS BLOB)) \
+             + length(CAST(body_text AS BLOB))) FROM post_revisions WHERE id IN ({}, {}, {}, {})",
+            pruned[0], pruned[1], pruned[2], pruned[3]
+        ),
+    )
+    .await;
+
+    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    assert_eq!(keys(&preview), [post.to_string().as_str()]);
+    let item = &preview.items[0];
+    assert_eq!(item.label, "Long history");
+    assert_eq!(item.note.as_deref(), Some("storage.revisions_note"));
+    assert_eq!(item.count, Some(4));
+    assert_eq!(item.bytes, expected_bytes as u64);
+    assert!(item.ticked && item.tickable);
+    let estimate = cleanup::estimate(&app.state, Tool::Revisions)
+        .await
+        .unwrap();
+    assert_eq!(estimate, preview.total_bytes);
+    assert_eq!(estimate, expected_bytes as u64);
+
+    let (status, _, body) = get_signed_in(&app, HOST, "/admin/storage/revisions", VI).await;
+    assert_eq!(status, 200);
+    assert!(body.contains("4 bản sửa"), "{body}");
+    assert!(body.contains("Xóa bản cũ của 1 bài"), "{body}");
+
+    let run_id = cleanup::start(&app.state, &user, Tool::Revisions, vec![post.to_string()])
+        .await
+        .unwrap();
+    let (status, done, skipped, freed) = run(&app, run_id).await;
+    assert_eq!((status.as_str(), done, skipped), ("done", 1, 0));
+    assert_eq!(freed, expected_bytes);
+
+    let left = manual_ids(&app, post).await;
+    assert_eq!(left.len(), 11);
+    assert!(left.contains(&ids[2]), "the current revision stays");
+    assert_eq!(left[1..], ids[5..]);
+    assert!(
+        repo::revisions::find(&app.db.read, autosave)
+            .await
+            .unwrap()
+            .is_some(),
+        "the autosave stays"
+    );
+    assert_eq!(manual_ids(&app, short).await.len(), 10);
+
+    // Image 1 lost its reference and is offered as unused; the cover kept its.
+    let refs: Vec<i64> = sqlx::query_scalar("SELECT media_id FROM post_media WHERE post_id = ?")
+        .bind(post)
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(refs, [cover]);
+    let unused = cleanup::preview(&app.state, Tool::UnusedImages)
+        .await
+        .unwrap();
+    assert_eq!(keys(&unused), [only_old.to_string().as_str()]);
+    assert!(
+        media_dir(&app).join(&old_path).exists(),
+        "freed, not deleted"
+    );
+
+    // One audit entry; nothing is left to prune.
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'storage.revisions'"
+        )
+        .await,
+        1
+    );
+    let again = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    assert!(again.items.is_empty());
+    assert_eq!(
+        cleanup::estimate(&app.state, Tool::Revisions)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn a_post_with_nothing_left_to_prune_is_skipped() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let post = posts::create(&app.db, &user).await.unwrap();
+    for n in 2..=12 {
+        revision(&app, post, &format!("Rev {n}"), EMPTY_DOC).await;
+    }
+    let trashed_post = posts::create(&app.db, &user).await.unwrap();
+    for n in 2..=12 {
+        revision(&app, trashed_post, &format!("Rev {n}"), EMPTY_DOC).await;
+    }
+    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    assert_eq!(preview.items.len(), 2);
+    let run_id = cleanup::start(
+        &app.state,
+        &user,
+        Tool::Revisions,
+        vec![post.to_string(), trashed_post.to_string(), "nope".into()],
+    )
+    .await
+    .unwrap();
+    // Between the preview and the run: the oldest revision becomes current
+    // and the second oldest is gone, so the 11 left all stay.
+    let ids = manual_ids(&app, post).await;
+    exec(
+        &app,
+        &format!(
+            "UPDATE posts SET current_revision_id = {} WHERE id = {post}",
+            ids[0]
+        ),
+    )
+    .await;
+    exec(
+        &app,
+        &format!("DELETE FROM post_revisions WHERE id = {}", ids[1]),
+    )
+    .await;
+    // A trashed post is left to the trash tool.
+    posts::trash(&app.db, &user, trashed_post).await.unwrap();
+    let (status, done, skipped, _) = run(&app, run_id).await;
+    assert_eq!((status.as_str(), done, skipped), ("done", 0, 3));
+    assert_eq!(manual_ids(&app, post).await.len(), 11);
+    assert_eq!(manual_ids(&app, trashed_post).await.len(), 12);
+}
+
+#[tokio::test]
+async fn old_html_versions_go_with_their_folders_and_the_live_page_stays() {
+    use bytes::Bytes;
+    use featherpost::services::{html_posts, staging};
+
+    let app = app_with(&[
+        ("DEPLOY_MODE", "single"),
+        ("PUBLIC_HOST", "blog.example.com"),
+    ])
+    .await;
+    let user = admin(&app).await;
+    let page = |n: u32| {
+        Bytes::from(format!(
+            "<!doctype html><html><head><title>Live page</title></head>\
+             <body><p>Version {n} words here</p></body></html>"
+        ))
+    };
+    let id = html_posts::create(
+        &app.state.html_parts(),
+        &user,
+        "live.html",
+        page(1),
+        staging::upload_permit().await,
+    )
+    .await
+    .unwrap();
+    for n in 2..=12 {
+        html_posts::add_version(
+            &app.state.html_parts(),
+            &user,
+            id,
+            "live.html",
+            page(n),
+            staging::upload_permit().await,
+        )
+        .await
+        .unwrap();
+    }
+    html_posts::rollback(&app.state.html_parts(), &user, id, 1)
+        .await
+        .unwrap();
+    posts::publish(&app.db, &user, id).await.unwrap();
+    app.state.pages.clear();
+    let v2: i64 = count(
+        &app,
+        &format!("SELECT size_bytes FROM html_page_versions WHERE post_id = {id} AND version = 2"),
+    )
+    .await;
+
+    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    assert_eq!(keys(&preview), [id.to_string().as_str()]);
+    let item = &preview.items[0];
+    assert_eq!(item.note.as_deref(), Some("storage.versions_note"));
+    assert_eq!(item.count, Some(1));
+    assert_eq!(item.bytes, v2 as u64);
+    let (_, _, body) =
+        get_signed_in(&app, "blog.example.com", "/admin/storage/revisions", VI).await;
+    assert!(body.contains("1 phiên bản"), "{body}");
+
+    let run_id = cleanup::start(&app.state, &user, Tool::Revisions, vec![id.to_string()])
+        .await
+        .unwrap();
+    let (status, done, _, freed) = run(&app, run_id).await;
+    assert_eq!((status.as_str(), done, freed), ("done", 1, v2));
+    let versions: Vec<i64> = sqlx::query_scalar(
+        "SELECT version FROM html_page_versions WHERE post_id = ? ORDER BY version",
+    )
+    .bind(id)
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
+    assert_eq!(versions, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    let dir = pages_dir(&app).join(id.to_string());
+    assert!(
+        !dir.join("v2").exists(),
+        "the pruned version's folder is gone"
+    );
+    for v in [1, 3, 12] {
+        assert!(dir.join(format!("v{v}")).exists(), "v{v}");
+    }
+
+    // The live page still renders, from version 1.
+    let post_page = get(&app, "blog.example.com", "/posts/live-page").await;
+    assert_eq!(post_page.0, 200, "{}", post_page.2);
+    assert!(post_page.2.contains(&format!("/p/{id}/v1/index.html")));
+    let framed = get(&app, "blog.example.com", &format!("/p/{id}/v1/index.html")).await;
+    assert_eq!(framed.0, 200);
+    assert!(framed.2.contains("Version 1 words"));
+}
+
+#[tokio::test]
+async fn the_storage_part_of_old_revisions_is_the_tool_estimate() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let post = posts::create(&app.db, &user).await.unwrap();
+    for n in 2..=13 {
+        revision(&app, post, &format!("Rev {n}"), EMPTY_DOC).await;
+    }
+    let estimate = cleanup::estimate(&app.state, Tool::Revisions)
+        .await
+        .unwrap();
+    assert!(estimate > 0);
+    let snap = featherpost::services::storage::measure(&app.state.storage_parts())
+        .await
+        .unwrap();
+    assert_eq!(snap.parts.unwrap().revisions, estimate);
+}

@@ -47,7 +47,7 @@
 {%- if item.thumb %}<img class="tool-thumb" src="{{ item.thumb }}" alt="" loading="lazy">{% endif %}
 <div class="tool-item-text">
 <strong class="tool-item-name">{{ item.label or t("posts.untitled") }}</strong>
-<span class="tool-item-meta">{% if item.note %}{{ t(item.note) }}{% if item.when %} <time datetime="{{ item.when }}" data-format="date">{{ item.when[:10] }}</time>{% endif %} · {% endif %}{{ item.bytes|size }}</span>
+<span class="tool-item-meta">{% if item.note %}{{ t(item.note, n=item.count) }}{% if item.when %} <time datetime="{{ item.when }}" data-format="date">{{ item.when[:10] }}</time>{% endif %} · {% endif %}{{ item.bytes|size }}</span>
 {%- if view_only %}
 <span class="tool-item-meta">
 {%- if item.used_by %}{{ t("storage.used_by") }}:

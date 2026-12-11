@@ -1188,6 +1188,27 @@ pub(crate) async fn remove_files(pages_dir: &Path, post_id: i64) {
     }
 }
 
+/// Remove the folders of versions `versions` of post `post_id` (after
+/// their rows are gone), off the async threads.
+pub(crate) async fn remove_version_files(pages_dir: &Path, post_id: i64, versions: Vec<i64>) {
+    if versions.is_empty() {
+        return;
+    }
+    let dirs: Vec<PathBuf> = versions
+        .into_iter()
+        .map(|v| version_dir(pages_dir, post_id, v))
+        .collect();
+    let removed = tokio::task::spawn_blocking(move || {
+        for dir in &dirs {
+            staging::remove_dir(dir);
+        }
+    })
+    .await;
+    if let Err(err) = removed {
+        tracing::warn!(post_id, error = %err, "cannot remove the folders of old versions");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -85,6 +85,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             ticked: true,
             tickable: false,
             note: Some("storage.kind_database".into()),
+            count: None,
             used_by: Vec::new(),
             thumb: None,
             when: None,
