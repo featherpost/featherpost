@@ -4,7 +4,6 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use percent_encoding::utf8_percent_encode;
@@ -35,24 +34,7 @@ const BUF: usize = 64 * 1024;
 
 impl S3 {
     pub fn new(cfg: &S3Config) -> Self {
-        // ring and webpki roots, as for the alert senders (no aws-lc).
-        #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let tls = ureq::tls::TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(Arc::new(provider))
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .timeout_connect(Some(Duration::from_secs(30)))
-            // Idle limits per read or write; no overall limit on a big upload.
-            .timeout_per_read(Some(Duration::from_secs(120)))
-            .timeout_per_write(Some(Duration::from_secs(120)))
-            .http_status_as_error(false)
-            // A redirect (wrong region) is reported, not followed.
-            .max_redirects(0)
-            .user_agent(concat!("featherpost/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        let agent = super::agent();
         Self {
             agent,
             endpoint: cfg.endpoint.clone(),
@@ -330,25 +312,8 @@ fn with_headers<B>(
     request
 }
 
-/// A ureq failure: `network` (retried) for connection, timeout and broken
-/// streams; `remote` (not retried) for the rest, such as an oversized or
-/// non-UTF-8 body.
 fn transport(err: ureq::Error) -> BackupError {
-    let network = match &err {
-        ureq::Error::Io(io) => io.kind() != std::io::ErrorKind::InvalidData,
-        ureq::Error::Timeout(_)
-        | ureq::Error::HostNotFound
-        | ureq::Error::ConnectionFailed
-        | ureq::Error::Protocol(_)
-        | ureq::Error::BodyStalled => true,
-        _ => false,
-    };
-    tracing::warn!(error = %err, network, "S3 request failed");
-    if network {
-        BackupError::Network
-    } else {
-        BackupError::Remote(format!("S3 client error: {err}"))
-    }
+    super::transport("S3", err)
 }
 
 fn encode(raw: &str) -> String {
@@ -413,78 +378,15 @@ fn unescape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};
 
+    use super::super::stub::stub;
     use super::*;
     use crate::config::Secret;
 
     const SECRET: &str = "SECRETKEYxyz/abc";
-
-    /// One request as the stub server read it: the head (request line and
-    /// headers, lowercased names) and the body.
-    #[derive(Debug, Clone)]
-    struct Recorded {
-        line: String,
-        headers: Vec<(String, String)>,
-        body: Vec<u8>,
-    }
-
-    impl Recorded {
-        fn header(&self, name: &str) -> Option<&str> {
-            self.headers
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, v)| v.as_str())
-        }
-    }
-
-    /// A server on 127.0.0.1 that answers each connection with the next
-    /// canned `(status, body)` and records what it got.
-    fn stub(responses: Vec<(u16, String)>) -> (url::Url, Arc<Mutex<Vec<Recorded>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let record = seen.clone();
-        std::thread::spawn(move || {
-            for (status, body) in responses {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let mut headers = Vec::new();
-                loop {
-                    let mut h = String::new();
-                    reader.read_line(&mut h).unwrap();
-                    let h = h.trim_end();
-                    if h.is_empty() {
-                        break;
-                    }
-                    let (n, v) = h.split_once(':').unwrap();
-                    headers.push((n.trim().to_ascii_lowercase(), v.trim().to_string()));
-                }
-                let len: usize = headers
-                    .iter()
-                    .find(|(n, _)| n == "content-length")
-                    .map_or(0, |(_, v)| v.parse().unwrap());
-                let mut req_body = vec![0u8; len];
-                reader.read_exact(&mut req_body).unwrap();
-                record.lock().unwrap().push(Recorded {
-                    line: line.trim_end().to_string(),
-                    headers,
-                    body: req_body,
-                });
-                let answer = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(answer.as_bytes());
-            }
-        });
-        let url = url::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
-        (url, seen)
-    }
 
     fn client(endpoint: url::Url) -> S3 {
         let mut s3 = S3::new(&S3Config {
