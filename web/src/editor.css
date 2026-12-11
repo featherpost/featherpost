@@ -2,6 +2,9 @@
    line height 1.75), plus the toolbar, its panels and dialogs. Colours come
    from the admin variables in admin.css. */
 
+/* `hidden` always wins over a component's display (flex, grid, block). */
+[hidden] { display: none !important; }
+
 /* The text. */
 .editor-body .ProseMirror {
   min-height: 55vh;
@@ -238,8 +241,6 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 
-.tb-panel[hidden] { display: none; }
-
 .tb-swatch {
   width: 32px;
   height: 32px;
@@ -383,7 +384,6 @@
   text-align: center;
   pointer-events: none;
 }
-.editor-hint[hidden] { display: none; }
 .editor-hint p { margin: 0; }
 .editor-hint .link-button {
   color: var(--text);

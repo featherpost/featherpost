@@ -2,7 +2,7 @@
 // the browser's locale and time zone. The server-rendered UTC text stays
 // when JavaScript is off.
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
-import { carriesFiles, droppedImages, uploadForm } from "./media_drop.js";
+import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -158,8 +158,10 @@ import { carriesFiles, droppedImages, uploadForm } from "./media_drop.js";
     zone.setAttribute("aria-busy", "true");
     // The answer is the page to show (the server redirects to the last
     // image, or lists refusals): show it as it came, without loading it twice.
+    // Another answer (a proxy's 413 page, a 500) is not shown.
     fetch(form.action, { method: "POST", body: data, credentials: "same-origin" })
       .then(function (res) {
+        if (!showsDropAnswer(res)) throw new Error(String(res.status));
         return res.text().then(function (html) {
           document.open();
           document.write(html);

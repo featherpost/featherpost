@@ -21,3 +21,10 @@ export function uploadForm(data, csrf, files) {
   });
   return data;
 }
+
+/** Whether the answer to a drop is the page to show: the library (2xx,
+ * after its redirect) or its list of refusals (422). Anything else, such
+ * as a proxy's 413 page, is not ours to show. */
+export function showsDropAnswer(res) {
+  return !!res && (res.ok || res.status === 422);
+}

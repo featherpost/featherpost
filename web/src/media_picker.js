@@ -87,6 +87,23 @@ export function tileAction(item, onPick) {
   return { insert: { src: item.url, alt: item.alt ?? "" } };
 }
 
+/**
+ * Which tab shows and what is hidden. Choosing a cover (`choosing`) takes a
+ * stored image only: the library (and its upload), never the Link tab, its
+ * address and alt fields or its Insert button.
+ */
+export function tabView(requested, choosing) {
+  const tab = choosing || requested !== "link" ? "library" : "link";
+  return {
+    tab,
+    hidden: {
+      linkTab: !!choosing,
+      libraryPanel: tab !== "library",
+      linkPanel: tab !== "link",
+    },
+  };
+}
+
 /** Open the image dialog on `tab` ("library" or "link"); false when the
  * page has none. `t` looks up `editor.*` strings. With `onPick(item)` the
  * dialog chooses an image (`title` heads it) and `upload(file)` stores
@@ -122,12 +139,16 @@ function wire(dialog, editor, t) {
   /** While choosing a cover: `{ onPick, upload }`. */
   let choosing = null;
 
-  function select(name, focus) {
+  function select(requested, focus) {
+    const view = tabView(requested, !!choosing);
+    const name = view.tab;
     for (const [k, tabEl] of Object.entries(tabs)) {
       tabEl.setAttribute("aria-selected", String(k === name));
       tabEl.tabIndex = k === name ? 0 : -1;
-      panels[k].hidden = k !== name;
     }
+    tabs.link.hidden = view.hidden.linkTab;
+    panels.library.hidden = view.hidden.libraryPanel;
+    panels.link.hidden = view.hidden.linkPanel;
     if (name === "library" && !state) {
       state = pickerState();
       state.search(search.value);
@@ -210,7 +231,8 @@ function wire(dialog, editor, t) {
   tabs.library.parentElement.addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    const next = e.key === "Home" ? "library" : e.key === "End" ? "link" : tabs.library.tabIndex === 0 ? "link" : "library";
+    const wanted = e.key === "Home" ? "library" : e.key === "End" ? "link" : tabs.library.tabIndex === 0 ? "link" : "library";
+    const next = tabView(wanted, !!choosing).tab;
     select(next, false);
     tabs[next].focus();
   });
@@ -260,6 +282,7 @@ function wire(dialog, editor, t) {
 
   panels.link.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (choosing) return;
     const src = url.value.trim();
     if (!imageAllowed(src)) {
       linkError.textContent = t("tb_image_invalid");
@@ -287,8 +310,6 @@ function wire(dialog, editor, t) {
       done = false;
       choosing = onPick ? { onPick, upload } : null;
       heading.textContent = choosing && title ? title : insertTitle;
-      // Choosing a cover takes a stored image only.
-      tabs.link.hidden = !!choosing;
       fileInput.multiple = !choosing;
       search.value = "";
       status.textContent = "";

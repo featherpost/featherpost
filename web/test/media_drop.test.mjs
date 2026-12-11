@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { carriesFiles, droppedImages, uploadForm } from "../src/media_drop.js";
+import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "../src/media_drop.js";
 
 const file = (name, type) => ({ name, type });
 
@@ -25,4 +25,11 @@ test("the form sends the token first, then each file", () => {
   const a = file("a.png", "image/png");
   uploadForm(data, "tok", [a]);
   assert.deepEqual(sent, [["_csrf", "tok"], ["file", a, "a.png"]]);
+});
+
+test("only the library's own answers to a drop are shown", () => {
+  assert.equal(showsDropAnswer({ ok: true, status: 200 }), true);
+  assert.equal(showsDropAnswer({ ok: false, status: 422 }), true);
+  for (const status of [413, 500, 502, 403]) assert.equal(showsDropAnswer({ ok: false, status }), false);
+  assert.equal(showsDropAnswer(null), false);
 });

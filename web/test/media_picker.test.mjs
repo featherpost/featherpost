@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pickerUrl, pickerState, tileAction } from "../src/media_picker.js";
+import { pickerUrl, pickerState, tileAction, tabView } from "../src/media_picker.js";
 
 const item = (id) => ({ id, url: `/media/${id}`, thumb_url: `/media/${id}`, name: `${id}.png`, alt: "" });
 
@@ -73,4 +73,24 @@ test("a tile inserts the image, or hands the item over when choosing a cover", (
   assert.deepEqual(tileAction({ ...it, alt: undefined }, null), { insert: { src: "/media/5", alt: "" } });
   const onPick = () => {};
   assert.deepEqual(tileAction(it, onPick), { pick: it });
+});
+
+test("tabView shows one panel at a time", () => {
+  assert.deepEqual(tabView("library", false), {
+    tab: "library",
+    hidden: { linkTab: false, libraryPanel: false, linkPanel: true },
+  });
+  assert.deepEqual(tabView("link", false), {
+    tab: "link",
+    hidden: { linkTab: false, libraryPanel: true, linkPanel: false },
+  });
+});
+
+test("tabView keeps a cover choice on the library, without the Link tab", () => {
+  for (const requested of ["library", "link", undefined]) {
+    assert.deepEqual(tabView(requested, true), {
+      tab: "library",
+      hidden: { linkTab: true, libraryPanel: false, linkPanel: true },
+    });
+  }
 });
