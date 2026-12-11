@@ -57,14 +57,18 @@ enum Command {
     /// usage error.
     Restore {
         /// Print the backups (stamp, local time, size, encrypted) and exit.
+        /// Like `--check`, it writes nothing in the data folder, except
+        /// `secrets/drive.json` when Google Drive has no saved connection
+        /// and the sign-in runs first.
         #[arg(long, conflicts_with_all = ["snapshot", "check", "force"])]
         list: bool,
         /// The stamp of the backup to use, as `--list` prints it; the
         /// newest by default.
         #[arg(long, value_name = "STAMP")]
         snapshot: Option<String>,
-        /// Download and verify the backup without writing to the data
-        /// folder.
+        /// Download and verify the backup (every pack's SHA-256, the
+        /// database) without writing to the data folder, except
+        /// `secrets/drive.json` when the Google Drive sign-in runs first.
         #[arg(long, conflicts_with = "force")]
         check: bool,
         /// Move the database and the media, pages and themes folders into
@@ -167,10 +171,12 @@ fn run(command: Command) -> anyhow::Result<()> {
         return healthcheck::run(cfg.bind_addr);
     }
 
-    // While it runs, `fpost restore` cannot take the data folder; while a
-    // restore runs, the server does not start.
+    // While these run, `fpost restore` cannot take the data folder; while a
+    // restore runs, they do not start.
     let _serve_lock = match command {
-        Command::Serve => Some(restore::lock_for_serve(&cfg.data_dir)?),
+        Command::Serve | Command::Migrate | Command::CreateAdmin { .. } => {
+            Some(restore::lock_for_serve(&cfg.data_dir)?)
+        }
         _ => None,
     };
     init_tracing("info,tower_http=info,sqlx=warn");
@@ -246,7 +252,7 @@ fn restore_command(args: RestoreArgs) -> u8 {
 fn restore_message(err: &BackupError) -> String {
     match err {
         BackupError::Passphrase => {
-            "wrong passphrase, or a backup made with another key".to_string()
+            "sai passphrase hoặc bản sao không phải của khóa này".to_string()
         }
         BackupError::PackMissing => {
             "a pack the backup needs is missing at the destination".to_string()
@@ -263,6 +269,10 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
         None if cfg.backup.s3.is_some() => Destination::S3,
         None => Destination::Drive,
     };
+    // An existing blog is refused before any sign-in, download or prompt.
+    if !args.list && !args.check && !args.force {
+        restore::refuse_existing(cfg).map_err(|err| restore_message(&err))?;
+    }
     let remote = open_restore_remote(cfg, destination)?;
     let remote = remote.as_ref();
 
@@ -376,7 +386,7 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
                     "Set BACKUP_PASSPHRASE to this passphrase before starting the blog, or the next backup starts a new, unencrypted chain."
                 );
             }
-            println!("Start the blog with `fpost serve`.");
+            println!("Khởi động blog bằng `fpost serve`");
         }
     }
     Ok(())

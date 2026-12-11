@@ -248,7 +248,7 @@ pub fn lock_for_serve(data_dir: &Path) -> anyhow::Result<DataLock> {
         return Ok(DataLock(file));
     }
     anyhow::bail!(
-        "`fpost restore` is running on this data folder ({LOCK_FILE} is locked); start the server when it has finished"
+        "`fpost restore` is running on this data folder ({LOCK_FILE} is locked); try again when it has finished"
     )
 }
 
@@ -554,6 +554,31 @@ async fn check(
     })
 }
 
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn refusal(in_way: &[PathBuf]) -> Result<(), BackupError> {
+    if in_way.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = in_way.iter().map(|p| file_name(p)).collect();
+    Err(BackupError::Io(format!(
+        "the data folder already holds a blog ({}); run `fpost restore --force` to move it into pre-restore-<stamp>/ first",
+        names.join(", ")
+    )))
+}
+
+/// Refuse early (before any download or passphrase prompt) when the data
+/// folder already holds a blog and `--force` was not given. The restore
+/// checks again under its lock.
+pub fn refuse_existing(cfg: &Config) -> Result<(), BackupError> {
+    refusal(&in_the_way(cfg)?)
+}
+
 /// What a restore would replace: the database files that exist and the
 /// backed-up folders that hold anything.
 fn in_the_way(cfg: &Config) -> io::Result<Vec<PathBuf>> {
@@ -574,9 +599,9 @@ fn in_the_way(cfg: &Config) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
-/// Move `paths` into a new `pre-restore-<stamp>/` folder of the data folder
-/// by rename: nothing is copied or deleted.
-fn move_aside(data_dir: &Path, paths: &[PathBuf], now: Timestamp) -> Result<PathBuf, BackupError> {
+/// A new `pre-restore-<stamp>/` folder in the data folder, for the data a
+/// `--force` restore moves aside (by rename: nothing is copied or deleted).
+fn aside_dir(data_dir: &Path, now: Timestamp) -> Result<PathBuf, BackupError> {
     let base = format!("pre-restore-{}", manifest::stamp(now));
     let mut dir = data_dir.join(&base);
     let mut n = 1;
@@ -590,17 +615,43 @@ fn move_aside(data_dir: &Path, paths: &[PathBuf], now: Timestamp) -> Result<Path
             Err(err) => return Err(err.into()),
         }
     }
-    for path in paths {
-        let name = path.file_name().expect("a database file or a data folder");
-        fs::rename(path, dir.join(name)).map_err(|err| {
-            BackupError::Io(format!(
-                "cannot move {} into {}: {err}",
-                path.display(),
-                dir.display()
-            ))
-        })?;
-    }
     Ok(dir)
+}
+
+/// The first of `<db>-wal`, `-shm` and `-journal` that exists: a database
+/// renamed next to one of them would be read with it.
+fn db_side_file(db: &Path) -> Option<PathBuf> {
+    ["-wal", "-shm", "-journal"]
+        .iter()
+        .map(|side| with_suffix(db, side))
+        .find(|p| p.symlink_metadata().is_ok())
+}
+
+/// The error of a restore that stopped after data was moved into `dir`:
+/// where the old data is, that the data folder may be partly restored,
+/// and what to do next.
+fn after_move_error(
+    dir: &Path,
+    data_dir: &Path,
+    moved: &[String],
+    err: &BackupError,
+) -> BackupError {
+    let cause = match err {
+        BackupError::Io(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let moved = if moved.is_empty() {
+        "nothing yet".to_string()
+    } else {
+        moved.join(", ")
+    };
+    BackupError::Io(format!(
+        "the restore stopped after it began moving the previous data aside: {cause}. \
+         Moved into {dir}: {moved}. Nothing was deleted, but {data} may now hold a partial restore. \
+         Fix the cause and run `fpost restore --force` again, or move the contents of {dir} back into {data}.",
+        dir = dir.display(),
+        data = data_dir.display(),
+    ))
 }
 
 /// Move the staged folders into the data folder. A folder still there is
@@ -630,20 +681,8 @@ async fn restore_into(
     // Held until the function returns, the state rebuild included.
     let _lock = lock_for_restore(&cfg.data_dir)?;
     let in_way = in_the_way(cfg)?;
-    if !in_way.is_empty() && !opts.force {
-        let names: Vec<String> = in_way
-            .iter()
-            .map(|p| {
-                p.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect();
-        return Err(BackupError::Io(format!(
-            "the data folder already holds a blog ({}); run `fpost restore --force` to move it into pre-restore-<stamp>/ first",
-            names.join(", ")
-        )));
+    if !opts.force {
+        refusal(&in_way)?;
     }
 
     let scratch = Scratch::at(cfg.tmp_dir().join("restore"))?;
@@ -675,10 +714,37 @@ async fn restore_into(
     let moved_to = if in_way.is_empty() {
         None
     } else {
-        Some(move_aside(&cfg.data_dir, &in_way, Timestamp::now())?)
+        Some(aside_dir(&cfg.data_dir, Timestamp::now())?)
     };
-    place(&staging, &cfg.data_dir)?;
-    fs::rename(&restoring, &cfg.database_path)?;
+    let mut moved: Vec<String> = Vec::new();
+    let mut swap = || -> Result<(), BackupError> {
+        if let Some(dir) = &moved_to {
+            for (i, path) in in_way.iter().enumerate() {
+                fail_point(&format!("move:{i}"))?;
+                let name = file_name(path);
+                fs::rename(path, dir.join(&name)).map_err(|err| {
+                    BackupError::Io(format!("cannot move {}: {err}", path.display()))
+                })?;
+                moved.push(name);
+            }
+        }
+        fail_point("place")?;
+        place(&staging, &cfg.data_dir)?;
+        if let Some(side) = db_side_file(&cfg.database_path) {
+            return Err(BackupError::Io(format!(
+                "{} is next to the database path; move it away and restore again",
+                side.display()
+            )));
+        }
+        fs::rename(&restoring, &cfg.database_path)?;
+        Ok(())
+    };
+    if let Err(err) = swap() {
+        return Err(match &moved_to {
+            Some(dir) => after_move_error(dir, &cfg.data_dir, &moved, &err),
+            None => err,
+        });
+    }
     partial.armed = false;
     drop(scratch);
     let bytes =
@@ -695,7 +761,7 @@ async fn restore_into(
     if let Err(err) = &rebuilt {
         // Without the records, the next backup must not trust the old ones:
         // it starts a new chain and sends every file again.
-        if let Err(reset) = forget_chain(&db).await {
+        if let Err(reset) = forget_chain(&db, opts.destination).await {
             tracing::error!(error = %format!("{reset:#}"), "cannot reset the backup chain");
         }
         tracing::warn!(error = %format!("{err:#}"), "cannot rebuild the backup records");
@@ -716,9 +782,12 @@ async fn restore_into(
     })
 }
 
-async fn forget_chain(db: &Db) -> anyhow::Result<()> {
+/// After a failed rebuild: forget the destination's objects (retention
+/// then deletes nothing it cannot account for), the sent files and the
+/// chain, so the next backup starts a new chain.
+async fn forget_chain(db: &Db, destination: Destination) -> anyhow::Result<()> {
     let mut tx = db.write.begin().await?;
-    repo::backups::clear_sent_files(&mut *tx).await?;
+    repo::backups::forget_destination(&mut tx, destination.code()).await?;
     repo::settings::delete(&mut *tx, CHAIN_KEY).await?;
     tx.commit().await?;
     Ok(())
@@ -756,20 +825,23 @@ pub async fn rebuild_state(
         .collect();
     entries.sort_by(|a, b| (a.1, &a.2.name).cmp(&(b.1, &b.2.name)));
 
-    // Every manifest: the restored one as it is, the others read again.
+    // Every manifest: the restored one as it is, the others read again and
+    // reduced to their snapshot and packs (their file lists can be long).
     let scratch = Scratch::outside("rebuild")?;
-    let mut readable: Vec<(&str, Manifest)> = Vec::new();
+    let mut readable: Vec<(&str, Described)> = Vec::new();
     let mut unreadable: HashSet<&str> = HashSet::new();
     for (kind, stamp, entry) in &entries {
         if *kind != Kind::Manifest {
             continue;
         }
         if *stamp == restored.stamp {
-            readable.push((&entry.name, restored.clone()));
+            readable.push((&entry.name, Described::of(restored)));
             continue;
         }
         match blocking(|| read_manifest(remote, entry, scratch.path(), passphrase)) {
-            Ok(m) if m.key_id == restored.key_id => readable.push((&entry.name, m)),
+            Ok(m) if m.key_id == restored.key_id => {
+                readable.push((&entry.name, Described::of(&m)));
+            }
             Ok(_) | Err(BackupError::Passphrase | BackupError::Integrity(_)) => {
                 unreadable.insert(&entry.name);
             }
@@ -888,6 +960,23 @@ pub async fn rebuild_state(
     Ok(())
 }
 
+/// The parts of a readable manifest the rebuild needs.
+struct Described {
+    stamp: String,
+    snapshot: ObjRef,
+    packs: Vec<ObjRef>,
+}
+
+impl Described {
+    fn of(m: &Manifest) -> Self {
+        Self {
+            stamp: m.stamp.clone(),
+            snapshot: m.snapshot.clone(),
+            packs: m.packs.clone(),
+        }
+    }
+}
+
 /// What the run that made `m` sent: its own packs, the snapshot and the
 /// manifest.
 fn sent_by(m: &Manifest, listing: &[RemoteEntry]) -> RunCounts {
@@ -995,6 +1084,16 @@ fn code_from(line: &str, state: &str) -> Result<String, BackupError> {
         })
 }
 
+/// A failure injected by a test at a named step of the final moves.
+fn fail_point(at: &str) -> Result<(), BackupError> {
+    #[cfg(test)]
+    if tests::FAIL_AT.with(|c| c.borrow().as_deref() == Some(at)) {
+        return Err(BackupError::Io(format!("injected failure at {at}")));
+    }
+    let _ = at;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
@@ -1010,6 +1109,12 @@ mod tests {
     use crate::services::backup::run::{RunKind, RunOutcome, run};
 
     const PASS: &str = "a passphrase of words";
+
+    thread_local! {
+        /// The step [`fail_point`] fails at.
+        pub(super) static FAIL_AT: std::cell::RefCell<Option<String>> =
+            const { std::cell::RefCell::new(None) };
+    }
 
     fn success(outcome: &RunOutcome) -> String {
         match outcome {
@@ -1275,6 +1380,101 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(rows, ["ok"]);
+    }
+
+    /// A `--force` restore over an old blog (db, -wal, media) whose final
+    /// moves fail at `at`; returns the error text.
+    async fn failing_force(at: &str) -> (tempfile::TempDir, Config, String) {
+        let f = Fixture::new().await;
+        f.write("media/ab/1.jpg", b"one");
+        success(&f.run(RunKind::Manual, 0).await);
+        let b = tempfile::tempdir().unwrap();
+        let cfg = cfg_b(b.path(), None);
+        std::fs::create_dir_all(cfg.data_dir.join("media")).unwrap();
+        std::fs::write(&cfg.database_path, b"old db").unwrap();
+        std::fs::write(with_suffix(&cfg.database_path, "-wal"), b"old wal").unwrap();
+        std::fs::write(cfg.data_dir.join("media/old.jpg"), b"old").unwrap();
+        FAIL_AT.with(|c| *c.borrow_mut() = Some(at.to_string()));
+        let options = RestoreOptions {
+            force: true,
+            ..opts()
+        };
+        let result = restore(&cfg, &remote_of(&f), None, &options).await;
+        FAIL_AT.with(|c| *c.borrow_mut() = None);
+        (b, cfg.clone(), result.unwrap_err().to_string())
+    }
+
+    fn aside_of(cfg: &Config) -> PathBuf {
+        let dirs: Vec<PathBuf> = std::fs::read_dir(&cfg.data_dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| file_name(p).starts_with("pre-restore-"))
+            .collect();
+        assert_eq!(dirs.len(), 1, "{dirs:?}");
+        dirs[0].clone()
+    }
+
+    #[tokio::test]
+    async fn failure_after_moving_aside_says_where_the_old_data_is() {
+        let (_b, cfg, err) = failing_force("place").await;
+        let aside = aside_of(&cfg);
+        assert!(err.contains(&aside.display().to_string()), "{err}");
+        assert!(err.contains("partial restore"), "{err}");
+        assert!(err.contains("fpost restore --force"), "{err}");
+        assert!(
+            err.contains("featherpost.db, featherpost.db-wal, media"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read(aside.join("featherpost.db")).unwrap(),
+            b"old db"
+        );
+        assert_eq!(
+            std::fs::read(aside.join("featherpost.db-wal")).unwrap(),
+            b"old wal"
+        );
+        assert_eq!(std::fs::read(aside.join("media/old.jpg")).unwrap(), b"old");
+        assert!(!restoring(&cfg).exists());
+        assert!(!cfg.tmp_dir().join("restore").exists());
+    }
+
+    #[tokio::test]
+    async fn failure_while_moving_aside_names_what_moved() {
+        // The second item (the -wal) does not move.
+        let (_b, cfg, err) = failing_force("move:1").await;
+        let aside = aside_of(&cfg);
+        assert!(err.contains(&aside.display().to_string()), "{err}");
+        assert!(err.contains(": featherpost.db. "), "{err}");
+        assert_eq!(
+            std::fs::read(aside.join("featherpost.db")).unwrap(),
+            b"old db"
+        );
+        // What did not move is where it was.
+        assert_eq!(
+            std::fs::read(with_suffix(&cfg.database_path, "-wal")).unwrap(),
+            b"old wal"
+        );
+        assert_eq!(
+            std::fs::read(cfg.data_dir.join("media/old.jpg")).unwrap(),
+            b"old"
+        );
+        assert!(!restoring(&cfg).exists());
+    }
+
+    #[tokio::test]
+    async fn refuse_existing_checks_without_a_lock() {
+        let b = tempfile::tempdir().unwrap();
+        let cfg = cfg_b(b.path(), None);
+        refuse_existing(&cfg).unwrap();
+        std::fs::create_dir_all(cfg.data_dir.join("pages")).unwrap();
+        refuse_existing(&cfg).unwrap();
+        std::fs::write(cfg.data_dir.join("pages/p.html"), b"p").unwrap();
+        assert!(
+            refuse_existing(&cfg)
+                .unwrap_err()
+                .to_string()
+                .contains("--force")
+        );
     }
 
     /// Replace the first pack of `stamp` with a zip of `entries` and point

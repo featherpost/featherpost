@@ -102,7 +102,10 @@ async fn restore_lists_checks_restores_and_refuses() {
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(stdout.contains(&stamp), "{stdout}");
-    assert!(stdout.contains("fpost serve"), "{stdout}");
+    assert!(
+        stdout.contains("Khởi động blog bằng `fpost serve`"),
+        "{stdout}"
+    );
     assert_eq!(std::fs::read(data.join("media/ab/1.jpg")).unwrap(), b"jpeg");
     assert!(data.join("featherpost.db").exists());
 
@@ -148,7 +151,10 @@ async fn restore_of_an_encrypted_backup_needs_the_passphrase() {
     );
     let (_, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr.contains("wrong passphrase"), "{stderr}");
+    assert!(
+        stderr.contains("sai passphrase hoặc bản sao không phải của khóa này"),
+        "{stderr}"
+    );
     assert!(!stderr.contains("not the right one"));
     assert!(!data.join("featherpost.db").exists());
 
@@ -156,6 +162,13 @@ async fn restore_of_an_encrypted_backup_needs_the_passphrase() {
     let (_, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(data.join("featherpost.db").exists());
+
+    // An existing blog is refused before the passphrase is asked for.
+    let out = fpost(&data, &remote, &["restore"], &[]);
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("--force"), "{stderr}");
+    assert!(!stderr.contains("BACKUP_PASSPHRASE"), "{stderr}");
 }
 
 #[test]
@@ -173,11 +186,22 @@ fn restore_usage_errors_exit_2() {
 
 #[test]
 fn serve_refuses_while_restore_lock_held() {
+    for args in [
+        &["serve"][..],
+        &["migrate"],
+        &["create-admin", "--username", "a@b.test"],
+    ] {
+        refuses_while_locked(args);
+    }
+}
+
+fn refuses_while_locked(args: &[&str]) {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("b");
     let _held = lock_for_restore(&data).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fpost"))
-        .arg("serve")
+        .args(args)
+        .stdin(Stdio::null())
         .env("DATA_DIR", &data)
         .env("DEPLOY_MODE", "local")
         .env("BIND_ADDR", "127.0.0.1:0")
@@ -193,14 +217,14 @@ fn serve_refuses_while_restore_lock_held() {
         }
         if Instant::now() > deadline {
             child.kill().unwrap();
-            panic!("serve started while the restore lock was held");
+            panic!("{args:?} started while the restore lock was held");
         }
         std::thread::sleep(Duration::from_millis(50));
     };
     let out = child.wait_with_output().unwrap();
-    assert_eq!(status.code(), Some(1));
+    assert_eq!(status.code(), Some(1), "{args:?}");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("fpost restore"), "{stderr}");
+    assert!(stderr.contains("fpost restore"), "{args:?}: {stderr}");
     // Nothing was created: the server stopped before opening the database.
     assert!(!data.join("featherpost.db").exists());
 }
