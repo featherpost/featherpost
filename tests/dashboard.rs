@@ -95,7 +95,7 @@ async fn overview_counts_by_status() {
     let gone = published(&e, "gone").await;
     posts::trash(&e.db, &e.user, gone).await.unwrap();
 
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"))
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"), None)
         .await
         .unwrap();
     assert_eq!((o.published, o.drafts, o.scheduled, o.trash), (3, 2, 1, 1));
@@ -109,10 +109,10 @@ async fn published_this_month_uses_site_time_zone() {
     let now = ts("2026-12-05T00:00:00Z");
 
     let vn = TimeZone::get("Asia/Ho_Chi_Minh").unwrap();
-    let o = dashboard::overview(&e.db, &vn, now).await.unwrap();
+    let o = dashboard::overview(&e.db, &vn, now, None).await.unwrap();
     assert_eq!(o.published_this_month, 1);
 
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, now)
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, now, None)
         .await
         .unwrap();
     assert_eq!(o.published_this_month, 0);
@@ -131,7 +131,7 @@ async fn published_this_month_ignores_trashed_posts() {
         .await
         .unwrap();
 
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, now)
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, now, None)
         .await
         .unwrap();
     assert_eq!((o.published, o.published_this_month, o.trash), (1, 1, 1));
@@ -149,7 +149,7 @@ async fn month_start_in_a_zone_whose_midnight_is_skipped() {
     set(&e, "published_at", after, "2023-10-01T04:00:00.000Z").await;
 
     let tz = TimeZone::get("America/Asuncion").unwrap();
-    let o = dashboard::overview(&e.db, &tz, ts("2023-10-15T12:00:00Z"))
+    let o = dashboard::overview(&e.db, &tz, ts("2023-10-15T12:00:00Z"), None)
         .await
         .unwrap();
     assert_eq!(o.published_this_month, 1);
@@ -163,7 +163,7 @@ async fn next_scheduled_is_the_earliest() {
     let trashed = scheduled(&e, "trashed", "2027-01-01T00:00:00Z").await;
     posts::trash(&e.db, &e.user, trashed).await.unwrap();
 
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"))
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"), None)
         .await
         .unwrap();
     assert_eq!(o.scheduled, 2);
@@ -195,7 +195,7 @@ async fn recent_is_five_newest_without_trash() {
     // be the newest if it were not excluded.
     set(&e, "updated_at", trashed, "2026-12-09T00:00:00.000Z").await;
 
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-10T00:00:00Z"))
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-10T00:00:00Z"), None)
         .await
         .unwrap();
     let got: Vec<i64> = o.recent.iter().map(|p| p.id).collect();
@@ -206,7 +206,7 @@ async fn recent_is_five_newest_without_trash() {
 #[tokio::test]
 async fn empty_blog_overview() {
     let e = env().await;
-    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"))
+    let o = dashboard::overview(&e.db, &TimeZone::UTC, ts("2026-12-05T00:00:00Z"), None)
         .await
         .unwrap();
     assert_eq!(

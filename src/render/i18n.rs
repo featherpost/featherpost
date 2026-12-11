@@ -74,6 +74,31 @@ pub fn format_bytes(locale: Locale, bytes: u64) -> String {
     }
 }
 
+/// `used / total` in one unit for the dashboard tile (`32,8 / 40 GB`): GB
+/// with one decimal, a trailing `.0` dropped, else whole MB.
+pub fn format_bytes_pair(locale: Locale, used: u64, total: u64) -> String {
+    const MB: u64 = 1_000_000;
+    const GB: u64 = 1_000_000_000;
+    let text = if total >= GB {
+        let tenths = |b: u64| (b + GB / 20) / (GB / 10);
+        let num = |t: u64| {
+            if t.is_multiple_of(10) {
+                (t / 10).to_string()
+            } else {
+                format!("{}.{}", t / 10, t % 10)
+            }
+        };
+        format!("{} / {} GB", num(tenths(used)), num(tenths(total)))
+    } else {
+        let mb = |b: u64| (b + MB / 2) / MB;
+        format!("{} / {} MB", mb(used), mb(total))
+    };
+    match locale {
+        Locale::Vi => text.replace('.', ","),
+        Locale::En => text,
+    }
+}
+
 /// Fill each `{name}` in `template` with `value(name)`, in one pass: a
 /// filled value is never scanned again, so a value holding `{x}` stays as
 /// it is. A placeholder `value` does not know is left untouched.
@@ -158,6 +183,22 @@ pub fn negotiate(accept_language: Option<&str>) -> Locale {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pair_shares_a_unit() {
+        assert_eq!(
+            super::format_bytes_pair(Locale::Vi, 32_800_000_000, 40_000_000_000),
+            "32,8 / 40 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 32_800_000_000, 40_000_000_000),
+            "32.8 / 40 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 300_000_000, 500_000_000),
+            "300 / 500 MB"
+        );
+    }
+
     #[test]
     fn format_bytes_uses_decimal_units_and_the_locale_separator() {
         assert_eq!(super::format_bytes(Locale::Vi, 7_200_000_000), "7,2 GB");

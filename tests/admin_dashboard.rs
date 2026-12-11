@@ -137,3 +137,78 @@ async fn recent_rows_show_updated_at_even_when_scheduled() {
     // The next scheduled time stays in the Scheduled card.
     assert!(body.contains(&format!("datetime=\"{scheduled_at}\"")));
 }
+
+// ---- Storage tile, banner and menu percent ----
+
+use featherpost::services::storage::DiskUsage;
+
+const VI_HDR: &[(&str, &[u8])] = &[("accept-language", b"vi")];
+
+/// Measure the disk at `percent` of 40 GB used.
+async fn measure_at(app: &TestApp, percent: u64) {
+    let total = 40_000_000_000u64;
+    let used = total / 100 * percent;
+    *app.state.disk_probe.write().unwrap() = Some(DiskUsage::new(total, total - used));
+    featherpost::jobs::storage::tick(&app.state).await.unwrap();
+}
+
+/// The sidebar's "Lưu trữ" percent chip, if any.
+fn nav_level(body: &str) -> Option<String> {
+    body.split("<span class=\"nav-level ")
+        .nth(1)
+        .map(|rest| rest.split("</span>").next().unwrap().to_string())
+}
+
+#[tokio::test]
+async fn warning_shows_tile_banner_and_menu_percent() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 82).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", VI_HDR).await;
+    assert!(body.contains("Dung lượng"), "{body}");
+    assert!(body.contains("82%"));
+    assert!(body.contains("32,8 / 40 GB"));
+    assert!(body.contains("href=\"/admin/storage\""));
+    assert!(body.contains("Ổ đĩa đã dùng 82%. Còn 7,2 GB. Upload sẽ bị khóa khi đạt 95%."));
+    let chip = nav_level(&body).expect("sidebar percent");
+    assert!(chip.starts_with("level-warning\">82%"), "{chip}");
+    let (_, _, more) = get_signed_in(&app, HOST, "/admin/more", VI_HDR).await;
+    assert!(nav_level(&more).unwrap().starts_with("level-warning\">82%"));
+}
+
+#[tokio::test]
+async fn ok_level_has_no_banner_and_no_menu_percent() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 50).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", VI_HDR).await;
+    assert!(body.contains("50%"));
+    assert!(!body.contains("storage-banner"));
+    assert!(nav_level(&body).is_none());
+    let (_, _, more) = get_signed_in(&app, HOST, "/admin/more", VI_HDR).await;
+    assert!(nav_level(&more).is_none());
+}
+
+#[tokio::test]
+async fn blocked_level_shows_the_locked_banner() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 96).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", VI_HDR).await;
+    assert!(body.contains("Upload đang bị khóa"), "{body}");
+    assert!(nav_level(&body).unwrap().starts_with("level-blocked\">96%"));
+}
+
+#[tokio::test]
+async fn no_snapshot_shows_measuring() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", VI_HDR).await;
+    assert!(body.contains("Đang đo…"), "{body}");
+    assert!(!body.contains("storage-banner"));
+    assert!(nav_level(&body).is_none());
+}
+
+#[tokio::test]
+async fn english_uses_the_dot_separator() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 82).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", &[("accept-language", b"en")]).await;
+    assert!(body.contains("32.8 / 40 GB"), "{body}");
+}

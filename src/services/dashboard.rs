@@ -6,6 +6,7 @@ use crate::db::{self, Db};
 use crate::repo;
 use crate::services::ServiceError;
 use crate::services::posts::PostListItem;
+use crate::services::storage::{Level, Snapshot};
 
 const RECENT_POSTS: i64 = 5;
 
@@ -21,14 +22,41 @@ pub struct Overview {
     pub trash: i64,
     /// Five most recently updated non-trashed posts, newest first.
     pub recent: Vec<PostListItem>,
+    /// The disk, from the cached snapshot; `None` before the first reading.
+    pub storage: Option<StorageTile>,
+}
+
+/// The disk numbers the dashboard, the sidebar and the phone menu show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct StorageTile {
+    /// Whole percent used (floored).
+    pub percent: u8,
+    pub used: u64,
+    pub total: u64,
+    pub free: u64,
+    pub level: Level,
+}
+
+impl StorageTile {
+    pub fn from_snapshot(snap: &Snapshot) -> Self {
+        Self {
+            percent: snap.disk.percent(),
+            used: snap.disk.used,
+            total: snap.disk.total,
+            free: snap.disk.free,
+            level: snap.level,
+        }
+    }
 }
 
 /// The dashboard data. "This month" starts at midnight on the first day of
-/// `now`'s month in the site time zone `tz`.
+/// `now`'s month in the site time zone `tz`. `snapshot` is the cached disk
+/// reading (no I/O here).
 pub async fn overview(
     db: &Db,
     tz: &jiff::tz::TimeZone,
     now: jiff::Timestamp,
+    snapshot: Option<&Snapshot>,
 ) -> Result<Overview, ServiceError> {
     let first = tz
         .to_datetime(now)
@@ -46,5 +74,6 @@ pub async fn overview(
         next_scheduled_at: counts.next_scheduled_at,
         trash: counts.trash,
         recent,
+        storage: snapshot.map(StorageTile::from_snapshot),
     })
 }

@@ -133,6 +133,20 @@ pub(crate) async fn render_page(
             }),
         None => 0,
     };
+    // The disk share next to "Lưu trữ", from the cached reading (no disk
+    // access); shown from the warning level up.
+    let storage_nav = match page.user {
+        Some(_) => crate::services::storage::cached(&state.storage_parts())
+            .await
+            .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
+            .map(|snap| {
+                context! {
+                    percent => snap.disk.percent(),
+                    level => snap.level.code(),
+                }
+            }),
+        None => None,
+    };
     let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
     let user = page.user.map(|u| {
         let initial: String = u
@@ -157,6 +171,7 @@ pub(crate) async fn render_page(
             user => user,
             csrf => page.csrf,
             unread => unread,
+            storage_nav => storage_nav,
             ..page.extra
         },
     )?;
