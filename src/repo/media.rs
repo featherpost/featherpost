@@ -103,7 +103,8 @@ pub async fn add_refs(
 }
 
 /// Drop the references of post `post_id`, then delete the media rows it
-/// used that no other post uses; returns the paths of the deleted rows.
+/// used that no other post uses (in a revision or as its cover); returns
+/// the paths of the deleted rows.
 pub async fn release_post(
     conn: &mut SqliteConnection,
     post_id: i64,
@@ -307,9 +308,9 @@ pub async fn by_paths(
 
 /// SQL condition: the media row `m` is used by a post (a reference from
 /// any revision, trashed posts included, or a cover). The library queries
-/// below are built from this and other constant fragments only; values
-/// are always bound.
-const USED: &str = "(EXISTS (SELECT 1 FROM post_media pm WHERE pm.media_id = m.id) \
+/// below (and the cleanup tools' in `repo::cleanup`) are built from this
+/// and other constant fragments only; values are always bound.
+pub(crate) const USED: &str = "(EXISTS (SELECT 1 FROM post_media pm WHERE pm.media_id = m.id) \
      OR EXISTS (SELECT 1 FROM posts p WHERE p.cover_media_id = m.id))";
 
 /// A media row as the library shows it.
@@ -493,15 +494,23 @@ pub async fn id_by_sha256(
         .context("cannot read media by hash")
 }
 
-/// Delete media `id` unless a post uses it; returns its path, or `None`
-/// when it was used (or gone: check with [`library_row`] first).
-pub async fn delete_unused(conn: &mut SqliteConnection, id: i64) -> anyhow::Result<Option<String>> {
+/// Delete media `id` unless a post uses it ([`USED`]) and, with `before`
+/// (the stored RFC 3339 form), only when it was created before then;
+/// returns its path, or `None` when it was kept (or gone: check with
+/// [`library_row`] first). One statement: the check and the delete are
+/// atomic.
+pub async fn delete_unused(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    before: Option<&str>,
+) -> anyhow::Result<Option<String>> {
     sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM media WHERE id = ? AND NOT EXISTS \
+        "DELETE FROM media WHERE id = ?1 AND (?2 IS NULL OR created_at < ?2) AND NOT EXISTS \
          (SELECT 1 FROM media m WHERE m.id = media.id AND {USED}) RETURNING path"
     )))
     .bind(id)
-    .fetch_optional(&mut *conn)
+    .bind(before)
+    .fetch_optional(db)
     .await
     .with_context(|| format!("cannot delete media {id}"))
 }

@@ -4,6 +4,9 @@
 use anyhow::Context;
 use sqlx::{SqliteConnection, SqliteExecutor};
 
+/// "The image is used" (a revision of any post, or a cover): the one rule.
+use crate::repo::media::USED as MEDIA_USED;
+
 /// One cleanup run.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct Run {
@@ -231,11 +234,6 @@ const MEDIA_BYTES: &str = "(m.size_bytes + COALESCE((\
          CASE WHEN json_valid(m.variants) THEN m.variants ELSE '[]' END) AS v\
      ), 0))";
 
-/// Media row `m` is used by a post: in a revision (any post, trashed or
-/// not) or as a cover.
-const MEDIA_USED: &str = "(EXISTS (SELECT 1 FROM post_media pm WHERE pm.media_id = m.id) \
-     OR EXISTS (SELECT 1 FROM posts p WHERE p.cover_media_id = m.id))";
-
 /// An unused media row (tool "Unused images").
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct UnusedMedia {
@@ -272,25 +270,6 @@ pub async fn unused_media_bytes(db: impl SqliteExecutor<'_>, before: &str) -> an
     .fetch_one(db)
     .await
     .context("cannot sum the unused media")
-}
-
-/// Delete media `id` if it still qualifies as unused (created before
-/// `before`, no post uses it); returns its path, `None` when it does not
-/// (or is gone). One statement: the check and the delete are atomic.
-pub async fn delete_unused_before(
-    db: impl SqliteExecutor<'_>,
-    id: i64,
-    before: &str,
-) -> anyhow::Result<Option<String>> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "DELETE FROM media WHERE id = ? AND created_at < ? AND NOT EXISTS \
-         (SELECT 1 FROM media m WHERE m.id = media.id AND {MEDIA_USED}) RETURNING path"
-    )))
-    .bind(id)
-    .bind(before)
-    .fetch_optional(db)
-    .await
-    .with_context(|| format!("cannot delete unused media {id}"))
 }
 
 /// A trashed post with what purging it frees.

@@ -5,7 +5,8 @@
 //! The run deletes the row, the original and its variants, as the library
 //! delete does, but without its per-item audit (the run's one
 //! `storage.unused_images` entry covers it). The rule is checked again in
-//! the delete statement itself.
+//! the delete statement itself (`repo::media::delete_unused`, the library
+//! delete's own statement, with the age cutoff).
 
 use std::path::Path;
 
@@ -70,8 +71,7 @@ pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Ou
         return Ok(Outcome::Skipped);
     };
     let parts = state.cleanup_parts();
-    let Some(path) = repo::cleanup::delete_unused_before(&parts.db.write, id, &cutoff()).await?
-    else {
+    let Some(path) = repo::media::delete_unused(&parts.db.write, id, Some(&cutoff())).await? else {
         return Ok(Outcome::Skipped);
     };
     let freed = files_bytes(&parts.media_dir, &path).await;

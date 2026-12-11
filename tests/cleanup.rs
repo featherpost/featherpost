@@ -335,6 +335,33 @@ async fn the_trash_size_counts_images_only_that_post_uses_covers_included() {
 }
 
 #[tokio::test]
+async fn purging_a_post_keeps_an_image_another_post_has_as_cover() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let (shared, path) = image(&app, 10, 30).await;
+    let post = post_using(&app, "Trashed", &path).await;
+    // Another post shows it as its cover only (no `post_media` row).
+    let other = posts::create(&app.db, &user).await.unwrap();
+    exec(
+        &app,
+        &format!("UPDATE posts SET cover_media_id = {shared} WHERE id = {other}"),
+    )
+    .await;
+    posts::trash(&app.db, &user, post).await.unwrap();
+    posts::purge(&app.db, &pages_dir(&app), &media_dir(&app), &user, post)
+        .await
+        .unwrap();
+    assert!(
+        repo::posts::find(&app.db.read, post)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM media").await, 1);
+    assert!(media_dir(&app).join(&path).exists());
+}
+
+#[tokio::test]
 async fn a_post_restored_before_the_run_is_skipped_and_intact() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;
