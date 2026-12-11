@@ -835,6 +835,7 @@
 "storage.recompress_lost" = "Không lấy lại được ảnh gốc."
 "storage.recompress_warning" = "Mỗi ảnh được thu về rộng tối đa 2560 px, giữ định dạng (JPEG chất lượng 85, PNG nén lại). Các bản cho người đọc (640, 1280, 1920 px) giữ nguyên, bài viết không đổi gì."
 "storage.recompress_note" = "Chạy nền, một ảnh một lần. Mỗi lần nén được ghi vào nhật ký thao tác."
+"storage.recompress_note_icc" = "bỏ qua: ảnh WebP có hồ sơ màu (ICC), nén lại sẽ làm mất"
 "storage.recompress_too_large" = "bỏ qua: quá lớn để giải mã"
 "storage.resize_to" = "{w} × {h} → {to} px"
 "storage.keep_size" = "{w} × {h} · giữ kích thước"

@@ -649,3 +649,111 @@ async fn a_row_left_stale_after_the_rename_is_corrected_to_its_file() {
         0
     );
 }
+
+/// A made-up ICC profile: the bytes only have to survive the round trip.
+fn icc_bytes() -> Vec<u8> {
+    (0..600u32).map(|i| (i * 7 % 251) as u8).collect()
+}
+
+/// The ICC profile a `format` file carries.
+fn icc_of(bytes: &[u8], format: image::ImageFormat) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_decoder()
+        .unwrap();
+    decoder.icc_profile().unwrap()
+}
+
+#[tokio::test]
+async fn a_jpeg_keeps_its_colour_profile() {
+    let app = app_with(&[]).await;
+    let img = picture(4000, 3000, 24, 7);
+    let mut original = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut original, 92);
+    encoder.set_icc_profile(icc_bytes()).unwrap();
+    encoder
+        .write_image(img.as_raw(), 4000, 3000, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    assert_eq!(
+        icc_of(&original, image::ImageFormat::Jpeg),
+        Some(icc_bytes())
+    );
+    let (id, path) = store(&app, &original, "jpg", "image/jpeg", (4000, 3000)).await;
+
+    let (status, done, _, _, error) = run(&app, &[id]).await;
+    assert_eq!((status.as_str(), done), ("done", 1), "{error:?}");
+    let stored = std::fs::read(media_dir(&app).join(&path)).unwrap();
+    assert!(stored.len() < original.len());
+    assert_eq!(
+        icc_of(&stored, image::ImageFormat::Jpeg),
+        Some(icc_bytes()),
+        "the same profile bytes"
+    );
+}
+
+#[tokio::test]
+async fn a_png_keeps_its_colour_profile() {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let app = app_with(&[]).await;
+    let img = picture(1200, 1000, 4, 2);
+    let mut original = Vec::new();
+    let mut encoder =
+        PngEncoder::new_with_quality(&mut original, CompressionType::Fast, FilterType::NoFilter);
+    encoder.set_icc_profile(icc_bytes()).unwrap();
+    encoder
+        .write_image(img.as_raw(), 1200, 1000, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    assert!(original.len() as u64 > 2 * MIB);
+    let (id, path) = store(&app, &original, "png", "image/png", (1200, 1000)).await;
+
+    let (status, done, _, _, error) = run(&app, &[id]).await;
+    assert_eq!((status.as_str(), done), ("done", 1), "{error:?}");
+    let stored = std::fs::read(media_dir(&app).join(&path)).unwrap();
+    assert!(stored.len() < original.len());
+    assert_eq!(icc_of(&stored, image::ImageFormat::Png), Some(icc_bytes()));
+}
+
+#[tokio::test]
+async fn a_webp_with_a_colour_profile_cannot_be_ticked_and_is_skipped() {
+    let app = app_with(&[]).await;
+    // Lossless and wider than 2560 px, with an ICC profile.
+    let img = image::RgbImage::from_fn(2700, 60, |x, y| {
+        image::Rgb([(x % 251) as u8, (y * 3) as u8, ((x + y) % 7) as u8])
+    });
+    let mut original = Vec::new();
+    let mut encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut original);
+    encoder.set_icc_profile(icc_bytes()).unwrap();
+    encoder
+        .write_image(img.as_raw(), 2700, 60, image::ExtendedColorType::Rgb8)
+        .unwrap();
+    assert_eq!(
+        icc_of(&original, image::ImageFormat::WebP),
+        Some(icc_bytes())
+    );
+    let (id, path) = store(&app, &original, "webp", "image/webp", (2700, 60)).await;
+
+    let preview = cleanup::preview(&app.state, Tool::Recompress)
+        .await
+        .unwrap();
+    assert_eq!(preview.items.len(), 1);
+    let item = &preview.items[0];
+    assert!(!item.tickable && !item.ticked);
+    assert_eq!(item.note.as_deref(), Some("storage.recompress_note_icc"));
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin/storage/recompress", VI).await;
+    assert!(
+        !body.contains("storage.recompress_note_icc"),
+        "translated: {body}"
+    );
+
+    // Posted anyway: skipped, the file untouched.
+    let (status, done, skipped, _, error) = run(&app, &[id]).await;
+    assert_eq!(
+        (status.as_str(), done, skipped),
+        ("done", 0, 1),
+        "{error:?}"
+    );
+    assert_eq!(
+        std::fs::read(media_dir(&app).join(&path)).unwrap(),
+        original
+    );
+}

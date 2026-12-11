@@ -89,6 +89,10 @@ pub(crate) enum Skip {
     Decode,
     /// The picture is 640 px wide or less.
     Small,
+    /// A WebP that carries an ICC colour profile: the WebP encoder cannot
+    /// write one back, so it is not recompressed (Recompress large
+    /// originals only; the variant job never returns it).
+    ColourProfile,
 }
 
 impl Skip {
@@ -99,6 +103,7 @@ impl Skip {
             Self::TooManyPixels => "too_many_pixels",
             Self::Decode => "decode",
             Self::Small => "small",
+            Self::ColourProfile => "colour_profile",
         }
     }
 }
@@ -432,6 +437,8 @@ impl Shrink {
 ///   keeps its size, which also covers turning it upright and the
 ///   encoder) is over the budget.
 /// - `Decode`: the header cannot be read.
+/// - `ColourProfile`: a WebP with an ICC profile, which a WebP encoded
+///   again would lose.
 ///
 /// A leading part of the file is enough when it holds the whole header.
 pub(crate) fn decodable(
@@ -455,10 +462,13 @@ pub(crate) fn decodable(
         (up_w, up_h)
     };
     let stored = if turned { (to_h, to_w) } else { (to_w, to_h) };
-    let decoder = decoder(format, bytes, budget)?;
+    let mut decoder = decoder(format, bytes, budget)?;
     let (dw, dh) = decoder.dimensions();
     if work_peak(dw, dh, decoder.color_type(), stored) > budget.work_bytes {
         return Err(Skip::TooManyPixels);
+    }
+    if format == ImageFormat::Webp && has_profile(decoder.icc_profile()) {
+        return Err(Skip::ColourProfile);
     }
     Ok(Shrink {
         w: up_w,
@@ -468,11 +478,28 @@ pub(crate) fn decodable(
     })
 }
 
+/// Whether a decoder's answer holds an ICC profile.
+fn has_profile(icc: image::ImageResult<Option<Vec<u8>>>) -> bool {
+    icc.ok().flatten().is_some_and(|icc| !icc.is_empty())
+}
+
+/// The ICC colour profile `bytes` (a `format` file) carries, if any.
+fn icc_profile(format: ImageFormat, bytes: &[u8], budget: DecodeBudget) -> Option<Vec<u8>> {
+    let mut decoder = decoder(format, bytes, budget).ok()?;
+    decoder
+        .icc_profile()
+        .ok()
+        .flatten()
+        .filter(|icc| !icc.is_empty())
+}
+
 /// `bytes` (a JPEG, PNG or WebP file) recompressed in its own format:
 /// decoded under `budget` ([`decodable`] first), turned upright (Exif),
 /// resized to at most `max_w` px wide (Lanczos3) and encoded again: JPEG
-/// at quality [`RECOMPRESS_QUALITY`] with no metadata, PNG at the best
-/// compression, WebP lossy at quality [`RECOMPRESS_QUALITY`]. A picture
+/// at quality [`RECOMPRESS_QUALITY`] with no metadata but its ICC colour
+/// profile, PNG at the best compression with its ICC profile, WebP lossy
+/// at quality [`RECOMPRESS_QUALITY`] (a WebP with a profile is refused by
+/// [`decodable`]). A picture
 /// of more than 8 bits per channel comes out as 8 bits. Pure and
 /// blocking.
 pub(crate) fn shrink(
@@ -482,6 +509,7 @@ pub(crate) fn shrink(
     max_w: u32,
 ) -> Result<(Shrink, Vec<u8>), Skip> {
     let plan = decodable(format, bytes, budget, max_w)?;
+    let icc = icc_profile(format, bytes, budget);
     let orientation = orientation_of(format, bytes);
     let turned = quarter_turn(orientation);
     let stored = if turned {
@@ -532,12 +560,17 @@ pub(crate) fn shrink(
         picture
     };
     let (to_w, to_h) = (picture.width(), picture.height());
-    let out = encode_as(format, &picture)?;
+    let out = encode_as(format, &picture, icc)?;
     Ok((Shrink { to_w, to_h, ..plan }, out))
 }
 
-/// `picture` (RGB8 or RGBA8) encoded as a `format` file.
-fn encode_as(format: ImageFormat, picture: &DynamicImage) -> Result<Vec<u8>, Skip> {
+/// `picture` (RGB8 or RGBA8) encoded as a `format` file, with the ICC
+/// colour profile `icc` (JPEG and PNG; a WebP gets none).
+fn encode_as(
+    format: ImageFormat,
+    picture: &DynamicImage,
+    icc: Option<Vec<u8>>,
+) -> Result<Vec<u8>, Skip> {
     use image::ImageEncoder;
     use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
     let (w, h) = (picture.width(), picture.height());
@@ -549,7 +582,8 @@ fn encode_as(format: ImageFormat, picture: &DynamicImage) -> Result<Vec<u8>, Ski
     let mut out = Vec::new();
     match format {
         ImageFormat::Jpeg => {
-            // A JPEG has no alpha; the encoder writes no metadata.
+            // A JPEG has no alpha; the encoder writes no metadata but the
+            // colour profile.
             let rgb;
             let pixels = if alpha {
                 rgb = picture.to_rgb8();
@@ -557,7 +591,12 @@ fn encode_as(format: ImageFormat, picture: &DynamicImage) -> Result<Vec<u8>, Ski
             } else {
                 picture.as_bytes()
             };
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, RECOMPRESS_QUALITY)
+            let mut encoder =
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, RECOMPRESS_QUALITY);
+            if let Some(icc) = icc {
+                encoder.set_icc_profile(icc).map_err(|e| failed(&e))?;
+            }
+            encoder
                 .write_image(pixels, w, h, image::ExtendedColorType::Rgb8)
                 .map_err(|e| failed(&e))?;
         }
@@ -567,7 +606,12 @@ fn encode_as(format: ImageFormat, picture: &DynamicImage) -> Result<Vec<u8>, Ski
             } else {
                 image::ExtendedColorType::Rgb8
             };
-            PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive)
+            let mut encoder =
+                PngEncoder::new_with_quality(&mut out, CompressionType::Best, PngFilter::Adaptive);
+            if let Some(icc) = icc {
+                encoder.set_icc_profile(icc).map_err(|e| failed(&e))?;
+            }
+            encoder
                 .write_image(picture.as_bytes(), w, h, color)
                 .map_err(|e| failed(&e))?;
         }
@@ -701,6 +745,7 @@ mod tests {
         assert_eq!(Skip::TooManyPixels.as_str(), "too_many_pixels");
         assert_eq!(Skip::Decode.as_str(), "decode");
         assert_eq!(Skip::Small.as_str(), "small");
+        assert_eq!(Skip::ColourProfile.as_str(), "colour_profile");
     }
 
     #[test]

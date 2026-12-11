@@ -2,14 +2,17 @@
 //! wider than [`MAX_WIDTH`] or larger than [`MIN_BYTES`], scaled down to
 //! at most [`MAX_WIDTH`] px wide and encoded again in their own format
 //! (JPEG quality 85 without metadata, PNG best compression, WebP lossy
-//! quality 85). The original cannot be recovered.
+//! quality 85; a JPEG or PNG keeps its ICC colour profile). The original
+//! cannot be recovered.
 //!
 //! - **Preview.** The rows are picked from their columns (an image
 //!   recompressed before, or not cleaned yet by the media job, is not
 //!   offered), then each file's
 //!   header is read (the first [`HEAD_BYTES`], the whole file when the
-//!   header runs past them): an animated image is left out, one too large
-//!   to decode under the decode budget is listed but cannot be ticked. The
+//!   header runs past them): an animated image is left out; one too large
+//!   to decode under the decode budget, or a WebP with an ICC colour
+//!   profile (the WebP encoder cannot keep it), is listed but cannot be
+//!   ticked. The
 //!   size shown comes from the header, not the row; a row that disagrees
 //!   with its file (a run's row update lost to a restart or a failed
 //!   commit) is corrected to it ([`sync_row`]), here and in the run.
@@ -61,6 +64,9 @@ const USED_BY_MAX: i64 = 5;
 /// The catalog key of an image too large to decode under the budget.
 pub const TOO_LARGE_NOTE: &str = "storage.recompress_too_large";
 
+/// The catalog key of a WebP with an ICC colour profile.
+pub const ICC_NOTE: &str = "storage.recompress_note_icc";
+
 /// ≈ the bytes of a `mime` image `width` px wide (as shown) of `size`
 /// bytes after recompressing: `size × min(1, (2560 / width)²) × 0.6`
 /// (JPEG, WebP) or `× 0.8` (PNG). The run reports the real number.
@@ -97,6 +103,8 @@ enum Head {
     Fits(Shrink, u64),
     /// Too large to decode under the budget; its bytes on disk.
     TooLarge(u64),
+    /// A WebP with an ICC colour profile; its bytes on disk.
+    Profile(u64),
     /// Animated, missing or unreadable: not listed.
     Not,
 }
@@ -126,6 +134,7 @@ fn read_head(file: &Path, format: ImageFormat, budget: DecodeBudget) -> Head {
     match checked {
         Ok(shrink) => Head::Fits(shrink, len),
         Err(Skip::TooManyPixels) => Head::TooLarge(len),
+        Err(Skip::ColourProfile) => Head::Profile(len),
         Err(_) => Head::Not,
     }
 }
@@ -179,7 +188,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
         if let Head::Fits(shrink, len) = &head {
             corrected |= sync_row(db, &row, shrink, *len).await?;
         }
-        let (resize, bytes, tickable) = match head {
+        let (resize, bytes, note) = match head {
             Head::Fits(shrink, len) if qualifies(&shrink, len) => {
                 let after = estimate_after(&row.mime, u64::from(shrink.w), len);
                 let resize = Resize {
@@ -189,9 +198,9 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
                     size: len,
                     after: Some(after),
                 };
-                (resize, len.saturating_sub(after), true)
+                (resize, len.saturating_sub(after), None)
             }
-            Head::TooLarge(len) => {
+            Head::TooLarge(len) | Head::Profile(len) => {
                 let side = |v: i64| u32::try_from(v).unwrap_or(0);
                 let resize = Resize {
                     w: side(row.width),
@@ -200,7 +209,12 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
                     size: len,
                     after: None,
                 };
-                (resize, 0, false)
+                let note = if matches!(head, Head::Profile(_)) {
+                    ICC_NOTE
+                } else {
+                    TOO_LARGE_NOTE
+                };
+                (resize, 0, Some(note.to_string()))
             }
             Head::Fits(..) | Head::Not => continue,
         };
@@ -210,9 +224,9 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             thumb: Some(thumb(&row)),
             label: row.original_name,
             bytes,
-            ticked: tickable,
-            tickable,
-            note: (!tickable).then(|| TOO_LARGE_NOTE.to_string()),
+            ticked: note.is_none(),
+            tickable: note.is_none(),
+            note,
             count: None,
             used_by,
             when: None,
@@ -301,7 +315,8 @@ enum Shrunk {
 /// Recompress image `key` (a media ID) if it still qualifies, on behalf
 /// of user `actor`. Skipped when the row is gone, no longer a JPEG, PNG
 /// or WebP, recompressed before or not cleaned yet, when the file no longer qualifies by its header (animated,
-/// narrow and small, too large to decode), cannot be decoded, or would not
+/// narrow and small, too large to decode, a WebP with an ICC profile),
+/// cannot be decoded, or would not
 /// get smaller. An error (a write failure: disk full) leaves the original
 /// as it was.
 pub async fn run_one(
