@@ -232,10 +232,15 @@ mod tests {
             service: "service",
             now: SUITE_NOW,
             canonical_request: "POST\n/\n\nhost:example.amazonaws.com\nmy-header1:value1\nx-amz-date:20150830T123600Z\n\nhost;my-header1;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            // The suite's signature for this case is not reproduced here
-            // (not known for certain); header sorting is the point.
-            string_to_sign: None,
-            authorization: None,
+            string_to_sign: Some(
+                "AWS4-HMAC-SHA256
+20150830T123600Z
+20150830/us-east-1/service/aws4_request
+9368318c2967cf6de74404b30c65a91e8f6253e0a8659d6d5319f1a812f87d65",
+            ),
+            authorization: Some(
+                "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;my-header1;x-amz-date, Signature=c5410059b04c1ee005303aed430f6e6645f61f4dc9e1461ec8f8916fdf18852c",
+            ),
         },
         // S3 documentation, "Example: GET Object".
         Vector {

@@ -36,7 +36,9 @@ pub trait Remote: Send + Sync {
         size: u64,
         sha256: &str,
     ) -> Result<Option<String>, BackupError>;
-    /// Download `name` (or the object `id`) into the file `to`.
+    /// Download `name` (or the object `id`) into the file `to`, which is
+    /// replaced; on error it is removed, so callers pass a fresh temporary
+    /// path. A missing object is [`BackupError::PackMissing`].
     fn get(&self, name: &str, id: Option<&str>, to: &Path) -> Result<(), BackupError>;
     /// Every object whose name starts with `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>, BackupError>;
@@ -152,7 +154,14 @@ mod tests {
         remote.delete("packs/a.tar", None).unwrap();
         remote.delete("packs/a.tar", None).unwrap(); // gone is fine
         assert!(remote.list("packs/").unwrap().is_empty());
-        assert!(remote.get("packs/a.tar", None, &back).is_err());
+        assert_eq!(
+            remote.get("packs/a.tar", None, &back).unwrap_err().code(),
+            "pack_missing"
+        );
+        assert_eq!(
+            remote.put("y", &src, 11, "sha").unwrap_err().code(),
+            "integrity"
+        );
 
         *remote.fail_on.lock().unwrap() = Some(("put".into(), BackupError::Network));
         assert_eq!(
@@ -172,6 +181,7 @@ mod tests {
                 "delete packs/a.tar",
                 "list packs/",
                 "get packs/a.tar",
+                "put y",
                 "put x",
                 "put x",
             ]

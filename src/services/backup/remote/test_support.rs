@@ -50,10 +50,15 @@ impl Remote for FsRemote {
         &self,
         name: &str,
         file: &Path,
-        _size: u64,
+        size: u64,
         _sha256: &str,
     ) -> Result<Option<String>, BackupError> {
         self.record(format!("put {name}"))?;
+        if std::fs::metadata(file)?.len() != size {
+            return Err(BackupError::Integrity(format!(
+                "{name} changed size before upload"
+            )));
+        }
         let dst = self.path(name);
         std::fs::create_dir_all(dst.parent().unwrap())?;
         std::fs::copy(file, dst)?;
@@ -64,9 +69,7 @@ impl Remote for FsRemote {
         self.record(format!("get {name}"))?;
         match std::fs::copy(self.path(name), to) {
             Ok(_) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(BackupError::Remote(format!("NoSuchKey: {name}")))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(BackupError::PackMissing),
             Err(e) => Err(e.into()),
         }
     }

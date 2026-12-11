@@ -155,9 +155,12 @@ impl S3 {
             .call()
             .map_err(transport)?;
         let status = response.status().as_u16();
-        let mut reader = self
-            .check(status, response.into_body(), &signature)?
-            .into_reader();
+        let body = match self.check(status, response.into_body(), &signature) {
+            // The bucket is there (else `S3NotFound`), the object is not.
+            Err(BackupError::Remote(_)) if status == 404 => return Err(BackupError::PackMissing),
+            other => other?,
+        };
+        let mut reader = body.into_reader();
         let mut out = File::create(to)?;
         let mut buf = vec![0u8; BUF];
         loop {
@@ -211,7 +214,9 @@ impl S3 {
             };
             let size = tag(block, "Size")
                 .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(0);
+                .ok_or_else(|| {
+                    BackupError::Remote(format!("S3 listing has no valid size for {name}"))
+                })?;
             entries.push(RemoteEntry {
                 name: name.to_string(),
                 size,
@@ -280,11 +285,17 @@ impl Remote for S3 {
     fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>, BackupError> {
         let mut all = Vec::new();
         let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         loop {
             let (entries, next) =
                 retry_with(&self.sleep, || self.list_page(prefix, token.as_deref()))?;
             all.extend(entries);
             match next {
+                Some(next) if !seen.insert(next.clone()) => {
+                    return Err(BackupError::Remote(
+                        "S3 listing repeated a continuation token".into(),
+                    ));
+                }
                 Some(next) => token = Some(next),
                 None => return Ok(all),
             }
@@ -319,10 +330,25 @@ fn with_headers<B>(
     request
 }
 
-/// A failure below HTTP: connection, TLS, timeout. Retried.
+/// A ureq failure: `network` (retried) for connection, timeout and broken
+/// streams; `remote` (not retried) for the rest, such as an oversized or
+/// non-UTF-8 body.
 fn transport(err: ureq::Error) -> BackupError {
-    tracing::warn!(error = %err, "S3 request failed");
-    BackupError::Network
+    let network = match &err {
+        ureq::Error::Io(io) => io.kind() != std::io::ErrorKind::InvalidData,
+        ureq::Error::Timeout(_)
+        | ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Protocol(_)
+        | ureq::Error::BodyStalled => true,
+        _ => false,
+    };
+    tracing::warn!(error = %err, network, "S3 request failed");
+    if network {
+        BackupError::Network
+    } else {
+        BackupError::Remote(format!("S3 client error: {err}"))
+    }
 }
 
 fn encode(raw: &str) -> String {
@@ -655,6 +681,61 @@ mod tests {
         let (endpoint, _) = stub(vec![(404, error_xml("NoSuchBucket", "no bucket"))]);
         let err = client(endpoint).delete("x", None).unwrap_err();
         assert_eq!(err.code(), "s3_not_found");
+    }
+
+    #[test]
+    fn s3_get_missing_is_pack_missing() {
+        let (endpoint, seen) = stub(vec![(404, error_xml("NoSuchKey", "gone"))]);
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let err = client(endpoint).get("packs/p.tar", None, &out).unwrap_err();
+        assert_eq!(err.code(), "pack_missing");
+        assert_eq!(seen.lock().unwrap().len(), 1, "not retried");
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn s3_list_rejects_bad_size_and_repeated_token() {
+        let bad = "<ListBucketResult><IsTruncated>false</IsTruncated>\
+            <Contents><Key>fp/a</Key><Size>ten</Size></Contents></ListBucketResult>";
+        let (endpoint, _) = stub(vec![(200, bad.into())]);
+        assert_eq!(client(endpoint).list("").unwrap_err().code(), "remote");
+
+        let page = "<ListBucketResult><IsTruncated>true</IsTruncated>\
+            <NextContinuationToken>same</NextContinuationToken>\
+            <Contents><Key>fp/a</Key><Size>1</Size></Contents></ListBucketResult>";
+        let (endpoint, seen) = stub(vec![(200, page.into()), (200, page.into())]);
+        assert_eq!(client(endpoint).list("").unwrap_err().code(), "remote");
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn s3_non_utf8_listing_is_remote_not_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(Mutex::new(0));
+        let counter = count.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                *counter.lock().unwrap() += 1;
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let body = b"<ListBucketResult>\xff\xfe</ListBucketResult>";
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        });
+        let endpoint = url::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        assert_eq!(client(endpoint).list("").unwrap_err().code(), "remote");
+        assert_eq!(*count.lock().unwrap(), 1);
     }
 
     #[test]
