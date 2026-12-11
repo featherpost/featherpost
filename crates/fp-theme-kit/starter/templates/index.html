@@ -13,7 +13,9 @@
 <h1 class="visually-hidden">{{ site.title }}</h1>
 {% if lead %}
 <article class="lead">
-<p class="entry-meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time>
+{#- Above the fold: loaded first, not lazily. #}
+{% if lead.cover %}<img class="lead-cover" src="{{ lead.cover.url }}" alt="" width="{{ lead.cover.width }}" height="{{ lead.cover.height }}"{% if lead.cover.srcset %} srcset="{{ lead.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} fetchpriority="high" decoding="async">
+{% endif %}<p class="entry-meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time>
 {%- if options.show_reading_time %} · {{ t('post.minutes', n=lead.reading_minutes) }}{% endif %}</p>
 <h2 class="lead-title"><a href="{{ lead.url }}">{{ lead.title }}</a></h2>
 {% if lead.summary %}<p class="lead-summary">{{ lead.summary }}</p>

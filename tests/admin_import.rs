@@ -160,7 +160,7 @@ async fn step_one_renders_in_both_languages_with_the_mobile_choices() {
                 "Choose .md or .html files (several, with images)",
                 "Choose a zipped folder (.zip)",
                 "Phones cannot pick a whole folder.",
-                "Images are stored as they are, including camera data such as location.",
+                "Images of a Markdown post have their camera data, GPS location included, removed when they are stored. The files of an HTML post are kept as they are.",
             ],
         ),
         (
@@ -176,7 +176,7 @@ async fn step_one_renders_in_both_languages_with_the_mobile_choices() {
                 "Chọn file .md hoặc .html (được chọn nhiều, kèm ảnh)",
                 "Chọn thư mục đã nén .zip",
                 "Điện thoại không chọn được cả thư mục.",
-                "Ảnh được lưu nguyên bản, kể cả thông tin máy ảnh như vị trí chụp.",
+                "Ảnh của bài Markdown được xóa thông tin máy ảnh, kể cả vị trí GPS, khi lưu. File của bài HTML được giữ nguyên.",
             ],
         ),
     ];
@@ -227,7 +227,7 @@ async fn a_markdown_file_goes_to_a_report_with_title_and_counts() {
 }
 
 #[tokio::test]
-async fn a_zip_with_images_lists_each_reference_and_warns_about_gps() {
+async fn a_zip_with_images_lists_each_reference_and_says_gps_is_removed() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let jpeg_gps = {
@@ -277,8 +277,21 @@ async fn a_zip_with_images_lists_each_reference_and_warns_about_gps() {
     assert!(body.contains("Will be imported"));
     assert!(body.contains("notes.docx"), "skipped file listed");
     assert!(body.contains("Add missing images"));
-    assert!(body.contains("hold the GPS location"), "{body}");
+    // GPS is an info (it is removed when stored), not a warning.
+    assert!(
+        body.contains("Some images hold the GPS location where they were taken. It is removed when they are stored."),
+        "{body}"
+    );
     assert!(body.contains("here.jpg"));
+    assert!(!body.contains("Check before creating the draft"), "{body}");
+    assert!(
+        body.contains(r#"aria-labelledby="import-gps-heading""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<h2 id="import-gps-heading">GPS location</h2>"#),
+        "{body}"
+    );
     // In Vietnamese too.
     set_locale(&app, "vi").await;
     let (_, _, body) = page(&app, &cookie, &report).await;
@@ -286,7 +299,35 @@ async fn a_zip_with_images_lists_each_reference_and_warns_about_gps() {
     assert!(body.contains("Tải ảnh bù"));
     assert!(body.contains("Tạo bản nháp"));
     assert!(
-        body.contains("vị trí GPS") || body.contains("GPS"),
+        body.contains("Một số ảnh có lưu vị trí chụp (GPS). Vị trí này sẽ được xóa khi lưu ảnh."),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_session_analysed_with_the_old_gps_warning_shows_no_warning() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let bundle = zip(&[("p.md", b"# P\n\n![](one.png)\n"), ("one.png", &png(4, 3))]);
+    let report = start(&app, &cookie, "p.zip", &bundle).await;
+    // A report.json written before the note became an info.
+    let id = report.strip_prefix("/admin/import/").unwrap();
+    let file = data_dir(&app)
+        .join("tmp")
+        .join(format!("import-{id}"))
+        .join("report.json");
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    json["warnings"] = serde_json::json!(["import.warn_gps"]);
+    json["gps"] = serde_json::json!(["one.png"]);
+    std::fs::write(&file, serde_json::to_vec(&json).unwrap()).unwrap();
+    let (status, _, body) = page(&app, &cookie, &report).await;
+    assert_eq!(status, 200, "{body}");
+    let body = unescape(&body);
+    assert!(!body.contains("Check before creating the draft"), "{body}");
+    assert!(!body.contains("import.warn_gps"), "{body}");
+    assert!(
+        body.contains("It is removed when they are stored."),
         "{body}"
     );
 }
@@ -365,8 +406,16 @@ async fn missing_images_can_be_added_and_confirm_opens_the_editor_with_a_notice(
     let (_, _, body) = page(&app, &cookie, &report).await;
     assert!(!body.contains("Add missing images"), "{body}");
 
+    // A stored permit means the media job will run once it waits.
+    let woken = || async {
+        tokio::time::timeout(std::time::Duration::ZERO, app.state.media_jobs.notified())
+            .await
+            .is_ok()
+    };
+    assert!(!woken().await, "nothing stored yet");
     let reply = post(&app, &cookie, &format!("{report}/confirm"), &[]).await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert!(woken().await, "the confirm wakes the media job");
     let to = location(&reply).to_string();
     let id: i64 = to
         .strip_prefix("/admin/posts/")

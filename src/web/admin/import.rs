@@ -522,6 +522,8 @@ async fn confirm(
     let permit = staging::upload_permit().await;
     match import::confirm(&parts, &current.user, permit, &id, ctx.locale()).await {
         Ok(created) => {
+            // A Markdown confirm may have stored images.
+            state.media_jobs.notify_one();
             let query = match created.kind {
                 Kind::Markdown => format!(
                     "?saved=imported&stored={}&missing={}",

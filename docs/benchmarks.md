@@ -1,17 +1,18 @@
 # Benchmarks
 
-Low resource use is Featherpost's main promise, so it is measured, not assumed. **No results have been published yet**; numbers in other documents are estimates until this page has data.
+Low resource use is Featherpost's main promise, so it is measured, not assumed. **Only the image variants memory check (§4.1) has been run so far**; other numbers in other documents are estimates until this page has data.
 
 ## 1. Targets
 
 | Metric | Target | Measured |
 |--------|--------|----------|
-| App RSS, idle, after startup | < 50 MB | not yet |
+| App RSS, idle, after startup | < 50 MB | 14 MiB (`dev`, Docker, empty blog; §4.1) |
 | App RSS under load (cached pages) | < 100 MB | not yet |
 | Full stack RSS (Docker, Caddy, app, Litestream) | < 550 MB | not yet |
 | Cached public page, 1 vCPU, through Caddy with TLS | ≥ 2,000 req/s, p99 < 50 ms | not yet |
 | Uncached post page render | < 5 ms p50 | not yet |
 | Startup to healthy (no pending migrations) | < 1 s | not yet |
+| Peak RSS while making the variants of a 40 MP JPEG | < 256 MiB (container limit); ≤ 200 MiB to leave room for requests | 198 to 199 MiB (`dev`, §4.1) |
 | Image size (amd64) | < 50 MB | not yet |
 
 ## 2. Reference hardware
@@ -41,7 +42,59 @@ Low resource use is Featherpost's main promise, so it is measured, not assumed. 
 
 | Date | Version | Hardware | Scenario | req/s | p50 | p99 | Peak RSS | Notes |
 |------|---------|----------|----------|------:|----:|----:|---------:|-------|
-| none yet | | | | | | | | |
+| 2026-12-11 | 0.2.0-rc.1 + M11 (`feat/m11-media-library` at 80e75fb plus the docs commit) | `dev` | Variants of a 40 MP JPEG (§4.1) | | | | 243 MiB (max of 9; median 219) | Before the allocator settings below; Docker `--memory 256m`, VmHWM of `fpost`; variants in about 2 to 3 s |
+| 2026-12-11 | same, plus `MALLOC_ARENA_MAX=2` and `malloc_trim` around the decode | `dev` | Variants of a 40 MP JPEG (§4.1) | | | | 199 MiB (max of 9; median 199) | Docker `--memory 256m`, VmHWM of `fpost` |
+| 2026-12-11 | same, plus the work budget and resize-then-encode (§4.1, build E) | `dev` | Variants: 40 MP JPEG, 40 MP WebP, largest admitted RGBA PNG, JPEG with a 19 MiB upload at once (§4.1) | | | | 223 MiB (max of 15) | 40 MP RGBA PNG refused (no variants, 40 MiB); per case in §4.1 |
+| 2026-12-11 | same, budget 176 MiB so portrait photos fit (§4.1, build F) | `dev` | Variants: 40 MP JPEG portrait (Exif 6 and stored), largest admitted RGBA PNG, portrait JPEG with a 19 MiB upload at once (§4.1) | | | | 217 MiB (max of 13) | 40 MP RGBA PNG still refused |
+
+### 4.1 Image variants memory check
+
+The media job decodes one image at a time under a 40 MP budget and a 176 MiB budget of pixels ([decision 65](decisions.md)); this check shows that making the variants of the largest images it accepts keeps the app under the 256 MiB memory limit the Docker deployment uses.
+
+**Method.** `sh scripts/bench-variants.sh --image featherpost:bench [--case CASE]` after `docker build -t featherpost:bench .`. The script writes the test picture with `cargo run --release --example bench_image` (the 40 MP ones are 7744 x 5164, 39.99 MP: a JPEG of 10.7 MiB and a lossy WebP of 8.3 MiB, both a gradient with a fine texture; RGBA PNGs are smooth gradients), starts the image with `--memory 256m --memory-swap 256m` on an empty named volume, creates the administrator with `fpost create-admin`, signs in, uploads the JPEG with `POST /api/v1/media`, and polls `GET /api/v1/media` until the item's `thumb_url` is the 640 px variant (all three variants written). It then reads `VmHWM` (peak resident set) of the `fpost` process from `/proc` through a sidecar container in its PID namespace, the container cgroup's `memory.peak`, and the highest `docker stats` sample, and fails if the container was killed for memory or the peak reaches 256 MiB. Cases: `jpeg` (the default); `webp`; `png-rgba`, a 40 MP 8-bit RGBA PNG, which must get no variants; `jpeg-portrait`, the 40 MP JPEG with Exif orientation 6 (shown portrait, as phones store a portrait photo); `jpeg-portrait-stored`, a 40 MP JPEG stored 5164 x 7744; `png-rgba-max`, the largest 3:2 RGBA PNG the work budget admits (7188 x 4792, 34.4 MP; 6792 x 4528 under the 160 MiB budget of build E); `concurrent`, the 40 MP JPEG (or `--file`) and a 2800 x 2400 PNG of random pixels (19.2 MiB, near the 20 MiB upload limit) sent at once, so the second upload is read, checked and cleaned while the worker decodes the first (the script checks that the first was still being processed when the second was stored).
+
+**Runs (2026-12-11).** `dev`: Apple M1, Docker 29.5.2 in a Colima VM (aarch64, 2 CPUs, 2 GiB), so a `linux/arm64` image built from this repository. Nine runs each, peak RSS (VmHWM) in MiB:
+
+| Build | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | Worst |
+|-------|--:|--:|--:|--:|--:|--:|--:|--:|--:|------:|
+| A: M11 as first built (commit 80e75fb plus the docs) | 222 | 243 | 222 | 205 | 223 | 218 | 204 | 205 | 219 | 243 |
+| B: A plus `MALLOC_ARENA_MAX=2` in the image | 203 | 201 | 199 | 207 | 200 | 200 | 199 | 201 | 200 | 207 |
+| C: B plus `malloc_trim(0)` before and after the decode (shipped) | 198 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 | 199 |
+
+Build A left only 13 MiB under the limit in its worst run, and the same image gave peaks 39 MiB apart. The spread came from glibc's per-thread malloc arenas: the upload and the media job run on different blocking threads, and each arena keeps freed memory for itself. Two changes fixed it. The Dockerfile now sets `MALLOC_ARENA_MAX=2` (build B). The media job also calls `malloc_trim(0)` right before and right after `variants::make`, on Linux with glibc only (build C), so memory freed by earlier work goes back to the system before the decode peak. With both, the peak is steady at 198 to 199 MiB, which leaves 57 MiB for requests and the page cache. The cgroup's `memory.peak` was within 1 to 2 MiB of VmHWM in every run. `docker stats` samples (about one a second) peaked at 64 to 89 MiB in build A: they miss the short decode peak and are not used. Idle RSS before the upload was 14 MiB. The container was never killed for memory, and the variants took about 2 to 3 seconds.
+
+**Limits.** One machine, `arm64` only (an `amd64` VPS may differ by the allocator's behaviour); the picture is synthetic, not a camera file (no Exif, a smooth gradient: the decoded size, which drives the peak, is the same for any 40 MP RGB JPEG); one upload at a time with no page traffic, so the margin under 256 MiB (57 MiB) is what is left for requests and the page cache while a large image is processed. A binary run outside the image does not get `MALLOC_ARENA_MAX=2` unless it is set by hand, and musl or other allocators skip `malloc_trim`.
+
+**Other inputs and a concurrent upload (2026-12-11, `dev`, same setup).** The 40 MP JPEG was the only input measured above. Measuring the other inputs the budget then admitted showed two problems. Build D is C with a budget of 160 MiB of pixels counted by `variants::work_peak` (the decoded picture, its 8-bit copy, the resizer's intermediate and the largest variant, instead of the decoded picture and its copy against 192 MiB) and the alpha premultiplied in place (the resizer otherwise copies the whole picture to premultiply it). Build E also resizes every size first, each from the next larger one, and lets the full picture and the resizer's buffers go before anything is encoded: libwebp needs tens of MiB of its own to encode an alpha plane. Peak RSS (VmHWM) in MiB, cgroup `memory.peak` in brackets:
+
+| Case | Build | 1 | 2 | 3 | Worst |
+|------|-------|--:|--:|--:|------:|
+| 40 MP JPEG | C | 209 (208) | | | 209 |
+| 40 MP RGBA PNG | C | killed for memory | | | killed |
+| 40 MP lossy WebP | C | 213 (210) | | | 213 |
+| 40 MP JPEG | D | 199 (198) | 199 (198) | 199 (198) | 199 |
+| 30.75 MP RGBA PNG (largest admitted) | D | 256 (246) | 256 (246) | 255 (245) | 256 |
+| 40 MP lossy WebP | D | 214 (212) | 214 (211) | 215 (212) | 215 |
+| 40 MP JPEG | E | 189 (189) | 182 (181) | 182 (181) | 189 |
+| 40 MP RGBA PNG: refused, no variants | E | 36 (29) | 35 (28) | 40 (33) | 40 |
+| 30.75 MP RGBA PNG (largest admitted) | E | 179 (170) | 179 (170) | 189 (179) | 189 |
+| 40 MP lossy WebP | E | 213 (210) | 217 (214) | 214 (211) | 217 |
+| 40 MP JPEG + 19.2 MiB PNG upload at once | E | 222 (240) | 223 (256) | 202 (242) | 223 |
+
+Build C let a 40 MP RGBA PNG through (its decoded picture and copy fit 192 MiB) and the container was killed. In build D the largest RGBA PNG the new budget admits peaked at 255 to 256 MiB (two of three runs failed the check): the 160 MiB of pixels were still held while libwebp encoded the alpha plane. In build E every case stays at or under 223 MiB of RSS, at least 33 MiB under the limit; a 40 MP RGBA PNG gets `too_many_pixels` before anything is decoded, and its original is served. WebP is the highest single image (the decoder keeps its YUV planes while converting to RGB). A 19 MiB upload during a 40 MP decode adds up to 34 MiB (the upload is read once and its cleaned copy made; see `media::read_image_file`). In that case the cgroup's `memory.peak` reached 240 to 256 MiB: it counts the page cache of the files just written (the request body, the staged copy and the stored file), which the kernel reclaims under the limit; the container was never killed. Variants took 1 to 3 seconds in every case.
+
+Build E's 160 MiB refused portrait 40 MP photos, which build C accepted: a portrait picture's 1920 px wide variant is 2879 px high, so the resizer's intermediate (the picture scaled in one direction; both orders need about the same) and the variant are larger, 173 MiB of pixels in all against 150 MiB in landscape. Build F (shipped) raises the budget to 176 MiB: every 40 MP RGB photo in the usual shapes fits (landscape, portrait or turned by Exif, up to 9:16; a taller 40 MP picture such as 1:2 gets no variants), while a 40 MP RGBA picture (200 MiB) is still refused. Build F, peak RSS (VmHWM) in MiB, cgroup `memory.peak` in brackets:
+
+| Case | 1 | 2 | 3 | Worst |
+|------|--:|--:|--:|------:|
+| 40 MP JPEG, Exif orientation 6 | 202 (202) | 201 (201) | 201 (200) | 202 |
+| 40 MP JPEG stored portrait (5164 x 7744) | 212 (211) | 202 (201) | 201 (200) | 212 |
+| 34.4 MP RGBA PNG (largest admitted, 7188 x 4792) | 195 (186) | 195 (186) | 196 (186) | 196 |
+| 40 MP RGBA PNG: refused, no variants | 35 (28) | 35 (28) | 35 (28) | 35 |
+| 40 MP portrait JPEG + 19.2 MiB PNG upload at once | 217 (249) | 217 (256) | 216 (255) | 217 |
+| 40 MP JPEG (landscape, one check run) | 189 (188) | | | 189 |
+
+Every case stays at or under 217 MiB of RSS. The landscape JPEG, the WebP and the concurrent landscape case run the same code as in build E (only the limit moved), so their build E numbers stand; the WebP, at 217 MiB, remains the highest single image. As before, the cgroup's `memory.peak` in the concurrent case counts reclaimable page cache.
 
 ## 5. Comparison (planned)
 

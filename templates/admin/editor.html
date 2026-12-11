@@ -51,6 +51,8 @@
 <p class="field-error" id="content-error">{{ t(errors.content) }}</p>
 {%- endif %}
 <div id="editor" class="editor-body" aria-label="{{ t('editor.content_label') }}"></div>
+{#- Shown by editor.js inside an empty text; never part of the post. #}
+<div id="editor-hint" class="editor-hint" hidden>{{ icon("media", 24) }}<p>{{ t("editor.media_hint_before") }}<button class="link-button" type="button" data-choose-image>{{ t("editor.media_hint_choose") }}</button>{{ t("editor.media_hint_after") }}</p></div>
 <noscript><p class="notice noscript-notice">{{ t("editor.needs_js") }}</p></noscript>
 {#- Filled by editor.js on submit (the document is in post-data). Sent
     empty without JavaScript, which keeps the stored text. #}
@@ -79,6 +81,27 @@
 <span class="hint" id="tz-hint">{{ t("editor.tz_hint") }} <span id="tz-name">UTC</span></span>
 {%- if errors.publish_at %}
 <p class="field-error" id="publish-at-error">{{ t(errors.publish_at) }}</p>
+{%- endif %}
+</div>
+{#- The cover: the picker (media_picker.js) sets the hidden field, saved
+    with the form. Without JavaScript the library chooses it. #}
+<div class="field cover-field" role="group" aria-labelledby="cover-label">
+<span class="field-label" id="cover-label">{{ t("editor.cover") }}</span>
+<input type="hidden" id="post-cover" name="cover_media_id" value="{% if cover %}{{ cover.id }}{% endif %}">
+<input type="hidden" name="cover_loaded" value="{% if cover_loaded is not none %}{{ cover_loaded }}{% endif %}">
+{#- The slot and "Change" open the image dialog: settings.js shows them. #}
+<button class="cover-slot" type="button" id="cover-slot" hidden aria-label="{% if cover %}{{ t('editor.cover_change') }}{% else %}{{ t('editor.cover_choose') }}{% endif %}"{% if errors.cover %} aria-describedby="cover-error"{% endif %}>
+{%- if cover %}<img src="{{ cover.thumb_url }}" alt="">{% else %}<span>{{ t("editor.cover_choose") }}</span>{% endif -%}
+</button>
+<div class="cover-actions" id="cover-actions"{% if not cover %} hidden{% endif %}>
+<button class="button button-small" type="button" id="cover-change" hidden>{{ t("editor.cover_change") }}</button>
+<button class="button button-small" type="submit" id="cover-remove" form="cover-remove-form">{{ t("editor.cover_remove") }}</button>
+</div>
+{%- if id %}
+<noscript>{% if cover %}<img class="cover-preview" src="{{ cover.thumb_url }}" alt="">{% endif %}<a href="/admin/media?pick=post:{{ id }}">{{ t("editor.cover_library") }}</a></noscript>
+{%- endif %}
+{%- if errors.cover %}
+<p class="field-error" id="cover-error">{{ t(errors.cover) }}</p>
 {%- endif %}
 </div>
 <div class="field">
@@ -130,10 +153,52 @@
 <form id="preview-form" method="post"{% if id %} action="/admin/posts/{{ id }}/preview"{% endif %} target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
+{#- "Remove cover" without JavaScript; editor.js clears the field instead. #}
+<form id="cover-remove-form" method="post"{% if id %} action="/admin/posts/{{ id }}/cover"{% endif %} hidden>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="media_id" value="">
+</form>
 {%- if not trashed %}
 <form id="trash-form" method="post"{% if id %} action="/admin/posts/{{ id }}/trash"{% endif %} hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
 {%- endif %}
+{#- The image dialog (media_picker.js): stored images, upload, or an address. #}
+<dialog id="image-dialog" class="tb-dialog image-dialog" aria-labelledby="image-dialog-title" data-media-api="/api/v1/media">
+<div class="image-dialog-head">
+<h2 id="image-dialog-title">{{ t("editor.media_insert_title") }}</h2>
+<button class="icon-button dialog-close" type="button" data-close aria-label="{{ t('editor.close') }}">{{ icon("close", 20) }}</button>
+</div>
+<div class="tabs image-tabs" role="tablist" aria-label="{{ t('editor.media_tabs_label') }}">
+<button class="tab-link" type="button" role="tab" id="image-tab-library" aria-controls="image-panel-library" aria-selected="true">{{ t("editor.media_tab_library") }}</button>
+<button class="tab-link" type="button" role="tab" id="image-tab-link" aria-controls="image-panel-link" aria-selected="false" tabindex="-1">{{ t("editor.media_tab_link") }}</button>
+</div>
+<div class="image-library" role="tabpanel" id="image-panel-library" aria-labelledby="image-tab-library">
+<div class="image-library-bar">
+<label class="visually-hidden" for="image-search">{{ t("editor.media_search") }}</label>
+<input id="image-search" type="search" autocomplete="off" placeholder="{{ t('editor.media_search') }}">
+<button class="button button-primary" type="button" id="image-upload">{{ icon("upload", 18) }}<span>{{ t("editor.media_upload") }}</span></button>
+<input class="visually-hidden" id="image-file" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp" tabindex="-1" aria-hidden="true">
+</div>
+<p class="muted image-status" id="image-status" role="status"></p>
+<ul class="image-grid" id="image-grid" aria-label="{{ t('editor.media_tab_library') }}"></ul>
+<button class="button image-more" type="button" id="image-more" hidden>{{ t("editor.media_load_more") }}</button>
+</div>
+<form class="tb-dialog-form" role="tabpanel" id="image-panel-link" aria-labelledby="image-tab-link" novalidate hidden>
+<div class="field">
+<label for="image-url">{{ t("editor.tb_image_url") }}</label>
+<input id="image-url" type="url" autocomplete="off" spellcheck="false">
+</div>
+<div class="field">
+<label for="image-alt">{{ t("editor.tb_image_alt") }}</label>
+<input id="image-alt" autocomplete="off">
+</div>
+<p class="field-error" id="image-link-error" role="alert" hidden></p>
+<div class="tb-dialog-actions">
+<button class="button" type="button" data-close>{{ t("editor.tb_cancel") }}</button>
+<button class="button button-primary" type="submit">{{ t("editor.tb_insert") }}</button>
+</div>
+</form>
+</dialog>
 <script type="application/json" id="post-data">{{ data|tojson }}</script>
 {% endblock %}

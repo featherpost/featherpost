@@ -66,7 +66,7 @@ flowchart LR
     public --> pubmods["home, posts, tags, search, feeds, assets (impl.)"]
     public --> media["web::media<br/>GET /media/{aa}/{file} (impl.)"]
     admin --> media
-    admin --> admmods["posts, themes, settings, import (impl.); media library, storage (planned)"]
+    admin --> admmods["posts, themes, settings, import, images library (impl.); storage (planned)"]
 ```
 
 ## 3. Rendering pipeline (impl.)
@@ -84,20 +84,27 @@ flowchart LR
     cache --> response["HTTP response"]
 ```
 
-## 4. Media store (impl., minimal until v0.3)
+## 4. Media store (impl.)
 
-Who writes, references, serves and removes stored images. Files are content-addressed under `DATA_DIR/media/`; rows live in `media` and `post_media`.
+Who writes, cleans, references, serves and removes stored images. Files are content-addressed under `DATA_DIR/media/` (named by the hash of the uploaded bytes); rows live in `media` and `post_media`.
 
 ```mermaid
 flowchart LR
-    confirm["services::import<br/>confirm"] -->|"check_image, store_file<br/>(.tmp-*, hard link)"| files[("DATA_DIR/media/<br/>aa/sha256.ext")]
+    confirm["services::import<br/>confirm"] -->|"check_image, store_file<br/>(.tmp-*, image_clean, hard link)"| files[("DATA_DIR/media/<br/>aa/sha256.ext<br/>aa/sha256-w.webp")]
     confirm -->|"upsert, in the draft's transaction"| repo["repo::media<br/>media, post_media"]
-    posts["services::posts<br/>create, save, autosave, restore"] -->|"sync_refs: add post_media"| repo
+    library["services::library<br/>upload, alt, delete when unused"] -->|"check_image, store_file"| files
+    library -->|"row, audit"| repo
+    library -.->|"Notify"| job["jobs::media_variants<br/>one image at a time"]
+    confirm -.->|"Notify"| job
+    job -->|"clean v0.2 files, variants::make<br/>(40 MP, 192 MiB)"| files
+    job -->|"variants JSON, clean, attempts"| repo
+    posts["services::posts<br/>create, save, autosave, restore, cover"] -->|"sync_refs: add post_media"| repo
     purge["services::posts::purge"] -->|"release_for_purge (in tx)"| repo
     purge -->|"remove_unused_files<br/>(after commit, under the write connection)"| files
     serve["web::media<br/>exact names, nosniff, sandbox CSP"] -->|"FileBody (web::files)"| files
     doc["render::doc + sanitize"] -->|"accepts src = media_url only"| url["render::media_url"]
     serve --> url
+    pages["web::public<br/>text post pages"] -->|"services::media_html<br/>width, height, srcset"| repo
 ```
 
 ## 5. Crates (impl.)

@@ -1,0 +1,148 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.media") }}{% endblock %}
+{#- On phones the details open as a sheet, except over upload refusals. #}
+{% block body_class %}{% if details and not errors %} class="has-sheet"{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head media-head">
+<h1>{{ t("nav.media") }} <span class="muted media-total">{{ t(count_key, n=count) }} · {{ total_size }}</span><span class="muted media-total-short">{{ count }}</span></h1>
+<form class="media-upload" id="media-upload" method="post" action="/admin/media{% if pick %}?pick=post:{{ pick.id }}{% endif %}" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button button-primary media-upload-button" title="{{ t('media.upload') }}">{{ icon("upload", 18) }}<span class="media-upload-text">{{ t("media.upload") }}</span><input class="visually-hidden" type="file" name="file" multiple required accept="image/png,image/jpeg,image/gif,image/webp" data-auto-submit aria-describedby="media-upload-hint"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+<p class="hint media-upload-hint" id="media-upload-hint">{{ t("media.upload_hint") }}</p>
+{%- if errors %}
+<div class="alert media-errors" role="alert">
+<ul>
+{%- for error in errors %}
+<li>{{ error }}</li>
+{%- endfor %}
+</ul>
+</div>
+{%- endif %}
+{%- if notice %}<p class="notice" role="status">{{ t(notice) }}</p>{% endif %}
+{%- if pick %}
+<p class="notice media-pick-notice">{{ t("media.pick_cover", title=pick.title or t("posts.untitled")) }} <a href="{{ pick.back_url }}">{{ t("media.pick_back") }}</a></p>
+{%- endif %}
+<div class="list-bar media-bar">
+<nav class="tabs media-tabs" aria-label="{{ t('media.tabs_label') }}">
+{%- for tab in filter_tabs %}
+<a class="tab-link" href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ t(tab.key) }}</a>
+{%- endfor %}
+</nav>
+<form class="search" method="get" action="/admin/media" role="search">
+{%- if filter != "all" %}<input type="hidden" name="filter" value="{{ filter }}">{% endif %}
+{%- if pick %}<input type="hidden" name="pick" value="post:{{ pick.id }}">{% endif %}
+<label class="visually-hidden" for="media-search">{{ t("media.search") }}</label>
+<input id="media-search" name="q" type="search" value="{{ q }}" placeholder="{{ t('media.search_placeholder') }}">
+</form>
+<p class="hint media-drop-hint" data-drop-hint hidden>{{ t("media.drop_hint") }}</p>
+</div>
+{#- Filled by admin.js when dropped files cannot be sent. #}
+<p class="notice" role="status" data-drop-status hidden></p>
+<div class="media-body" data-media-drop="media-upload" data-drop-none="{{ t('media.drop_none') }}" data-drop-failed="{{ t('media.drop_failed') }}">
+<section class="media-library">
+{%- if tiles %}
+<ul class="media-grid">
+{%- for tile in tiles %}
+{%- if pick %}
+<li><form method="post" action="{{ pick.action }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="media_id" value="{{ tile.id }}">
+<button class="media-tile" type="submit" data-media="{{ tile.id }}" title="{{ t('media.pick_use') }}">
+<span class="media-thumb"><img src="{{ tile.thumb_url }}" alt="{{ tile.alt }}" loading="lazy"></span>
+<span class="media-caption"><span class="media-name">{{ tile.name }}</span></span>
+</button>
+</form></li>
+{%- else %}
+<li><a class="media-tile{% if tile.selected %} is-selected{% endif %}" href="{{ tile.href }}" data-media="{{ tile.id }}"{% if tile.selected %} aria-current="true"{% endif %}>
+<span class="media-thumb"><img src="{{ tile.thumb_url }}" alt="{{ tile.alt }}" loading="lazy"></span>
+<span class="media-caption"><span class="media-name">{{ tile.name }}</span>{% if not tile.used %}<span class="media-badge">{{ t("media.badge_unused") }}</span>{% endif %}</span>
+</a></li>
+{%- endif %}
+{%- endfor %}
+</ul>
+{%- else %}
+<div class="empty">
+{%- if q %}
+<p>{{ t("media.empty_search") }}</p>
+{%- elif filter != "all" %}
+<p>{{ t("media.empty_filter") }}</p>
+{%- else %}
+<p><strong>{{ t("media.empty") }}</strong></p>
+<p>{{ t("media.empty_hint") }}</p>
+{%- endif %}
+</div>
+{%- endif %}
+{%- if prev_url or next_url %}
+<footer class="list-foot">
+<span class="muted">{{ first }}–{{ last }} / {{ total }}</span>
+<span class="pager">
+{%- if prev_url %}<a href="{{ prev_url }}" rel="prev">{{ t("posts.prev") }}</a>{% endif %}
+{%- if next_url %}<a href="{{ next_url }}" rel="next">{{ t("posts.next") }}</a>{% endif %}
+</span>
+</footer>
+{%- endif %}
+<p class="hint media-phone-hint">{{ t("media.phone_hint") }}</p>
+</section>
+{%- if details and not errors %}
+<a class="media-backdrop" href="{{ details.close_url }}" tabindex="-1" aria-hidden="true"></a>
+{%- endif %}
+<aside class="media-panel{% if details and not errors %} is-open{% endif %}" aria-label="{{ t('media.details') }}">
+{%- if details %}
+<span class="media-handle" aria-hidden="true"></span>
+<div class="media-panel-top">
+<span class="media-preview"><img src="{{ details.thumb_url }}" alt="{{ details.saved_alt }}"></span>
+<div class="media-panel-title">
+<strong class="media-panel-name">{{ details.name }}</strong>
+<span class="media-meta">{{ details.width }}×{{ details.height }} · {{ details.size }} · <span{% if details.variants_warning %} class="media-warning"{% endif %}>{{ t(details.variants_key, n=details.variants_n) }}</span></span>
+<span class="media-use{% if details.used %} is-used{% endif %}">{% if details.used %}{{ t("media.tab_used") }}{% else %}{{ t("media.badge_unused") }}{% endif %}</span>
+</div>
+<a class="icon-button media-done" href="{{ details.close_url }}" aria-label="{{ t('media.done') }}" title="{{ t('media.done') }}">{{ icon("check", 20) }}</a>
+</div>
+<form class="media-alt" method="post" action="/admin/media/{{ details.id }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- if filter != "all" %}<input type="hidden" name="filter" value="{{ filter }}">{% endif %}
+{%- if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+{%- if page > 1 %}<input type="hidden" name="page" value="{{ page }}">{% endif %}
+<div class="field">
+<label for="media-alt">{{ t("media.alt") }}</label>
+<textarea id="media-alt" name="alt" rows="2" maxlength="300"{% if details.alt_error %} aria-invalid="true" aria-describedby="media-alt-error"{% endif %}>{{ details.alt }}</textarea>
+{%- if details.alt_error %}<span class="field-error" id="media-alt-error" role="alert">{{ t(details.alt_error) }}</span>{% endif %}
+</div>
+<button class="button" type="submit">{{ t("media.save_alt") }}</button>
+</form>
+<div class="media-used">
+<strong>{{ t("media.used_in") }}</strong>
+{%- if details.used_by %}
+<ul>
+{%- for post in details.used_by %}
+<li><a href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a></li>
+{%- endfor %}
+</ul>
+{%- if details.used_more %}<p class="hint">{{ t("media.used_more", n=details.used_more) }}</p>{% endif %}
+{%- else %}
+<p class="media-warning">{{ t("media.not_used") }}</p>
+{%- endif %}
+</div>
+<div class="media-path">
+<strong>{{ t("media.path") }}</strong>
+<code>{{ details.url }}</code>
+</div>
+<div class="media-actions">
+<button class="button media-copy" type="button" data-copy="{{ details.copy_url }}" data-copied="{{ t('media.copied') }}" hidden>{{ icon("copy", 16) }}<span>{{ t("media.copy") }}</span></button>
+{%- if details.used %}
+<span class="button button-disabled media-delete" aria-disabled="true">{{ icon("trash", 16) }}<span>{{ t("media.in_use") }}</span></span>
+{%- else %}
+<a class="button media-delete" href="/admin/media/{{ details.id }}/delete">{{ icon("trash", 16) }}<span>{{ t("media.delete") }}</span></a>
+{%- endif %}
+</div>
+<p class="hint media-note">{{ t("media.note") }}</p>
+{%- else %}
+<p class="media-select">{{ t("media.select") }}</p>
+{%- endif %}
+</aside>
+</div>
+{% endblock %}

@@ -28,6 +28,7 @@ async fn draft(app: &TestApp, user: &User, title: &str) -> i64 {
         slug: None,
         content_json: &content,
         tags: &["rust"],
+        cover_media_id: None,
     };
     posts::save(&app.db, user, id, &d).await.unwrap();
     id
@@ -487,6 +488,7 @@ async fn list_shows_each_tag_even_with_a_comma_in_its_name() {
         slug: None,
         content_json: featherpost::render::doc::empty_doc(),
         tags: &["Rust, the language", "Go"],
+        cover_media_id: None,
     };
     posts::save(&app.db, &user, id, &d).await.unwrap();
     let page = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)

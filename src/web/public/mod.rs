@@ -26,6 +26,7 @@ use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::page_cache::CachedPage;
 use crate::services;
+use crate::services::media_html::Cover;
 use crate::services::posts::PostListItem;
 use crate::services::settings::Site;
 use crate::services::site_images::Branding;
@@ -318,9 +319,25 @@ impl Request {
     }
 }
 
+/// `Cover` of the contract: `{ url, width, height, alt, srcset,
+/// share_url }`. `srcset` is empty when the image has no variants;
+/// `share_url` is absolute (on `base`), for `og:image`.
+fn cover_value(cover: &Cover, base: &str) -> Value {
+    context! {
+        url => url(cover.url()),
+        width => cover.img.width,
+        height => cover.img.height,
+        alt => cover.alt.as_str(),
+        // Built from a checked media path: digits, letters, `/ - . , ` only.
+        srcset => Value::from_safe_string(cover.srcset()),
+        share_url => url(format!("{base}{}", cover.share_url())),
+    }
+}
+
 /// A post in a list (`PostItem` of the contract). An HTML post without a
-/// summary shows the excerpt of its current version instead.
-fn post_item(cfg: &Config, item: &PostListItem) -> Value {
+/// summary shows the excerpt of its current version instead. `base` is
+/// the blog's absolute URL (for the cover's `share_url`).
+fn post_item(cfg: &Config, base: &str, item: &PostListItem) -> Value {
     let slug = item.slug.as_deref().unwrap_or_default();
     let html = match (&item.html_version, &item.html_entry) {
         (Some(version), Some(entry)) if item.kind == "html" => {
@@ -337,6 +354,11 @@ fn post_item(cfg: &Config, item: &PostListItem) -> Value {
         tags => item.tags.iter().map(|t| tag_ref(&t.name, &t.slug)).collect::<Vec<_>>(),
         kind => item.kind.as_str(),
         html => html,
+        cover => item
+            .cover_json
+            .as_deref()
+            .and_then(Cover::from_json)
+            .map(|cover| cover_value(&cover, base)),
     }
 }
 

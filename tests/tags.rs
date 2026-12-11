@@ -32,6 +32,7 @@ async fn post(db: &db::Db, user: &User, title: &str, tag_names: &[&str], publish
         slug: None,
         content_json: &content,
         tags: tag_names,
+        cover_media_id: None,
     };
     posts::save(db, user, id, &draft).await.unwrap();
     if publish {

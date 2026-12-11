@@ -5,9 +5,12 @@ use fp_theme::archive::ArchiveError;
 pub mod auth;
 pub mod dashboard;
 pub mod html_posts;
+pub mod image_clean;
 pub mod images;
 pub mod import;
+pub mod library;
 pub mod media;
+pub(crate) mod media_html;
 pub mod posts;
 pub mod search;
 pub mod settings;
@@ -17,6 +20,7 @@ pub mod staging;
 pub mod tags;
 pub mod themes;
 pub mod users;
+pub mod variants;
 
 /// Error returned by every service; handlers map it to a response.
 #[derive(Debug, thiserror::Error)]

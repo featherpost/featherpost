@@ -5,6 +5,15 @@ published; versions follow semver for the code that depends on it.
 
 ## [Unreleased]
 
+### Added
+
+- Contract v1 gains optional `post.cover` and `PostItem.cover`
+  (`{ url, width, height, alt, srcset, share_url }`). The samples give the
+  sample post and the lead post a cover with a `srcset`, the post on page 2
+  one without, the others none; `SAMPLE_COVER_URL` and
+  `SAMPLE_COVER_640_URL` name the sample image. A theme that never reads
+  `cover` still passes.
+
 ## [0.1.0]
 
 The first version.

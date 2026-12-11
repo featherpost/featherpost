@@ -53,6 +53,9 @@ pub struct AppState {
     pub preview_key: Arc<[u8; 32]>,
     /// Rendered public pages; cleared after every write.
     pub pages: Arc<PageCache>,
+    /// Wakes the media job (`jobs::media_variants`): notify it after a
+    /// commit that stored media.
+    pub media_jobs: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -78,6 +81,7 @@ impl AppState {
             setup_token: Arc::new(Mutex::new(None)),
             preview_key: Arc::new(preview_key),
             pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
+            media_jobs: Arc::new(tokio::sync::Notify::new()),
         })
     }
 }
@@ -134,6 +138,15 @@ impl AppState {
             pages_dir: self.cfg.pages_dir(),
             pages: self.pages.as_ref(),
             site_tz,
+        }
+    }
+
+    /// The parts of the state the images library works on.
+    pub fn library_parts(&self) -> crate::services::library::LibraryParts<'_> {
+        crate::services::library::LibraryParts {
+            db: &self.db,
+            media_dir: self.cfg.media_dir(),
+            media_jobs: self.media_jobs.as_ref(),
         }
     }
 

@@ -2,6 +2,9 @@
    line height 1.75), plus the toolbar, its panels and dialogs. Colours come
    from the admin variables in admin.css. */
 
+/* `hidden` always wins over a component's display (flex, grid, block). */
+[hidden] { display: none !important; }
+
 /* The text. */
 .editor-body .ProseMirror {
   min-height: 55vh;
@@ -238,8 +241,6 @@
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
 }
 
-.tb-panel[hidden] { display: none; }
-
 .tb-swatch {
   width: 32px;
   height: 32px;
@@ -283,6 +284,112 @@
 .tb-dialog h2 { margin: 0; font-size: 17px; }
 .tb-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .tb-dialog .field input { min-height: 44px; }
+
+/* The image dialog: stored images or an address. */
+.image-dialog { width: min(720px, calc(100vw - 32px)); }
+.image-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+.image-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.image-tabs .tab-link {
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.image-tabs .tab-link[aria-selected="true"] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+.image-tabs .tab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.image-library { display: flex; flex-direction: column; gap: 10px; }
+.image-library-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.image-library-bar input[type="search"] { flex: 1 1 200px; min-height: 44px; }
+.image-library-bar .button { display: inline-flex; align-items: center; gap: 6px; }
+.image-status:empty { display: none; }
+.image-status { margin: 0; }
+.image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+  max-height: min(50vh, 420px);
+  margin: 0;
+  padding: 3px;
+  overflow-y: auto;
+  list-style: none;
+}
+.image-grid:empty { display: none; }
+.image-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.image-tile img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--selected);
+}
+.image-tile:hover img,
+.image-tile:focus-visible img { box-shadow: 0 0 0 3px var(--accent); }
+.image-tile:focus-visible { outline: none; }
+.image-tile-name {
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.image-more { align-self: center; }
+
+/* An image being uploaded: a placeholder, not part of the text. */
+.ProseMirror .image-uploading {
+  display: block;
+  padding: 20px;
+  border: 2px dashed var(--button-border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 14px;
+  text-align: center;
+  user-select: none;
+}
+
+/* The hint inside an empty text. */
+.editor-body { position: relative; }
+.editor-hint {
+  position: absolute;
+  top: 3.5em;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 20px;
+  border: 2px dashed var(--button-border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+.editor-hint p { margin: 0; }
+.editor-hint .link-button {
+  color: var(--text);
+  text-decoration: underline;
+  pointer-events: auto;
+}
 
 /* Status line, restore banner, word count, tag chips. */
 .save-status.is-error { color: var(--danger); }

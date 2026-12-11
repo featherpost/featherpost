@@ -62,16 +62,23 @@ export function errorCode(status, json) {
 }
 
 /** Whether leaving the page loses something: text autosave has not stored
- * (a stop counts only when its copy was written to this device), or
- * settings changed since the page loaded, which only the form saves. */
-export function leaveWarning({ state, settingsDirty, submitting }) {
+ * (a stop counts only when its copy was written to this device), settings
+ * changed since the page loaded, which only the form saves, or an image
+ * still uploading (`uploading`). */
+export function leaveWarning({ state, settingsDirty, submitting, uploading = false }) {
   if (submitting) return false;
-  if (settingsDirty) return true;
+  if (settingsDirty || uploading) return true;
   const k = state.kind;
   return k === "pending" || k === "saving" || k === "error" || (k === "stopped" && state.kept !== true);
 }
 
-const SETTINGS_FIELDS = new Set(["post-summary", "post-slug", "post-tags", "publish-time"]);
+const SETTINGS_FIELDS = new Set(["post-summary", "post-slug", "post-tags", "publish-time", "post-cover"]);
+
+/** The picture the cover slot shows for a library item: its small
+ * variant when made, else the original. */
+export function coverSrc(item) {
+  return item?.thumb_url || item?.url || "";
+}
 
 /** Fields saved only by the form, not by autosave. */
 export function isSettingsField(target) {

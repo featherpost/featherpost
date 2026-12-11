@@ -59,9 +59,11 @@ axum = { workspace = true, features = ["multipart"] }
 base64 = "0.22.1"
 bytes.workspace = true
 clap = { workspace = true, features = ["env"] }
+fast_image_resize = "6"
 getrandom.workspace = true
 hmac = "0.13.0"
 http-body = "1.1.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 imagesize = { version = "0.15.0", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }
 jiff.workspace = true
 minijinja.workspace = true
@@ -81,9 +83,16 @@ tower-http = { version = "0.7.1", features = ["trace", "set-header"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 unicode-normalization.workspace = true
+webp = { version = "0.3", default-features = false }
 zip.workspace = true
 
+# `malloc_trim` before and after each image the media job decodes (glibc only).
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2.191"
+
 [dev-dependencies]
+# Tests send a request body in pieces, as a browser's upload arrives.
+http-body = "1.1.0"
 http-body-util.workspace = true
 tempfile.workspace = true
 
@@ -97,4 +106,23 @@ strip = true
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# Image decoding and resizing are far too slow unoptimised; keep tests fast.
+[profile.dev.package.fast_image_resize]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.libwebp-sys]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
 opt-level = 3

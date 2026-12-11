@@ -45,6 +45,7 @@ fn draft<'a>(title: &'a str, content: &'a str, tags: &'a [&'a str]) -> Draft<'a>
         slug: None,
         content_json: content,
         tags,
+        cover_media_id: None,
     }
 }
 

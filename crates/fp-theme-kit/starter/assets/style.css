@@ -118,6 +118,10 @@ h1 { font-size: 2.1rem; margin: 0 0 1rem; }
 .entry-title a, .lead-title a { color: var(--ink); text-decoration: none; }
 .entry-title a:hover, .lead-title a:hover { text-decoration: underline; }
 .entry-summary { margin: 0 0 0.6rem; font-family: var(--serif); }
+.entry-cover, .post-cover, .lead-cover { display: block; width: 100%; height: auto; border-radius: 6px; }
+.entry-cover { aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 0.75rem; }
+.post-cover, .lead-cover { margin-bottom: 1.5rem; }
+.lead-cover { aspect-ratio: 16 / 9; object-fit: cover; }
 .empty { color: var(--muted); }
 
 .lead { background: var(--tint); padding: 1.5rem; border-radius: 6px; }

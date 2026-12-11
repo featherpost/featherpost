@@ -6,7 +6,7 @@
 //!
 //! - Nothing in an upload is ever fetched: remote images stay remote.
 //! - Markdown goes through `render::markdown` (and later `render::doc` and
-//!   ammonia); images are stored byte for byte only at confirm.
+//!   ammonia); images are stored (metadata removed) only at confirm.
 //! - A session belongs to its creator: anyone else, an unknown, malformed
 //!   or expired id is `NotFound`. Sessions live 24 hours; a user keeps at
 //!   most [`MAX_OPEN_SESSIONS`].
@@ -82,7 +82,6 @@ pub const MESSAGE_KEYS: &[&str] = &[
     "import.warn_date_invalid",
     "import.warn_slug_invalid",
     "import.warn_slug_taken",
-    "import.warn_gps",
     "import.front_unterminated",
     "import.front_too_large",
     "import.front_malformed",
@@ -303,7 +302,8 @@ pub struct Report {
     pub html: Option<HtmlReport>,
     /// Catalog keys (`import.warn_*`).
     pub warnings: Vec<String>,
-    /// JPEG files that carry a GPS location (`import.warn_gps`).
+    /// JPEG files that carry a GPS location (shown as `import.info_gps`:
+    /// it is removed when they are stored).
     pub gps: Vec<String>,
     /// Files of the last "add images" upload that matched no missing
     /// image.

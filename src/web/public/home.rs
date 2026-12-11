@@ -83,10 +83,11 @@ async fn list(
     if number > total_pages {
         return Err(AppError::NotFound);
     }
+    let req = Request::load(state, req_headers).await?;
     let mut items: Vec<Value> = listed
         .items
         .iter()
-        .map(|item| post_item(&state.cfg, item))
+        .map(|item| post_item(&state.cfg, &req.base, item))
         .collect();
     let lead = if front && !items.is_empty() {
         Some(items.remove(0))
@@ -107,7 +108,6 @@ async fn list(
     } else {
         page_path(number)
     };
-    let req = Request::load(state, req_headers).await?;
     let ctx = context! {
         posts => items,
         lead => lead,

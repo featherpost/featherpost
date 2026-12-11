@@ -27,7 +27,7 @@ mod samples;
 pub(crate) use load::manifest_summary;
 pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
 pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
-pub use samples::{CHECK_FRAME_BASE, SamplePage};
+pub use samples::{CHECK_FRAME_BASE, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL, SamplePage};
 
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
@@ -499,6 +499,7 @@ mod tests {
             tags => vec![context! { name => "Hà Nội", slug => "ha-noi", url => "/tags/ha-noi" }],
             kind => "text",
             html => (),
+            cover => (),
         }
     }
 
@@ -547,7 +548,7 @@ mod tests {
                             context! { level => 2, id => "h-a", text => "A" },
                             context! { level => 2, id => "h-b", text => "B" },
                         ],
-                        reading_minutes => 1, kind => "text", html => (),
+                        reading_minutes => 1, kind => "text", html => (), cover => (),
                     },
                     older => context! { title => "Old", slug => "old", url => "/posts/old" },
                     newer => (),
@@ -783,7 +784,7 @@ mod tests {
                         title => "Long", summary => "", slug => "long", url => "/posts/long",
                         published_at => "2026-12-01T23:30:00Z", body_html => "<p>Body</p>",
                         tags => Vec::<Value>::new(), outline => outline, reading_minutes => 1,
-                        kind => "text", html => (),
+                        kind => "text", html => (), cover => (),
                     },
                     older => (), newer => (), preview => false,
                     ..base("en")

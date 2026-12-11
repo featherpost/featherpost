@@ -45,6 +45,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/admin/posts/{id}", post(editor::update))
         .route("/admin/posts/{id}/edit", get(editor::edit))
+        .route("/admin/posts/{id}/cover", post(editor::set_cover))
         .route("/admin/posts/{id}/revisions", get(revisions::show))
         .route("/admin/posts/{id}/preview", post(preview))
         .route("/admin/posts/{id}/trash", post(trash::trash))

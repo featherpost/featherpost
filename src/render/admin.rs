@@ -203,6 +203,14 @@ const TEMPLATES: &[(&str, &str)] = &[
         "import_report.html",
         include_str!("../../templates/admin/import_report.html"),
     ),
+    (
+        "media.html",
+        include_str!("../../templates/admin/media.html"),
+    ),
+    (
+        "media_delete.html",
+        include_str!("../../templates/admin/media_delete.html"),
+    ),
 ];
 
 impl AdminTemplates {

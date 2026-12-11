@@ -160,6 +160,7 @@ async fn draft(app: &TestApp, title: &str, content: &str, tags: &[&str]) -> i64 
             slug: None,
             content_json: content,
             tags,
+            cover_media_id: None,
         },
     )
     .await
@@ -352,6 +353,7 @@ async fn post_page_escapes_title_and_tags() {
             slug: Some("escaped"),
             content_json: &doc(serde_json::json!([paragraph("x")])),
             tags: &["a<b"],
+            cover_media_id: None,
         },
     )
     .await
@@ -1349,6 +1351,7 @@ async fn restore_purge_and_revision_restore_clear_the_cache() {
         slug: None,
         content_json: &content,
         tags: &[],
+        cover_media_id: None,
     };
     posts::save(&app.db, &user, id, &d).await.unwrap();
     app.state.pages.clear();

@@ -4,8 +4,10 @@
       post      title, summary, url, published_at, reading_minutes,
                 body_html (already sanitised), tags [name, url],
                 outline [level, id, text] (the h2 and h3 of the body),
-                kind ("text" or "html") and html? ({ url, mode } for an
-                uploaded HTML page)
+                kind ("text" or "html"), html? ({ url, mode } for an
+                uploaded HTML page) and cover? ({ url, width, height, alt,
+                srcset, share_url }: srcset is empty for a small image,
+                share_url is absolute, for og:image)
       older     the previous post (title, url) or none
       newer     the next post (title, url) or none
       preview   true on a preview link: show a banner, no canonical
@@ -17,6 +19,9 @@
 {% endif %}<meta property="og:title" content="{{ post.title }}">
 <meta property="og:type" content="article">
 <meta property="article:published_time" content="{{ post.published_at|iso }}">
+{%- if post.cover %}
+<meta property="og:image" content="{{ post.cover.share_url }}">
+{%- endif %}
 {%- endblock %}
 {#- A preview is not the post's address: keep it out of search engines. #}
 {% block canonical %}{% if not preview %}{{ super() }}{% endif %}{% endblock %}
@@ -24,7 +29,9 @@
 {% if preview %}<p class="preview-banner" role="note">{{ t('preview.banner') }}</p>
 {% endif %}
 <article class="post">
-<header class="post-header">
+{#- Above the fold: loaded first, not lazily. #}
+{% if post.cover %}<img class="post-cover" src="{{ post.cover.url }}" alt="{{ post.cover.alt }}" width="{{ post.cover.width }}" height="{{ post.cover.height }}"{% if post.cover.srcset %} srcset="{{ post.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} fetchpriority="high" decoding="async">
+{% endif %}<header class="post-header">
 <h1>{{ post.title }}</h1>
 <p class="entry-meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time>
 {%- if options.show_reading_time %} · {{ t('post.minutes', n=post.reading_minutes) }}{% endif %}</p>

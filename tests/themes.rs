@@ -628,6 +628,7 @@ async fn a_template_failing_on_real_data_falls_back_to_the_builtin_render() {
             ]})
             .to_string(),
             tags: &["Boom"],
+            cover_media_id: None,
         },
     )
     .await
@@ -702,6 +703,7 @@ async fn hello_post(app: &TestApp, user: &User) {
             ]})
             .to_string(),
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await

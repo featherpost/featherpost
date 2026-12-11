@@ -36,7 +36,10 @@ use bytes::Bytes;
 use fp_theme::csp::{ASSET_CSP, PUBLIC_CSP, SANDBOX_CSP, extend_csp};
 use fp_theme::folder::fingerprint;
 use fp_theme::report::{Finding, Input, Report, Stats, check_path};
-use fp_theme::{MAX_TEXT_CHARS, OptionKind, SiteLanguage, Theme, ThemeLoadError};
+use fp_theme::{
+    MAX_TEXT_CHARS, OptionKind, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL, SiteLanguage, Theme,
+    ThemeLoadError,
+};
 use tokio::sync::Mutex;
 
 use pages::Problem;
@@ -55,6 +58,11 @@ const KIT_CSP: &str =
 /// The placeholder site logo (160 × 32) and icon (180 × 180).
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo.png");
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
+
+/// The sample cover (1200 × 675) and its 640 px variant, at the paths the
+/// samples name ([`SAMPLE_COVER_URL`], [`SAMPLE_COVER_640_URL`]).
+const COVER_JPG: &[u8] = include_bytes!("../../assets/cover.jpg");
+const COVER_640_WEBP: &[u8] = include_bytes!("../../assets/cover-640.webp");
 
 /// How `fpost-theme dev` runs.
 #[derive(Debug, Clone)]
@@ -198,6 +206,7 @@ pub fn router(opts: DevOptions) -> (Router, Banner) {
     let app = Router::new()
         .route("/assets/{theme}/{hash}/{*path}", get(asset))
         .route("/site/{file}", get(site_image))
+        .route("/media/{*path}", get(media_image))
         .route("/_kit", get(kit))
         .route("/_kit/set", get(kit_set))
         .route("/_kit/pages/{*path}", get(frame))
@@ -579,6 +588,19 @@ async fn site_image(Path(file): Path<String>) -> Response {
         asset_response("image/png", Bytes::from_static(ICON_PNG))
     } else {
         not_found()
+    }
+}
+
+/// `/media/…`: the sample cover and its variant; nothing else.
+async fn media_image(uri: Uri) -> Response {
+    match uri.path() {
+        path if path == SAMPLE_COVER_URL => {
+            asset_response("image/jpeg", Bytes::from_static(COVER_JPG))
+        }
+        path if path == SAMPLE_COVER_640_URL => {
+            asset_response("image/webp", Bytes::from_static(COVER_640_WEBP))
+        }
+        _ => not_found(),
     }
 }
 

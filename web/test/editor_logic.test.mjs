@@ -7,6 +7,7 @@ import {
   errorCode,
   leaveWarning,
   isSettingsField,
+  coverSrc,
   submitStep,
   sameText,
   pickOffer,
@@ -87,9 +88,15 @@ test("leaving warns about unsaved text and about changed settings", () => {
 });
 
 test("the settings fields that only the form saves", () => {
-  for (const id of ["post-summary", "post-slug", "post-tags", "publish-time"]) assert.ok(isSettingsField({ id }), id);
+  for (const id of ["post-summary", "post-slug", "post-tags", "publish-time", "post-cover"]) assert.ok(isSettingsField({ id }), id);
   for (const id of ["post-title", "post-status", "", undefined]) assert.ok(!isSettingsField({ id }), String(id));
   assert.ok(!isSettingsField(null));
+});
+
+test("the cover slot shows the small variant when there is one", () => {
+  assert.equal(coverSrc({ url: "/media/a.jpg", thumb_url: "/media/a-640.webp" }), "/media/a-640.webp");
+  assert.equal(coverSrc({ url: "/media/a.jpg", thumb_url: "" }), "/media/a.jpg");
+  assert.equal(coverSrc(null), "");
 });
 
 test("a second submit while one is under way is ignored", () => {
@@ -271,4 +278,11 @@ test("the tab title of a new post becomes the edit title once created", () => {
   assert.equal(createdTitle("Bài mới · Featherpost", "Bài mới", "Sửa bài"), "Sửa bài · Featherpost");
   // Already changed: left alone.
   assert.equal(createdTitle("Edit post · Featherpost", "New post", "Edit post"), "Edit post · Featherpost");
+});
+
+test("leaving while an image is still uploading warns", () => {
+  const idle = { kind: "idle" };
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false, uploading: true }), true);
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false, uploading: false }), false);
+  assert.equal(leaveWarning({ state: idle, settingsDirty: false, submitting: false }), false);
 });

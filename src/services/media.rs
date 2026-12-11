@@ -1,17 +1,22 @@
-//! The media store (minimal until the v0.3 media library): images kept
-//! byte for byte under `DATA_DIR/media/<aa>/<sha256>.<ext>`, one file and
-//! one `media` row per distinct content, and the posts that use them
+//! The media store: images cleaned of their metadata and kept under
+//! `DATA_DIR/media/<aa>/<sha256>.<ext>` (the hash of the uploaded bytes),
+//! one file and one `media` row per distinct content, and the posts that use them
 //! (`post_media`).
 //!
 //! - The format comes from the magic number and must agree with the file
 //!   name's extension; PNG, JPEG, GIF and WebP only (never SVG). Nothing is
-//!   decoded or re-encoded, so metadata stays in the file.
+//!   decoded or re-encoded; metadata blocks (Exif with GPS, XMP, IPTC,
+//!   comments) are removed from the stored copy ([`image_clean`]), and the
+//!   file is still named by the hash of the uploaded bytes.
 //! - A file is written to `media/.tmp-<random>/` and linked into place; an
-//!   existing file is never overwritten.
+//!   existing file is never overwritten here. The media job
+//!   (`jobs::media_variants`) adds WebP variants next to it
+//!   (`aa/<sha256>-<w>.webp`) and cleans, in place, files stored before
+//!   metadata removal existed.
 //! - References are added on every save of a text post (create, save,
 //!   autosave, restore) and only removed with the post: older revisions can
 //!   be restored. Purging a post deletes the media no other post uses, and
-//!   their files once the transaction has committed.
+//!   their files (original and variants) once the transaction has committed.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -22,11 +27,14 @@ use sha2::{Digest, Sha256};
 use sqlx::SqliteConnection;
 
 use crate::repo;
+use crate::services::image_clean;
 use crate::services::images::{self, file_name};
 use crate::services::staging;
 use crate::services::users::User;
 
-pub use crate::render::media_url::{media_url, parse_media_url, valid_media_path};
+pub use crate::render::media_url::{
+    VARIANT_WIDTHS, media_url, parse_media_url, valid_media_path, valid_served_path, variant_path,
+};
 pub use crate::services::images::ImageFormat;
 
 /// Largest image, in bytes (20 MiB).
@@ -114,75 +122,105 @@ pub fn check_image(name: &str, bytes_head: &[u8], size: u64) -> Result<Checked, 
 /// A file in the media store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Stored {
-    /// SHA-256 of the bytes, lowercase hex.
+    /// SHA-256 of the uploaded bytes, lowercase hex.
     pub sha256: String,
     /// `aa/<sha256>.<ext>` below the media folder.
     pub path: String,
-    /// Size in bytes.
+    /// Size in bytes of the stored (cleaned) file.
     pub size: u64,
     /// `false` when the same bytes were already stored (nothing written).
     pub created_file: bool,
+    /// A JPEG shown turned a quarter (Exif orientation 5 to 8): its
+    /// displayed width is its stored height.
+    pub turned: bool,
 }
 
 /// Copy `source` into the media store as a `format` file, hashing while
-/// copying: to `media/.tmp-<random>/` first, then linked to its final
-/// path unless a file is already there (then the copy is dropped). An
-/// existing file is never overwritten. Blocking: call it on a blocking
-/// thread. A caller that fails after this may remove the file only when
-/// `created_file` is true.
+/// copying: to `media/.tmp-<random>/` first, cleaned of its metadata
+/// there, then linked to its final path unless a file is already there
+/// (then the copy is dropped). An existing file is never overwritten. A
+/// file whose blocks cannot be parsed is refused (`cannot clean`).
+/// Blocking: call it on a blocking thread. A caller that fails after this
+/// may remove the file only when `created_file` is true.
 pub(crate) fn store_file(
     media_dir: &Path,
     source: &Path,
     format: ImageFormat,
 ) -> anyhow::Result<Stored> {
+    let uploaded = read_image_file(source)?;
+    store_bytes(media_dir, uploaded, format)
+        .with_context(|| format!("cannot store {}", source.display()))
+}
+
+/// [`store_file`] for bytes already read (with [`read_image_file`]): they
+/// are dropped as soon as their cleaned copy exists, so at most the two
+/// are held at once. Blocking.
+pub(crate) fn store_bytes(
+    media_dir: &Path,
+    uploaded: Vec<u8>,
+    format: ImageFormat,
+) -> anyhow::Result<Stored> {
     let tmp = staging::temp_dir_in(media_dir);
     std::fs::create_dir_all(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
-    let result = copy_into_place(media_dir, &tmp, source, format);
+    let result = copy_into_place(media_dir, &tmp, uploaded, format);
     staging::remove_dir(&tmp);
     result
+}
+
+/// The bytes of an image file, at most [`IMAGE_MAX`], in one buffer sized
+/// from the file's length (no doubling while it grows). Blocking.
+pub(crate) fn read_image_file(source: &Path) -> anyhow::Result<Vec<u8>> {
+    let input =
+        std::fs::File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
+    let len = input
+        .metadata()
+        .with_context(|| format!("cannot read {}", source.display()))?
+        .len();
+    anyhow::ensure!(
+        len <= IMAGE_MAX,
+        "{} is over the image limit",
+        source.display()
+    );
+    let mut bytes = Vec::with_capacity(usize::try_from(len)?);
+    // One byte past the limit tells a file that grew since from one that
+    // is exactly at it.
+    input
+        .take(IMAGE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("cannot read {}", source.display()))?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= IMAGE_MAX,
+        "{} grew past the image limit",
+        source.display()
+    );
+    Ok(bytes)
 }
 
 fn copy_into_place(
     media_dir: &Path,
     tmp: &Path,
-    source: &Path,
+    uploaded: Vec<u8>,
     format: ImageFormat,
 ) -> anyhow::Result<Stored> {
     let staged = tmp.join("file");
-    let mut input =
-        std::fs::File::open(source).with_context(|| format!("cannot open {}", source.display()))?;
-    let mut output = std::fs::File::create(&staged)
-        .with_context(|| format!("cannot create {}", staged.display()))?;
-    let mut hasher = Sha256::new();
-    let mut size: u64 = 0;
-    let mut buf = vec![0; 64 * 1024];
-    loop {
-        let n = input
-            .read(&mut buf)
-            .with_context(|| format!("cannot read {}", source.display()))?;
-        if n == 0 {
-            break;
-        }
-        size += n as u64;
-        anyhow::ensure!(
-            size <= IMAGE_MAX,
-            "{} grew past the image limit",
-            source.display()
-        );
-        hasher.update(&buf[..n]);
-        output
-            .write_all(&buf[..n])
-            .with_context(|| format!("cannot write {}", staged.display()))?;
-    }
-    output
-        .sync_all()
-        .with_context(|| format!("cannot write {}", staged.display()))?;
-    drop(output);
-    let sha256: String = hasher
-        .finalize()
+    // The hash of the uploaded bytes names the file, which holds them
+    // without their metadata.
+    let sha256: String = Sha256::digest(&uploaded)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    let cleaned = image_clean::clean(format, &uploaded).context("cannot clean the image")?;
+    drop(uploaded);
+    let turned = is_turned(format, &cleaned);
+    let mut output = std::fs::File::create(&staged)
+        .with_context(|| format!("cannot create {}", staged.display()))?;
+    output
+        .write_all(&cleaned)
+        .and_then(|()| output.sync_all())
+        .with_context(|| format!("cannot write {}", staged.display()))?;
+    drop(output);
+    let size = cleaned.len() as u64;
+    drop(cleaned);
     let path = format!("{}/{sha256}.{}", &sha256[..2], format.ext());
     let target = media_dir.join(&path);
     if let Some(parent) = target.parent() {
@@ -207,11 +245,20 @@ fn copy_into_place(
         path,
         size,
         created_file,
+        turned,
     })
 }
 
+/// Whether a `format` file is shown turned a quarter: a JPEG with Exif
+/// orientation 5 to 8.
+pub(crate) fn is_turned(format: ImageFormat, bytes: &[u8]) -> bool {
+    format == ImageFormat::Jpeg
+        && image_clean::jpeg_orientation(bytes).is_some_and(|o| (5..=8).contains(&o))
+}
+
 /// Insert the media row of a stored file, or find the row of the same
-/// bytes (which is kept as it is); returns its ID.
+/// bytes (which is kept as it is); returns its ID. The row holds the
+/// displayed size (swapped for a turned JPEG) and is marked clean.
 pub(crate) async fn upsert(
     tx: &mut SqliteConnection,
     stored: &Stored,
@@ -220,6 +267,11 @@ pub(crate) async fn upsert(
     actor: &User,
 ) -> anyhow::Result<i64> {
     let name = file_name(original_name);
+    let (width, height) = if stored.turned {
+        (checked.height, checked.width)
+    } else {
+        (checked.width, checked.height)
+    };
     repo::media::insert_or_get(
         tx,
         &repo::media::NewMedia {
@@ -227,13 +279,74 @@ pub(crate) async fn upsert(
             path: &stored.path,
             mime: checked.format.content_type(),
             size_bytes: i64::try_from(stored.size).context("image size")?,
-            width: i64::from(checked.width),
-            height: i64::from(checked.height),
+            width: i64::from(width),
+            height: i64::from(height),
             original_name: &name,
             uploaded_by: Some(actor.id),
+            clean: true,
         },
     )
     .await
+}
+
+/// The media job's view of the `media` table (`jobs::media_variants`).
+pub(crate) mod jobs {
+    use crate::db::Db;
+    use crate::repo::media as repo;
+
+    pub(crate) use crate::repo::media::PendingMedia;
+
+    /// The next row with work left, oldest first (see `repo::media::next_pending`).
+    pub(crate) async fn next_pending(db: &Db) -> anyhow::Result<Option<PendingMedia>> {
+        repo::next_pending(&db.read).await
+    }
+
+    /// Close the rows out of attempts (`[]`, `failed` or `clean`).
+    pub(crate) async fn finish_exhausted(db: &Db) -> anyhow::Result<u64> {
+        repo::finish_exhausted(&db.write).await
+    }
+
+    /// Count an attempt on media `id`, before the work starts.
+    pub(crate) async fn bump_attempt(db: &Db, id: i64) -> anyhow::Result<()> {
+        repo::bump_attempt(&db.write, id).await
+    }
+
+    /// Store the variants JSON of media `id`, or `[]` and why; `false`
+    /// when the row is gone.
+    pub(crate) async fn set_variants(
+        db: &Db,
+        id: i64,
+        json: &str,
+        error: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        repo::set_variants(&db.write, id, json, error).await
+    }
+
+    /// The file of media `id` was missing (see `repo::media::mark_missing`).
+    pub(crate) async fn mark_missing(db: &Db, id: i64) -> anyhow::Result<()> {
+        repo::mark_missing(&db.write, id).await
+    }
+
+    /// Store the displayed size of media `id`; `false` when the row is gone.
+    pub(crate) async fn set_size(
+        db: &Db,
+        id: i64,
+        (width, height): (u32, u32),
+    ) -> anyhow::Result<bool> {
+        repo::set_size(&db.write, id, width.into(), height.into()).await
+    }
+
+    /// Mark media `id` clean with its displayed size and file size;
+    /// `false` when the row is gone.
+    pub(crate) async fn set_clean(
+        db: &Db,
+        id: i64,
+        (width, height): (u32, u32),
+        size_bytes: u64,
+    ) -> anyhow::Result<bool> {
+        let size = i64::try_from(size_bytes)?;
+        repo::set_clean(&db.write, id, width.into(), height.into(), size).await
+    }
 }
 
 /// The stored paths of the media URLs in a TipTap document: image `src`
@@ -334,9 +447,20 @@ pub(crate) async fn remove_unused_files(db: &crate::db::Db, media_dir: &Path, pa
     drop(conn);
 }
 
-/// Remove the files at `paths` (below `media_dir`). A missing file is
-/// fine; any other failure is logged, never returned: the rows are
-/// already gone.
+/// The files of the stored file `path`: itself, then every variant it
+/// may have (smallest first). None for a path of another form.
+pub(crate) fn files_of(path: &str) -> Vec<String> {
+    if !valid_media_path(path) {
+        return Vec::new();
+    }
+    let mut files = vec![path.to_string()];
+    files.extend(VARIANT_WIDTHS.iter().map(|&w| variant_path(path, w)));
+    files
+}
+
+/// Remove the files of the stored files at `paths` (below `media_dir`):
+/// each original and its variants ([`files_of`]). A missing file is fine;
+/// any other failure is logged, never returned: the rows are already gone.
 pub(crate) async fn remove_files(media_dir: &Path, paths: Vec<String>) {
     if paths.is_empty() {
         return;
@@ -344,21 +468,28 @@ pub(crate) async fn remove_files(media_dir: &Path, paths: Vec<String>) {
     let media_dir = media_dir.to_path_buf();
     let removed = tokio::task::spawn_blocking(move || {
         for path in paths {
-            if !valid_media_path(&path) {
+            let files = files_of(&path);
+            if files.is_empty() {
                 tracing::warn!(path, "not removing a media file with an unexpected path");
                 continue;
             }
-            let file = media_dir.join(&path);
-            if let Err(err) = std::fs::remove_file(&file)
-                && err.kind() != std::io::ErrorKind::NotFound
-            {
-                tracing::warn!(file = %file.display(), error = %err, "cannot remove a media file");
+            for name in files {
+                remove_one(&media_dir.join(name));
             }
         }
     })
     .await;
     if let Err(err) = removed {
         tracing::warn!(error = %err, "cannot remove media files");
+    }
+}
+
+/// Remove `file`; a missing file is fine, any other failure is logged.
+fn remove_one(file: &Path) {
+    if let Err(err) = std::fs::remove_file(file)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(file = %file.display(), error = %err, "cannot remove a media file");
     }
 }
 
@@ -482,12 +613,66 @@ mod tests {
     }
 
     #[test]
+    fn stored_files_lose_their_metadata_but_keep_the_upload_hash() {
+        use crate::services::image_clean::{self, tests::all_metadata_jpeg};
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        let source = root.path().join("gps.jpg");
+        let bytes = all_metadata_jpeg(false);
+        std::fs::write(&source, &bytes).unwrap();
+        let first = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+        let sha: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(first.sha256, sha, "the hash of the uploaded bytes");
+        assert_eq!(first.path, format!("{}/{sha}.jpg", &sha[..2]));
+        assert!(first.created_file);
+        let on_disk = std::fs::read(media.join(&first.path)).unwrap();
+        assert_eq!(
+            on_disk,
+            image_clean::clean(ImageFormat::Jpeg, &bytes).unwrap()
+        );
+        assert!(!on_disk.windows(3).any(|w| w == b"GPS"));
+        assert!(on_disk.len() < bytes.len());
+        assert_eq!(first.size, on_disk.len() as u64, "the stored size");
+        assert_eq!(image_clean::jpeg_orientation(&on_disk), Some(6));
+
+        let second = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+        assert_eq!(
+            second,
+            Stored {
+                created_file: false,
+                ..first.clone()
+            }
+        );
+        assert_eq!(walk(&media), std::slice::from_ref(&first.path));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_cleaned_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        let source = root.path().join("cut.jpg");
+        // A valid header, then an APP1 segment longer than the file.
+        let mut bytes = jpeg(5, 5);
+        bytes.truncate(bytes.len() - 2);
+        bytes.extend_from_slice(&[0xFF, 0xE1, 0xFF, 0xFF, b'E', b'x']);
+        assert!(check_image("cut.jpg", &bytes, bytes.len() as u64).is_ok());
+        std::fs::write(&source, &bytes).unwrap();
+        let err = store_file(&media, &source, ImageFormat::Jpeg).unwrap_err();
+        assert!(format!("{err:#}").contains("cannot clean"), "{err:#}");
+        assert!(walk(&media).is_empty());
+    }
+
+    #[test]
     fn a_failed_store_leaves_nothing() {
         let root = tempfile::tempdir().unwrap();
         let media = root.path().join("media");
         assert!(store_file(&media, &root.path().join("missing"), ImageFormat::Png).is_err());
         assert!(walk(&media).is_empty());
-        assert_eq!(std::fs::read_dir(&media).unwrap().count(), 0);
+        // The source is read before the media folder is touched.
+        assert_eq!(std::fs::read_dir(&media).map_or(0, Iterator::count), 0);
     }
 
     fn walk(dir: &Path) -> Vec<String> {
@@ -525,6 +710,7 @@ mod tests {
             sha256: sha,
             size: 10,
             created_file: true,
+            turned: false,
         };
         let checked = Checked {
             format: ImageFormat::Png,
@@ -561,6 +747,62 @@ mod tests {
     }
 
     #[test]
+    fn files_of_a_path_are_the_original_and_its_variants() {
+        let sha = format!("ab{}", "0".repeat(62));
+        assert_eq!(
+            files_of(&format!("ab/{sha}.jpg")),
+            [
+                format!("ab/{sha}.jpg"),
+                format!("ab/{sha}-640.webp"),
+                format!("ab/{sha}-1280.webp"),
+                format!("ab/{sha}-1920.webp"),
+            ]
+        );
+        assert!(files_of("../x.png").is_empty());
+    }
+
+    /// A JPEG shown turned (orientation 5 to 8) is stored with its
+    /// displayed size; the store reads the orientation of the cleaned file.
+    #[tokio::test]
+    async fn upsert_stores_the_displayed_size() {
+        use crate::services::image_clean::tests::all_metadata_jpeg;
+        let (dir, db) = crate::db::test_db().await;
+        let id = repo::users::insert(&db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        let user = repo::users::find_by_id(&db.read, id)
+            .await
+            .unwrap()
+            .unwrap();
+        let media = dir.path().join("media");
+        let mut stored_ids = Vec::new();
+        for (name, bytes) in [
+            ("turned.jpg", all_metadata_jpeg(false)),
+            ("plain.jpg", jpeg(8, 6)),
+        ] {
+            let source = dir.path().join(name);
+            std::fs::write(&source, &bytes).unwrap();
+            let stored = store_file(&media, &source, ImageFormat::Jpeg).unwrap();
+            assert_eq!(stored.turned, name == "turned.jpg");
+            let checked = check_image(name, &bytes, bytes.len() as u64).unwrap();
+            assert_eq!((checked.width, checked.height), (8, 6));
+            let mut tx = db.write.begin().await.unwrap();
+            stored_ids.push(
+                upsert(&mut tx, &stored, &checked, name, &user)
+                    .await
+                    .unwrap(),
+            );
+            tx.commit().await.unwrap();
+        }
+        let sizes: Vec<(i64, i64, i64)> =
+            sqlx::query_as("SELECT width, height, clean FROM media ORDER BY id")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        assert_eq!(sizes, [(6, 8, 1), (8, 6, 1)]);
+    }
+
+    #[test]
     fn finds_media_urls_in_images_and_links() {
         let a = format!("aa/aa{}.png", "1".repeat(62));
         let b = format!("bb/bb{}.webp", "2".repeat(62));
@@ -577,6 +819,8 @@ mod tests {
                     {"type": "link", "attrs": {"href": format!("/media/{a}")}}
                 ]}
             ]},
+            // Variants are not content URLs.
+            {"type": "image", "attrs": {"src": format!("/media/{}", variant_path(&a, 640))}},
             // Only image `src` counts, not other nodes' attributes.
             {"type": "embed", "attrs": {"src": format!("/media/{b}")}}
         ]})
@@ -612,6 +856,7 @@ mod tests {
                 height: 4,
                 original_name: "4.png",
                 uploaded_by: None,
+                clean: true,
             },
         )
         .await
@@ -655,6 +900,7 @@ mod tests {
                 height: 4,
                 original_name: "4.png",
                 uploaded_by: None,
+                clean: true,
             },
         )
         .await

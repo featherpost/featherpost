@@ -1,10 +1,12 @@
 // Mounts the post editor: TipTap, toolbar, settings and autosave.
 import { Editor } from "@tiptap/core";
-import { extensions } from "./extensions.js";
+import { extensions, uploadCount } from "./extensions.js";
 import { createAutosave } from "./autosave.js";
 import { mountToolbar, el } from "./toolbar.js";
 import { mountSettings } from "./settings.js";
 import { previewSubmit } from "./preview.js";
+import { createUploadQueue, sendImage, failureReason } from "./media_upload.js";
+import { openPicker } from "./media_picker.js";
 import {
   LOCAL_PREFIX,
   OFFER_PREFIX,
@@ -51,11 +53,25 @@ function main() {
   const readOnly = !!data.read_only;
   const startedNew = data.id == null;
 
+  // Pasted, dropped and chosen images: uploaded one at a time.
+  const uploads = createUploadQueue({
+    upload: (file) => sendImage({ fetch: (...args) => fetch(...args), url: `${data.api_base}/media`, csrf: data.csrf }, file),
+  });
+
   // A post the server already rejected keeps its content field: the text
   // sent with the form, shown again with the error.
   const editor = new Editor({
     element: mount,
-    extensions: extensions({ placeholder: t("placeholder") }),
+    extensions: extensions({
+      placeholder: t("placeholder"),
+      upload: readOnly
+        ? undefined
+        : {
+            upload: (file) => uploads.add(file),
+            uploading: t("media_uploading"),
+            failed: (err) => show(t("media_upload_failed", { reason: failureReason(err, t) }), "error"),
+          },
+    }),
     content: usable(data.content) ?? "",
     editable: !readOnly,
     editorProps: {
@@ -68,8 +84,26 @@ function main() {
     },
   });
 
-  mountToolbar(document.getElementById("toolbar"), editor, t);
-  const settings = mountSettings({ form, t });
+  const openImage = () => openPicker(editor, { t });
+  mountToolbar(document.getElementById("toolbar"), editor, t, { openImage });
+
+  // The hint inside an empty text: drag, paste or choose an image.
+  const hint = document.getElementById("editor-hint");
+  if (hint && !readOnly) {
+    mount.append(hint);
+    hint.querySelector("[data-choose-image]")?.addEventListener("click", openImage);
+    // Hidden too while an image is uploading into the empty text.
+    const showHint = () => (hint.hidden = !editor.isEmpty || uploadCount(editor.state) > 0);
+    editor.on("transaction", showHint);
+    showHint();
+  }
+  const settings = mountSettings({
+    form,
+    t,
+    chooseCover: readOnly
+      ? null
+      : (onPick) => openPicker(editor, { t, onPick, upload: (file) => uploads.add(file), title: t("cover_choose") }),
+  });
   settings.words(editor.getText());
   editor.on("update", () => settings.words(editor.getText()));
 
@@ -266,7 +300,7 @@ function main() {
   window.addEventListener("pagehide", () => autosave.keepNow());
   window.addEventListener("beforeunload", (event) => {
     autosave.keepNow();
-    if (leaveWarning({ state: autosave.state(), settingsDirty, submitting })) {
+    if (leaveWarning({ state: autosave.state(), settingsDirty, submitting, uploading: uploads.size() > 0 })) {
       event.preventDefault();
       event.returnValue = "";
     }

@@ -734,6 +734,33 @@ main.wrap {
   color: var(--muted);
 }
 
+/* A post with a cover: a small 16:9 picture beside the row's text. */
+.post-row.has-cover {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px;
+  column-gap: 24px;
+  align-items: start;
+}
+
+.post-row.has-cover > * {
+  grid-column: 1;
+}
+
+.post-row.has-cover > .post-row-cover {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+}
+
+.post-row-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 8px;
+  background: var(--chip);
+}
+
 .empty {
   color: var(--muted);
   padding: 24px 0;
@@ -848,6 +875,26 @@ main.wrap {
   background: var(--ink);
   color: #fff;
   font-weight: 500;
+}
+
+.lead-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  margin: 0 0 20px;
+  border-radius: 8px;
+  background: var(--chip);
+}
+
+.post-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 0 32px;
+  border-radius: 8px;
+  background: var(--chip);
 }
 
 .post-header {
@@ -1346,6 +1393,11 @@ main.wrap {
 
   .post-row-title {
     font-size: 21px;
+  }
+
+  .post-row.has-cover {
+    grid-template-columns: minmax(0, 1fr) 96px;
+    column-gap: 16px;
   }
 
   .post-title {

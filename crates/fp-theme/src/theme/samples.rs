@@ -19,6 +19,15 @@ use crate::dates::SiteLanguage;
 /// The origin of the sample HTML post's frame when themes are checked.
 pub const CHECK_FRAME_BASE: &str = "https://pages.example.com";
 
+/// The sample cover image (1200 × 675 JPEG): the path the samples give,
+/// which `fpost-theme dev` serves.
+pub const SAMPLE_COVER_URL: &str =
+    "/media/fe/fe3c76d607f0aad16c1ccc8efb2e2a9d8f85de0dbea962440ba00ad5e0a93208.jpg";
+
+/// Its 640 px wide variant (WebP), named in the sample `srcset`.
+pub const SAMPLE_COVER_640_URL: &str =
+    "/media/fe/fe3c76d607f0aad16c1ccc8efb2e2a9d8f85de0dbea962440ba00ad5e0a93208-640.webp";
+
 /// A sample page: what it is called, the contract template it renders and
 /// the path it stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,7 +218,26 @@ fn html_ref(n: u32, mode: &str, frame_base: &str) -> Value {
     context! { url => format!("{frame_base}/{n}/v2/index.html"), mode => mode }
 }
 
-/// A `PostItem`; number 3 is an HTML post.
+/// A `Cover`: the sample image, with its variant in `srcset` or (as for
+/// an image too small for variants) an empty `srcset`.
+fn cover(with_variants: bool) -> Value {
+    let srcset = if with_variants {
+        format!("{SAMPLE_COVER_640_URL} 640w, {SAMPLE_COVER_URL} 1200w")
+    } else {
+        String::new()
+    };
+    context! {
+        url => SAMPLE_COVER_URL,
+        width => 1200,
+        height => 675,
+        alt => "Hồ <Gươm> lúc bình minh",
+        srcset => srcset,
+        share_url => format!("https://blog.example.com{SAMPLE_COVER_URL}"),
+    }
+}
+
+/// A `PostItem`; number 3 is an HTML post. Number 1 has a cover with
+/// variants, number 4 one without.
 fn post_item(n: u32, frame_base: &str) -> Value {
     let html = n == 3;
     context! {
@@ -225,6 +253,11 @@ fn post_item(n: u32, frame_base: &str) -> Value {
         },
         kind => if html { "html" } else { "text" },
         html => html.then(|| html_ref(n, "embedded", frame_base)),
+        cover => match n {
+            1 => Some(cover(true)),
+            4 => Some(cover(false)),
+            _ => None,
+        },
     }
 }
 
@@ -277,6 +310,7 @@ fn post(preview: bool) -> Value {
         reading_minutes => 4,
         kind => "text",
         html => Value::from(()),
+        cover => (!preview).then(|| cover(true)),
     }
 }
 
@@ -295,6 +329,7 @@ fn all_blocks_post() -> Value {
         reading_minutes => 3,
         kind => "text",
         html => Value::from(()),
+        cover => Value::from(()),
     }
 }
 
@@ -313,6 +348,7 @@ fn html_post(frame_base: &str) -> Value {
         reading_minutes => 2,
         kind => "html",
         html => html_ref(7, "embedded", frame_base),
+        cover => Value::from(()),
     }
 }
 
@@ -662,7 +698,9 @@ mod tests {
             "tags",
             "kind",
             "html",
+            "cover",
         ]);
+        let cover = set(&["url", "width", "height", "alt", "srcset", "share_url"]);
         let all = samples("default", CHECK_FRAME_BASE);
         for (template, _) in per_template {
             assert!(
@@ -733,6 +771,10 @@ mod tests {
                         want.extend(set(&["title_marks", "summary_marks"]));
                     }
                     assert_eq!(keys(&item), want, "{}", sample.page.label);
+                    let item_cover = item.get_attr("cover").unwrap();
+                    if !item_cover.is_none() {
+                        assert_eq!(keys(&item_cover), cover, "{}", sample.page.label);
+                    }
                 }
             }
             if sample.page.template == "post.html" {
@@ -749,9 +791,14 @@ mod tests {
                         "outline",
                         "reading_minutes",
                         "kind",
-                        "html"
+                        "html",
+                        "cover"
                     ])
                 );
+                let post_cover = ctx.get_attr("post").unwrap().get_attr("cover").unwrap();
+                if !post_cover.is_none() {
+                    assert_eq!(keys(&post_cover), cover, "{}", sample.page.label);
+                }
             }
             if sample.page.template == "tag.html" {
                 assert_eq!(keys(&ctx.get_attr("tag").unwrap()), set(&["name", "slug"]));
@@ -783,6 +830,58 @@ mod tests {
         assert!(!text.contains("html-fullscreen"), "{text}");
         let css = include_str!("../../../../themes/default/assets/style.css");
         assert!(css.contains(".fp-html-frame iframe {\n  width: 100%;\n  height: 80vh;"));
+    }
+
+    #[test]
+    fn the_builtin_theme_shows_the_sample_cover() {
+        let theme = Theme::load_builtin().unwrap();
+        let esc = |url: &str| url.replace('/', "&#x2f;");
+        let post = render_sample(
+            &theme,
+            "post with outline, tags and neighbours",
+            &defaults(),
+        );
+        let cover = post.find("<img class=\"post-cover\"").expect("a cover");
+        assert!(cover < post.find("<h1").unwrap(), "above the title: {post}");
+        assert!(post.contains(&esc(SAMPLE_COVER_640_URL)), "{post}");
+        assert!(
+            post.contains(r#"loading="eager" fetchpriority="high""#),
+            "{post}"
+        );
+        assert!(
+            post.contains(&format!(
+                r#"<meta property="og:image" content="{}">"#,
+                esc(&format!("https://blog.example.com{SAMPLE_COVER_URL}"))
+            )),
+            "{post}"
+        );
+        let home = render_sample(&theme, "front page with a lead post", &defaults());
+        let lead = home
+            .find("<img class=\"lead-cover\"")
+            .expect("the lead's cover");
+        assert!(lead < home.find("lead-title").unwrap(), "{home}");
+        assert!(
+            home.contains(r#"loading="eager" fetchpriority="high" decoding="async""#),
+            "{home}"
+        );
+        let preview = render_sample(&theme, "post preview", &defaults());
+        assert!(!preview.contains("post-cover"), "{preview}");
+        assert!(!preview.contains("og:image"), "{preview}");
+        let page_2 = render_sample(&theme, "page 2 without a lead post", &defaults());
+        assert!(page_2.contains("class=\"post-row-cover\""), "{page_2}");
+        assert!(!page_2.contains("srcset"), "no variants: {page_2}");
+    }
+
+    #[test]
+    fn a_theme_that_ignores_the_cover_passes() {
+        let theme = theme_with_files(&[
+            (
+                "templates/post.html",
+                "{% extends \"base.html\" %}{% block content %}<h1>{{ post.title }}</h1>{% endblock %}",
+            ),
+            ("templates/_post_item.html", "<p>{{ item.title }}</p>"),
+        ]);
+        theme.check_samples().unwrap();
     }
 
     #[test]
@@ -823,6 +922,22 @@ mod tests {
             .any(
                 |item| kind(&item).as_deref() == Some("text") && attr(&item, "html").is_none()
             )));
+        // Covers: on a post page and not, in lists with and without
+        // variants (`srcset` empty), and missing.
+        let srcset = |v: &Value| attr(&attr(v, "cover"), "srcset").to_string();
+        assert!(has("post.html", &|c| !attr(&attr(c, "post"), "cover").is_none()));
+        assert!(has("post.html", &|c| attr(&attr(c, "post"), "cover").is_none()));
+        let items = |c: &Value| attr(c, "posts").try_iter().unwrap().collect::<Vec<_>>();
+        assert!(has("index.html", &|c| !attr(c, "lead").is_none()
+            && !srcset(&attr(c, "lead")).is_empty()));
+        assert!(has("index.html", &|c| items(c).iter().any(|i| !attr(
+            i, "cover"
+        )
+        .is_none()
+            && srcset(i).is_empty())));
+        assert!(has("index.html", &|c| items(c)
+            .iter()
+            .any(|i| attr(i, "cover").is_none())));
         assert!(has("post.html", &|c| !attr(c, "preview").is_true()
             && !attr(c, "older").is_none()
             && !attr(c, "newer").is_none()

@@ -1,4 +1,5 @@
-//! `GET /media/{aa}/{sha256}.{ext}`: stored images, on the public host,
+//! `GET /media/{aa}/{sha256}.{ext}` and `GET /media/{aa}/{sha256}-{w}.webp`
+//! (variants): stored images, on the public host,
 //! the admin host (`split`; the editor shows images by the same relative
 //! URL) and the one host (`single`, `local`); never on the pages host.
 //!
@@ -21,7 +22,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::services::media::valid_media_path;
+use crate::services::media::valid_served_path;
 use crate::web::files::FileBody;
 
 /// Where the media routes are nested.
@@ -62,7 +63,7 @@ async fn show(
         return not_found();
     };
     let path = format!("{aa}/{file}");
-    if !valid_media_path(&path) {
+    if !valid_served_path(&path) {
         return not_found();
     }
     let content_type = match path.rsplit_once('.').map(|(_, ext)| ext) {

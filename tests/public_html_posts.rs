@@ -84,6 +84,7 @@ async fn text_post(app: &TestApp, title: &str) -> i64 {
             slug: None,
             content_json: &content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await
@@ -494,6 +495,7 @@ async fn services_show_html_posts_and_keep_text_paths_away() {
             slug: None,
             content_json: content,
             tags: &[],
+            cover_media_id: None,
         },
     )
     .await;
