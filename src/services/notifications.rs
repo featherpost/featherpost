@@ -406,7 +406,9 @@ pub trait NotifySource {
 
 /// Send the oldest due delivery, if any; `false` when none is due. A
 /// failed send is recorded (attempt count, redacted error, next try or
-/// `failed`); only a database failure is an error.
+/// `failed`); a delivery that cannot be sent as the settings are now (its
+/// channel switched off or without a recipient) is `failed` at once, with
+/// the reason. Only a database failure is an error.
 pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyhow::Result<bool> {
     let Some(due) = repo::notifications::next_due(&parts.db.read, &db::timestamp(now)).await?
     else {
@@ -417,10 +419,14 @@ pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyh
             repo::notifications::delivery_sent(&parts.db.write, due.id, &db::timestamp(now))
                 .await?;
         }
-        Err(err) => {
+        Err(not_sent) => {
+            let (err, retry) = match not_sent {
+                NotSent::Failed(err) => (err, true),
+                NotSent::Unsendable(err) => (err, false),
+            };
             let error: String = err.chars().take(MAX_ERROR_CHARS).collect();
             let attempts = due.attempts + 1;
-            let (status, next) = if attempts >= MAX_ATTEMPTS {
+            let (status, next) = if !retry || attempts >= MAX_ATTEMPTS {
                 ("failed", now)
             } else {
                 let wait = RETRY_AFTER[usize::try_from(attempts - 1).unwrap_or(0)];
@@ -448,9 +454,18 @@ pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyh
     Ok(true)
 }
 
+/// Why a delivery was not sent.
+enum NotSent {
+    /// The send failed (or the sender is not configured): tried again.
+    Failed(String),
+    /// Its channel is switched off or has no recipient (or is unknown):
+    /// trying again cannot help.
+    Unsendable(String),
+}
+
 /// Render and send one delivery, in the site language, within
 /// [`SEND_TIMEOUT`]. The inner result is the send's.
-async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Result<(), String>> {
+async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Result<(), NotSent>> {
     let site = crate::services::settings::site(parts.db).await?;
     let settings = alert_settings(parts.db).await?;
     let locale = Locale::from_code(site.language.code()).unwrap_or(Locale::En);
@@ -464,28 +479,26 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
     );
     let senders = parts.senders;
     let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
+    let unsendable = |why: &str| Ok(Err(NotSent::Unsendable(why.to_string())));
+    let failed = |why: &str| Ok(Err(NotSent::Failed(why.to_string())));
     let sending = match due.channel.as_str() {
-        "email" if !settings.email_enabled => return Ok(Err("email alerts are off".into())),
+        "email" if !settings.email_enabled => return unsendable("email alerts are off"),
         "email" if !senders.email_configured() => {
-            return Ok(Err("email is not configured (SMTP_URL, SMTP_FROM)".into()));
+            return failed("email is not configured (SMTP_URL, SMTP_FROM)");
         }
-        "email" if settings.email_to.is_empty() => {
-            return Ok(Err("no email recipients".into()));
-        }
+        "email" if settings.email_to.is_empty() => return unsendable("no email recipients"),
         "email" => senders.send_email(&settings.email_to, &msg.subject, &msg.body),
         "telegram" if !settings.telegram_enabled => {
-            return Ok(Err("Telegram alerts are off".into()));
+            return unsendable("Telegram alerts are off");
         }
         "telegram" if !senders.telegram_configured() => {
-            return Ok(Err("Telegram is not configured (TELEGRAM_BOT_TOKEN)".into()));
+            return failed("Telegram is not configured (TELEGRAM_BOT_TOKEN)");
         }
-        "telegram" if settings.telegram_chat.is_empty() => {
-            return Ok(Err("no Telegram chat".into()));
-        }
+        "telegram" if settings.telegram_chat.is_empty() => return unsendable("no Telegram chat"),
         "telegram" => senders.send_telegram(&settings.telegram_chat, thread, &msg.chat),
-        other => return Ok(Err(format!("unknown channel {other:?}"))),
+        other => return unsendable(&format!("unknown channel {other:?}")),
     };
-    Ok(timed(sending).await)
+    Ok(timed(sending).await.map_err(NotSent::Failed))
 }
 
 /// A send that gives up after [`SEND_TIMEOUT`].

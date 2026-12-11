@@ -475,8 +475,25 @@ mod alerts {
     use std::sync::Arc;
 
     /// Senders configured for both channels; Telegram fails with `fail`.
+    /// With `meet`, each send waits (at most 5 s) until the other one has
+    /// started too, and fails with "not at the same time" otherwise.
     struct Fake {
         fail: Option<String>,
+        meet: Option<Arc<tokio::sync::Barrier>>,
+    }
+
+    impl Fake {
+        async fn meet(&self) -> Result<(), String> {
+            match &self.meet {
+                Some(barrier) => {
+                    tokio::time::timeout(std::time::Duration::from_secs(5), barrier.wait())
+                        .await
+                        .map(|_| ())
+                        .map_err(|_| "not at the same time".to_string())
+                }
+                None => Ok(()),
+            }
+        }
     }
 
     impl Senders for Fake {
@@ -492,7 +509,7 @@ mod alerts {
             _subject: &'a str,
             _body: &'a str,
         ) -> BoxFuture<'a, Result<(), String>> {
-            Box::pin(async { Ok(()) })
+            Box::pin(self.meet())
         }
         fn send_telegram<'a>(
             &'a self,
@@ -501,7 +518,10 @@ mod alerts {
             _text: &'a str,
         ) -> BoxFuture<'a, Result<(), String>> {
             let fail = self.fail.clone();
-            Box::pin(async move { fail.map_or(Ok(()), Err) })
+            Box::pin(async move {
+                self.meet().await?;
+                fail.map_or(Ok(()), Err)
+            })
         }
         fn latest_release(
             &self,
@@ -682,6 +702,7 @@ mod alerts {
             &mut app,
             Fake {
                 fail: Some("chat not found".into()),
+                meet: None,
             },
         );
         let cookie = signed_in(&app).await;
@@ -737,6 +758,40 @@ mod alerts {
         assert_eq!(again.0, 429, "{}", again.2);
         assert!(again.2.contains("Thử lại sau 30 giây"), "{}", again.2);
         assert_eq!(audits(&app, "alerts.test").await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn test_send_uses_both_channels_at_the_same_time() {
+        let mut app = app_with(&[("TELEGRAM_BOT_TOKEN", "123456:SECRET-token")]).await;
+        with_fake(
+            &mut app,
+            Fake {
+                fail: None,
+                meet: Some(Arc::new(tokio::sync::Barrier::new(2))),
+            },
+        );
+        let cookie = signed_in(&app).await;
+        let reply = save(
+            &app,
+            &cookie,
+            &form(true, "a@example.com", true, "-1001234567890", ""),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        let reply = post_form(
+            &app,
+            HOST,
+            "/admin/settings/alerts/test",
+            &cookie,
+            &format!("_csrf={CSRF}"),
+            Some("http://localhost"),
+        )
+        .await;
+        assert_eq!(reply.0, 200, "{}", reply.2);
+        // Sent one after the other, each would wait for the other in vain.
+        let audit = audits(&app, "alerts.test").await;
+        assert_eq!(audit[0]["results"]["email"]["ok"], true, "{audit:?}");
+        assert_eq!(audit[0]["results"]["telegram"]["ok"], true, "{audit:?}");
     }
 }
 

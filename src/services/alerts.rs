@@ -152,8 +152,8 @@ pub async fn save_alerts(
 }
 
 /// Send a test message right away (not through the outbox) to each
-/// channel that is switched on and configured, each within the send
-/// timeout, in the site language. Allowed once per [`TEST_EVERY`]
+/// channel that is switched on and configured, all at once, each within
+/// the send timeout, in the site language. Allowed once per [`TEST_EVERY`]
 /// (`Conflict("too_soon")`); audited as `alerts.test`. The error texts
 /// come from the senders, which redact every secret.
 pub async fn send_test(
@@ -178,19 +178,31 @@ pub async fn send_test(
         parts.admin_base.as_deref(),
     );
     let senders = parts.senders;
-    let mut results = Vec::new();
-    if settings.email_enabled && senders.email_configured() && !settings.email_to.is_empty() {
-        let sent = timed(senders.send_email(&settings.email_to, &msg.subject, &msg.body)).await;
-        results.push((Channel::Email, sent));
-    }
-    if settings.telegram_enabled
-        && senders.telegram_configured()
-        && !settings.telegram_chat.is_empty()
-    {
-        let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
-        let sent = timed(senders.send_telegram(&settings.telegram_chat, thread, &msg.chat)).await;
-        results.push((Channel::Telegram, sent));
-    }
+    // Both channels at the same time: the admin waits for the slower one
+    // only (each is bounded by the send timeout).
+    let email = async {
+        if settings.email_enabled && senders.email_configured() && !settings.email_to.is_empty() {
+            let sent = timed(senders.send_email(&settings.email_to, &msg.subject, &msg.body)).await;
+            Some((Channel::Email, sent))
+        } else {
+            None
+        }
+    };
+    let telegram = async {
+        if settings.telegram_enabled
+            && senders.telegram_configured()
+            && !settings.telegram_chat.is_empty()
+        {
+            let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
+            let sent =
+                timed(senders.send_telegram(&settings.telegram_chat, thread, &msg.chat)).await;
+            Some((Channel::Telegram, sent))
+        } else {
+            None
+        }
+    };
+    let (email, telegram) = tokio::join!(email, telegram);
+    let results: Vec<_> = [email, telegram].into_iter().flatten().collect();
     let detail: serde_json::Map<String, Value> = results
         .iter()
         .map(|(channel, sent)| {

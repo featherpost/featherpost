@@ -246,6 +246,42 @@ async fn retries_then_fails_after_six_attempts() {
 }
 
 #[tokio::test]
+async fn a_channel_switched_off_or_without_recipient_fails_at_once() {
+    let mut app = app_with(&[]).await;
+    let fake = fake(
+        &mut app,
+        Fake {
+            email: true,
+            telegram: true,
+            ..Fake::default()
+        },
+    );
+    alerts_on(&app).await;
+    let id = raise_external(&app).await;
+    assert_eq!(deliveries(&app, id).await.len(), 2);
+    // Queued, then email is switched off and the Telegram chat removed.
+    set(&app, "alert_email_enabled", json!(false)).await;
+    set(&app, "alert_telegram_chat", json!("")).await;
+
+    let now = Timestamp::now();
+    assert_eq!(deliver_due(&app.state, now).await.unwrap(), 2);
+    let mut rows = deliveries(&app, id).await;
+    rows.sort_by(|a, b| a.channel.cmp(&b.channel));
+    for (d, reason) in rows
+        .iter()
+        .zip(["email alerts are off", "no Telegram chat"])
+    {
+        assert_eq!(d.status, "failed", "{}: no retry", d.channel);
+        assert_eq!(d.attempts, 1);
+        assert_eq!(d.last_error.as_deref(), Some(reason));
+    }
+    // Nothing was sent, and nothing is tried again.
+    let later = now + SignedDuration::from_hours(1);
+    assert_eq!(deliver_due(&app.state, later).await.unwrap(), 0);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn a_delivery_not_yet_due_is_not_attempted() {
     let mut app = app_with(&[]).await;
     let fake = fake(

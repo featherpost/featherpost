@@ -471,9 +471,30 @@ async fn orphans_are_old_unnamed_files_and_folders() {
     ];
     expected.sort_unstable();
     assert_eq!(listed, expected);
+    // The Storage page's estimate comes from the last measurement, not a
+    // walk on every load: nothing before the first one...
+    assert_eq!(
+        cleanup::estimate(&app.state, Tool::Orphans).await.unwrap(),
+        0
+    );
+    featherpost::jobs::storage::tick(&app.state).await.unwrap();
     let total = cleanup::estimate(&app.state, Tool::Orphans).await.unwrap();
     assert_eq!(total, preview.total_bytes);
     assert_eq!(total, 6 + 11 + 5);
+    let parts = featherpost::services::storage::StorageSource::storage_parts(&app.state);
+    let snap = featherpost::services::storage::cached(&parts)
+        .await
+        .unwrap();
+    let orphans = snap.orphans.unwrap();
+    assert_eq!((orphans.count, orphans.bytes), (4, 6 + 11 + 5));
+    // ...and a new orphan shows only after the next one.
+    std::fs::write(media.join("ab/z.webp"), b"1234567").unwrap();
+    age(&media.join("ab/z.webp"), 2 * HOUR);
+    assert_eq!(
+        cleanup::estimate(&app.state, Tool::Orphans).await.unwrap(),
+        total
+    );
+    std::fs::remove_file(media.join("ab/z.webp")).unwrap();
 
     let (status, _, body) = get_signed_in(&app, HOST, "/admin/storage/orphans", VI).await;
     assert_eq!(status, 200);

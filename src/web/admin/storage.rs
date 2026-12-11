@@ -353,6 +353,7 @@ mod tests {
                 database: 30,
                 other: 0,
             }),
+            orphans: None,
             measured_at: "2026-12-11T00:00:00Z".into(),
         };
         let ctx = disk_context(Some(&snap));

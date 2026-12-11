@@ -135,7 +135,7 @@
 "settings.saved_preferences" = "Đã lưu."
 "settings.audit_note" = "Các thay đổi được ghi vào nhật ký thao tác."
 "settings.alerts" = "Cảnh báo"
-"settings.alerts_desc" = "Gửi qua email và Telegram khi ổ gần đầy, backup lỗi hoặc có bản mới. Thông báo khác chỉ hiện trong admin."
+"settings.alerts_desc" = "Gửi qua email và Telegram khi ổ gần đầy hoặc có bản mới. Thông báo khác chỉ hiện trong admin."
 "settings.alerts_email" = "Email"
 "settings.alerts_off" = "Tắt"
 "settings.alerts_no_smtp" = "Chưa cài máy chủ gửi (SMTP_URL)"
@@ -755,8 +755,6 @@
 "notif.out_open" = "Mở trong trang quản trị: {url}"
 
 # Storage page and cleanup tools
-"storage.disk" = "Ổ đĩa"
-"storage.disk_usage" = "Ổ đĩa: {used} / {total} ({percent}%)"
 "storage.measuring" = "Đang đo…"
 "storage.measuring_hint" = "Lần đo đầu chạy khoảng 30 giây sau khi khởi động, sau đó 10 phút một lần."
 "storage.measured_at" = "Đo lúc"
@@ -815,7 +813,6 @@
 "storage.back" = "Quay lại Lưu trữ"
 "storage.items" = "Mục"
 "storage.frees_label" = "Giải phóng"
-"storage.size_label" = "Dung lượng"
 "storage.total_label" = "Tổng"
 "storage.db_size" = "Database hiện chiếm"
 "storage.db_reclaim" = "Chỗ trống bên trong"

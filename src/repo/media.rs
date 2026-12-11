@@ -585,8 +585,8 @@ pub async fn recompressible(
 
 /// Record that the file of media `id` (still at `path`) was recompressed
 /// at `at` (the stored RFC 3339 form): its displayed size, its bytes, and
-/// `clean` (the new file has no metadata). `sha256` and `path` stay.
-/// `false` when the row is gone (or moved).
+/// `clean` (the new file has no metadata but its colour profile).
+/// `sha256` and `path` stay. `false` when the row is gone (or moved).
 pub async fn set_recompressed(
     db: impl sqlx::SqliteExecutor<'_>,
     id: i64,

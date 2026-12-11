@@ -10,9 +10,9 @@
 use anyhow::Context;
 
 use crate::repo;
-use crate::services::storage::read_disk;
+use crate::services::storage::{database_bytes, read_disk};
 
-use super::{CleanupSource, Failure, Item, Outcome, Preview, Tool, database_bytes};
+use super::{CleanupSource, Failure, Item, Outcome, Preview, Tool};
 
 /// The largest database compacted (1 GB, decimal).
 pub const MAX_BYTES: u64 = 1_000_000_000;

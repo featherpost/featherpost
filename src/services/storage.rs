@@ -157,8 +157,20 @@ pub struct Snapshot {
     pub level: Level,
     /// `None` when only the disk was read (the walk is skipped).
     pub parts: Option<Parts>,
+    /// The orphan files found by the same measurement (the estimate of
+    /// the cleanup tool "Orphan files"); `None` when not walked, or in a
+    /// snapshot stored before they were counted.
+    #[serde(default)]
+    pub orphans: Option<Orphans>,
     /// RFC 3339 UTC.
     pub measured_at: String,
+}
+
+/// The orphan files of a measurement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Orphans {
+    pub count: u64,
+    pub bytes: u64,
 }
 
 /// The parts of the state the storage monitor works on.
@@ -196,8 +208,8 @@ pub fn read_disk(parts: &StorageParts) -> std::io::Result<DiskUsage> {
     }
 }
 
-/// Read the disk and work out the parts: the folders are walked on a
-/// blocking thread.
+/// Read the disk and work out the parts, and count the orphan files: the
+/// folders are walked on a blocking thread.
 pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     let trashed_html = repo::html_pages::trashed_post_ids(&parts.db.read).await?;
     let trashed_media = repo::media::trashed_only_paths(&parts.db.read).await?;
@@ -234,10 +246,22 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
         .saturating_add(found.revisions)
         .saturating_add(found.database);
     found.other = disk.used.saturating_sub(sum);
+    // A failed orphan walk only leaves the tool's estimate unknown.
+    let orphans = crate::services::cleanup::orphans::totals(
+        parts.db,
+        parts.media_dir.clone(),
+        parts.pages_dir.clone(),
+    )
+    .await
+    .inspect_err(
+        |err| tracing::warn!(error = %format!("{err:#}"), "storage: the orphan walk failed"),
+    )
+    .ok();
     Ok(Snapshot {
         disk,
         level: level(&disk),
         parts: Some(found),
+        orphans,
         measured_at: jiff::Timestamp::now().to_string(),
     })
 }
@@ -284,12 +308,7 @@ fn walk_parts(
         .map(|(_, size)| *size)
         .sum();
 
-    let mut database = file_size(database_path);
-    for suffix in ["-wal", "-shm"] {
-        let mut name = database_path.as_os_str().to_owned();
-        name.push(suffix);
-        database = database.saturating_add(file_size(Path::new(&name)));
-    }
+    let database = database_bytes(database_path);
 
     Parts {
         images: media_total.saturating_sub(media_trash),
@@ -298,6 +317,19 @@ fn walk_parts(
         database,
         ..Parts::default()
     }
+}
+
+/// The bytes of the database: the main file with its `-wal` and `-shm`
+/// (0 for a missing file). The one measure of the database's size: the
+/// storage parts, "Largest files" and "Compact the database" use it.
+pub(crate) fn database_bytes(path: &Path) -> u64 {
+    let mut total = file_size(path);
+    for suffix in ["-wal", "-shm"] {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        total = total.saturating_add(file_size(Path::new(&name)));
+    }
+    total
 }
 
 /// The size of a regular file (0 for anything else or a missing file);
@@ -492,6 +524,7 @@ pub async fn check_upload(parts: &StorageParts<'_>) -> Result<(), ServiceError> 
         let snap = Snapshot {
             disk: usage,
             level: measured,
+            orphans: cached.as_ref().and_then(|snap| snap.orphans),
             parts: cached.and_then(|snap| snap.parts),
             measured_at: jiff::Timestamp::now().to_string(),
         };
@@ -733,6 +766,13 @@ mod tests {
         let usage = DiskUsage::new(0, 0);
         assert_eq!(usage.percent(), 0);
         assert_eq!(level(&usage), Level::Ok);
+    }
+
+    #[test]
+    fn a_snapshot_stored_before_orphans_were_counted_still_reads() {
+        let old = r#"{"disk":{"total":100,"free":40,"used":60},"level":"ok","parts":null,"measured_at":"2026-12-11T00:00:00Z"}"#;
+        let snap: Snapshot = serde_json::from_str(old).unwrap();
+        assert_eq!(snap.orphans, None);
     }
 
     #[test]

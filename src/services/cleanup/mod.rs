@@ -613,15 +613,6 @@ pub fn failure_key(error: &str) -> Option<&'static str> {
     Failure::from_code(error).map(Failure::key)
 }
 
-/// The bytes of the database: the main file and its `-wal` (0 for a
-/// missing file).
-pub(crate) fn database_bytes(path: &Path) -> u64 {
-    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-    let mut wal = path.as_os_str().to_owned();
-    wal.push("-wal");
-    size(path).saturating_add(size(Path::new(&wal)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -5,8 +5,9 @@
 use crate::render::media_url::{media_url, variant_path};
 use crate::repo;
 use crate::services::library::{self, PostRef, Variant};
+use crate::services::storage::database_bytes;
 
-use super::{CleanupSource, Item, Preview, Tool, database_bytes};
+use super::{CleanupSource, Item, Preview, Tool};
 
 /// How many items the list shows.
 pub const TOP: usize = 20;

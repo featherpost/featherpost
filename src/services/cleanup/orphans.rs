@@ -21,8 +21,9 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context;
 
+use crate::db::Db;
 use crate::repo;
-use crate::services::storage::dir_size;
+use crate::services::storage::{Orphans, dir_size};
 
 use super::{CleanupSource, Item, Outcome, Preview, Tool};
 
@@ -150,8 +151,7 @@ impl Known {
     }
 }
 
-async fn known(state: &impl CleanupSource) -> anyhow::Result<Known> {
-    let db = state.cleanup_parts().db;
+async fn known(db: &Db) -> anyhow::Result<Known> {
     let mut known = Known::default();
     for (hash, path) in repo::cleanup::media_names(&db.read).await? {
         known.hashes.insert(hash);
@@ -279,12 +279,32 @@ fn scan(media_dir: &Path, pages_dir: &Path, known: &Known, now: SystemTime) -> V
 }
 
 async fn walk(state: &impl CleanupSource) -> anyhow::Result<Vec<Found>> {
-    let known = known(state).await?;
     let parts = state.cleanup_parts();
-    let (media_dir, pages_dir) = (parts.media_dir.clone(), parts.pages_dir.clone());
+    walk_in(parts.db, parts.media_dir.clone(), parts.pages_dir.clone()).await
+}
+
+/// Every orphan below `media_dir` and `pages_dir`.
+async fn walk_in(db: &Db, media_dir: PathBuf, pages_dir: PathBuf) -> anyhow::Result<Vec<Found>> {
+    let known = known(db).await?;
     tokio::task::spawn_blocking(move || scan(&media_dir, &pages_dir, &known, SystemTime::now()))
         .await
         .context("the orphan walk stopped")
+}
+
+/// How many orphans there are and what they take (one bounded walk): the
+/// storage monitor keeps it in its snapshot for [`estimate`].
+pub(crate) async fn totals(
+    db: &Db,
+    media_dir: PathBuf,
+    pages_dir: PathBuf,
+) -> anyhow::Result<Orphans> {
+    let found = walk_in(db, media_dir, pages_dir).await?;
+    Ok(Orphans {
+        count: found.len() as u64,
+        bytes: found
+            .iter()
+            .fold(0u64, |sum, f| sum.saturating_add(f.bytes)),
+    })
 }
 
 /// Every orphan, largest first, all ticked.
@@ -309,12 +329,14 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
     Ok(Preview::new(Tool::Orphans, items))
 }
 
-/// What removing every orphan frees (one bounded walk).
+/// What removing every orphan frees, as the last storage measurement
+/// found it (0 before the first one): the Storage page asks on every
+/// load, so it does not walk the folders. The preview walks them live.
 pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
-    Ok(walk(state)
-        .await?
-        .iter()
-        .fold(0u64, |sum, f| sum.saturating_add(f.bytes)))
+    Ok(crate::services::storage::cached(&state.storage_parts())
+        .await
+        .and_then(|snap| snap.orphans)
+        .map_or(0, |o| o.bytes))
 }
 
 /// The path of a parsed key below the data folders, when every folder on

@@ -70,6 +70,8 @@ pub async fn run_one(
             freed: u64::try_from(post.bytes).unwrap_or(0),
         }),
         Err(ServiceError::NotFound | ServiceError::Conflict(_)) => Ok(Outcome::Skipped),
-        Err(err) => Err(anyhow::anyhow!("cannot purge post {id}: {err}")),
+        // The whole chain is kept (its causes, and a full disk for
+        // `cleanup::failure_text`).
+        Err(err) => Err(anyhow::Error::new(err).context(format!("cannot purge post {id}"))),
     }
 }

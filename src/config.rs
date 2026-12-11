@@ -106,7 +106,8 @@ pub enum SmtpSecurity {
 }
 
 /// A parsed `SMTP_URL`: `smtps://user:pass@host:465` or
-/// `smtp://user:pass@host:587`. User and password are percent-decoded.
+/// `smtp://user:pass@host:587`. User and password are percent-decoded; a
+/// password without a user is refused.
 pub struct SmtpUrl {
     pub security: SmtpSecurity,
     pub host: String,
@@ -139,6 +140,9 @@ impl SmtpUrl {
         };
         let user = Some(url.username()).filter(|u| !u.is_empty()).map(decode);
         let raw_password = url.password().map(str::to_string);
+        if user.is_none() && raw_password.as_deref().is_some_and(|p| !p.is_empty()) {
+            bail!("invalid SMTP_URL: a password needs a user name ({expected})");
+        }
         Ok(Self {
             security,
             host: host.to_string(),
@@ -486,6 +490,8 @@ mod tests {
             ("SMTP_URL", "ftp://x"),
             ("SMTP_URL", "not a url hunter2"),
             ("SMTP_URL", "smtps:///nohost"),
+            // A password without a user would be ignored.
+            ("SMTP_URL", "smtps://:hunter2@mail.example.com:465"),
             ("SMTP_FROM", "nobody hunter2"),
         ] {
             let err = format!("{:#}", cfg(&[(key, bad)]).unwrap_err());

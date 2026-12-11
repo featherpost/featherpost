@@ -135,7 +135,7 @@
 "settings.saved_preferences" = "Saved."
 "settings.audit_note" = "Changes are recorded in the audit log."
 "settings.alerts" = "Alerts"
-"settings.alerts_desc" = "Sent by email and Telegram when the disk is nearly full, a backup fails or a new version is out. Other notifications stay in the admin."
+"settings.alerts_desc" = "Sent by email and Telegram when the disk is nearly full or a new version is out. Other notifications stay in the admin."
 "settings.alerts_email" = "Email"
 "settings.alerts_off" = "Off"
 "settings.alerts_no_smtp" = "No mail server set up (SMTP_URL)"
@@ -755,8 +755,6 @@
 "notif.out_open" = "Open in the admin: {url}"
 
 # Storage page and cleanup tools
-"storage.disk" = "Disk"
-"storage.disk_usage" = "Disk: {used} / {total} ({percent}%)"
 "storage.measuring" = "Measuring…"
 "storage.measuring_hint" = "The first reading runs about 30 seconds after start, then every 10 minutes."
 "storage.measured_at" = "Measured at"
@@ -815,7 +813,6 @@
 "storage.back" = "Back to Storage"
 "storage.items" = "Items"
 "storage.frees_label" = "Frees"
-"storage.size_label" = "Size"
 "storage.total_label" = "Total"
 "storage.db_size" = "Database size"
 "storage.db_reclaim" = "Free space inside"
