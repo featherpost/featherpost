@@ -723,7 +723,7 @@ pub(super) mod tests {
             const { Cell::new(None) };
     }
 
-    const S3_VARS: &[(&str, &str)] = &[
+    pub(in crate::services::backup) const S3_VARS: &[(&str, &str)] = &[
         ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
         ("BACKUP_S3_BUCKET", "b"),
         ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),

@@ -415,6 +415,33 @@ pub async fn clear_sent_files(db: impl SqliteExecutor<'_>) -> anyhow::Result<()>
     Ok(())
 }
 
+/// Forget every object of `destination` with its manifest links, and every
+/// sent file (a restore rebuilds them from the remote listing).
+pub async fn forget_destination(
+    conn: &mut SqliteConnection,
+    destination: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("DELETE FROM backup_files")
+        .execute(&mut *conn)
+        .await
+        .context("cannot clear the sent files")?;
+    sqlx::query(
+        "DELETE FROM backup_manifest_packs WHERE manifest_id IN \
+         (SELECT id FROM backup_objects WHERE destination = ?1) \
+         OR pack_id IN (SELECT id FROM backup_objects WHERE destination = ?1)",
+    )
+    .bind(destination)
+    .execute(&mut *conn)
+    .await
+    .context("cannot forget the manifest links")?;
+    sqlx::query("DELETE FROM backup_objects WHERE destination = ?")
+        .bind(destination)
+        .execute(&mut *conn)
+        .await
+        .context("cannot forget the backup objects")?;
+    Ok(())
+}
+
 /// Forget the files a pack holds (it is gone from the remote).
 pub async fn clear_sent_files_for_pack(
     db: impl SqliteExecutor<'_>,

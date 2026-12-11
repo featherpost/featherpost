@@ -186,7 +186,7 @@ async fn steps(
 
 /// Open the downloaded snapshot read-only; `PRAGMA integrity_check` must
 /// say `ok`. Returns the number of posts.
-async fn inspect(path: &Path) -> Result<i64, BackupError> {
+pub(super) async fn inspect(path: &Path) -> Result<i64, BackupError> {
     let (rows, posts) = repo::backups::inspect_snapshot(path)
         .await
         .map_err(|e| BackupError::Integrity(format!("the snapshot: {e:#}")))?;

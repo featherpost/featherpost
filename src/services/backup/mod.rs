@@ -7,6 +7,7 @@ pub mod crypt;
 pub mod manifest;
 pub mod pack;
 pub mod remote;
+pub mod restore;
 pub mod retention;
 pub mod run;
 pub mod schedule;

@@ -5,7 +5,7 @@ pub mod drive;
 pub mod s3;
 pub mod sigv4;
 #[cfg(test)]
-mod stub;
+pub(super) mod stub;
 
 #[cfg(any(test, debug_assertions))]
 #[doc(hidden)]
