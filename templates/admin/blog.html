@@ -123,7 +123,7 @@
 <legend>{{ t("fonts.scale") }}</legend>
 <div class="segmented">
 {%- for code in fonts_scales %}
-<label><input type="radio" name="scale" value="{{ code }}"{% if code == fonts_scale %} checked{% endif %}><span>{{ t("fonts.scale_" ~ code) }}</span></label>
+<label class="segment"><input type="radio" name="scale" value="{{ code }}"{% if code == fonts_scale %} checked{% endif %}><span>{{ t("fonts.scale_" ~ code) }}</span></label>
 {%- endfor %}
 </div>
 <span class="hint">{{ t("fonts.scale_hint") }}</span>

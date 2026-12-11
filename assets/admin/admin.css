@@ -755,10 +755,13 @@ button.button { cursor: pointer; font-family: inherit; }
   border-top: 0;
 }
 
-@media (max-width: 640px) {
+/* Same breakpoint as the tab bar: wherever the tab bar shows, the section
+   pattern uses its phone form. */
+@media (max-width: 767px) {
   .sections {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 16px;
   }
   .section-nav { display: none; }
@@ -778,6 +781,8 @@ button.button { cursor: pointer; font-family: inherit; }
   .sections[data-index="false"] .sections-current { display: inline; }
   /* The page title already names the section. */
   .sections[data-index="false"] .section-title { display: none; }
+  /* A head left with nothing but that title would keep an empty band. */
+  .sections[data-index="false"] .section-head:not(:has(> :not(.section-title))) { display: none; }
 }
 
 /* Settings › Site: logo and page icon. */
@@ -2718,24 +2723,6 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .fonts-preview-title { margin: 0; font-size: 16px; }
 .fonts-scale { border: 0; margin: 0; padding: 0; min-width: 0; }
 .fonts-scale legend { padding: 0; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
-.segmented {
-  display: flex;
-  border: 1px solid var(--button-border);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.segmented label { flex: 1; position: relative; font-weight: 500; }
-.segmented input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.segmented span {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  font-size: 14px;
-}
-.segmented label + label span { border-left: 1px solid var(--button-border); }
-.segmented input:checked + span { background: var(--selected); font-weight: 600; }
-.segmented input:focus-visible + span { outline: 2px solid var(--text); outline-offset: -2px; }
 .preview-role { display: flex; flex-direction: column; gap: 6px; padding-top: 14px; border-top: 1px solid var(--divider); }
 .preview-role p { margin: 0; overflow-wrap: anywhere; }
 .preview-meta { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -2766,11 +2753,15 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .preview-together.scale-normal { font-size: 16px; }
 .preview-together.scale-large { font-size: 18px; }
 .fonts-actions { display: flex; gap: 10px; justify-content: flex-end; padding-top: 14px; border-top: 1px solid var(--divider); }
-@media (max-width: 640px) {
+/* Below 1280 px the card is too narrow for a preview of at least 360 px
+   beside the controls, so the preview goes under them. */
+@media (max-width: 1279px) {
   .fonts-layout { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .fonts-preview { padding-left: 0; border-left: 0; padding-top: 20px; border-top: 1px solid var(--divider); }
+}
+@media (max-width: 640px) {
   .fonts-controls .field select,
   .fonts-preview .field input { min-height: 44px; font-size: 16px; }
-  .segmented span { min-height: 44px; }
+  .fonts-scale .segment span { min-height: 44px; }
   .preview-big { font-size: 28px; }
 }

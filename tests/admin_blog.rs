@@ -252,6 +252,12 @@ async fn fonts_section_lists_the_catalog_and_links_the_stylesheet() {
         assert_eq!(serif.matches("<option").count(), 7, "{name}");
     }
     assert_eq!(body.matches(r#"name="scale""#).count(), 3);
+    // The text size group reuses the shared segmented control.
+    assert_eq!(
+        body.matches(r#"<label class="segment"><input type="radio" name="scale""#)
+            .count(),
+        3
+    );
     assert!(body.contains("data-fonts="));
     assert!(body.contains("Write simply, read with ease"));
     // Literata (the theme default) has an italic line.
@@ -337,4 +343,15 @@ async fn the_italic_line_is_absent_for_a_family_without_italic() {
     let heading = &heading[..heading.find(r#"data-role="body""#).unwrap()];
     assert!(heading.contains("font-playfair-display"));
     assert!(!heading.contains("preview-italic"), "{heading}");
+}
+
+/// One definition of the segmented control; the Fonts text size reuses it, and
+/// the section pattern switches to its phone form together with the tab bar.
+#[test]
+fn admin_css_has_one_segmented_control_and_aligned_breakpoints() {
+    let css = include_str!("../assets/admin/admin.css");
+    assert_eq!(css.matches("\n.segmented {").count(), 1);
+    assert_eq!(css.matches("\n.segment span {").count(), 1);
+    assert!(css.contains("@media (max-width: 767px) {\n  .sections {"));
+    assert!(!css.contains("@media (max-width: 640px) {\n  .sections {"));
 }
