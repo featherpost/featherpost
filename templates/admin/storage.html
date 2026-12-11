@@ -5,6 +5,9 @@
 <div class="page-head">
 <h1>{{ t("nav.storage") }}</h1>
 </div>
+{%- if backup_message %}
+<p class="{{ 'alert' if backup_message.is_error else 'notice' }}" role="{{ 'alert' if backup_message.is_error else 'status' }}">{{ backup_message.text }}</p>
+{%- endif %}
 
 <section class="card storage-disk">
 {%- if disk %}
@@ -78,9 +81,42 @@
 </section>
 
 <div class="storage-side">
-<section class="card storage-card">
+<section class="card storage-card backup-card"{% if backup and backup.running %} data-backup-running data-backup-url="/admin/backup/run"{% endif %}>
 <h2>{{ t("storage.backup") }}</h2>
-<p class="muted">{{ t("storage.backup_soon") }}</p>
+{%- if backup and backup.none %}
+<div class="tool-warning tone-danger" role="alert" data-backup-none>{{ icon("alert", 18) }}<p><strong>{{ t("storage.backup_none_title") }}</strong> {{ t("storage.backup_none_text") }}</p></div>
+<div class="backup-card-actions">
+<a class="button button-primary" href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a>
+<a href="{{ backup.guide }}" rel="noopener">{{ t("storage.backup_guide") }}</a>
+</div>
+<p class="hint">{{ t("storage.backup_local_note") }}</p>
+{%- elif backup %}
+{%- set lock = '<span class="text-ok">' ~ t("storage.backup_encrypted") ~ '</span>' if backup.encrypted else '<span class="text-warn">' ~ t("storage.backup_unencrypted") ~ '</span>' %}
+<p class="backup-wide">{{ backup.destination }} · {{ backup.schedule }} · {{ lock|safe }}</p>
+<p class="backup-narrow">{{ backup.destination }} · {{ t("storage.backup_every", n=backup.every) }} · {{ lock|safe }}</p>
+{%- if backup.running %}
+<p class="muted" role="status" data-backup-sent data-template="{{ t('settings.backup_running') }}">{{ t("settings.backup_running", size=backup.sent) }}</p>
+{%- else %}
+{%- set next = (" · " ~ t("settings.backup_next", time=backup.next)) if backup.next else "" %}
+<p class="muted backup-wide">{% if backup.last %}{{ t("storage.backup_last") }} <strong class="text-ok">{{ backup.last }}</strong> {{ t("storage.backup_sent", size=backup.last_size) }}{% else %}{{ t("settings.backup_none_yet") }}{% endif %}{{ next }}</p>
+<p class="muted backup-narrow">{% if backup.last %}{{ t("storage.backup_last_short") }} <strong class="text-ok">{{ backup.last }}</strong>{% else %}{{ t("settings.backup_none_yet") }}{% endif %}{{ next }}</p>
+{%- endif %}
+{%- if backup.check %}
+{%- set result = '<strong class="' ~ ('text-ok' if backup.check.ok else 'text-danger') ~ '">' ~ t("settings.backup_check_ok" if backup.check.ok else "settings.backup_check_failed") ~ '</strong>' %}
+<p class="muted backup-wide">{{ t("storage.backup_check") }}: {{ backup.check.date }} ({{ result|safe }})</p>
+<p class="muted backup-narrow">{{ t("storage.backup_check") }} {{ backup.check.date }}: {{ result|safe }}</p>
+{%- else %}
+<p class="muted">{{ t("storage.backup_check") }}: {{ t("storage.backup_check_none") }}</p>
+{%- endif %}
+<form class="backup-card-actions" method="post" action="/admin/backup/run">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="return_to" value="/admin/storage">
+<button class="button" type="submit" data-run-now{% if backup.running %} disabled{% endif %}>{{ icon("upload", 16) }}{{ t("settings.backup_run") }}</button>
+<span class="backup-card-links"><a href="/admin/storage/backups">{{ t("storage.backup_history") }}</a><a href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a></span>
+</form>
+{%- else %}
+<p class="muted">{{ t("storage.backup_unavailable") }}</p>
+{%- endif %}
 </section>
 <section class="card storage-card">
 <h2>{{ t("storage.alerts") }}</h2>

@@ -436,6 +436,39 @@ pub async fn run_row(db: &Db, id: i64) -> anyhow::Result<Option<RunRow>> {
     repo::backups::run_by_id(&db.read, id).await
 }
 
+/// Runs per page of Storage › Backup history.
+pub const HISTORY_PER_PAGE: u32 = 50;
+
+/// A run of the history, with the username of who started it by hand.
+#[derive(Debug)]
+pub struct HistoryRun {
+    pub run: RunRow,
+    pub by: Option<String>,
+}
+
+/// One page (from 1) of the backup history, newest first, and the number
+/// of runs in all.
+pub async fn history(db: &Db, page: u32) -> anyhow::Result<(Vec<HistoryRun>, i64)> {
+    let (runs, total) = repo::backups::runs_page(db, page, HISTORY_PER_PAGE).await?;
+    let mut names: std::collections::HashMap<i64, Option<String>> =
+        std::collections::HashMap::new();
+    let mut out = Vec::with_capacity(runs.len());
+    for run in runs {
+        let by = match run.started_by {
+            Some(id) => match names.entry(id) {
+                std::collections::hash_map::Entry::Occupied(known) => known.get().clone(),
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    let user = repo::users::find_by_id(&db.read, id).await?;
+                    slot.insert(user.map(|u| u.username)).clone()
+                }
+            },
+            None => None,
+        };
+        out.push(HistoryRun { run, by });
+    }
+    Ok((out, total))
+}
+
 /// Validate and store Settings › Backup, wake the job, and say how many
 /// backups the next success will remove. Audited as `settings.backup` with
 /// the changed field names.

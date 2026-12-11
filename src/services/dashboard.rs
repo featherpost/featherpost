@@ -5,6 +5,7 @@ use jiff::civil::Time;
 use crate::db::{self, Db};
 use crate::repo;
 use crate::services::ServiceError;
+use crate::services::backup::{self, BackupParts, Destination};
 use crate::services::posts::PostListItem;
 use crate::services::storage::{Level, Snapshot};
 
@@ -75,5 +76,32 @@ pub async fn overview(
         trash: counts.trash,
         recent,
         storage: snapshot.map(StorageTile::from_snapshot),
+    })
+}
+
+/// The "Latest backup" tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackupTile {
+    /// `None`: no usable place to back up to (the red "not backed up").
+    pub destination: Option<Destination>,
+    pub last_success_at: Option<jiff::Timestamp>,
+    /// When the newest finished backup started, if it failed.
+    pub failed_at: Option<jiff::Timestamp>,
+    pub next_run_at: Option<jiff::Timestamp>,
+}
+
+/// The backup tile at `now`.
+pub async fn backup_tile(
+    parts: &BackupParts<'_>,
+    now: jiff::Timestamp,
+) -> anyhow::Result<BackupTile> {
+    let status = backup::status(parts, now, None).await?;
+    Ok(BackupTile {
+        destination: status.destination,
+        last_success_at: status.last_success_at,
+        failed_at: status
+            .last_failed
+            .and_then(|run| run.started_at.parse().ok()),
+        next_run_at: status.next_run_at,
     })
 }

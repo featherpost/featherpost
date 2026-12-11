@@ -1,12 +1,13 @@
 //! `/admin/storage`: the disk, what the blog's files take, the cleanup
 //! tools with their previews, and the progress of a run.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use minijinja::{Value, context};
+use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
@@ -23,6 +24,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/storage", get(show))
         .route("/admin/storage/run", get(run_json))
+        .route("/admin/storage/backups", get(backups))
         .route("/admin/storage/{tool}", get(tool_page).post(confirm))
 }
 
@@ -105,12 +107,37 @@ fn run_context(run: &RunView) -> Value {
     }
 }
 
+/// `?notice=` after "Back up now" came back here; `?page=` of the history.
+#[derive(Deserialize)]
+struct PageQuery {
+    notice: Option<String>,
+    page: Option<u32>,
+}
+
+/// The "Back up now" answer for the template.
+fn notice_context(locale: i18n::Locale, notice: Option<&str>) -> Value {
+    super::backup::message(locale, None, notice).map_or(Value::from(()), |(is_error, text)| {
+        context! { is_error => is_error, text => text }
+    })
+}
+
 /// `GET /admin/storage`.
 async fn show(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
+    Query(query): Query<PageQuery>,
+    csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    let locale = locale_for(&headers, Some(&current));
+    // The rest of the page still shows when the backup status cannot be read.
+    let backup = match super::backup::card_context(&state, locale).await {
+        Ok(card) => card,
+        Err(err) => {
+            tracing::warn!(?err, "cannot read the backup status");
+            Value::from(())
+        }
+    };
     let parts = state.storage_parts();
     let snap = storage::cached(&parts).await;
     let run = cleanup::current(&state.db)
@@ -141,9 +168,11 @@ async fn show(
         template: "storage.html",
         active: "storage",
         user: Some(&current),
-        csrf: None,
+        csrf: Some(&csrf.value),
         extra: context! {
             tab_active => "more",
+            backup => backup,
+            backup_message => notice_context(locale, query.notice.as_deref()),
             disk => disk_context(snap.as_ref()),
             run => run.as_ref().map(run_context),
             tools => tools,
@@ -155,7 +184,35 @@ async fn show(
             },
         },
     };
-    Ok(render_page(&state, &headers, page).await?.into_response())
+    let html = render_page(&state, &headers, page).await?;
+    Ok(csrf.attach(html.into_response()))
+}
+
+/// `GET /admin/storage/backups`: Storage › Backup history.
+async fn backups(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    Query(query): Query<PageQuery>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let locale = locale_for(&headers, Some(&current));
+    let history = super::backup::history_context(&state, locale, query.page.unwrap_or(1))
+        .await
+        .map_err(AppError::Internal)?;
+    let page = Page {
+        template: "backups.html",
+        active: "storage",
+        user: Some(&current),
+        csrf: Some(&csrf.value),
+        extra: context! {
+            tab_active => "more",
+            history => history,
+            backup_message => notice_context(locale, query.notice.as_deref()),
+        },
+    };
+    let html = render_page(&state, &headers, page).await?;
+    Ok(csrf.attach(html.into_response()))
 }
 
 /// `GET /admin/storage/run`: the run the page shows, as JSON (`null` when

@@ -715,11 +715,33 @@ async fn no_inline_styles() {
             "/admin/settings/backup?saved=backup&remove=3",
             "/admin/settings/backup?error=drive_state",
             "/admin/settings/backup?notice=started",
+            "/admin/storage",
+            "/admin/storage?notice=busy",
+            "/admin/storage/backups",
+            "/admin",
         ] {
             pages.push(page(&app, "localhost", path).await);
         }
         connect_drive(&app);
         pages.push(page(&app, "localhost", "/admin/settings/backup").await);
+        add_run(
+            &app,
+            "scheduled",
+            "failed",
+            "2026-12-11T15:00:00Z",
+            3,
+            counts(0, 0, 0, 0, 0),
+            None,
+            Some("network"),
+            None,
+        )
+        .await;
+        featherpost::repo::backups::insert_run(&app.db.write, "manual", "s3", None)
+            .await
+            .unwrap();
+        for path in ["/admin/storage", "/admin/storage/backups", "/admin"] {
+            pages.push(page(&app, "localhost", path).await);
+        }
     }
     for html in &pages {
         assert!(!html.contains("style="), "{html}");
@@ -783,4 +805,510 @@ async fn callback_reports_access_denied() {
         html.contains("Không kết nối được Google Drive: quyền truy cập bị từ chối"),
         "{html}"
     );
+}
+
+/// The next run as the card and the tile say it: `15:00` later today,
+/// `ngày mai 03:00` tomorrow.
+async fn next_run_text(app: &TestApp) -> String {
+    let now = jiff::Timestamp::now();
+    let status = featherpost::services::backup::status(&app.state.backup_parts(), now, None)
+        .await
+        .unwrap();
+    let tz = featherpost::services::settings::site(&app.db)
+        .await
+        .unwrap()
+        .timezone;
+    let next = tz.to_datetime(status.next_run_at.expect("a next run"));
+    let time = next.strftime("%H:%M").to_string();
+    if next.date() == tz.to_datetime(now).date() {
+        time
+    } else {
+        format!("ngày mai {time}")
+    }
+}
+
+/// `HH:MM` of `at` in the site time zone.
+async fn local_hhmm(app: &TestApp, at: jiff::Timestamp) -> String {
+    let tz = featherpost::services::settings::site(&app.db)
+        .await
+        .unwrap()
+        .timezone;
+    tz.to_datetime(at).strftime("%H:%M").to_string()
+}
+
+async fn admin_id(app: &TestApp) -> i64 {
+    featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+}
+
+/// A finished run started at `started` (RFC 3339) that took `secs`.
+#[allow(clippy::too_many_arguments)]
+async fn add_run(
+    app: &TestApp,
+    kind: &str,
+    status: &str,
+    started: &str,
+    secs: i64,
+    counts: featherpost::repo::backups::RunCounts,
+    stamp: Option<&str>,
+    error: Option<&str>,
+    by: Option<i64>,
+) -> i64 {
+    let id = featherpost::repo::backups::insert_run(&app.db.write, kind, "s3", by)
+        .await
+        .unwrap()
+        .unwrap();
+    featherpost::repo::backups::finish_run(&app.db.write, id, status, &counts, stamp, error)
+        .await
+        .unwrap();
+    let start: jiff::Timestamp = started.parse().unwrap();
+    let end = start + jiff::SignedDuration::from_secs(secs);
+    sqlx::query("UPDATE backup_runs SET started_at = ?, finished_at = ? WHERE id = ?")
+        .bind(featherpost::db::timestamp(start))
+        .bind(featherpost::db::timestamp(end))
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    id
+}
+
+fn counts(
+    db_bytes: i64,
+    files_new: i64,
+    bytes_sent: i64,
+    removed: i64,
+    freed_bytes: i64,
+) -> featherpost::repo::backups::RunCounts {
+    featherpost::repo::backups::RunCounts {
+        db_bytes,
+        files_new,
+        bytes_sent,
+        removed,
+        freed_bytes,
+    }
+}
+
+#[tokio::test]
+async fn storage_card_with_destination() {
+    let app = app_with(S3).await;
+    let _ = signed_in(&app).await;
+    let now = jiff::Timestamp::now();
+    let started = featherpost::db::timestamp(now - jiff::SignedDuration::from_secs(20));
+    add_run(
+        &app,
+        "scheduled",
+        "success",
+        &started,
+        18,
+        counts(1, 1, 3_200_000, 0, 0),
+        Some("s"),
+        None,
+        None,
+    )
+    .await;
+    let check_at = jiff::Timestamp::from_second(now.as_second() - 86_400 * 3).unwrap();
+    featherpost::repo::settings::set(
+        &app.db.write,
+        featherpost::services::backup::LAST_CHECK_AT_KEY,
+        &featherpost::db::timestamp(check_at),
+    )
+    .await
+    .unwrap();
+    featherpost::repo::settings::set(
+        &app.db.write,
+        featherpost::services::backup::LAST_CHECK_OK_KEY,
+        &true,
+    )
+    .await
+    .unwrap();
+    let html = page(&app, "localhost", "/admin/storage").await;
+    // Destination · schedule · encryption.
+    assert!(html.contains("Kho S3 · mỗi 6 giờ từ 03:00 · "), "{html}");
+    assert!(html.contains(">chưa mã hóa</span>"), "{html}");
+    // The phone's shorter line.
+    assert!(html.contains("Kho S3 · mỗi 6 giờ · "), "{html}");
+    // Last success, its size, the next run.
+    let last = local_hhmm(&app, now - jiff::SignedDuration::from_secs(2)).await;
+    let next = next_run_text(&app).await;
+    assert!(
+        html.contains(&format!(
+            "Lần cuối thành công: <strong class=\"text-ok\">{last}</strong> (gửi 3 MB) · lần tới {next}"
+        )),
+        "{html}"
+    );
+    // The restore check date and result.
+    let tz = featherpost::services::settings::site(&app.db)
+        .await
+        .unwrap()
+        .timezone;
+    let date = tz.to_datetime(check_at).strftime("%d/%m").to_string();
+    assert!(
+        html.contains(&format!(
+            "Kiểm tra khôi phục: {date} (<strong class=\"text-ok\">đạt</strong>)"
+        )),
+        "{html}"
+    );
+    // "Back up now" comes back here; History; Backup settings.
+    let form = tag_with(&html, "action=\"/admin/backup/run\"");
+    assert!(form.contains("method=\"post\""), "{form}");
+    assert!(
+        html.contains("name=\"return_to\" value=\"/admin/storage\""),
+        "{html}"
+    );
+    assert!(html.contains(">Sao lưu ngay</button>"), "{html}");
+    assert!(!tag_with(&html, "data-run-now").contains(" disabled"));
+    assert!(
+        html.contains("href=\"/admin/storage/backups\">Lịch sử</a>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("href=\"/admin/settings/backup\">Cài đặt backup</a>"),
+        "{html}"
+    );
+    assert!(!html.contains("Chưa có nơi sao lưu ngoài máy"));
+    assert!(!html.contains("data-backup-running"));
+    assert!(!html.contains("Sao lưu tự động sẽ có ở bản sau"));
+
+    // Encrypted, by the same line.
+    let mut vars = S3.to_vec();
+    vars.push(PASSPHRASE);
+    let app = app_with(&vars).await;
+    let html = page(&app, "localhost", "/admin/storage").await;
+    assert!(html.contains(">đã mã hóa</span>"), "{html}");
+    assert!(html.contains("Chưa có bản sao nào · lần tới"), "{html}");
+    assert!(html.contains("Kiểm tra khôi phục: chưa kiểm tra"), "{html}");
+}
+
+#[tokio::test]
+async fn storage_card_without_destination() {
+    let app = app_with(&[]).await;
+    let html = page(&app, "localhost", "/admin/storage").await;
+    let alert = tag_with(&html, "data-backup-none");
+    assert!(alert.contains("role=\"alert\""), "{alert}");
+    assert!(alert.contains("tone-danger"), "{alert}");
+    assert!(
+        html.contains("<strong>Chưa có nơi sao lưu ngoài máy.</strong> Blog chưa được sao lưu"),
+        "{html}"
+    );
+    assert!(
+        html.contains("href=\"/admin/settings/backup\">Cài đặt backup</a>"),
+        "{html}"
+    );
+    assert!(html.contains(">Hướng dẫn</a>"), "{html}");
+    assert!(
+        html.contains("Database vẫn được chụp tự động trên máy trước mỗi lần nâng cấp phiên bản.")
+    );
+    assert!(!html.contains(">Sao lưu ngay</button>"), "{html}");
+    assert!(!html.contains(">Lịch sử</a>"), "{html}");
+}
+
+#[tokio::test]
+async fn storage_card_running() {
+    let app = app_with(S3).await;
+    featherpost::repo::backups::insert_run(&app.db.write, "manual", "s3", None)
+        .await
+        .unwrap()
+        .unwrap();
+    app.state
+        .backup_progress
+        .store(4_000_000, Ordering::Relaxed);
+    let html = page(&app, "localhost", "/admin/storage").await;
+    let card = tag_with(&html, "data-backup-running");
+    assert!(
+        card.contains("data-backup-url=\"/admin/backup/run\""),
+        "{card}"
+    );
+    assert!(html.contains("Đang sao lưu… (4 MB đã gửi)"), "{html}");
+    assert!(
+        tag_with(&html, "data-backup-sent")
+            .contains("data-template=\"Đang sao lưu… ({size} đã gửi)\"")
+    );
+    // A run is going: "Back up now" waits.
+    assert!(tag_with(&html, "data-run-now").contains(" disabled"));
+}
+
+#[tokio::test]
+async fn history_lists_runs_newest_first_paged_50() {
+    let app = app_with(S3).await;
+    let _ = signed_in(&app).await;
+    let admin = admin_id(&app).await;
+    // 50 older skipped runs fill page 1 after the 5 newer ones.
+    for i in 0..50 {
+        let started = format!("2026-11-{:02}T{:02}:00:00Z", 1 + i / 4, (i % 4) * 6);
+        add_run(
+            &app,
+            "scheduled",
+            "skipped",
+            &started,
+            0,
+            counts(0, 0, 0, 0, 0),
+            None,
+            None,
+            None,
+        )
+        .await;
+    }
+    add_run(
+        &app,
+        "restore_check",
+        "success",
+        "2026-12-08T04:00:00Z",
+        60,
+        counts(0, 0, 0, 0, 0),
+        Some("20261208T030000Z"),
+        None,
+        None,
+    )
+    .await;
+    add_run(
+        &app,
+        "manual",
+        "success",
+        "2026-12-11T14:12:00Z",
+        15,
+        counts(2_900_000, 0, 2_900_000, 0, 0),
+        Some("a"),
+        None,
+        Some(admin),
+    )
+    .await;
+    add_run(
+        &app,
+        "scheduled",
+        "failed",
+        "2026-12-11T15:00:00Z",
+        3,
+        counts(0, 0, 0, 0, 0),
+        None,
+        Some("drive_unauthorized"),
+        None,
+    )
+    .await;
+    add_run(
+        &app,
+        "restore_check",
+        "failed",
+        "2026-12-11T16:00:00Z",
+        30,
+        counts(0, 0, 0, 0, 0),
+        Some("20261211T150000Z"),
+        Some("integrity"),
+        None,
+    )
+    .await;
+    add_run(
+        &app,
+        "scheduled",
+        "success",
+        "2026-12-12T09:00:00Z",
+        18,
+        counts(1_000_000, 1, 3_200_000, 1, 140_000_000),
+        Some("b"),
+        None,
+        None,
+    )
+    .await;
+
+    let html = page(&app, "localhost", "/admin/storage/backups").await;
+    assert!(html.contains("<h1>Lịch sử sao lưu</h1>"), "{html}");
+    assert_eq!(html.matches("class=\"history-row\"").count(), 50, "{html}");
+    // Newest first.
+    let first = html.find("12/12 09:00").unwrap();
+    let second = html.find("11/12 16:00").unwrap();
+    let third = html.find("11/12 15:00").unwrap();
+    assert!(first < second && second < third);
+    // The result chips.
+    for chip in ["Thành công", "Bỏ qua", "Lỗi", "Đạt", "Không đạt"] {
+        assert!(html.contains(&format!("{chip}</span>")), "{chip}: {html}");
+    }
+    // Details built from the counts and codes; the kind; the duration.
+    assert!(
+        html.contains("3 MB · database, 1 tệp mới. Đã xóa 1 bản cũ, giải phóng 140 MB trên kho."),
+        "{html}"
+    );
+    assert!(html.contains("3 MB · database</td>"), "{html}");
+    assert!(html.contains("Không có thay đổi kể từ bản trước"), "{html}");
+    assert!(
+        html.contains("Google Drive từ chối quyền truy cập. Kết nối lại trong Cài đặt › Backup."),
+        "{html}"
+    );
+    assert!(
+        html.contains("Bản 08/12 03:00 · đã tải về, giải mã, database toàn vẹn"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Bản 11/12 15:00 · Bản sao bị hỏng hoặc không đọc được."),
+        "{html}"
+    );
+    assert!(html.contains(&format!("Bấm tay · {USERNAME}")), "{html}");
+    assert!(html.contains("Định kỳ"));
+    assert!(html.contains("Kiểm tra khôi phục"));
+    assert!(html.contains("18 giây"));
+    assert!(html.contains("1 phút"));
+    // The footer.
+    assert!(html.contains("Giữ lịch sử 90 ngày."), "{html}");
+    assert!(html.contains("<code>fpost restore</code>"), "{html}");
+    assert!(!html.contains("featherpost restore"));
+    // Page 2 holds the last 5 runs, oldest last.
+    assert!(
+        html.contains("href=\"/admin/storage/backups?page=2\""),
+        "{html}"
+    );
+    let html = page(&app, "localhost", "/admin/storage/backups?page=2").await;
+    assert_eq!(html.matches("class=\"history-row\"").count(), 5, "{html}");
+    assert!(html.contains("01/11 00:00"), "{html}");
+    assert!(
+        html.contains("href=\"/admin/storage/backups?page=1\""),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn history_summary() {
+    let app = app_with(S3).await;
+    add_manifests(&app, "s3", 3).await;
+    sqlx::query(
+        "INSERT INTO backup_objects (destination, chain, kind, name, stamp, size, sha256) \
+         VALUES ('s3', 'c', 'pack', 'packs/p.tar', '20261201T000000Z', 2000000000, 'x'), \
+                ('drive', 'c', 'pack', 'packs/q.tar', '20261201T000000Z', 9000000000, 'x')",
+    )
+    .execute(&app.db.write)
+    .await
+    .unwrap();
+    let html = page(&app, "localhost", "/admin/storage/backups").await;
+    // Destination; space used at the destination (sum of the objects);
+    // backups kept (manifests); next run; "Back up now" back to History.
+    assert!(html.contains("<dd>Kho S3</dd>"), "{html}");
+    assert!(html.contains("<dd>2,0 GB</dd>"), "{html}");
+    assert!(html.contains("<dd>3</dd>"), "{html}");
+    let next = next_run_text(&app).await;
+    assert!(html.contains(&format!("<dd>{next}</dd>")), "{html}");
+    assert!(html.contains("Đang chiếm trên kho"));
+    assert!(html.contains("Bản database đang giữ"));
+    assert!(
+        html.contains("name=\"return_to\" value=\"/admin/storage/backups\""),
+        "{html}"
+    );
+    assert!(html.contains("Chưa có lần sao lưu nào."), "{html}");
+}
+
+#[tokio::test]
+async fn dashboard_tile_states() {
+    // Connected Drive, a success, the next run.
+    let app = app_with(GOOGLE).await;
+    connect_drive(&app);
+    let now = jiff::Timestamp::now();
+    let started = featherpost::db::timestamp(now - jiff::SignedDuration::from_secs(20));
+    add_run(
+        &app,
+        "scheduled",
+        "success",
+        &started,
+        18,
+        counts(1, 0, 1, 0, 0),
+        Some("s"),
+        None,
+        None,
+    )
+    .await;
+    let html = page(&app, "localhost", "/admin").await;
+    let last = local_hhmm(&app, now - jiff::SignedDuration::from_secs(2)).await;
+    let next = next_run_text(&app).await;
+    assert!(html.contains("Backup gần nhất"), "{html}");
+    assert!(
+        html.contains(&format!("<span class=\"stat-value\">{last}</span>")),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!("Google Drive · lần tới {next}")),
+        "{html}"
+    );
+    assert!(tag_with(&html, "stat-backup").contains("href=\"/admin/storage/backups\""));
+
+    // The newest run failed: red, with its time, linking to History.
+    let failed = now - jiff::SignedDuration::from_secs(5);
+    add_run(
+        &app,
+        "manual",
+        "failed",
+        &featherpost::db::timestamp(failed),
+        1,
+        counts(0, 0, 0, 0, 0),
+        None,
+        Some("network"),
+        None,
+    )
+    .await;
+    let html = page(&app, "localhost", "/admin").await;
+    let at = local_hhmm(&app, failed).await;
+    assert!(
+        html.contains(&format!(
+            "<span class=\"stat-value tone-danger\">Lỗi lúc {at}</span>"
+        )),
+        "{html}"
+    );
+    assert!(tag_with(&html, "stat-backup").contains("href=\"/admin/storage/backups\""));
+
+    // No destination: red "Chưa sao lưu", linking to Settings › Backup.
+    let app = app_with(&[]).await;
+    let html = page(&app, "localhost", "/admin").await;
+    assert!(
+        html.contains("<span class=\"stat-value tone-danger\">Chưa sao lưu</span>"),
+        "{html}"
+    );
+    assert!(tag_with(&html, "stat-backup").contains("href=\"/admin/settings/backup\""));
+}
+
+#[tokio::test]
+async fn no_export_link_yet() {
+    let app = app_with(S3).await;
+    for path in ["/admin/storage", "/admin/storage/backups", "/admin"] {
+        let html = page(&app, "localhost", path).await;
+        assert!(!html.contains("Tải bản export"), "{path}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn run_now_returns_to_the_page_it_came_from() {
+    let app = app_with(S3).await;
+    let cookie = signed_in(&app).await;
+    for (to, expected) in [
+        ("%2Fadmin%2Fstorage", "/admin/storage?notice=started"),
+        (
+            "%2Fadmin%2Fstorage%2Fbackups",
+            "/admin/storage/backups?notice=too_soon",
+        ),
+        ("%2Fadmin", "/admin?notice=too_soon"),
+        (
+            "https%3A%2F%2Fevil.example%2F",
+            "/admin/settings/backup?notice=too_soon",
+        ),
+        (
+            "%2F%2Fevil.example",
+            "/admin/settings/backup?notice=too_soon",
+        ),
+        ("%2Fadmin%2Fposts", "/admin/settings/backup?notice=too_soon"),
+    ] {
+        let reply = post(
+            &app,
+            "localhost",
+            "/admin/backup/run",
+            &cookie,
+            &format!("_csrf={CSRF}&return_to={to}"),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(reply.1["location"], expected);
+    }
+    // The notice shows on the page it returns to.
+    let html = page(&app, "localhost", "/admin/storage?notice=started").await;
+    assert!(html.contains("Đã bắt đầu sao lưu"), "{html}");
+    let html = page(&app, "localhost", "/admin/storage/backups?notice=too_soon").await;
+    assert!(html.contains("Vừa bấm sao lưu"), "{html}");
+    let html = page(&app, "localhost", "/admin?notice=too_soon").await;
+    assert!(html.contains("Vừa bấm sao lưu"), "{html}");
 }

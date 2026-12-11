@@ -163,17 +163,35 @@ async fn disconnect(
     Ok(Redirect::to(&format!("{SECTION}?saved=drive_disconnected")).into_response())
 }
 
+/// The pages "Back up now" may return to (its `return_to` field); any
+/// other value goes back to the section. Never a URL from the form as is.
+const RETURN_TO: [&str; 4] = [
+    "/admin/storage",
+    "/admin/storage/backups",
+    SECTION,
+    "/admin",
+];
+
+#[derive(Deserialize)]
+struct RunForm {
+    return_to: Option<String>,
+}
+
 /// `POST /admin/backup/run`: "Back up now". The backup job runs it; the
-/// section says whether it started, was refused, or must wait.
+/// page it came from says whether it started, was refused, or must wait.
 async fn run_now(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<RunForm>,
 ) -> Result<Response, AppError> {
+    let back = RETURN_TO
+        .into_iter()
+        .find(|page| form.return_to.as_deref() == Some(*page))
+        .unwrap_or(SECTION);
     let asked = connect::request_run(&state.backup_parts(), &state.limiter, &current.user)
         .await
         .map_err(AppError::Internal)?;
-    Ok(Redirect::to(&format!("{SECTION}?notice={}", asked.code())).into_response())
+    Ok(Redirect::to(&format!("{back}?notice={}", asked.code())).into_response())
 }
 
 /// `GET /admin/backup/run`: `{running, bytes_sent, started_at}`.
@@ -400,6 +418,242 @@ pub(super) fn message(
         _ => return None,
     };
     Some((is_error, super::text(locale, key)))
+}
+
+/// Where the Storage card's "Hướng dẫn" (guide) points: the backup section
+/// of the install guide.
+const GUIDE_URL: &str = "https://github.com/featherpost/featherpost#backups";
+
+/// Why a run failed, in the admin's language: the text of a known code,
+/// else the stored text (codes and redacted text only, never a secret).
+fn reason(locale: Locale, error: Option<&str>) -> String {
+    match error {
+        Some(code) if backup::ERROR_CODES.contains(&code) => {
+            super::text(locale, &format!("backup.error.{code}"))
+        }
+        Some(text) if !text.is_empty() => text.to_string(),
+        _ => super::text(locale, "backup.error.remote"),
+    }
+}
+
+/// The Storage page's Backup card.
+pub(super) async fn card_context(state: &AppState, locale: Locale) -> anyhow::Result<Value> {
+    let parts = state.backup_parts();
+    let now = Timestamp::now();
+    let status = backup::status(&parts, now, None).await?;
+    let progress = connect::progress(&parts).await?;
+    let Some(destination) = status.destination else {
+        return Ok(context! { none => true, running => false, guide => GUIDE_URL });
+    };
+    let site = services::settings::site(&state.db).await?;
+    let tz = &site.timezone;
+    let start = status.start.strftime("%H:%M").to_string();
+    let check = status.last_check.as_ref().map(|(at, ok)| {
+        context! {
+            date => at
+                .parse::<Timestamp>()
+                .map(|at| short_date(locale, tz, at))
+                .unwrap_or_default(),
+            ok => *ok,
+        }
+    });
+    Ok(context! {
+        none => false,
+        destination => destination_name(locale, destination),
+        schedule => super::text(locale, "settings.backup_summary")
+            .replace("{n}", &status.every_hours.to_string())
+            .replace("{start}", &start),
+        every => status.every_hours,
+        encrypted => status.encrypted,
+        last => status.last_success_at.map(|at| relative_time(locale, tz, at, now, false)),
+        last_size => i18n::format_bytes(locale, status.last_success_bytes.max(0) as u64),
+        next => status.next_run_at.map(|at| relative_time(locale, tz, at, now, false)),
+        check => check,
+        running => progress.running,
+        sent => i18n::format_bytes(locale, progress.bytes_sent),
+    })
+}
+
+/// How long a run took: "18 giây", "2 phút", "1 giờ 5 phút".
+fn took(locale: Locale, secs: i64) -> String {
+    let secs = secs.max(0);
+    if secs < 60 {
+        return super::text(locale, "storage.history_seconds").replace("{n}", &secs.to_string());
+    }
+    let minutes = (secs + 30) / 60;
+    if minutes < 60 {
+        return super::text(locale, "storage.history_minutes").replace("{n}", &minutes.to_string());
+    }
+    super::text(locale, "storage.history_hours")
+        .replace("{h}", &(minutes / 60).to_string())
+        .replace("{m}", &(minutes % 60).to_string())
+}
+
+/// One history row for the template.
+fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: u64) -> Value {
+    let run = &entry.run;
+    let check = run.kind == "restore_check";
+    let kind = match (run.kind.as_str(), &entry.by) {
+        ("manual", Some(by)) => {
+            super::text(locale, "storage.history_kind_manual_by").replace("{user}", by)
+        }
+        ("manual", None) => super::text(locale, "storage.history_kind_manual"),
+        ("restore_check", _) => super::text(locale, "storage.history_kind_check"),
+        _ => super::text(locale, "storage.history_kind_scheduled"),
+    };
+    let (tone, result) = match (run.status.as_str(), check) {
+        ("running", _) => ("", "storage.history_running"),
+        ("success", false) => ("ok", "storage.history_success"),
+        ("success", true) => ("ok", "storage.history_passed"),
+        ("skipped", _) => ("", "storage.history_skipped"),
+        (_, false) => ("danger", "storage.history_error"),
+        (_, true) => ("danger", "storage.history_check_failed"),
+    };
+    let stamp = run
+        .stamp
+        .as_deref()
+        .map(|s| backup::alerts::stamp_text(s, tz))
+        .unwrap_or_default();
+    let details = match (run.status.as_str(), check) {
+        ("running", _) => super::text(locale, "settings.backup_running")
+            .replace("{size}", &i18n::format_bytes(locale, sent)),
+        ("success", true) => {
+            super::text(locale, "storage.history_checked").replace("{stamp}", &stamp)
+        }
+        ("interrupted", _) => super::text(locale, "storage.history_interrupted"),
+        (_, true) => super::text(locale, "storage.history_check_error")
+            .replace("{stamp}", &stamp)
+            .replace("{reason}", &reason(locale, run.error.as_deref())),
+        ("success", false) => {
+            let size = i18n::format_bytes(locale, run.bytes_sent.max(0) as u64);
+            let key = if run.files_new > 0 {
+                "storage.history_sent_files"
+            } else {
+                "storage.history_sent"
+            };
+            let mut text = super::text(locale, key)
+                .replace("{size}", &size)
+                .replace("{n}", &run.files_new.to_string());
+            if run.removed > 0 {
+                text.push_str(
+                    &super::text(locale, "storage.history_removed")
+                        .replace("{n}", &run.removed.to_string())
+                        .replace(
+                            "{size}",
+                            &i18n::format_bytes(locale, run.freed_bytes.max(0) as u64),
+                        ),
+                );
+            }
+            text
+        }
+        ("skipped", _) => super::text(locale, "storage.history_no_change"),
+        _ => format!("{}.", reason(locale, run.error.as_deref())),
+    };
+    let started = run.started_at.parse::<Timestamp>().ok();
+    let finished = run
+        .finished_at
+        .as_deref()
+        .and_then(|t| t.parse::<Timestamp>().ok());
+    let took = match (started, finished, run.status.as_str()) {
+        (_, _, "skipped" | "running") => None,
+        (Some(a), Some(b), _) => Some(took(locale, b.as_second() - a.as_second())),
+        _ => None,
+    };
+    let when = started
+        .map(|at| {
+            format!(
+                "{} {}",
+                short_date(locale, tz, at),
+                tz.to_datetime(at).strftime("%H:%M")
+            )
+        })
+        .unwrap_or_default();
+    context! {
+        when => when,
+        at => &run.started_at,
+        kind => kind,
+        tone => tone,
+        result => result,
+        details => details,
+        running => run.status == "running",
+        took => took,
+    }
+}
+
+/// Storage › Backup history: the summary, one page of runs and the pager.
+pub(super) async fn history_context(
+    state: &AppState,
+    locale: Locale,
+    page: u32,
+) -> anyhow::Result<Value> {
+    let parts = state.backup_parts();
+    let now = Timestamp::now();
+    let status = backup::status(&parts, now, None).await?;
+    let progress = connect::progress(&parts).await?;
+    let site = services::settings::site(&state.db).await?;
+    let tz = &site.timezone;
+    let page = page.max(1);
+    let (runs, total) = backup::history(&state.db, page).await?;
+    let rows: Vec<Value> = runs
+        .iter()
+        .map(|run| history_row(locale, tz, run, progress.bytes_sent))
+        .collect();
+    let per_page = i64::from(backup::HISTORY_PER_PAGE);
+    let pages = (total + per_page - 1) / per_page;
+    let link = |n: u32| format!("/admin/storage/backups?page={n}");
+    Ok(context! {
+        destination => status.destination.map(|d| destination_name(locale, d)),
+        used => i18n::format_bytes(locale, status.remote_bytes.max(0) as u64),
+        kept => status.backups_kept,
+        next => status.next_run_at.map(|at| relative_time(locale, tz, at, now, false)),
+        can_run => status.destination.is_some() && !progress.running,
+        running => progress.running,
+        rows => rows,
+        prev_url => (page > 1).then(|| link(page - 1)),
+        next_url => (i64::from(page) < pages).then(|| link(page + 1)),
+        page => page,
+        pages => pages,
+    })
+}
+
+/// The dashboard's "Latest backup" tile.
+pub(super) fn tile_context(
+    locale: Locale,
+    tz: &TimeZone,
+    tile: &services::dashboard::BackupTile,
+    now: Timestamp,
+) -> Value {
+    let Some(destination) = tile.destination else {
+        return context! {
+            href => SECTION,
+            danger => true,
+            value => super::text(locale, "dashboard.backup_none"),
+            note => super::text(locale, "dashboard.backup_none_note"),
+        };
+    };
+    let mut note = destination_name(locale, destination);
+    if let Some(at) = tile.next_run_at {
+        note.push_str(" · ");
+        note.push_str(
+            &super::text(locale, "settings.backup_next")
+                .replace("{time}", &relative_time(locale, tz, at, now, false)),
+        );
+    }
+    let (danger, value) = match (tile.failed_at, tile.last_success_at) {
+        (Some(at), _) => (
+            true,
+            super::text(locale, "dashboard.backup_failed")
+                .replace("{time}", &relative_time(locale, tz, at, now, false)),
+        ),
+        (None, Some(at)) => (false, relative_time(locale, tz, at, now, false)),
+        (None, None) => (false, super::text(locale, "dashboard.backup_never")),
+    };
+    context! {
+        href => "/admin/storage/backups",
+        danger => danger,
+        value => value,
+        note => note,
+    }
 }
 
 #[cfg(test)]

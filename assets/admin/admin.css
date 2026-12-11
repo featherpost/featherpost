@@ -1679,7 +1679,7 @@ button.button { cursor: pointer; font-family: inherit; }
 /* Dashboard */
 .stats {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 .stat {
@@ -3189,4 +3189,87 @@ code.system-note { background: transparent; padding: 0; }
   /* "5,8 MB → ≈ 1,1 MB" on two lines beside the name. */
   .tool-item-size { max-width: 76px; font-size: 12px; text-align: right; white-space: normal; }
   .parts-legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+}
+
+/* Backups: the Storage card, the history page and the dashboard tile.
+   Green for done, amber for "not encrypted", red for no place or an
+   error. */
+.text-ok { color: var(--chip-published-text); font-weight: 600; }
+.text-warn { color: var(--warn-text); font-weight: 600; }
+.text-danger { color: var(--danger); font-weight: 600; }
+.tool-warning.tone-danger {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--surface));
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  color: var(--danger);
+}
+.chip-ok { background: var(--chip-published-bg); color: var(--chip-published-text); }
+.chip-danger { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
+.stat-value.tone-danger { color: var(--danger); font-size: 22px; }
+.backup-card { gap: 8px; font-size: 14px; }
+.backup-card p { margin: 0; }
+.backup-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 4px;
+}
+.backup-card-links { display: inline-flex; flex-wrap: wrap; gap: 8px 16px; }
+.backup-card-links a,
+.backup-card-actions > a:not(.button) { display: inline-flex; align-items: center; min-height: 40px; }
+.history-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; }
+.history-summary .tool-stats { flex: 1 1 520px; }
+.history-summary .backup-card-actions { margin: 0 0 0 auto; }
+.history-summary .button[disabled],
+.backup-card .button[disabled] { opacity: 0.5; cursor: not-allowed; }
+.history-card { overflow-x: auto; }
+.history-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.history-table th {
+  padding: 0 12px 10px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+.history-table td {
+  padding: 12px;
+  border-top: 1px solid var(--divider);
+  vertical-align: top;
+  line-height: 1.5;
+}
+.history-table th:first-child,
+.history-table td:first-child { padding-left: 0; }
+.history-table th:last-child,
+.history-table td:last-child { padding-right: 0; }
+.history-table .cell-when { font-weight: 600; white-space: nowrap; }
+.history-table .cell-kind,
+.history-table .cell-took { color: var(--muted); white-space: nowrap; }
+.history-table .cell-took { text-align: right; }
+.history-pager { display: flex; justify-content: flex-end; padding-top: 12px; }
+.history-footer { margin: 0; font-size: 13px; }
+/* The phone's back arrow beside the title; desktops have the link above. */
+.history-back { display: none; }
+@media (max-width: 767px) {
+  .history-back { display: inline-flex; }
+  .backup-card [data-run-now] { flex: 1 1 100%; min-height: 44px; }
+  .backup-card-actions > .button-primary { flex: 1; min-height: 44px; }
+  .history-summary .backup-card-actions { margin: 0; flex: 1 1 100%; }
+  .history-summary [data-run-now] { flex: 1; min-height: 44px; }
+  /* The history as cards: time and result, kind · duration, details. */
+  .history-table, .history-table tbody { display: block; }
+  .history-table thead { display: none; }
+  .history-table tr {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    gap: 4px 0;
+    padding: 12px 0;
+    border-top: 1px solid var(--divider);
+  }
+  .history-table td { padding: 0; border: 0; }
+  .history-table .cell-when { grid-column: 1 / 3; grid-row: 1; }
+  .history-table .cell-result { grid-column: 3; grid-row: 1; justify-self: end; }
+  .history-table .cell-kind { grid-column: 1; grid-row: 2; font-size: 13px; }
+  .history-table .cell-took { grid-column: 2 / 4; grid-row: 2; font-size: 13px; text-align: left; }
+  .history-table .cell-took:not(:empty)::before { content: "\00a0·\00a0"; }
+  .history-table .cell-details { grid-column: 1 / -1; grid-row: 3; font-size: 13px; }
 }

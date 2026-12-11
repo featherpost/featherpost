@@ -8,6 +8,9 @@
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("dashboard.new_post") }}</a>
 </div>
 </div>
+{%- if backup_message %}
+<p class="{{ 'alert' if backup_message.is_error else 'notice' }} storage-banner" role="{{ 'alert' if backup_message.is_error else 'status' }}">{{ backup_message.text }}</p>
+{%- endif %}
 {%- if storage and storage.banner %}
 <p class="notice storage-banner level-{{ storage.level }}" role="status">{{ t(storage.banner, percent=storage.percent, free=storage.free) }}</p>
 {%- endif %}
@@ -43,6 +46,13 @@
 <span class="stat-note">{{ t("dashboard.storage_measuring") }}</span>
 {%- endif %}
 </a>
+{%- if backup %}
+<a class="stat stat-link stat-backup" href="{{ backup.href }}">
+<span class="stat-label"><span class="backup-wide">{{ t("dashboard.backup") }}</span><span class="backup-narrow">{{ t("dashboard.backup_short") }}</span></span>
+<span class="stat-value{% if backup.danger %} tone-danger{% endif %}">{{ backup.value }}</span>
+<span class="stat-note">{{ backup.note }}</span>
+</a>
+{%- endif %}
 </div>
 <section class="card recent">
 <div class="recent-head">

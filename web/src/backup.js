@@ -46,3 +46,65 @@ export function initBackup(doc) {
   start.addEventListener("input", update);
   start.addEventListener("change", update);
 }
+
+// The Storage card and Backup history while a backup runs: ask
+// /admin/backup/run every 3 s and update the "N MB sent" line; once the run
+// has ended, reload the page to show its result. Without JavaScript the
+// page shows the bytes sent when it was loaded.
+
+/** A size as the admin writes it (decimal units; GB with one decimal, MB
+ * and kB whole; a comma decimal separator in Vietnamese). */
+export function formatBytes(bytes, lang) {
+  var n = Math.max(0, Number(bytes) || 0);
+  var text;
+  if (n >= 1e9) {
+    var tenths = Math.floor((n + 5e7) / 1e8);
+    text = Math.floor(tenths / 10) + "." + (tenths % 10) + " GB";
+  } else if (n >= 1e6) {
+    text = Math.floor((n + 5e5) / 1e6) + " MB";
+  } else if (n >= 1e3) {
+    text = Math.floor((n + 500) / 1e3) + " kB";
+  } else {
+    text = n + " B";
+  }
+  return String(lang || "").slice(0, 2) === "vi" ? text.replace(".", ",") : text;
+}
+
+/** Milliseconds until the next look at `progress`, or null to stop. */
+export function backupNextPoll(progress) {
+  return progress && progress.running ? 3000 : null;
+}
+
+/** Wire the poller on `doc` when the page shows a running backup. */
+export function initBackupProgress(doc) {
+  var box = doc.querySelector("[data-backup-running]");
+  if (!box || !window.fetch) return;
+  var url = box.getAttribute("data-backup-url");
+  var lines = doc.querySelectorAll("[data-backup-sent]");
+  var lang = doc.documentElement.lang;
+
+  function poll() {
+    fetch(url, { credentials: "same-origin", headers: { accept: "application/json" } })
+      .then(function (res) {
+        if (!res.ok) throw new Error(String(res.status));
+        return res.json();
+      })
+      .then(function (progress) {
+        if (backupNextPoll(progress) === null) {
+          location.reload();
+          return;
+        }
+        var size = formatBytes(progress.bytes_sent, lang);
+        Array.prototype.forEach.call(lines, function (line) {
+          line.textContent = String(line.getAttribute("data-template")).split("{size}").join(size);
+        });
+        setTimeout(poll, 3000);
+      })
+      .catch(function () {
+        // A failed look: try again a little later.
+        setTimeout(poll, 10000);
+      });
+  }
+
+  setTimeout(poll, 3000);
+}

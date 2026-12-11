@@ -5,7 +5,7 @@ import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_for
 import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
 import { initStorage } from "./storage.js";
-import { initBackup } from "./backup.js";
+import { initBackup, initBackupProgress } from "./backup.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -182,3 +182,4 @@ import { initBackup } from "./backup.js";
 initBlogFonts(document);
 initStorage(document);
 initBackup(document);
+initBackupProgress(document);
