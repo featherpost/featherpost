@@ -5,12 +5,14 @@
 //! quality 85). The original cannot be recovered.
 //!
 //! - **Preview.** The rows are picked from their columns (an image
-//!   recompressed before is not offered again), then each file's
+//!   recompressed before, or not cleaned yet by the media job, is not
+//!   offered), then each file's
 //!   header is read (the first [`HEAD_BYTES`], the whole file when the
 //!   header runs past them): an animated image is left out, one too large
 //!   to decode under the decode budget is listed but cannot be ticked. The
-//!   size shown comes from the header, not the row, so a row left stale by
-//!   a restart is listed as its file is.
+//!   size shown comes from the header, not the row; a row that disagrees
+//!   with its file (a run's row update lost to a restart or a failed
+//!   commit) is corrected to it ([`sync_row`]), here and in the run.
 //! - **Run, per image** ([`run_one`]): the row and the file's header are
 //!   checked again (an image that no longer qualifies, or cannot be
 //!   decoded under the budget, is skipped), then, holding the image work
@@ -172,7 +174,11 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
     .context("reading the image headers stopped")?;
 
     let mut items = Vec::new();
+    let mut corrected = false;
     for (row, head) in rows.into_iter().zip(heads) {
+        if let Head::Fits(shrink, len) = &head {
+            corrected |= sync_row(db, &row, shrink, *len).await?;
+        }
         let (resize, bytes, tickable) = match head {
             Head::Fits(shrink, len) if qualifies(&shrink, len) => {
                 let after = estimate_after(&row.mime, u64::from(shrink.w), len);
@@ -213,7 +219,47 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             resize: Some(resize),
         });
     }
+    if corrected {
+        // Pages write `width`/`height` from the rows.
+        parts.pages.clear_pages();
+    }
     Ok(Preview::new(Tool::Recompress, items))
+}
+
+/// Correct `row` to its file (`shrink`: its size as shown from the
+/// header; `len` bytes) when they disagree. A run whose row update was
+/// lost (a restart or a failed commit after the rename) leaves the new
+/// file with the old row; the row is set to what the file is, and marked
+/// recompressed when the file no longer qualifies, so it is neither listed
+/// nor estimated again. Returns whether the row changed.
+async fn sync_row(
+    db: &crate::db::Db,
+    row: &Recompressible,
+    shrink: &Shrink,
+    len: u64,
+) -> anyhow::Result<bool> {
+    let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    let seen = (i64::from(shrink.w), i64::from(shrink.h), n(len));
+    if (row.width, row.height, row.size_bytes) == seen {
+        return Ok(false);
+    }
+    let at = (!qualifies(shrink, len)).then(|| crate::db::timestamp(jiff::Timestamp::now()));
+    tracing::info!(
+        media = row.id,
+        width = shrink.w,
+        height = shrink.h,
+        bytes = len,
+        "recompress: the row is corrected to its file"
+    );
+    repo::media::sync_to_file(
+        &db.write,
+        row.id,
+        &row.path,
+        (seen.0, seen.1),
+        seen.2,
+        at.as_deref(),
+    )
+    .await
 }
 
 /// ≈ what recompressing every candidate frees, from the rows' columns
@@ -241,8 +287,8 @@ pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
 
 /// What the work on one file did.
 enum Shrunk {
-    /// Left as it is.
-    Skipped,
+    /// Left as it is; with what its header says when it was read.
+    Skipped(Option<(Shrink, u64)>),
     /// Replaced: its bytes before and after, its new size as shown.
     Done {
         before: u64,
@@ -253,8 +299,8 @@ enum Shrunk {
 }
 
 /// Recompress image `key` (a media ID) if it still qualifies, on behalf
-/// of user `actor`. Skipped when the row is gone or no longer a JPEG, PNG
-/// or WebP, when the file no longer qualifies by its header (animated,
+/// of user `actor`. Skipped when the row is gone, no longer a JPEG, PNG
+/// or WebP, recompressed before or not cleaned yet, when the file no longer qualifies by its header (animated,
 /// narrow and small, too large to decode), cannot be decoded, or would not
 /// get smaller. An error (a write failure: disk full) leaves the original
 /// as it was.
@@ -273,7 +319,9 @@ pub async fn run_one(
     let Some(format) = format_of(&row.mime) else {
         return Ok(Outcome::Skipped);
     };
-    if !valid_media_path(&row.path) {
+    // Done once already (only quality to lose), or the media job is still
+    // rewriting the file and its size.
+    if row.recompressed_at.is_some() || !row.clean || !valid_media_path(&row.path) {
         return Ok(Outcome::Skipped);
     }
     let file = parts.media_dir.join(&row.path);
@@ -289,14 +337,21 @@ pub async fn run_one(
     })
     .await
     .context("the recompression stopped")??;
-    let Shrunk::Done {
-        before,
-        after,
-        w,
-        h,
-    } = shrunk
-    else {
-        return Ok(Outcome::Skipped);
+    let (before, after, w, h) = match shrunk {
+        Shrunk::Done {
+            before,
+            after,
+            w,
+            h,
+        } => (before, after, w, h),
+        Shrunk::Skipped(seen) => {
+            if let Some((shrink, len)) = seen
+                && sync_row(parts.db, &row, &shrink, len).await?
+            {
+                parts.pages.clear_pages();
+            }
+            return Ok(Outcome::Skipped);
+        }
     };
 
     let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
@@ -344,13 +399,17 @@ fn shrink_file(file: &Path, format: ImageFormat, budget: DecodeBudget) -> anyhow
         Ok(bytes) => bytes,
         Err(err) => {
             tracing::warn!(file = %file.display(), error = %format!("{err:#}"), "recompress: cannot read the file");
-            return Ok(Shrunk::Skipped);
+            return Ok(Shrunk::Skipped(None));
         }
     };
     let before = bytes.len() as u64;
-    match variants::decodable(format, &bytes, budget, MAX_WIDTH) {
-        Ok(plan) if qualifies(&plan, before) => {}
-        _ => return Ok(Shrunk::Skipped),
+    let plan = match variants::decodable(format, &bytes, budget, MAX_WIDTH) {
+        Ok(plan) => plan,
+        Err(_) => return Ok(Shrunk::Skipped(None)),
+    };
+    let seen = Some((plan, before));
+    if !qualifies(&plan, before) {
+        return Ok(Shrunk::Skipped(seen));
     }
     // Give freed memory back first and after: the decode is the peak.
     variants::release_free_memory();
@@ -361,12 +420,12 @@ fn shrink_file(file: &Path, format: ImageFormat, budget: DecodeBudget) -> anyhow
         Ok(made) => made,
         Err(skip) => {
             tracing::warn!(file = %file.display(), reason = skip.as_str(), "recompress: cannot recompress");
-            return Ok(Shrunk::Skipped);
+            return Ok(Shrunk::Skipped(seen));
         }
     };
     let after = out.len() as u64;
     if after >= before {
-        return Ok(Shrunk::Skipped);
+        return Ok(Shrunk::Skipped(seen));
     }
     replace(file, &out)?;
     Ok(Shrunk::Done {

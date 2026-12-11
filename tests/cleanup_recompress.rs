@@ -544,3 +544,108 @@ async fn the_preview_page_shows_the_warning_and_the_sizes() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn an_image_recompressed_before_is_skipped_when_posted_again() {
+    let app = app_with(&[]).await;
+    // Recompressed once and still over 2 MiB by its header.
+    let (id, path) = store(&app, &big_jpeg(9), "jpg", "image/jpeg", (4000, 3000)).await;
+    sqlx::query("UPDATE media SET recompressed_at = '2026-12-01T00:00:00Z' WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let file = media_dir(&app).join(&path);
+    let once = std::fs::read(&file).unwrap();
+    let row_once = row(&app, id).await;
+    assert!(
+        cleanup::preview(&app.state, Tool::Recompress)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    // A stale tab confirmed again, or a forged post: never encoded twice.
+    let (status, done, skipped, freed, _) = run(&app, &[id]).await;
+    assert_eq!((status.as_str(), done, skipped, freed), ("done", 0, 1, 0));
+    assert_eq!(std::fs::read(&file).unwrap(), once);
+    assert_eq!(row(&app, id).await, row_once);
+}
+
+#[tokio::test]
+async fn an_image_the_media_job_has_not_cleaned_is_left_alone() {
+    let app = app_with(&[]).await;
+    let original = big_jpeg(10);
+    let (id, path) = store(&app, &original, "jpg", "image/jpeg", (4000, 3000)).await;
+    sqlx::query("UPDATE media SET clean = 0 WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let preview = cleanup::preview(&app.state, Tool::Recompress)
+        .await
+        .unwrap();
+    assert!(preview.items.is_empty());
+    assert_eq!(
+        cleanup::estimate(&app.state, Tool::Recompress)
+            .await
+            .unwrap(),
+        0
+    );
+    let (status, done, skipped, _, _) = run(&app, &[id]).await;
+    assert_eq!((status.as_str(), done, skipped), ("done", 0, 1));
+    assert_eq!(
+        std::fs::read(media_dir(&app).join(&path)).unwrap(),
+        original
+    );
+}
+
+#[tokio::test]
+async fn a_row_left_stale_after_the_rename_is_corrected_to_its_file() {
+    let app = app_with(&[]).await;
+    // Two images whose file was replaced by a run that never updated the
+    // row (the app stopped, or the commit failed, after the rename).
+    let smaller = jpeg_of(&picture(2000, 1500, 2, 11), 85);
+    assert!((smaller.len() as u64) < 2 * MIB);
+    let (a, a_path) = store(&app, &big_jpeg(12), "jpg", "image/jpeg", (4000, 3000)).await;
+    let (b, b_path) = store(&app, &big_jpeg(13), "jpg", "image/jpeg", (4000, 3000)).await;
+    for path in [&a_path, &b_path] {
+        std::fs::write(media_dir(&app).join(path), &smaller).unwrap();
+    }
+    assert!(
+        cleanup::estimate(&app.state, Tool::Recompress)
+            .await
+            .unwrap()
+            > 0
+    );
+
+    // The next run: skipped, its row set to the file.
+    let (status, done, skipped, _, _) = run(&app, &[b]).await;
+    assert_eq!((status.as_str(), done, skipped), ("done", 0, 1));
+    let row_b = row(&app, b).await;
+    assert_eq!(
+        (row_b.2, row_b.3, row_b.4),
+        (smaller.len() as i64, 2000, 1500)
+    );
+    assert!(row_b.5.is_some(), "marked recompressed");
+
+    // The next preview: not listed, its row set to the file.
+    let preview = cleanup::preview(&app.state, Tool::Recompress)
+        .await
+        .unwrap();
+    assert!(preview.items.is_empty(), "{:?}", preview.items);
+    let row_a = row(&app, a).await;
+    assert_eq!(
+        (row_a.2, row_a.3, row_a.4),
+        (smaller.len() as i64, 2000, 1500)
+    );
+    assert!(row_a.5.is_some(), "marked recompressed");
+    // Nothing left to estimate.
+    assert_eq!(
+        cleanup::estimate(&app.state, Tool::Recompress)
+            .await
+            .unwrap(),
+        0
+    );
+}

@@ -537,21 +537,27 @@ pub struct Recompressible {
     pub height: i64,
     pub original_name: String,
     pub variants: Option<String>,
+    /// Its metadata was removed (the media job may still rewrite the file
+    /// and its size while it is `false`).
+    pub clean: bool,
+    pub recompressed_at: Option<String>,
 }
 
 /// The JPEG, PNG and WebP rows wider than `min_width` or larger than
 /// `min_bytes`, from their columns (the tool checks each file's header),
 /// not recompressed before (once is enough: encoding the result again
-/// would only lose quality).
+/// would only lose quality) and already cleaned (the media job is done
+/// rewriting the file).
 pub async fn recompress_candidates(
     db: impl sqlx::SqliteExecutor<'_>,
     min_width: i64,
     min_bytes: i64,
 ) -> anyhow::Result<Vec<Recompressible>> {
     sqlx::query_as(
-        "SELECT id, path, mime, size_bytes, width, height, original_name, variants FROM media \
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants, clean, \
+         recompressed_at FROM media \
          WHERE mime IN ('image/jpeg', 'image/png', 'image/webp') \
-         AND (width > ? OR size_bytes > ?) AND recompressed_at IS NULL",
+         AND (width > ? OR size_bytes > ?) AND recompressed_at IS NULL AND clean = 1",
     )
     .bind(min_width)
     .bind(min_bytes)
@@ -560,13 +566,15 @@ pub async fn recompress_candidates(
     .context("cannot list the images to recompress")
 }
 
-/// Media row `id` as [`recompress_candidates`] reads it, whatever its size.
+/// Media row `id` as [`recompress_candidates`] reads it, whatever its
+/// size or state (the caller checks `clean` and `recompressed_at`).
 pub async fn recompressible(
     db: impl sqlx::SqliteExecutor<'_>,
     id: i64,
 ) -> anyhow::Result<Option<Recompressible>> {
     sqlx::query_as(
-        "SELECT id, path, mime, size_bytes, width, height, original_name, variants FROM media \
+        "SELECT id, path, mime, size_bytes, width, height, original_name, variants, clean, \
+         recompressed_at FROM media \
          WHERE id = ?",
     )
     .bind(id)
@@ -600,6 +608,36 @@ pub async fn set_recompressed(
     .execute(db)
     .await
     .with_context(|| format!("cannot record the recompression of media {id}"))?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Correct the row of a clean, not yet recompressed media `id` (still at
+/// `path`) to its file: displayed size and bytes, as read from the file.
+/// With `recompressed_at` the file is marked recompressed too (it was
+/// replaced by a run whose row update was lost). `false` when no row
+/// matched.
+pub async fn sync_to_file(
+    db: impl sqlx::SqliteExecutor<'_>,
+    id: i64,
+    path: &str,
+    (width, height): (i64, i64),
+    size_bytes: i64,
+    recompressed_at: Option<&str>,
+) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE media SET size_bytes = ?, width = ?, height = ?, \
+         recompressed_at = COALESCE(?, recompressed_at) \
+         WHERE id = ? AND path = ? AND clean = 1 AND recompressed_at IS NULL",
+    )
+    .bind(size_bytes)
+    .bind(width)
+    .bind(height)
+    .bind(recompressed_at)
+    .bind(id)
+    .bind(path)
+    .execute(db)
+    .await
+    .with_context(|| format!("cannot correct the size of media {id}"))?;
     Ok(done.rows_affected() > 0)
 }
 
