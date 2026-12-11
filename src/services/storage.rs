@@ -385,24 +385,28 @@ pub fn decide(
 }
 
 /// The stored alert state: level, when the last notice was raised, and
-/// whether it went out externally. Unreadable values read as missing.
-async fn alert_state(
-    tx: &mut sqlx::SqliteConnection,
-) -> anyhow::Result<(Option<Level>, Option<jiff::Timestamp>, bool)> {
-    let level: Option<String> = repo::settings::get(&mut *tx, ALERT_LEVEL_KEY)
-        .await
-        .unwrap_or(None);
-    let sent_at: Option<String> = repo::settings::get(&mut *tx, ALERT_SENT_AT_KEY)
-        .await
-        .unwrap_or(None);
-    let external: Option<String> = repo::settings::get(&mut *tx, ALERT_EXTERNAL_KEY)
-        .await
-        .unwrap_or(None);
-    Ok((
-        level.as_deref().and_then(Level::from_code),
-        sent_at.and_then(|at| at.parse().ok()),
-        external.as_deref() == Some("1"),
-    ))
+/// whether it went out externally. A database failure is an error; a
+/// stored value that does not decode reads as missing.
+async fn alert_state(tx: &mut sqlx::SqliteConnection) -> anyhow::Result<AlertState> {
+    async fn text(tx: &mut sqlx::SqliteConnection, key: &str) -> anyhow::Result<Option<String>> {
+        let raw = repo::settings::get_raw(&mut *tx, key).await?;
+        Ok(raw.and_then(|raw| serde_json::from_str::<String>(&raw).ok()))
+    }
+    let level = text(tx, ALERT_LEVEL_KEY).await?;
+    let sent_at = text(tx, ALERT_SENT_AT_KEY).await?;
+    let external = text(tx, ALERT_EXTERNAL_KEY).await?;
+    Ok(AlertState {
+        level: level.as_deref().and_then(Level::from_code),
+        sent_at: sent_at.and_then(|at| at.parse().ok()),
+        external: external.as_deref() == Some("1"),
+    })
+}
+
+/// The disk alert state kept in the settings.
+struct AlertState {
+    level: Option<Level>,
+    sent_at: Option<jiff::Timestamp>,
+    external: bool,
 }
 
 /// Run the disk alert rule for `measured` (read as `usage`): one evaluator
@@ -418,9 +422,9 @@ pub async fn evaluate_alert(
 ) -> anyhow::Result<()> {
     let _one = parts.alert_lock.lock().await;
     let mut tx = parts.db.write.begin().await?;
-    let (stored, sent_at, last_external) = alert_state(&mut tx).await?;
+    let state = alert_state(&mut tx).await?;
     let now = jiff::Timestamp::now();
-    match decide(stored, sent_at, last_external, now, measured) {
+    match decide(state.level, state.sent_at, state.external, now, measured) {
         AlertDecision::Stay => return Ok(()),
         AlertDecision::Store => {
             repo::settings::set(&mut *tx, ALERT_LEVEL_KEY, measured.code()).await?;

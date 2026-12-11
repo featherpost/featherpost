@@ -387,3 +387,46 @@ async fn text_saves_and_autosave_pass_when_the_disk_is_full() {
         format!("/admin/posts/{id}/edit?saved=published")
     );
 }
+
+#[tokio::test]
+async fn unreadable_alert_settings_read_as_missing() {
+    let app = common::app_with(&[]).await;
+    for (key, raw) in [
+        ("alert_disk_level", "42"),
+        ("alert_disk_sent_at", "not json"),
+        ("alert_disk_external", "true"),
+    ] {
+        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)")
+            .bind(key)
+            .bind(raw)
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+    }
+    // Nothing stored that can be read, measured ok: stored silently.
+    probe(&app, 100 * GB, 50 * GB);
+    jobs::storage::tick(&app.state).await.unwrap();
+    assert!(disk_notices(&app).await.is_empty());
+    assert_eq!(
+        setting(&app, "alert_disk_level").await.as_deref(),
+        Some("ok")
+    );
+}
+
+#[tokio::test]
+async fn a_database_failure_is_an_error_not_a_missing_state() {
+    let app = common::app_with(&[]).await;
+    app.db.write.close().await;
+    let usage = DiskUsage::new(100 * GB, 15 * GB);
+    let parts = app.state.storage_parts();
+    let result = storage::evaluate_alert(
+        &parts,
+        featherpost::services::notifications::Channels::default(),
+        parts.wake,
+        Level::Warning,
+        usage,
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(disk_notices(&app).await.is_empty());
+}
