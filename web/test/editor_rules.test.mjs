@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { linkAllowed, imageAllowed, FONTS } from "../src/toolbar.js";
+import { linkAllowed, imageAllowed } from "../src/toolbar.js";
 import { countWords, readingMinutes, splitTags } from "../src/settings.js";
 
 test("links follow render::doc: http(s), mailto, /path, #fragment", () => {
@@ -41,10 +41,6 @@ test("images need an absolute http(s) address or a stored image URL", () => {
   }
 });
 
-test("fonts match render::doc FONTS", () => {
-  assert.deepEqual(FONTS, ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4", "Merriweather", "Playfair Display", "Montserrat", "Nunito"]);
-});
-
 test("word count and reading time at 200 words a minute, rounded up, at least 1", () => {
   assert.equal(countWords(""), 0);
   assert.equal(countWords("  \n "), 0);
@@ -62,6 +58,7 @@ test("tags split on commas without blanks or repeats", () => {
 test("editor.css styles every post font through the inline style TipTap writes", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../src/editor.css", import.meta.url), "utf8");
+  const FONTS = ["Literata", "Be Vietnam Pro", "Lora", "Noto Serif", "Inter", "Source Serif 4", "Merriweather", "Playfair Display", "Montserrat", "Nunito"];
   for (const font of FONTS) {
     assert.ok(css.includes(`[style*="font-family: ${font}"]`), font);
   }

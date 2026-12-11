@@ -10,8 +10,8 @@
   min-height: 55vh;
   outline: none;
   color: var(--text);
-  font-family: Literata, Georgia, "Times New Roman", serif;
-  font-size: 18px;
+  font-family: var(--font-body, Literata, Georgia, "Times New Roman", serif);
+  font-size: calc(18px * var(--font-scale, 1));
   line-height: 1.75;
   overflow-wrap: break-word;
 }
@@ -46,6 +46,9 @@
 .ProseMirror h2,
 .ProseMirror h3,
 .ProseMirror h4 { margin: 1.6em 0 0.4em; line-height: 1.3; font-weight: 600; }
+.ProseMirror h2,
+.ProseMirror h3,
+.ProseMirror h4 { font-family: var(--font-heading, var(--font-body, Literata, Georgia, serif)); }
 .ProseMirror h2 { font-size: 1.5em; }
 .ProseMirror h3 { font-size: 1.25em; }
 .ProseMirror h4 { font-size: 1.1em; }
@@ -463,4 +466,14 @@
   .tb-swatch { width: 44px; height: 44px; }
   .tb-panel { max-width: 260px; }
   .tag-chip-remove { width: 44px; height: 44px; }
+}
+
+/* The title and the text follow the blog's fonts (set by /fonts/fonts.css
+   when the owner chose some); without them Literata, as before. */
+.editor-page .title-input {
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
+  font-size: calc(34px * var(--font-scale, 1));
+}
+@media (max-width: 640px) {
+  .editor-page .title-input { font-size: calc(26px * var(--font-scale, 1)); }
 }

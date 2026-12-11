@@ -1056,3 +1056,57 @@ async fn editor_page_has_the_image_picker() {
         assert!(data["i18n"][key].is_string(), "{key}");
     }
 }
+
+/// The names listed in the editor's `data-fonts` attribute.
+fn editor_fonts(body: &str) -> Vec<String> {
+    let rest = body.split("data-fonts=\"").nth(1).expect("data-fonts");
+    let raw = rest.split('"').next().unwrap();
+    let json = raw.replace("&quot;", "\"").replace("&#x27;", "'");
+    serde_json::from_str(&json).expect("data-fonts is a JSON list")
+}
+
+#[tokio::test]
+async fn editor_lists_the_catalog_and_links_the_blog_stylesheet() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Bài", "xin chào").await;
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/edit"))
+        .await
+        .2;
+    let names = editor_fonts(&body);
+    let catalog: Vec<String> = featherpost::render::fonts::CATALOG
+        .iter()
+        .map(|f| f.name.to_string())
+        .collect();
+    assert_eq!(names.len(), 10);
+    assert_eq!(names, catalog);
+    assert!(body.contains("href=\"/fonts/fonts.css?v="));
+}
+
+#[tokio::test]
+async fn pre_m12_font_pick_still_renders_as_a_class() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let user = author(&app).await;
+    let id = posts::create(&app.db, &user).await.unwrap();
+    let content = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+        {"type": "text", "text": "chữ Lora", "marks": [
+            {"type": "textStyle", "attrs": {"fontFamily": "Lora"}}
+        ]}
+    ]}]})
+    .to_string();
+    let d = Draft {
+        title: "Cũ",
+        summary: "",
+        slug: Some("cu"),
+        content_json: &content,
+        tags: &[],
+        cover_media_id: None,
+    };
+    posts::save(&app.db, &user, id, &d).await.unwrap();
+    posts::publish(&app.db, &user, id).await.unwrap();
+    let (status, _, body) = get(&app, HOST, "/posts/cu").await;
+    assert_eq!(status, 200);
+    assert!(body.contains("class=\"font-lora\""), "{body}");
+}

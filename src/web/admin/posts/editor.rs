@@ -695,6 +695,11 @@ async fn render(
     view: &View,
 ) -> Result<Response, AppError> {
     let locale = locale_for(headers, Some(current));
+    let blog_fonts = crate::services::fonts::choice(&state.db).await?;
+    let font_names: Vec<&str> = crate::render::fonts::CATALOG
+        .iter()
+        .map(|f| f.name)
+        .collect();
     // A cover no longer in the library (a form that came back) shows as
     // none, so sending the form again removes it.
     let cover = match view.cover {
@@ -795,6 +800,8 @@ async fn render(
                 thumb_url => Value::from_safe_string(row.thumb_url),
             }),
             data => data,
+            fonts_css_url => Value::from_safe_string(blog_fonts.stylesheet_url()),
+            fonts_data => serde_json::to_string(&font_names).unwrap_or_else(|_| "[]".into()),
         },
     };
     let html = render_page(state, headers, page)?;

@@ -2,6 +2,7 @@
 {% from "macros.html" import icon %}
 {% block title %}{% if id %}{{ t("editor.title") }}{% else %}{{ t("editor.new_title") }}{% endif %}{% endblock %}
 {% block head %}
+<link rel="stylesheet" href="{{ fonts_css_url }}">
 <link rel="stylesheet" href="{{ asset_url('editor.css') }}">
 <script src="{{ asset_url('editor.js') }}" defer></script>
 {%- endblock %}
@@ -46,7 +47,7 @@
 {%- if errors.title %}
 <p class="field-error" id="title-error">{{ t(errors.title) }}</p>
 {%- endif %}
-<div id="toolbar" class="editor-toolbar" role="toolbar" aria-label="{{ t('editor.toolbar') }}"></div>
+<div id="toolbar" class="editor-toolbar" data-fonts="{{ fonts_data }}" role="toolbar" aria-label="{{ t('editor.toolbar') }}"></div>
 {%- if errors.content %}
 <p class="field-error" id="content-error">{{ t(errors.content) }}</p>
 {%- endif %}

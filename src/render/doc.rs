@@ -604,21 +604,25 @@ mod tests {
     }
 
     #[test]
-    fn editor_font_list_matches_the_renderer() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/src/toolbar.js");
-        let js = std::fs::read_to_string(path).unwrap();
-        let list = js
-            .lines()
-            .find_map(|line| line.strip_prefix("export const FONTS = ["))
-            .and_then(|rest| rest.split_once("];"))
-            .map(|(items, _)| items)
-            .expect("toolbar.js exports FONTS on one line");
-        let editor: Vec<&str> = list
-            .split(',')
-            .map(|item| item.trim().trim_matches('"'))
-            .collect();
+    fn editor_font_list_matches_the_catalog() {
+        // The editor page builds `data-fonts` from the catalog, and the
+        // editor stylesheet carries a rule for every family in it.
         let renderer: Vec<&str> = FONTS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(editor, renderer);
+        let catalog: Vec<&str> = crate::render::fonts::CATALOG
+            .iter()
+            .map(|f| f.name)
+            .collect();
+        assert_eq!(renderer, catalog);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let css = std::fs::read_to_string(root.join("web/src/editor.css")).unwrap();
+        for name in catalog {
+            assert!(
+                css.contains(&format!("[style*=\"font-family: {name}\"]")),
+                "{name}"
+            );
+        }
+        let template = std::fs::read_to_string(root.join("templates/admin/editor.html")).unwrap();
+        assert!(template.contains("data-fonts=\"{{ fonts_data }}\""));
     }
 
     #[test]
