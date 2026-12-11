@@ -141,7 +141,10 @@ fn walk_dir(dir: &Path, rel: &str, out: &mut Vec<WalkedFile>) -> io::Result<()> 
             out.push(WalkedFile {
                 path,
                 size: meta.len(),
-                mtime_ns: meta.mtime() * 1_000_000_000 + meta.mtime_nsec(),
+                mtime_ns: meta
+                    .mtime()
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(meta.mtime_nsec()),
             });
         }
     }

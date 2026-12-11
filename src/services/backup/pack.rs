@@ -57,7 +57,8 @@ impl PackBuilder {
 
     /// Stream `path` (relative to the data directory, as [`super::manifest::walk`]
     /// lists it) into the pack. `false` when the file vanished or its size
-    /// changed while it was read; nothing of it stays in the pack.
+    /// changed while it was read; nothing of it stays in the pack. After an
+    /// `Err` the builder must be dropped.
     pub fn add(&mut self, path: &str) -> io::Result<bool> {
         debug_assert!(safe_entry_path(path).is_some());
         let full = self.data_dir.join(path);
@@ -73,9 +74,20 @@ impl PackBuilder {
                 hook(&full);
             }
         });
-        let mut file = match File::open(&full) {
+        // No symlinks: a file swapped for one since the stat counts as gone.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut file = match File::options()
+            .read(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(&full)
+        {
             Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(err)
+                if err.kind() == io::ErrorKind::NotFound
+                    || err.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) =>
+            {
+                return Ok(false);
+            }
             Err(err) => return Err(err),
         };
         let options = SimpleFileOptions::default()
@@ -149,30 +161,54 @@ fn set_mtime(path: &Path, mtime_ns: i64) -> io::Result<()> {
     Ok(())
 }
 
-/// Write the entries of `pack` that are in `want` (keyed by path) under
-/// `data_dir`; returns how many files were written. Entries not in `want` are
-/// skipped. Every name is checked before anything is written, and an unsafe
-/// one fails the whole pack. Each file goes through a temporary file and a
-/// rename; a size different from the manifest's is an integrity error.
+/// Write the entries of `pack` under `data_dir`; returns how many files were
+/// written. `want` (keyed by path) must hold only the manifest entries of
+/// this pack: each must be in the pack, else the pack fails with `Integrity`
+/// naming the first missing path. Pack entries not in `want` are skipped.
+/// Before anything is written every name is checked: an unsafe or duplicate
+/// name, or a missing file, fails the whole pack. Each file goes through a
+/// temporary file and a rename; a size different from the manifest's is an
+/// integrity error, and never more than that size plus one byte is read.
 pub fn extract(
     pack: &Path,
     data_dir: &Path,
     want: &HashMap<String, FileEntry>,
 ) -> Result<u64, BackupError> {
-    let mut archive = ZipArchive::new(File::open(pack)?)
-        .map_err(|err| BackupError::Integrity(format!("unreadable pack: {err}")))?;
+    let unreadable =
+        |err: zip::result::ZipError| BackupError::Integrity(format!("unreadable pack: {err}"));
+    let mut archive = ZipArchive::new(File::open(pack)?).map_err(unreadable)?;
+    // The zip crate folds duplicate names into one entry, so ask it.
+    if archive.has_duplicate_names() {
+        return Err(BackupError::Integrity("a name is in the pack twice".into()));
+    }
     let mut todo = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for i in 0..archive.len() {
-        let entry = archive
-            .by_index(i)
-            .map_err(|err| BackupError::Integrity(format!("unreadable pack: {err}")))?;
+        let entry = archive.by_index(i).map_err(unreadable)?;
         let name = String::from_utf8_lossy(entry.name_raw()).into_owned();
         if safe_entry_path(&name).is_none() {
             return Err(BackupError::Integrity("unsafe name in a pack".into()));
         }
-        if want.contains_key(&name) {
+        if !seen.insert(name.clone()) {
+            return Err(BackupError::Integrity(format!(
+                "{name} is in the pack twice"
+            )));
+        }
+        if let Some(meta) = want.get(&name) {
+            if entry.size() != meta.size {
+                return Err(BackupError::Integrity(format!(
+                    "{name} has {} bytes, expected {}",
+                    entry.size(),
+                    meta.size
+                )));
+            }
             todo.push((i, name));
         }
+    }
+    if let Some(missing) = want.keys().filter(|p| !seen.contains(*p)).min() {
+        return Err(BackupError::Integrity(format!(
+            "{missing} is not in the pack"
+        )));
     }
     let mut written = 0;
     for (i, name) in todo {
@@ -181,15 +217,15 @@ pub fn extract(
         let dest = data_dir.join(rel);
         let parent = dest.parent().expect("has a root folder");
         std::fs::create_dir_all(parent)?;
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|err| BackupError::Integrity(format!("unreadable pack: {err}")))?;
+        let mut entry = archive.by_index(i).map_err(unreadable)?;
         let file_name = dest.file_name().expect("has a name").to_string_lossy();
         let part = Part::at(parent.join(format!(".tmp-restore-{file_name}")));
         let mut tmp = part.create()?;
-        let copied = io::copy(&mut entry, &mut tmp).map_err(|err| match err.kind() {
-            io::ErrorKind::StorageFull => BackupError::DiskFull,
-            _ => BackupError::Integrity(format!("bad pack entry: {err}")),
+        let copied = io::copy(&mut (&mut entry).take(meta.size + 1), &mut tmp).map_err(|err| {
+            match err.kind() {
+                io::ErrorKind::StorageFull => BackupError::DiskFull,
+                _ => BackupError::Integrity(format!("bad pack entry: {err}")),
+            }
         })?;
         if copied != meta.size {
             return Err(BackupError::Integrity(format!(
@@ -316,6 +352,8 @@ mod tests {
             Some(PathBuf::from("media/ab/x.jpg"))
         );
         assert!(safe_entry_path("themes/t/a.css").is_some());
+        // A colon inside a folder name is only a name on Unix; accepted.
+        assert!(safe_entry_path("media/C:/x").is_some());
         for bad in [
             "../x",
             "/etc/x",
@@ -328,6 +366,9 @@ mod tests {
             "media/",
             "",
             "media\\x",
+            "media\\..\\x",
+            "C:/x",
+            "C:\\x",
             "media/x\0y",
             "featherpost.db",
         ] {
@@ -371,7 +412,73 @@ mod tests {
         let want = HashMap::from([("media/a.jpg".to_string(), entry("media/a.jpg", 99, 0))]);
         let err = extract(&pack, &dest, &want).unwrap_err();
         assert_eq!(err.code(), "integrity");
-        let left: Vec<_> = std::fs::read_dir(dest.join("media")).unwrap().collect();
-        assert!(left.is_empty());
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn extract_entry_larger_than_manifest_is_integrity() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("p.zip");
+        raw_pack(&pack, &[("media/a.jpg", b"abcdef")]);
+        let dest = dir.path().join("data");
+        let want = HashMap::from([("media/a.jpg".to_string(), entry("media/a.jpg", 3, 0))]);
+        let err = extract(&pack, &dest, &want).unwrap_err();
+        assert_eq!(err.code(), "integrity");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn extract_missing_entry_fails_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("p.zip");
+        raw_pack(&pack, &[("media/a.jpg", b"ok")]);
+        let dest = dir.path().join("data");
+        let want = HashMap::from([
+            ("media/a.jpg".to_string(), entry("media/a.jpg", 2, 0)),
+            ("media/b.jpg".to_string(), entry("media/b.jpg", 2, 0)),
+        ]);
+        let err = extract(&pack, &dest, &want).unwrap_err();
+        assert_eq!(err.code(), "integrity");
+        assert!(err.to_string().contains("media/b.jpg"));
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn extract_duplicate_entry_is_integrity() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("p.zip");
+        // The zip writer refuses duplicates, so patch the second name.
+        raw_pack(&pack, &[("media/a.jpg", b"one"), ("media/b.jpg", b"two")]);
+        let mut bytes = std::fs::read(&pack).unwrap();
+        let needle = b"media/b.jpg";
+        let mut at = 0;
+        while let Some(pos) = bytes[at..].windows(needle.len()).position(|w| w == needle) {
+            bytes[at + pos + 6] = b'a';
+            at += pos + needle.len();
+        }
+        std::fs::write(&pack, bytes).unwrap();
+        let dest = dir.path().join("data");
+        let want = HashMap::from([("media/a.jpg".to_string(), entry("media/a.jpg", 3, 0))]);
+        let err = extract(&pack, &dest, &want).unwrap_err();
+        assert_eq!(err.code(), "integrity");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn add_does_not_follow_a_symlink_swapped_in() {
+        let src = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        write(src.path(), "media/a.bin", b"real");
+        write(src.path(), "secret.txt", b"secret!");
+        let mut b = PackBuilder::new(src.path(), out.path()).unwrap();
+        AFTER_STAT.with(|h| {
+            *h.borrow_mut() = Some(Box::new(|p: &Path| {
+                std::fs::remove_file(p).unwrap();
+                std::os::unix::fs::symlink(p.parent().unwrap().join("../secret.txt"), p).unwrap();
+            }));
+        });
+        assert!(!b.add("media/a.bin").unwrap());
+        AFTER_STAT.with(|h| *h.borrow_mut() = None);
+        assert_eq!(b.size(), 0);
     }
 }
