@@ -175,6 +175,11 @@ async fn sends_in_the_site_language_with_the_admin_link() {
     );
     assert_eq!(sent[1].0, "telegram");
     assert_eq!(sent[1].1, "-1001234567890/7");
+    assert_eq!(
+        sent[1].2,
+        "[Sổ tay] Ổ đĩa đã dùng 91%. Còn 9,0 GB.\n\n\
+         Mở trong trang quản trị: https://admin.example.com/admin/storage"
+    );
     // Nothing more is due.
     assert_eq!(deliver_due(&app.state, Timestamp::now()).await.unwrap(), 0);
 }

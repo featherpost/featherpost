@@ -255,8 +255,11 @@ pub fn text(locale: Locale, kind: &str, params: &Value) -> String {
 pub struct Message {
     /// Email subject: `[site] text`.
     pub subject: String,
-    /// The text, then the admin link when there is one.
+    /// Email body: the text, then the admin link when there is one.
     pub body: String,
+    /// Telegram text: the subject, then the admin link when there is one
+    /// (the text appears once).
+    pub chat: String,
 }
 
 /// The outgoing message of a notification in `locale`; the link is
@@ -275,15 +278,21 @@ pub fn message(
         "text" => Some(text.clone()),
         _ => None,
     });
-    let mut body = text;
-    if let (Some(base), Some(path)) = (admin_base, link(kind, params)) {
-        let url = format!("{base}{path}");
-        body.push_str("\n\n");
-        body.push_str(&i18n::fill(catalog("notif.out_open"), |name| {
-            (name == "url").then(|| url.clone())
-        }));
+    let open = match (admin_base, link(kind, params)) {
+        (Some(base), Some(path)) => {
+            let url = format!("{base}{path}");
+            let line = i18n::fill(catalog("notif.out_open"), |name| {
+                (name == "url").then(|| url.clone())
+            });
+            format!("\n\n{line}")
+        }
+        _ => String::new(),
+    };
+    Message {
+        body: format!("{text}{open}"),
+        chat: format!("{subject}{open}"),
+        subject,
     }
-    Message { subject, body }
 }
 
 /// Every key [`text_key`] can return.
@@ -424,7 +433,6 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
     );
     let senders = parts.senders;
     let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
-    let telegram_text = format!("{}\n\n{}", msg.subject, msg.body);
     let sending = match due.channel.as_str() {
         "email" if !settings.email_enabled => return Ok(Err("email alerts are off".into())),
         "email" if !senders.email_configured() => {
@@ -443,7 +451,7 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
         "telegram" if settings.telegram_chat.is_empty() => {
             return Ok(Err("no Telegram chat".into()));
         }
-        "telegram" => senders.send_telegram(&settings.telegram_chat, thread, &telegram_text),
+        "telegram" => senders.send_telegram(&settings.telegram_chat, thread, &msg.chat),
         other => return Ok(Err(format!("unknown channel {other:?}"))),
     };
     Ok(timed(sending).await)
@@ -516,7 +524,15 @@ mod tests {
             "{}",
             msg.body
         );
+        assert_eq!(
+            msg.chat,
+            format!(
+                "{}\n\nOpen in the admin: https://admin.example.com/admin/storage",
+                msg.subject
+            )
+        );
         let local = message(Locale::Vi, "B", "disk.level", &params, None);
+        assert_eq!(local.chat, local.subject);
         assert!(!local.body.contains("http"), "{}", local.body);
     }
 
