@@ -201,6 +201,31 @@ pub async fn last_run(db: impl SqliteExecutor<'_>, kind: &str) -> anyhow::Result
     .context("cannot read the last backup run")
 }
 
+/// The newest finished backup run (scheduled or manual, not a restore
+/// check), whatever its result.
+pub async fn last_finished_backup(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<RunRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_COLUMNS} FROM backup_runs \
+         WHERE kind IN ('scheduled', 'manual') AND status != 'running' \
+         ORDER BY started_at DESC, id DESC LIMIT 1"
+    )))
+    .fetch_optional(db)
+    .await
+    .context("cannot read the last backup run")
+}
+
+/// The newest successful backup run (scheduled or manual).
+pub async fn last_success(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<RunRow>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {RUN_COLUMNS} FROM backup_runs \
+         WHERE kind IN ('scheduled', 'manual') AND status = 'success' \
+         ORDER BY started_at DESC, id DESC LIMIT 1"
+    )))
+    .fetch_optional(db)
+    .await
+    .context("cannot read the last successful backup")
+}
+
 /// Delete the finished runs started before `cutoff` (an ISO timestamp);
 /// returns how many.
 pub async fn purge_runs_before(db: impl SqliteExecutor<'_>, cutoff: &str) -> anyhow::Result<u64> {
@@ -382,6 +407,20 @@ pub async fn remote_bytes(db: impl SqliteExecutor<'_>, destination: &str) -> any
         .fetch_one(db)
         .await
         .context("cannot total the backup bytes")
+}
+
+/// How many objects of a kind this blog holds at a destination.
+pub async fn count_objects(
+    db: impl SqliteExecutor<'_>,
+    destination: &str,
+    kind: &str,
+) -> anyhow::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM backup_objects WHERE destination = ? AND kind = ?")
+        .bind(destination)
+        .bind(kind)
+        .fetch_one(db)
+        .await
+        .context("cannot count the backup objects")
 }
 
 #[cfg(test)]
@@ -689,5 +728,48 @@ mod tests {
         clear_sent_files_for_pack(&db.write, pack).await.unwrap();
         assert!(sent_files(&db.read).await.unwrap().is_empty());
         clear_sent_files(&db.write).await.unwrap();
+    }
+
+    async fn run(db: &crate::db::Db, kind: &str, status: &str) -> i64 {
+        let id = insert_run(&db.write, kind, "s3", None)
+            .await
+            .unwrap()
+            .unwrap();
+        finish_run(&db.write, id, status, &RunCounts::default(), None, None)
+            .await
+            .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn last_finished_and_last_success_skip_checks_and_running() {
+        let (_dir, db) = test_db().await;
+        assert!(last_finished_backup(&db.read).await.unwrap().is_none());
+        assert!(last_success(&db.read).await.unwrap().is_none());
+        let ok = run(&db, "scheduled", "success").await;
+        let failed = run(&db, "manual", "failed").await;
+        run(&db, "restore_check", "success").await;
+        insert_run(&db.write, "scheduled", "s3", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            last_finished_backup(&db.read).await.unwrap().unwrap().id,
+            failed
+        );
+        assert_eq!(last_success(&db.read).await.unwrap().unwrap().id, ok);
+    }
+
+    #[tokio::test]
+    async fn count_objects_by_destination_and_kind() {
+        let (_dir, db) = test_db().await;
+        add(&db, "manifest", "m1", "1").await;
+        add(&db, "manifest", "m2", "2").await;
+        add(&db, "pack", "p1", "1").await;
+        assert_eq!(count_objects(&db.read, "s3", "manifest").await.unwrap(), 2);
+        assert_eq!(count_objects(&db.read, "s3", "pack").await.unwrap(), 1);
+        assert_eq!(
+            count_objects(&db.read, "drive", "manifest").await.unwrap(),
+            0
+        );
     }
 }
