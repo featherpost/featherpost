@@ -8,7 +8,6 @@ use std::time::Duration;
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 use crate::db::Db;
-use crate::repo;
 use crate::services;
 
 /// Time between runs.
@@ -18,8 +17,6 @@ const FIRST_DELAY: Duration = Duration::from_secs(60);
 
 const DAILY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24);
 const WEEKLY: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
-/// Backup runs older than this are purged.
-const BACKUP_RUNS_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 90);
 
 /// When the daily and weekly steps last succeeded. A failed step stays due
 /// and is tried again on the next run.
@@ -117,8 +114,7 @@ pub async fn run(
             report.failures += 1;
         }
     }
-    let runs_cutoff = crate::db::timestamp(now - BACKUP_RUNS_KEEP);
-    if let Err(err) = repo::backups::purge_runs_before(&db.write, &runs_cutoff).await {
+    if let Err(err) = services::backup::purge_old_runs(db, now).await {
         tracing::warn!(%err, "maintenance: purging old backup runs failed");
         report.failures += 1;
     }

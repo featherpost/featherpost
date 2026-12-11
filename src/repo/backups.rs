@@ -428,6 +428,77 @@ mod tests {
         assert!(seq(&db).await > after_user);
     }
 
+    const CONTENT_TABLES: [&str; 10] = [
+        "users",
+        "posts",
+        "post_revisions",
+        "tags",
+        "post_tags",
+        "site_images",
+        "themes",
+        "html_page_versions",
+        "media",
+        "post_media",
+    ];
+
+    #[tokio::test]
+    async fn every_content_table_has_insert_update_and_delete_triggers() {
+        let (_dir, db) = test_db().await;
+        let names: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        for table in CONTENT_TABLES {
+            for event in ["insert", "update", "delete"] {
+                let name = format!("{table}_content_{event}");
+                assert!(names.contains(&name), "missing trigger {name}");
+            }
+        }
+        for event in ["insert", "update", "delete"] {
+            let name = format!("settings_content_{event}");
+            assert!(names.contains(&name), "missing trigger {name}");
+        }
+        assert_eq!(names.len(), CONTENT_TABLES.len() * 3 + 3);
+    }
+
+    #[tokio::test]
+    async fn content_updates_and_deletes_bump() {
+        let (_dir, db) = test_db().await;
+        let user = users::insert(&db.write, "a@example.com", "A", None)
+            .await
+            .unwrap();
+        let post = crate::repo::posts::insert(&db.write, user).await.unwrap();
+        let before = seq(&db).await;
+        sqlx::query("UPDATE posts SET updated_at = updated_at WHERE id = ?")
+            .bind(post)
+            .execute(&db.write)
+            .await
+            .unwrap();
+        let updated = seq(&db).await;
+        assert!(updated > before);
+        sqlx::query("DELETE FROM posts WHERE id = ?")
+            .bind(post)
+            .execute(&db.write)
+            .await
+            .unwrap();
+        assert!(seq(&db).await > updated);
+    }
+
+    #[tokio::test]
+    async fn content_setting_update_and_delete_bump() {
+        let (_dir, db) = test_db().await;
+        let before = seq(&db).await;
+        settings::set(&db.write, "site_title", "Một").await.unwrap();
+        let inserted_or_updated = seq(&db).await;
+        assert!(inserted_or_updated > before);
+        settings::set(&db.write, "site_title", "Hai").await.unwrap();
+        let updated = seq(&db).await;
+        assert!(updated > inserted_or_updated);
+        settings::delete(&db.write, "site_title").await.unwrap();
+        assert!(seq(&db).await > updated);
+    }
+
     #[tokio::test]
     async fn counter_ignores_noisy_settings() {
         let (_dir, db) = test_db().await;

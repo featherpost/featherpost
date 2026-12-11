@@ -62,30 +62,38 @@ where
     let error = match work(state, &mut run, stop, &step).await {
         Ok(Worked::Stopped) => {
             tracing::info!(run = run.id, "cleanup: stopped for shutdown");
+            bump_backup_counter(&db, &run).await;
             return Ok(Some(run.id));
         }
         Ok(Worked::All) => None,
         Ok(Worked::ItemFailed(error)) => Some(error),
         Err(err) => {
+            bump_backup_counter(&db, &run).await;
             close(&db, &run, &err).await;
             return Err(err);
         }
     };
     if let Err(err) = cleanup::finish(state, &run, error.as_deref()).await {
+        bump_backup_counter(&db, &run).await;
         close(&db, &run, &err).await;
         return Err(err);
     }
-    // Orphan files go without a row change, so the backup counter would not
-    // see them.
-    if run.done > 0
-        && let Err(err) = crate::repo::backups::bump_content(&db.write).await
-    {
-        tracing::warn!(error = %format!("{err:#}"), "cleanup: cannot bump the backup counter");
-    }
+    bump_backup_counter(&db, &run).await;
     if let Err(err) = storage::tick(state).await {
         tracing::warn!(error = %format!("{err:#}"), "cleanup: refreshing the storage snapshot failed");
     }
     Ok(Some(run.id))
+}
+
+/// Items done may have removed files without a row change, which the backup
+/// counter's triggers cannot see: count the run as a change, however it
+/// ended.
+async fn bump_backup_counter(db: &crate::db::Db, run: &Claimed) {
+    if run.done > 0
+        && let Err(err) = crate::services::backup::note_change(db).await
+    {
+        tracing::warn!(error = %format!("{err:#}"), "cleanup: cannot bump the backup counter");
+    }
 }
 
 /// How [`work`] ended.
@@ -321,5 +329,32 @@ mod tests {
     async fn a_run_that_changed_nothing_leaves_the_backup_counter() {
         let (before, after) = seq_after_run(|| Outcome::Skipped).await;
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_fails_to_end_after_work_still_bumps_the_backup_counter() {
+        let (_dir, state) = state().await;
+        let actor = user(&state).await;
+        cleanup::start(&state, &actor, Tool::Vacuum, vec!["db".into()])
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER no_notifications BEFORE INSERT ON notifications \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .execute(&state.db.write)
+        .await
+        .unwrap();
+        let before = crate::repo::backups::content_seq(&state.db.read)
+            .await
+            .unwrap();
+        let step = |_: AppState, _: Tool, _: Option<i64>, _: String| async move {
+            Ok::<_, anyhow::Error>(Outcome::Done { freed: 1 })
+        };
+        assert!(run_with(&state, None, step).await.is_err());
+        let after = crate::repo::backups::content_seq(&state.db.read)
+            .await
+            .unwrap();
+        assert_eq!(after, before + 1);
     }
 }
