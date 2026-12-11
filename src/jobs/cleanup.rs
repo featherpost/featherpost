@@ -192,11 +192,7 @@ mod tests {
         let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
             .unwrap();
-        let state = AppState::start(cfg, db).await.unwrap();
-        *state.disk_probe.write().unwrap() = Some(crate::services::storage::DiskUsage::new(
-            1_000_000_000_000,
-            900_000_000_000,
-        ));
+        let state = AppState::start(cfg, db).await.unwrap().with_healthy_disk();
         (dir, state)
     }
 

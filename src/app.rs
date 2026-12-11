@@ -112,6 +112,21 @@ impl AppState {
     }
 }
 
+#[cfg(test)]
+impl AppState {
+    /// Pin the disk probe to a healthy reading (10 % used), so the upload
+    /// gate and the disk alerts never depend on the machine running the
+    /// tests (as `tests/common` does). Tests that need another level set
+    /// their own reading afterwards.
+    pub(crate) fn with_healthy_disk(self) -> Self {
+        *self.disk_probe.write().unwrap() = Some(crate::services::storage::DiskUsage::new(
+            1_000_000_000_000,
+            900_000_000_000,
+        ));
+        self
+    }
+}
+
 impl AppState {
     /// [`AppState::new`], then load the active theme (the built-in one when
     /// the chosen theme fails to load; the failure is logged).

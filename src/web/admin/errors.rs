@@ -121,7 +121,10 @@ mod tests {
         let database = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
             .unwrap();
-        (dir, AppState::new(cfg, database).unwrap())
+        (
+            dir,
+            AppState::new(cfg, database).unwrap().with_healthy_disk(),
+        )
     }
 
     async fn text(res: Response) -> String {

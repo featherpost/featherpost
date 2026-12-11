@@ -874,7 +874,7 @@ mod tests {
         let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
             .unwrap();
-        (dir, AppState::new(cfg, db).unwrap())
+        (dir, AppState::new(cfg, db).unwrap().with_healthy_disk())
     }
 
     /// POST `files` to a route that answers with what `save_all` returned
