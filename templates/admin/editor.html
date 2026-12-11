@@ -88,6 +88,7 @@
 <div class="field cover-field" role="group" aria-labelledby="cover-label">
 <span class="field-label" id="cover-label">{{ t("editor.cover") }}</span>
 <input type="hidden" id="post-cover" name="cover_media_id" value="{% if cover %}{{ cover.id }}{% endif %}">
+<input type="hidden" name="cover_loaded" value="{% if cover_loaded is not none %}{{ cover_loaded }}{% endif %}">
 {#- The slot and "Change" open the image dialog: settings.js shows them. #}
 <button class="cover-slot" type="button" id="cover-slot" hidden aria-label="{% if cover %}{{ t('editor.cover_change') }}{% else %}{{ t('editor.cover_choose') }}{% endif %}"{% if errors.cover %} aria-describedby="cover-error"{% endif %}>
 {%- if cover %}<img src="{{ cover.thumb_url }}" alt="">{% else %}<span>{{ t("editor.cover_choose") }}</span>{% endif -%}

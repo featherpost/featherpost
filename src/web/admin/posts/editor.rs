@@ -61,6 +61,10 @@ pub(crate) struct PostForm {
     publish_at: String,
     /// `media.id` of the cover; empty for none.
     cover_media_id: String,
+    /// `cover_media_id` as the page was loaded. When the form sends it, the
+    /// cover changes only if `cover_media_id` differs: a tab left open does
+    /// not undo a cover set elsewhere (the library's choose page).
+    cover_loaded: Option<String>,
 }
 
 /// `POST /admin/posts/{id}/cover`: the library's "use as cover" form.
@@ -238,7 +242,7 @@ pub(crate) async fn create(
         Err(errors) => return render_unsaved(&ctx, &form, errors).await,
     };
     let tags = form_tags(&form);
-    let draft = form_draft(&form, doc::empty_doc(), &tags);
+    let draft = form_draft(&form, doc::empty_doc(), None, &tags);
     match posts::create_with(&state.db, &current.user, &draft).await {
         Ok(id) => finish(&ctx, id, &form, action, apply(&ctx, id, action, at).await).await,
         Err(err) => match FieldErrors::from_service(&err) {
@@ -356,9 +360,21 @@ fn form_tags(form: &PostForm) -> Vec<&str> {
         .collect()
 }
 
-/// The cover a form names: empty is none. Anything that is not a number
-/// becomes 0, which no image has, so the save refuses it by the field.
-fn form_cover(form: &PostForm) -> Option<i64> {
+/// Whether the form changed the cover from the one its page was loaded
+/// with. A form without `cover_loaded` always sets the cover it names.
+fn cover_touched(form: &PostForm) -> bool {
+    form.cover_loaded
+        .as_deref()
+        .is_none_or(|loaded| loaded.trim() != form.cover_media_id.trim())
+}
+
+/// The cover a form saves: the one it names when it changed it, else the
+/// `stored` one. Empty is none; anything that is not a number becomes 0,
+/// which no image has, so the save refuses it by the field.
+fn form_cover(form: &PostForm, stored: Option<i64>) -> Option<i64> {
+    if !cover_touched(form) {
+        return stored;
+    }
     match form.cover_media_id.trim() {
         "" => None,
         value => Some(value.parse().unwrap_or(0)),
@@ -366,8 +382,13 @@ fn form_cover(form: &PostForm) -> Option<i64> {
 }
 
 /// The draft a form saves; an empty `content_json` (no JavaScript) keeps
-/// `current_content`.
-fn form_draft<'a>(form: &'a PostForm, current_content: &'a str, tags: &'a [&'a str]) -> Draft<'a> {
+/// `current_content`, an untouched cover keeps `current_cover`.
+fn form_draft<'a>(
+    form: &'a PostForm,
+    current_content: &'a str,
+    current_cover: Option<i64>,
+    tags: &'a [&'a str],
+) -> Draft<'a> {
     let content_json = if form.content_json.trim().is_empty() {
         current_content
     } else {
@@ -379,7 +400,7 @@ fn form_draft<'a>(form: &'a PostForm, current_content: &'a str, tags: &'a [&'a s
         slug: Some(form.slug.trim()).filter(|s| !s.is_empty()),
         content_json,
         tags,
-        cover_media_id: form_cover(form),
+        cover_media_id: form_cover(form, current_cover),
     }
 }
 
@@ -393,7 +414,12 @@ async fn act(
 ) -> Result<Response, AppError> {
     let editable = posts::get_for_edit(&ctx.state.db, id).await?;
     let tags = form_tags(form);
-    let draft = form_draft(form, &editable.revision.content_json, &tags);
+    let draft = form_draft(
+        form,
+        &editable.revision.content_json,
+        editable.post.cover_media_id,
+        &tags,
+    );
     let mut result = posts::save(&ctx.state.db, &ctx.current.user, id, &draft).await;
     if result.is_ok() {
         result = apply(ctx, id, action, at).await;
@@ -536,6 +562,9 @@ struct View {
     imported: Option<(u32, u32)>,
     /// The cover's `media.id`.
     cover: Option<i64>,
+    /// The stored cover, sent back as `cover_loaded`; `cover` differs when
+    /// a form that changed it came back.
+    stored_cover: Option<i64>,
 }
 
 impl View {
@@ -563,6 +592,7 @@ impl View {
             }),
             revisions: revisions.into_iter().filter(|r| !r.is_autosave).collect(),
             cover: post.cover_media_id,
+            stored_cover: post.cover_media_id,
             publish_at: match post.status.as_str() {
                 "scheduled" => post.published_at.clone().unwrap_or_default(),
                 _ => String::new(),
@@ -581,7 +611,7 @@ impl View {
             self.content_json.clone_from(&form.content_json);
         }
         self.publish_at.clone_from(&form.publish_at);
-        self.cover = form_cover(form);
+        self.cover = form_cover(form, self.stored_cover);
         self.chosen = Action::parse(&form.action);
         self
     }
@@ -758,6 +788,7 @@ async fn render(
             saved => view.saved,
             notice => view.notice,
             imported => view.imported.map(|(stored, missing)| context! { stored, missing }),
+            cover_loaded => view.stored_cover,
             cover => cover.map(|row| context! {
                 id => row.id,
                 // Built from a checked media path: nothing to escape.

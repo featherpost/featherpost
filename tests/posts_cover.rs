@@ -616,3 +616,78 @@ async fn an_upload_while_choosing_stays_in_the_choice_and_html_posts_go_back_hom
     .await;
     assert!(page.contains("Cover image saved."), "{page}");
 }
+
+#[tokio::test]
+async fn a_stale_editor_tab_keeps_a_cover_set_elsewhere() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = user(&app).await;
+    let (first, _) = store(&app, 800, 600, "").await;
+    let (second, _) = store(&app, 640, 480, "").await;
+    let id = posts::create_with(&app.db, &user, &draft("Post", EMPTY_DOC, None))
+        .await
+        .unwrap();
+    let edit = format!("/admin/posts/{id}/edit");
+    // The tab loads the post without a cover: the field says so twice.
+    let (_, _, body) = get_with(&app, LOCAL, &edit, &[("cookie", cookie.as_bytes())]).await;
+    assert!(body.contains(r#"name="cover_loaded" value="""#), "{body}");
+
+    // Meanwhile the library's choose page sets one.
+    posts::set_cover(&app.db, &user, id, Some(first))
+        .await
+        .unwrap();
+
+    // The stale tab saves without touching the cover: it stays.
+    let save = |cover: &str, loaded: &str| {
+        form(&[
+            ("title", "Post"),
+            ("action", "save"),
+            ("cover_media_id", cover),
+            ("cover_loaded", loaded),
+        ])
+    };
+    let (status, _, _) = post_form_from(
+        &app,
+        LOCAL,
+        &format!("/admin/posts/{id}"),
+        &cookie,
+        &save("", ""),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(cover_of(&app, id).await, Some(first));
+
+    // A tab that changed the cover still sets it, removing too.
+    let second_s = second.to_string();
+    let (status, _, _) = post_form_from(
+        &app,
+        LOCAL,
+        &format!("/admin/posts/{id}"),
+        &cookie,
+        &save(&second_s, ""),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(cover_of(&app, id).await, Some(second));
+    let (_, _, body) = get_with(&app, LOCAL, &edit, &[("cookie", cookie.as_bytes())]).await;
+    assert!(
+        body.contains(&format!(r#"name="cover_loaded" value="{second}""#)),
+        "{body}"
+    );
+    let (status, _, _) = post_form_from(
+        &app,
+        LOCAL,
+        &format!("/admin/posts/{id}"),
+        &cookie,
+        &save("", &second_s),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(cover_of(&app, id).await, None);
+}
