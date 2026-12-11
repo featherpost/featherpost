@@ -149,6 +149,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/error.html"),
     ),
     (
+        "notifications.html",
+        include_str!("../../templates/admin/notifications.html"),
+    ),
+    (
         "coming_soon.html",
         include_str!("../../templates/admin/coming_soon.html"),
     ),

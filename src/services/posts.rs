@@ -13,6 +13,7 @@ use crate::repo::revisions::NewRevision;
 use crate::services::ServiceError;
 use crate::services::html_posts::{self, HtmlView};
 use crate::services::media;
+use crate::services::notifications::{self, Channels, Severity};
 use crate::services::search::{fold_d, fts_query};
 use crate::services::slugs::{MAX_SLUG_LEN, slugify, valid_slug};
 use crate::services::users::User;
@@ -539,7 +540,8 @@ pub async fn purge(
 }
 
 /// Publish every scheduled post whose time has come (called by the
-/// scheduler). Returns the IDs published.
+/// scheduler), with one in-admin notification per post. Returns the IDs
+/// published.
 pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let due = repo::posts::due_scheduled(&mut *tx, &db::timestamp(now)).await?;
@@ -554,6 +556,15 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
             "post.published",
             id,
             json!({ "by": "scheduler" }),
+        )
+        .await?;
+        notifications::raise(
+            &mut tx,
+            "post.scheduled_published",
+            Severity::Info,
+            &json!({ "id": id, "title": post.title }),
+            false,
+            &Channels::default(),
         )
         .await?;
     }

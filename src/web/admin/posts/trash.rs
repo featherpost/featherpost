@@ -124,7 +124,7 @@ pub(crate) async fn confirm_purge(
             post_title => &post.title,
         },
     };
-    render_page(&state, &headers, page)
+    render_page(&state, &headers, page).await
 }
 
 /// `POST /admin/posts/{id}/purge`.

@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.notifications") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<h1>{{ t("nav.notifications") }}</h1>
+{%- if unread > 0 %}
+<form class="actions" method="post" action="/admin/notifications/read-all">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="tab" value="{{ tab }}">
+<button class="button button-primary" type="submit">{{ icon("checks") }}{{ t("notif.mark_all") }}</button>
+</form>
+{%- endif %}
+</div>
+<nav class="segmented segmented-links" aria-label="{{ t('nav.notifications') }}">
+{%- for item in notif_tabs %}
+<a class="segment-link" href="{{ item.href }}"{% if item.current %} aria-current="page"{% endif %}>{{ t(item.key) }}</a>
+{%- endfor %}
+</nav>
+<section class="card notif-card">
+{%- if items %}
+<ul class="notif-list">
+{%- for n in items %}
+<li class="notif{% if not n.read %} is-unread{% endif %}">
+<span class="notif-dot notif-{{ n.severity }}" aria-hidden="true"></span>
+<div class="notif-body">
+<p class="notif-text">
+{%- if not n.read %}<span class="visually-hidden">{{ t("notif.unread_label") }}: </span>{% endif -%}
+{%- if n.severity_key %}<span class="visually-hidden">{{ t(n.severity_key) }}: </span>{% endif -%}
+{{ n.text }}</p>
+<p class="notif-meta"><time datetime="{{ n.created_at }}" title="{{ n.created_at }}">{{ n.when }}</time> · {{ t(n.source_key) }}</p>
+</div>
+{%- if n.action_key or not n.read %}
+<form class="notif-action" method="post" action="/admin/notifications/{{ n.id }}/read">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="tab" value="{{ tab }}">
+<input type="hidden" name="page" value="{{ page_no }}">
+<button class="link-button" type="submit">{% if n.action_key %}{{ t(n.action_key) }}{% else %}{{ t("notif.mark_read") }}{% endif %}</button>
+</form>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- else %}
+<div class="empty">
+<p>{{ t(empty_key) }}</p>
+</div>
+{%- endif %}
+{%- if prev_url or next_url %}
+<footer class="list-foot">
+<span class="pager">
+{%- if prev_url %}<a href="{{ prev_url }}" rel="prev">{{ t("posts.prev") }}</a>{% endif %}
+{%- if next_url %}<a href="{{ next_url }}" rel="next">{{ t("posts.next") }}</a>{% endif %}
+</span>
+</footer>
+{%- endif %}
+</section>
+<p class="muted">{{ t("notif.footer") }}</p>
+{% endblock %}

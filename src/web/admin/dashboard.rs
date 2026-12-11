@@ -59,5 +59,5 @@ async fn show_dashboard(
             recent => recent,
         },
     };
-    super::render_page(&state, &headers, page)
+    super::render_page(&state, &headers, page).await
 }

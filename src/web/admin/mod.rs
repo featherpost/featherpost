@@ -23,6 +23,7 @@ mod errors;
 mod import;
 mod media;
 mod more;
+mod notifications;
 mod posts;
 mod settings;
 mod setup;
@@ -39,6 +40,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     let protected = Router::new()
         .merge(dashboard::routes())
         .merge(more::routes())
+        .merge(notifications::routes())
         .merge(posts::routes())
         .merge(import::routes())
         .merge(media::routes())
@@ -111,13 +113,24 @@ pub(crate) fn locale_for(headers: &HeaderMap, user: Option<&CurrentUser>) -> Loc
     i18n::negotiate(accept.as_deref())
 }
 
-/// Render an admin page in the right language and colour mode.
-pub(crate) fn render_page(
+/// Render an admin page in the right language and colour mode. A signed-in
+/// page also reads the unread notification count for the bell (one query).
+pub(crate) async fn render_page(
     state: &AppState,
     headers: &HeaderMap,
     page: Page<'_>,
 ) -> Result<Html<String>, AppError> {
     let locale = locale_for(headers, page.user);
+    let unread = match page.user {
+        // The bell is not worth failing the page for.
+        Some(_) => crate::services::notifications::unread_count(&state.db)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(%err, "cannot count unread notifications");
+                0
+            }),
+        None => 0,
+    };
     let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
     let user = page.user.map(|u| {
         let initial: String = u
@@ -141,6 +154,7 @@ pub(crate) fn render_page(
             active => page.active,
             user => user,
             csrf => page.csrf,
+            unread => unread,
             ..page.extra
         },
     )?;

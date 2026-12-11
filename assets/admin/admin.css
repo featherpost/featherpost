@@ -252,12 +252,37 @@ a { color: var(--text); }
 }
 
 .bell {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 44px;
   height: 44px;
+  border-radius: 8px;
   color: var(--text-2);
+}
+
+.bell[aria-current="page"] {
+  background: var(--selected);
+  color: var(--text);
+}
+
+/* The unread count on the bell; hidden at 0 by the template. */
+.bell-badge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  box-sizing: border-box;
 }
 
 .nav-item {
@@ -2766,4 +2791,101 @@ button.media-tile:focus-visible { border-color: var(--accent); }
   .fonts-controls .field select,
   .fonts-preview .field input { min-height: 44px; font-size: 16px; }
   .preview-big { font-size: 28px; }
+}
+
+/* Notifications: tabs as links in the segmented control, then the list. */
+.segmented-links {
+  display: inline-grid;
+  grid-template-columns: repeat(3, auto);
+  align-self: flex-start;
+}
+
+.segment-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.segment-link[aria-current="page"] {
+  background: var(--surface);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
+}
+
+.notif-card { padding: 0 20px; }
+
+.notif-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notif {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 0;
+}
+
+.notif + .notif { border-top: 1px solid var(--divider); }
+
+.notif-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 999px;
+  background: var(--button-border);
+}
+
+.is-unread .notif-info { background: var(--accent); }
+.is-unread .notif-warning { background: var(--warn-text); }
+.is-unread .notif-critical { background: var(--danger); }
+
+.notif-body {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.notif-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.is-unread .notif-text { font-weight: 600; }
+
+.notif-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.notif-action { flex: none; }
+
+.notif-action .link-button {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.notif-card .list-foot { padding: 12px 0; border-top: 1px solid var(--divider); }
+
+@media (max-width: 640px) {
+  .notif-card { padding: 0 16px; }
+  .notif-action { padding-left: 22px; }
 }

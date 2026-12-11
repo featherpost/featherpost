@@ -28,21 +28,13 @@ struct ComingSoon {
     tab: &'static str,
 }
 
-const COMING_SOON: [ComingSoon; 2] = [
+const COMING_SOON: [ComingSoon; 1] = [
     // Storage is under "More" on mobile.
     ComingSoon {
         path: "/admin/storage",
         section: "storage",
         version: "v0.3",
         sidebar: "storage",
-        tab: "more",
-    },
-    // Notifications open from the bell, not from the sidebar.
-    ComingSoon {
-        path: "/admin/notifications",
-        section: "notifications",
-        version: "v0.3",
-        sidebar: "",
         tab: "more",
     },
 ];
@@ -83,7 +75,7 @@ async fn coming_soon(
             tab_active => soon.tab,
         },
     };
-    Ok(render_page(&state, &headers, page)?.into_response())
+    Ok(render_page(&state, &headers, page).await?.into_response())
 }
 
 /// Turn the plain-text error bodies of the admin into a localised page with
@@ -135,7 +127,7 @@ async fn error_page(state: &AppState, headers: &HeaderMap, status: StatusCode) -
         csrf: None,
         extra: context! { status => status.as_u16(), signed_in => user.is_some() },
     };
-    let html = render_page(state, headers, page).ok()?;
+    let html = render_page(state, headers, page).await.ok()?;
     Some((status, html).into_response())
 }
 

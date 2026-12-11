@@ -86,7 +86,7 @@ pub(crate) async fn new_page(
         current: &current,
         csrf: &csrf,
     };
-    render_new(&ctx, StatusCode::OK, None)
+    render_new(&ctx, StatusCode::OK, None).await
 }
 
 /// `POST /admin/posts/html/new`: create a draft from the upload, then go to
@@ -119,10 +119,10 @@ pub(crate) async fn create(
             }
         }
     };
-    render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error))
+    render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
 }
 
-fn render_new(
+async fn render_new(
     ctx: &Ctx<'_>,
     status: StatusCode,
     error: Option<String>,
@@ -138,7 +138,7 @@ fn render_new(
             max_bytes => HTML_ZIP_MAX,
         },
     };
-    let html = render_page(ctx.state, ctx.headers, page)?;
+    let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok(ctx.csrf.attach((status, html).into_response()))
 }
 
@@ -161,7 +161,7 @@ pub(crate) async fn show(
     let mut view = View::stored(stored);
     view.saved = query.saved.as_deref().and_then(page_saved_key);
     view.notice = query.notice.as_deref().and_then(notice_key);
-    render(&ctx, StatusCode::OK, &view)
+    render(&ctx, StatusCode::OK, &view).await
 }
 
 /// `POST /admin/posts/{id}/html`: save the details, then perform the
@@ -264,7 +264,7 @@ pub(crate) async fn upload_version(
     };
     let mut view = View::stored(html_posts::get(&state.db, id).await?);
     view.version_error = Some(error);
-    render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view)
+    render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await
 }
 
 /// `POST /admin/posts/{id}/html/versions/{version}/current`: switch back to
@@ -317,7 +317,7 @@ async fn rerender(
     view.display_mode.clone_from(&form.display_mode);
     view.publish_at.clone_from(&form.publish_at);
     view.errors = errors;
-    render(ctx, StatusCode::UNPROCESSABLE_ENTITY, &view)
+    render(ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await
 }
 
 /// Everything the page shows.
@@ -369,7 +369,7 @@ fn fallback_time(rfc3339: &str) -> String {
         .replace('T', " ")
 }
 
-fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Response, AppError> {
+async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Response, AppError> {
     let post = &view.stored.post;
     let trashed = post.deleted_at.is_some();
     let public_url = match (&post.slug, post.status.as_str()) {
@@ -425,7 +425,7 @@ fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Response, Ap
             max_bytes => HTML_ZIP_MAX,
         },
     };
-    let html = render_page(ctx.state, ctx.headers, page)?;
+    let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok(ctx.csrf.attach((status, html).into_response()))
 }
 

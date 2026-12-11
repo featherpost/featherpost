@@ -51,6 +51,29 @@ pub fn translate(locale: Locale, key: &str) -> Option<&'static str> {
     CATALOGS.get(&locale)?.get(key).map(String::as_str)
 }
 
+/// A size in decimal units for the admin: GB with one decimal, MB and kB
+/// whole, with the locale's decimal separator (`7,2 GB` in Vietnamese).
+pub fn format_bytes(locale: Locale, bytes: u64) -> String {
+    const KB: u64 = 1_000;
+    const MB: u64 = 1_000_000;
+    const GB: u64 = 1_000_000_000;
+    let text = if bytes >= GB {
+        // Tenths of a GB, rounded half up, in integers.
+        let tenths = (bytes + GB / 20) / (GB / 10);
+        format!("{}.{} GB", tenths / 10, tenths % 10)
+    } else if bytes >= MB {
+        format!("{} MB", (bytes + MB / 2) / MB)
+    } else if bytes >= KB {
+        format!("{} kB", (bytes + KB / 2) / KB)
+    } else {
+        format!("{bytes} B")
+    };
+    match locale {
+        Locale::Vi => text.replace('.', ","),
+        Locale::En => text,
+    }
+}
+
 /// Every entry whose key starts with `prefix` (e.g. `editor.`), sorted by key,
 /// for strings handed to the admin JavaScript.
 pub fn with_prefix(locale: Locale, prefix: &str) -> BTreeMap<&'static str, &'static str> {
@@ -105,6 +128,16 @@ pub fn negotiate(accept_language: Option<&str>) -> Locale {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn format_bytes_uses_decimal_units_and_the_locale_separator() {
+        assert_eq!(super::format_bytes(Locale::Vi, 7_200_000_000), "7,2 GB");
+        assert_eq!(super::format_bytes(Locale::En, 7_200_000_000), "7.2 GB");
+        assert_eq!(super::format_bytes(Locale::En, 999_600_000), "1000 MB");
+        assert_eq!(super::format_bytes(Locale::En, 3_400_000), "3 MB");
+        assert_eq!(super::format_bytes(Locale::En, 1_500), "2 kB");
+        assert_eq!(super::format_bytes(Locale::En, 12), "12 B");
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 

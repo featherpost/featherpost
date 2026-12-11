@@ -804,7 +804,7 @@ async fn render(
             fonts_data => serde_json::to_string(&font_names).unwrap_or_else(|_| "[]".into()),
         },
     };
-    let html = render_page(state, headers, page)?;
+    let html = render_page(state, headers, page).await?;
     let mut res = (status, html).into_response();
     res.headers_mut()
         .insert(header::CONTENT_SECURITY_POLICY, editor_csp(state));

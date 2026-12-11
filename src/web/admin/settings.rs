@@ -394,7 +394,7 @@ async fn render(
             current_locale => current_locale,
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 

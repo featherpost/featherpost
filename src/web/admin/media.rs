@@ -407,7 +407,7 @@ async fn render_delete(
             back_url => format!("/admin/media?id={id}"),
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 
@@ -632,7 +632,7 @@ async fn render(
             next_url => (current_page < pages).then(|| spot.url(current_page + 1, &[])),
         },
     };
-    let html = super::render_page(state, headers, page)?;
+    let html = super::render_page(state, headers, page).await?;
     Ok(csrf.attach((status, html).into_response()))
 }
 

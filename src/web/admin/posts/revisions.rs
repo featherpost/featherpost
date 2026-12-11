@@ -117,7 +117,7 @@ pub(crate) async fn show(
         },
     };
     // The preview shows images, embeds and inline styles like the editor.
-    let mut res = render_page(&state, &headers, page)?.into_response();
+    let mut res = render_page(&state, &headers, page).await?.into_response();
     res.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
         super::editor::editor_csp(&state),

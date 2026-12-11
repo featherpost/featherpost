@@ -64,6 +64,9 @@ pub struct AppState {
     pub disk_probe: Arc<RwLock<Option<DiskUsage>>>,
     /// Held while the disk alert rule runs: one evaluator at a time.
     pub alert_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Wakes the notification sender: notify it after a commit that queued
+    /// email or Telegram deliveries.
+    pub notify_wake: Arc<tokio::sync::Notify>,
 }
 
 impl AppState {
@@ -93,6 +96,7 @@ impl AppState {
             storage_snapshot: Arc::new(RwLock::new(None)),
             disk_probe: Arc::new(RwLock::new(None)),
             alert_lock: Arc::new(tokio::sync::Mutex::new(())),
+            notify_wake: Arc::new(tokio::sync::Notify::new()),
         })
     }
 }

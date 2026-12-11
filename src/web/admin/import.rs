@@ -253,7 +253,7 @@ async fn render_upload(
             max_session => import::MAX_OPEN_SESSIONS,
         },
     };
-    let html = render_page(ctx.state, ctx.headers, page)?;
+    let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok(ctx.csrf.attach((status, html).into_response()))
 }
 
@@ -268,7 +268,7 @@ fn fallback_time(rfc3339: &str) -> String {
 
 /// The import's 404 page: unknown, expired, cancelled or another user's
 /// session, with a way back to step 1.
-fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
+async fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
     let page = Page {
         template: "error.html",
         active: "posts",
@@ -283,7 +283,7 @@ fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
             back_key => "import.start_new",
         },
     };
-    let html = render_page(ctx.state, ctx.headers, page)?;
+    let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok((StatusCode::NOT_FOUND, html).into_response())
 }
 
@@ -322,16 +322,16 @@ async fn show_report(
 ) -> Result<Response, AppError> {
     let parts = parts(ctx.state).await?;
     match import::report(&parts, &ctx.current.user, id).await {
-        Ok(ReportState::Open(report)) => render_report(ctx, id, &report, status, error),
+        Ok(ReportState::Open(report)) => render_report(ctx, id, &report, status, error).await,
         Ok(ReportState::Confirmed(created)) => {
             Ok(Redirect::to(&post_url(&created)).into_response())
         }
-        Err(ServiceError::NotFound) => not_found(ctx),
+        Err(ServiceError::NotFound) => not_found(ctx).await,
         Err(err) => Err(err.into()),
     }
 }
 
-fn render_report(
+async fn render_report(
     ctx: &Ctx<'_>,
     id: &str,
     report: &Report,
@@ -405,7 +405,7 @@ fn render_report(
             max_files => MAX_FILES,
         },
     };
-    let html = render_page(ctx.state, ctx.headers, page)?;
+    let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok(ctx.csrf.attach((status, html).into_response()))
 }
 
@@ -430,7 +430,7 @@ async fn set_entry(
         Ok(()) | Err(ServiceError::Conflict("confirmed")) => {
             Ok(Redirect::to(&report_url(&id)).into_response())
         }
-        Err(ServiceError::NotFound) => not_found(&ctx),
+        Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(ServiceError::Refused { key, detail }) => {
             let error = message(ctx.locale(), key, detail.as_deref());
             show_report(&ctx, &id, StatusCode::UNPROCESSABLE_ENTITY, Some(error)).await
@@ -498,7 +498,7 @@ async fn add_files(
         // Confirmed meanwhile, or an HTML import: the report page says
         // where things stand.
         ServiceError::Conflict(_) => Ok(Redirect::to(&report_url(&id)).into_response()),
-        ServiceError::NotFound => not_found(&ctx),
+        ServiceError::NotFound => not_found(&ctx).await,
         err => Err(err.into()),
     }
 }
@@ -533,7 +533,7 @@ async fn confirm(
             };
             Ok(Redirect::to(&format!("{}{query}", post_url(&created))).into_response())
         }
-        Err(ServiceError::NotFound) => not_found(&ctx),
+        Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(err) => match on_report(err) {
             Ok((key, detail)) => {
                 let error = message(ctx.locale(), key, detail.as_deref());
@@ -574,7 +574,7 @@ async fn cancel(
     let parts = parts(&state).await?;
     match import::cancel(&parts, &current.user, &id).await {
         Ok(()) => Ok(Redirect::to("/admin/import?notice=cancelled").into_response()),
-        Err(ServiceError::NotFound) => not_found(&ctx),
+        Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(err) => Err(err.into()),
     }
 }
