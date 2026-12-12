@@ -8,13 +8,12 @@
 //! goes away or takes nothing for the stall limit cancels the export. The
 //! backup chain and its bookkeeping are never touched.
 
-use std::convert::Infallible;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -137,37 +136,71 @@ pub async fn begin(parts: &BackupParts<'_>, actor: &User) -> Result<ExportJob, B
 }
 
 /// The writing end of an export: [`run`] sends the zip through it.
-pub struct ExportSender(mpsc::Sender<Bytes>);
+pub struct ExportSender {
+    tx: mpsc::Sender<Bytes>,
+    failed: Arc<OnceLock<String>>,
+}
 
-/// The reading end: the response body. It ends when the zip is complete or
-/// the export stopped (then the zip lacks its central directory).
-pub struct ExportBody(mpsc::Receiver<Bytes>);
+/// The reading end: the response body. It ends cleanly once the zip is
+/// complete. An export that failed while the reader was still there ends
+/// it with an `Err` frame after the chunks already sent, so the server
+/// aborts the response and the browser marks the download as failed.
+pub struct ExportBody {
+    rx: mpsc::Receiver<Bytes>,
+    failed: Arc<OnceLock<String>>,
+    ended: bool,
+}
 
 /// A bounded channel of a few 64 KiB chunks.
 pub fn channel() -> (ExportSender, ExportBody) {
     let (tx, rx) = mpsc::channel(CHANNEL_CHUNKS);
-    (ExportSender(tx), ExportBody(rx))
+    let failed = Arc::new(OnceLock::new());
+    (
+        ExportSender {
+            tx,
+            failed: failed.clone(),
+        },
+        ExportBody {
+            rx,
+            failed,
+            ended: false,
+        },
+    )
 }
 
 impl Body for ExportBody {
     type Data = Bytes;
-    type Error = Infallible;
+    type Error = io::Error;
 
     fn poll_frame(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
-        self.get_mut()
-            .0
-            .poll_recv(cx)
-            .map(|chunk| chunk.map(|bytes| Ok(Frame::data(bytes))))
+    ) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        let this = self.get_mut();
+        if this.ended {
+            return Poll::Ready(None);
+        }
+        match this.rx.poll_recv(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Some(bytes)) => Poll::Ready(Some(Ok(Frame::data(bytes)))),
+            Poll::Ready(None) => {
+                this.ended = true;
+                // Every sender is gone, so `run` has decided by now.
+                Poll::Ready(
+                    this.failed
+                        .get()
+                        .map(|why| Err(io::Error::other(why.clone()))),
+                )
+            }
+        }
     }
 }
 
 /// Make the copy into `out` and end the run row. Run it in its own task
 /// (`tokio::spawn`). A reader that goes away or takes no chunk for `stall`
 /// ends the row `failed` with `cancelled`; a panic or another failure ends
-/// it `failed` too. The working folder is removed whatever happened.
+/// it `failed` too; unless the reader went away, the body then ends on an
+/// error. The working folder is removed whatever happened.
 pub async fn run(
     parts: OwnedBackupParts,
     job: ExportJob,
@@ -183,10 +216,14 @@ pub async fn run(
     } = job;
     let work = guard.work.clone();
     parts.progress.store(0, Ordering::Relaxed);
+    // Held until the outcome is known: the body cannot end before `run`
+    // has said whether it failed.
+    let ExportSender { tx, failed } = out;
+    let keep_open = tx.clone();
     let sent = Arc::new(AtomicU64::new(0));
     let abort = Arc::new(AtomicBool::new(false));
     let writer = ChannelWriter {
-        tx: out.0,
+        tx,
         handle: tokio::runtime::Handle::current(),
         stall,
         buf: Vec::with_capacity(CHUNK),
@@ -237,6 +274,10 @@ pub async fn run(
         ),
         Err(err) => {
             let code = err.code();
+            // A reader still there learns of it; one gone needs nothing.
+            if !keep_open.is_closed() {
+                let _ = failed.set(format!("the export failed: {code}"));
+            }
             if matches!(err, BackupError::Cancelled) {
                 tracing::info!(run_id, "export cancelled: the download stopped");
             } else {
@@ -340,6 +381,10 @@ async fn steps(
         let obj;
         (zip, obj) = zip_work(zip, move |z| z.add(name, &file)).await?;
         packs.push(obj);
+        #[cfg(test)]
+        if tests::FAIL_AFTER_PACK.take() {
+            return Err(BackupError::Io("injected failure".into()));
+        }
         files.extend(built.added.into_iter().map(|f| FileEntry {
             path: f.path,
             size: f.size,
@@ -539,6 +584,28 @@ mod tests {
     use crate::services::backup::run::{DISK_MARGIN, RunKind, RunOutcome};
     use crate::services::backup::{BackupParts, crypt, manifest};
     use crate::services::users::User;
+
+    thread_local! {
+        /// Fails the export once, right after its first pack went out.
+        pub(super) static FAIL_AFTER_PACK: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
+
+    /// Every frame of `body`: the data frames' bytes, then `Err(text)` if
+    /// the body ended on an error.
+    async fn drain(mut body: ExportBody) -> (Vec<u8>, Result<(), String>) {
+        let mut bytes = Vec::new();
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => bytes.extend_from_slice(frame.data_ref().unwrap()),
+                Err(err) => {
+                    assert!(body.frame().await.is_none(), "nothing after the error");
+                    return (bytes, Err(err.to_string()));
+                }
+            }
+        }
+        (bytes, Ok(()))
+    }
 
     async fn admin(f: &Fixture) -> User {
         let id = match repo::users::find_by_username(&f.state.db.read, "admin")
@@ -910,8 +977,59 @@ mod tests {
             std::time::Duration::from_millis(200),
         )
         .await;
-        drop(body);
         assert_cancelled(&f, &outcome).await;
+        // The reader is still there: it gets what was sent, then an error.
+        let (bytes, end) = drain(body).await;
+        assert!(!bytes.is_empty());
+        assert!(end.is_err(), "a stalled export must not end cleanly");
+    }
+
+    #[tokio::test]
+    async fn failure_midway_aborts_the_body() {
+        let f = Fixture::new().await;
+        big_files(&f);
+        let mut job = start(&f, &f.state.cfg).await;
+        job.pack_limit = 1024;
+        let (tx, body) = channel();
+        FAIL_AFTER_PACK.set(true);
+        let (outcome, (bytes, end)) = tokio::join!(
+            run(owned(&f, &f.state.cfg), job, tx, STALL_LIMIT),
+            drain(body)
+        );
+        FAIL_AFTER_PACK.set(false);
+        let RunOutcome::Failed { run_id, code } = outcome else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(code, "io");
+        assert!(bytes.len() > 256 * 1024, "the first pack went out");
+        assert!(end.is_err(), "a failed export must not end cleanly");
+        let row = row(&f, run_id).await;
+        assert_eq!(
+            (row.status.as_str(), row.error.as_deref()),
+            ("failed", Some("io"))
+        );
+        assert!(export_tmp_gone(&f));
+    }
+
+    #[test]
+    fn body_fits_an_axum_response() {
+        let (_tx, body) = channel();
+        let _ = axum::body::Body::new(body);
+    }
+
+    #[tokio::test]
+    async fn finished_export_ends_cleanly() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        let job = start(&f, &f.state.cfg).await;
+        let (tx, body) = channel();
+        let (outcome, (bytes, end)) = tokio::join!(
+            run(owned(&f, &f.state.cfg), job, tx, STALL_LIMIT),
+            drain(body)
+        );
+        assert!(matches!(outcome, RunOutcome::Success { .. }));
+        assert_eq!(end, Ok(()));
+        assert_eq!(names(&bytes).len(), 3);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
