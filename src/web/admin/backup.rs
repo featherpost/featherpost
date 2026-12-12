@@ -420,7 +420,7 @@ pub(super) fn message(
 
 /// Where the Storage card's "Hướng dẫn" (guide) points: the backup section
 /// of the install guide.
-const GUIDE_URL: &str = "https://github.com/featherpost/featherpost#backups";
+const GUIDE_URL: &str = "https://github.com/featherpost/featherpost#google-sign-in-and-drive";
 
 /// Why a run failed, in the admin's language: the text of a known code,
 /// else the stored text (codes and redacted text only, never a secret).

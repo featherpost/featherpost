@@ -68,34 +68,52 @@ sequenceDiagram
     end
 ```
 
-## 3. Google sign-in (OIDC + PKCE)
+## 3. Google sign-in, invite and link (OIDC + PKCE)
+
+One callback serves three purposes. Each starts with a POST that carries the CSRF token.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor A as Admin
-    participant W as web::admin::auth
+    actor P as Person
+    participant W as web::admin::google
     participant G as Google
-    participant S as services::auth
+    participant S as services (google_accounts, accounts)
     participant I as repo::user_identities
-    A->>W: GET /admin/auth/google
-    W->>W: create state, nonce, PKCE verifier (short-lived cookie)
-    W-->>A: 303 to Google with state, nonce, code_challenge
-    A->>G: sign in, consent
-    G-->>A: 303 /admin/auth/google/callback?code&state
-    A->>W: GET callback
-    W->>W: compare state with cookie
-    W->>G: exchange code + code_verifier
+    P->>W: POST /admin/auth/google (signin) or /admin/invite/{token}/google (invite) or /admin/settings/account/google/link (link)
+    W->>W: create state, nonce, PKCE verifier; signed Lax cookie (10 min)
+    W-->>P: 303 to Google with state, nonce, code_challenge
+    P->>G: sign in, consent
+    G-->>P: 303 /admin/auth/google/callback?code&state
+    P->>W: GET callback
+    W->>W: rate limit per IP; compare state with the cookie, delete it
+    W->>G: exchange code + code_verifier (TLS)
     G-->>W: ID token
-    W->>S: sign_in_google(id_token, nonce)
-    S->>S: verify signature, aud, nonce, email_verified
-    S->>I: find (provider, subject) or match pre-approved email
-    alt no matching user
-        S-->>W: NotAllowed
-        W-->>A: 403 "account not authorised"
-    else user found and not disabled
-        S-->>W: new session (as in §2)
-        W-->>A: 303 /admin, Set-Cookie
+    W->>W: check iss, aud, exp, nonce, sub, email_verified (signature not checked)
+    alt signin
+        W->>S: sign_in(claims)
+        S->>I: find (google, sub)
+        alt unlinked or locked
+            S-->>W: refused (audited without the email)
+            W-->>P: sign-in page with the message
+        else linked and active
+            S-->>W: new session (as in §2)
+            W-->>P: 303 next, Set-Cookie
+        end
+    else invite
+        W->>S: check the invite is live, its email equals the token's, sub unlinked
+        alt wrong Google account
+            W-->>P: invite page, try another account
+        else accepted
+            W-->>P: setup cookie (Lax, 10 min), 303 /admin/invite/resume
+            P->>W: POST /admin/invite/resume (name, username, password)
+            W->>S: create user, link identity, use up the invite, sign in (one transaction)
+            W-->>P: 303 /admin
+        end
+    else link
+        W->>S: link(sub) for the signed-in user
+        S->>I: insert
+        W-->>P: 303 Settings with a notice
     end
 ```
 
@@ -252,7 +270,7 @@ sequenceDiagram
     AW-->>A: 303 https://blog.example.com/preview/theme/token
     A->>PW: GET /preview/theme/token
     PW->>TS: load_preview(name@ver)
-    PW->>PW: verify signature and expiry
+    PW->>PW: check the MAC and expiry
     PW-->>A: cookie fp_theme_preview (public host), 303 /
     A->>PW: GET / (preview cookie)
     PW->>RT: render with previewed theme, no cache

@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.3.0-rc.1 (alpha).** Bản phát hành thử của v0.3. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Trong lúc làm v0.4, Featherpost đã có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả) và link mời dùng một lần. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.3.0-rc.1 (alpha).** Bản phát hành thử của v0.3. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Trong lúc làm v0.4, Featherpost đã có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -47,7 +47,7 @@ Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/adm
 
 ### Thêm người cùng viết
 
-Quản trị viên mời người khác ở mục **Thành viên** trong admin: nhập tên hiển thị, chọn vai trò, và nhận một link dùng một lần, còn hạn 48 giờ. Người được mời mở link, tự chọn tên đăng nhập và mật khẩu. Có ba vai trò:
+Quản trị viên mời người khác ở mục **Thành viên** trong admin: nhập địa chỉ email, chọn vai trò, và nhận một link dùng một lần, còn hạn 48 giờ. Link chỉ dùng được với tài khoản Google có đúng địa chỉ email đã xác nhận đó: người được mời mở link, chọn "Tiếp tục với Google", rồi đặt tên hiển thị, tên đăng nhập và mật khẩu (mật khẩu dùng khi không đăng nhập được bằng Google). Người khác mở link thì không nhận được gì. Mời người cần có client Google nêu ở [Google sign-in and Drive](README.md#google-sign-in-and-drive). Có ba vai trò:
 
 | Vai trò | Làm được gì |
 |---------|-------------|
@@ -55,7 +55,7 @@ Quản trị viên mời người khác ở mục **Thành viên** trong admin: 
 | Biên tập viên | sửa, đăng và xoá bài của mọi người (cả trong thùng rác), tải bài HTML lên, quản lý ảnh và tag |
 | Tác giả | viết, đăng và bỏ vào thùng rác bài của mình, nhập Markdown, tải ảnh lên và xoá ảnh của mình |
 
-Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá.
+Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá. Ai cũng có thể liên kết một tài khoản Google trong Cài đặt › Tài khoản để đăng nhập bằng nó từ trang đăng nhập; đăng nhập Google không bao giờ tự tạo tài khoản, và quản trị viên có thể gỡ liên kết Google của người khác (người đó vẫn còn mật khẩu).
 
 ## Triển khai lên server
 
@@ -109,7 +109,7 @@ Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đ�
 
 Để chuyển sang máy chủ mới: cài Featherpost với cùng file `.env` và thư mục dữ liệu trống, chép file `.zip` vào thư mục dữ liệu, rồi chạy `docker compose run --rm -it featherpost fpost restore --file /data/<tên file>` trước khi khởi động blog.
 
-Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
+Cách tạo client Google (dùng chung cho đăng nhập và Drive, thêm redirect URI `https://<ADMIN_HOST>/admin/auth/google/callback`): [Google sign-in and Drive](README.md#google-sign-in-and-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 
 ## Bộ công cụ theme
 
@@ -134,7 +134,8 @@ Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`
 - **v0.1**: trình cài đặt lần đầu, đăng nhập, soạn bài dạng rich text, blog công khai với theme mặc định, cả ba chế độ triển khai, admin tiếng Anh và tiếng Việt
 - **v0.2**: tải theme lên và xem trước, bài HTML tĩnh, nhập Markdown/HTML (file, thư mục hoặc zip, kèm báo cáo và ảnh), bộ công cụ làm theme
 - **v0.3**: ảnh và font, cảnh báo dung lượng, sao lưu (Google Drive, S3), tải bản export toàn bộ và `fpost restore --file`; khôi phục ngay trong admin sẽ có sau
-- **v0.4**: nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả) và link mời (đã xong), đăng nhập bằng Google, nhập từ WordPress, Ghost, Hugo, kho theme cộng đồng
+- **v0.4**: nhiều tài khoản với ba vai trò và link mời, đăng nhập bằng Google (đã xong)
+- **Sau này**: nhập từ WordPress, Ghost, Hugo, kho theme cộng đồng, và lời mời bằng mật khẩu xác nhận qua mã gửi email
 
 ## Đóng góp & giấy phép
 

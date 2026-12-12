@@ -101,7 +101,8 @@ const REFUSALS: [(&str, &str); 5] = [
 ];
 
 /// Where the install guide explains the Google client (`GOOGLE_CLIENT_ID`).
-const GOOGLE_GUIDE_URL: &str = "https://github.com/featherpost/featherpost#backups";
+const GOOGLE_GUIDE_URL: &str =
+    "https://github.com/featherpost/featherpost#google-sign-in-and-drive";
 
 fn key_for(table: &[(&str, &'static str)], code: Option<&str>) -> Option<&'static str> {
     let code = code?;

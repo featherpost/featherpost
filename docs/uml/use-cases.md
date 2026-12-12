@@ -12,7 +12,7 @@ Requirements IDs (R1–R8) refer to [system design §2](../system-design.md#2-re
 | Author | additional account: writes, publishes and trashes their own posts, imports Markdown, uploads images (impl.) | v0.4 |
 | Operator | person who installs and upgrades the server (often the administrator) | v0.1 |
 | Scheduler | the app's own background jobs, acting on time | v0.1 |
-| Google | OIDC identity provider | v0.1 (optional) |
+| Google | OIDC identity provider | v0.4 (impl.; sign-in, invites, linking) |
 | Alert channels | SMTP server, Telegram | v0.1 |
 
 ## 2. Reader (public site)
@@ -94,13 +94,18 @@ flowchart LR
         notify([Receive notifications])
         audit([Read the audit log])
         users([Manage members: invite, role, lock, reset link<br/>impl.])
-        join([Join through an invite link<br/>impl.])
+        join([Join through an invite link<br/>with the invited Google account<br/>impl.])
+        link([Link or unlink a Google account<br/>impl.])
         account([Manage own account<br/>impl.])
     end
     member((Editor / Author<br/>impl.))
     member --> join
     member --> signin
     member --> account
+    member --> link
+    admin --> link
+    join -. verify email .- google
+    link -. Google account .- google
     member --> notify
     admin --> account
     operator --> setup
