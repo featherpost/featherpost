@@ -817,3 +817,101 @@ async fn a_full_disk_still_takes_the_logo() {
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(headers["location"], "/admin/blog/logo?saved=logo");
 }
+
+#[tokio::test]
+async fn author_deletes_own_image_not_others() {
+    let app = app_with(&[]).await;
+    let author_cookie = signed_in_as(&app, "author").await;
+    let admin_cookie = signed_in(&app).await;
+    let theirs = upload_one(&app, &admin_cookie, "a.png", &png_image(40, 30, 1)).await;
+    let mine = upload_one(&app, &author_cookie, "b.png", &png_image(40, 30, 2)).await;
+
+    let delete = |id: i64| format!("/admin/media/{id}/delete");
+    let (status, _, _) = get_with(
+        &app,
+        HOST,
+        &delete(theirs),
+        &[("cookie", author_cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = post(
+        &app,
+        &author_cookie,
+        &delete(theirs),
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Nor its alt text.
+    let (status, _, _) = post(
+        &app,
+        &author_cookie,
+        &format!("/admin/media/{theirs}"),
+        &format!("_csrf={CSRF}&alt=mine"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(media_count(&app).await, 2);
+
+    let (status, _, _) = get_with(
+        &app,
+        HOST,
+        &delete(mine),
+        &[("cookie", author_cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, headers, _) = post(
+        &app,
+        &author_cookie,
+        &delete(mine),
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/media?deleted=1");
+    assert_eq!(media_count(&app).await, 1);
+
+    // An editor deletes anybody's.
+    let editor_cookie = signed_in_as(&app, "editor").await;
+    let (status, _, _) = post(
+        &app,
+        &editor_cookie,
+        &delete(theirs),
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(media_count(&app).await, 0);
+}
+
+#[tokio::test]
+async fn author_sees_only_own_posts_among_an_images_users() {
+    let app = app_with(&[]).await;
+    let author_cookie = signed_in_as(&app, "author").await;
+    let admin_cookie = signed_in(&app).await;
+    let id = upload_one(&app, &author_cookie, "a.png", &png_image(40, 30, 3)).await;
+    let path = media_path(&app, id).await;
+    let theirs = post_using(&app, "Bản nháp bí mật của quản trị", &path).await;
+
+    let (status, body) = page(&app, &author_cookie, &format!("?id={id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("Bản nháp bí mật"), "{body}");
+    assert!(
+        !body.contains(&format!("/admin/posts/{theirs}/edit")),
+        "{body}"
+    );
+    let (status, _, body) = get_with(
+        &app,
+        HOST,
+        &format!("/admin/media/{id}/delete"),
+        &[("cookie", author_cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body.contains("Bản nháp bí mật"), "{body}");
+    // The administrator sees it.
+    let (_, body) = page(&app, &admin_cookie, &format!("?id={id}")).await;
+    assert!(body.contains("Bản nháp bí mật của quản trị"), "{body}");
+}

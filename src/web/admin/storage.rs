@@ -205,11 +205,11 @@ async fn backups(
     let locale = locale_for(&headers, Some(&current));
     let history = super::backup::history_context(
         &state,
+        &current,
         locale,
         super::notifications::page_number(query.page.as_deref()),
     )
-    .await
-    .map_err(AppError::Internal)?;
+    .await?;
     let page = Page {
         template: "backups.html",
         active: "storage",
@@ -364,7 +364,7 @@ async fn render_tool(
     message: Option<&str>,
     status: StatusCode,
 ) -> Result<Response, AppError> {
-    let preview: Preview = cleanup::preview(state, tool).await?;
+    let preview: Preview = cleanup::preview(state, &current.user, tool).await?;
     let run = cleanup::current(&state.db)
         .await
         .map_err(AppError::Internal)?;

@@ -171,7 +171,7 @@ async fn upload_creates_a_draft_listed_with_an_html_chip() {
     assert!(body.contains("notes.docx"));
     assert!(body.contains("Not stored"));
 
-    let post = posts::get(&app.db, id).await.unwrap();
+    let post = posts::get(&app.db, &admin_reader(), id).await.unwrap();
     assert_eq!(post.kind, "html");
     assert_eq!(post.status, "draft");
 
@@ -240,7 +240,13 @@ async fn html_uploads_run_one_at_a_time() {
             assert_eq!(location(&reply), expected);
         }
     }
-    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 2);
+    assert_eq!(
+        html_posts::versions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -248,7 +254,10 @@ async fn html_write_routes_ignore_text_posts() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let text = text_post(&app, "Plain", "plain").await;
-    let before = format!("{:?}", posts::get(&app.db, text).await.unwrap());
+    let before = format!(
+        "{:?}",
+        posts::get(&app.db, &admin_reader(), text).await.unwrap()
+    );
     let audits = |app: &TestApp| {
         let db = app.db.read.clone();
         async move {
@@ -288,7 +297,10 @@ async fn html_write_routes_ignore_text_posts() {
     .await;
     assert_eq!(reply.0, StatusCode::NOT_FOUND, "{}", reply.2);
 
-    let after = format!("{:?}", posts::get(&app.db, text).await.unwrap());
+    let after = format!(
+        "{:?}",
+        posts::get(&app.db, &admin_reader(), text).await.unwrap()
+    );
     assert_eq!(before, after);
     assert_eq!(audits(&app).await, audit_count);
     assert!(!app.state.cfg.pages_dir().join(text.to_string()).exists());
@@ -350,9 +362,16 @@ async fn refused_uploads_say_why_and_store_nothing() {
         body.contains("Choose a .html or .zip file first."),
         "{body}"
     );
-    let list = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
-        .await
-        .unwrap();
+    let list = posts::list_admin(
+        &app.db,
+        &admin_reader(),
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        20,
+    )
+    .await
+    .unwrap();
     assert_eq!(list.total, 0);
 }
 
@@ -379,7 +398,9 @@ async fn a_new_version_becomes_current_and_rollback_switches_back() {
         location(&reply),
         format!("/admin/posts/{id}/html?saved=version")
     );
-    let versions = html_posts::versions(&app.db, id).await.unwrap();
+    let versions = html_posts::versions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(versions.len(), 2);
     assert!(versions[0].current && versions[0].version == 2);
 
@@ -408,7 +429,9 @@ async fn a_new_version_becomes_current_and_rollback_switches_back() {
         location(&reply),
         format!("/admin/posts/{id}/html?saved=rolled_back")
     );
-    let versions = html_posts::versions(&app.db, id).await.unwrap();
+    let versions = html_posts::versions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert!(versions[1].current && versions[1].version == 1);
     // Nothing deleted.
     for v in [1, 2] {
@@ -450,7 +473,13 @@ async fn a_new_version_becomes_current_and_rollback_switches_back() {
         "{body}"
     );
     assert!(body.contains(r#"value="Coffee map""#));
-    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 2);
+    assert_eq!(
+        html_posts::versions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[tokio::test]
@@ -470,7 +499,7 @@ async fn details_and_display_mode_are_saved() {
     let reply = post(&app, &cookie, &url, &body).await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
     assert_eq!(location(&reply), format!("{url}?saved=draft"));
-    let post_row = posts::get(&app.db, id).await.unwrap();
+    let post_row = posts::get(&app.db, &admin_reader(), id).await.unwrap();
     assert_eq!(post_row.title, "Hanoi coffee");
     assert_eq!(post_row.slug.as_deref(), Some("hanoi-coffee"));
     assert_eq!(post_row.summary, "Where to drink");
@@ -484,7 +513,10 @@ async fn details_and_display_mode_are_saved() {
     assert_eq!(tags.len(), 2, "{tags:?}");
     // The search index has the new title and still the page text.
     for q in ["hanoi", "zebracorn"] {
-        let found = posts::search_admin(&app.db, q, 1, 20).await.unwrap();
+        let found =
+            posts::search_admin(&app.db, &admin_reader(), q, posts::AuthorFilter::Any, 1, 20)
+                .await
+                .unwrap();
         assert_eq!(found.total, 1, "{q}");
     }
     let (_, _, page_body) = page(&app, &cookie, &format!("{url}?saved=draft")).await;
@@ -544,7 +576,7 @@ async fn details_and_display_mode_are_saved() {
         "submitted value kept"
     );
     // Nothing of the refused forms was stored.
-    let post_row = posts::get(&app.db, id).await.unwrap();
+    let post_row = posts::get(&app.db, &admin_reader(), id).await.unwrap();
     assert_eq!(post_row.slug.as_deref(), Some("hanoi-coffee"));
     assert_eq!(post_row.display_mode, "fullscreen");
 
@@ -622,7 +654,13 @@ async fn publish_shows_the_frame_and_the_life_cycle_works() {
     fields.push(("publish_at", &at));
     let reply = post(&app, &cookie, &url, &form(&fields)).await;
     assert_eq!(location(&reply), format!("{url}?saved=scheduled"));
-    assert_eq!(posts::get(&app.db, id).await.unwrap().status, "scheduled");
+    assert_eq!(
+        posts::get(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .status,
+        "scheduled"
+    );
     let (_, _, admin_page) = page(&app, &cookie, &url).await;
     assert!(admin_page.contains(r#"value="unschedule""#));
 
@@ -642,7 +680,13 @@ async fn publish_shows_the_frame_and_the_life_cycle_works() {
     )
     .await;
     assert_eq!(location(&reply), format!("{url}?saved=unscheduled"));
-    assert_eq!(posts::get(&app.db, id).await.unwrap().status, "draft");
+    assert_eq!(
+        posts::get(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .status,
+        "draft"
+    );
 
     // Publishing needs a title.
     let (status, _, body) = post(
@@ -756,8 +800,20 @@ async fn trash_restore_and_purge_work_and_purge_removes_the_files() {
     )
     .await;
     assert_eq!(location(&reply), url);
-    assert_eq!(posts::get(&app.db, id).await.unwrap().title, "Coffee map");
-    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 1);
+    assert_eq!(
+        posts::get(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .title,
+        "Coffee map"
+    );
+    assert_eq!(
+        html_posts::versions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 
     let (_, _, trash) = page(&app, &cookie, "/admin/posts?status=trash").await;
     assert!(trash.contains("Coffee map"));
@@ -772,7 +828,13 @@ async fn trash_restore_and_purge_work_and_purge_removes_the_files() {
     )
     .await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER);
-    assert!(posts::get(&app.db, id).await.unwrap().deleted_at.is_none());
+    assert!(
+        posts::get(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
     post(
         &app,
         &cookie,
@@ -821,14 +883,27 @@ async fn every_write_needs_the_csrf_token() {
             assert_eq!(status, 403, "{path} {token:?}");
         }
     }
-    let list = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
-        .await
-        .unwrap();
+    let list = posts::list_admin(
+        &app.db,
+        &admin_reader(),
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        20,
+    )
+    .await
+    .unwrap();
     assert_eq!(list.total, 1);
-    let post_row = posts::get(&app.db, id).await.unwrap();
+    let post_row = posts::get(&app.db, &admin_reader(), id).await.unwrap();
     assert_eq!(post_row.title, "Coffee map");
     assert_eq!(post_row.display_mode, "embedded");
-    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 1);
+    assert_eq!(
+        html_posts::versions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -913,5 +988,183 @@ async fn a_full_disk_refuses_html_uploads_and_new_versions() {
         .await
         .unwrap();
     assert_eq!(posts_after, posts_before);
-    assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 1);
+    assert_eq!(
+        html_posts::versions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// In `single` mode an HTML post's script is served on the admin's origin,
+/// but the admin policy does not allow it.
+#[tokio::test]
+async fn html_post_script_not_allowed_on_admin() {
+    const BLOG: &str = "myblog.test";
+    let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", BLOG)]).await;
+    let cookie = signed_in(&app).await;
+    let files = zip(&[
+        (
+            "index.html",
+            b"<title>T</title><script src=\"app.js\"></script>",
+        ),
+        ("app.js", b"console.log(1)"),
+    ]);
+    let reply = post_multipart(
+        &app,
+        BLOG,
+        "/admin/posts/html/new",
+        &cookie,
+        Some(CSRF),
+        "site.zip",
+        &files,
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    let id: i64 = location(&reply)
+        .strip_prefix("/admin/posts/")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|id| id.parse().ok())
+        .unwrap();
+    posts::publish(&app.db, &admin(&app).await, id)
+        .await
+        .unwrap();
+
+    // The script is reachable on the admin's own origin...
+    let url = featherpost::web::pages::page_url(&app.state.cfg, id, 1, "app.js");
+    let origin = format!("https://{BLOG}");
+    // Single mode serves it under `/p/` of the same host.
+    let path = url.strip_prefix(&origin).unwrap_or(&url);
+    assert!(path.starts_with("/p/"), "{url}");
+    let (status, _, _) = get(&app, BLOG, path).await;
+    assert_eq!(status, 200, "{path}");
+
+    // ...but no `script-src` source of the admin policy covers it.
+    let (_, headers, _) = get_with(&app, BLOG, "/admin", &[("cookie", cookie.as_bytes())]).await;
+    let csp = &headers["content-security-policy"];
+    let sources: Vec<&str> = csp
+        .split(';')
+        .map(str::trim)
+        .find_map(|d| d.strip_prefix("script-src "))
+        .expect("script-src")
+        .split_whitespace()
+        .collect();
+    assert!(!sources.is_empty());
+    for source in sources {
+        let allowed = match source {
+            "'self'" | "*" | "https:" | "http:" => true,
+            _ => match source.strip_prefix(&origin) {
+                // A host-only source covers every path of the origin.
+                Some("") => true,
+                Some(prefix) => prefix.ends_with('/') && path.starts_with(prefix),
+                None => false,
+            },
+        };
+        assert!(!allowed, "{source} allows {path}");
+    }
+}
+
+#[tokio::test]
+async fn author_cannot_upload_html_post() {
+    let app = app_with(&[]).await;
+    let admin_cookie = signed_in(&app).await;
+    let existing = create(&app, &admin_cookie).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let reply = page(&app, &cookie, "/admin/posts/html/new").await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND);
+    let reply = upload(&app, &cookie, "/admin/posts/html/new", "map.zip", &bundle()).await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND, "{}", reply.2);
+    // Someone else's HTML post: not even its page.
+    let reply = page(&app, &cookie, &format!("/admin/posts/{existing}/html")).await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND);
+    let reply = upload(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{existing}/html/versions"),
+        "map.zip",
+        &bundle(),
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND);
+    let reply = post(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{existing}/html"),
+        &meta_form("Taken", "", "embedded", "publish"),
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::NOT_FOUND);
+    let admin = admin(&app).await;
+    assert_eq!(
+        posts::list_admin(
+            &app.db,
+            &admin,
+            posts::AdminFilter::All,
+            posts::AuthorFilter::Any,
+            1,
+            50,
+        )
+        .await
+        .unwrap()
+        .total,
+        1
+    );
+    let stored = html_posts::get(&app.db, &admin, existing).await.unwrap();
+    assert_eq!(stored.versions.len(), 1);
+    assert_eq!(stored.post.status, "draft");
+}
+
+#[tokio::test]
+async fn editor_uploads_html_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let reply = page(&app, &cookie, "/admin/posts/html/new").await;
+    assert_eq!(reply.0, StatusCode::OK);
+    let id = create(&app, &cookie).await;
+    let reply = upload(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/html/versions"),
+        "map.zip",
+        &bundle(),
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    let editor = repo::users::find_by_username(&app.db.read, "editor@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = html_posts::get(&app.db, &editor, id).await.unwrap();
+    assert_eq!(stored.post.author_id, Some(editor.id));
+    assert_eq!(stored.versions.len(), 2);
+}
+
+#[tokio::test]
+async fn author_html_upload_refused_before_body() {
+    let app = app_with(&[]).await;
+    let admin_cookie = signed_in(&app).await;
+    let existing = create(&app, &admin_cookie).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let big = vec![0u8; HTML_ZIP_MAX + 2 * 1024 * 1024];
+    for path in [
+        "/admin/posts/html/new".to_string(),
+        format!("/admin/posts/{existing}/html/versions"),
+    ] {
+        // Someone else holds the upload slot: the refusal must not wait
+        // for it (nor read the body).
+        let held = staging::upload_permit().await;
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            upload(&app, &cookie, &path, "big.zip", &big),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{path}: the refusal waited for the upload slot"));
+        assert_eq!(reply.0, StatusCode::NOT_FOUND, "{path}");
+        drop(held);
+        let permit =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        assert!(permit.is_ok(), "{path}: the refused upload kept the slot");
+    }
 }

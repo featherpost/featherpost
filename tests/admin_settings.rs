@@ -931,3 +931,142 @@ mod system {
         assert_eq!(update_check(&app).await, None);
     }
 }
+
+#[tokio::test]
+async fn editor_cannot_open_admin_only_pages() {
+    let app = app_with(&[]).await;
+    for role in ["editor", "author"] {
+        let cookie = signed_in_as(&app, role).await;
+        for path in [
+            "/admin/blog",
+            "/admin/storage",
+            "/admin/settings/alerts",
+            "/admin/settings/system",
+            "/admin/settings/backup",
+            "/admin/export",
+        ] {
+            let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+            assert_eq!(status, 404, "{role} {path}");
+        }
+        for path in ["/admin/settings/account", "/admin/settings"] {
+            let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+            assert_eq!(status, 200, "{role} {path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn editor_cannot_post_admin_only_forms() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let body = format!("_csrf={CSRF}");
+    for path in [
+        "/admin/settings/system",
+        "/admin/themes/paper@1.0.0/activate",
+        "/admin/storage/largest",
+        "/admin/settings/backup/drive/disconnect",
+    ] {
+        let (status, _, _) = post_form_from(&app, HOST, path, &cookie, &body, &[], None).await;
+        assert_eq!(status, 404, "{path}");
+    }
+}
+
+/// The ids of the sections the Settings page lists (desktop menu).
+fn settings_sections(body: &str) -> Vec<String> {
+    let mut ids: Vec<String> = body
+        .split("href=\"/admin/settings/")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_string())
+        .collect();
+    ids.dedup();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+#[tokio::test]
+async fn author_settings_has_account_and_appearance_only() {
+    let app = app_with(&[]).await;
+    for role in ["author", "editor"] {
+        let cookie = signed_in_as(&app, role).await;
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            settings_sections(&body),
+            ["account", "appearance"],
+            "{role}"
+        );
+        assert!(!body.contains("Google"), "{role}: {body}");
+        assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
+        assert!(!body.contains("Thành viên."), "{role}: {body}");
+    }
+    // Administrators keep every section.
+    let cookie = signed_in(&app).await;
+    let (_, _, body) = get_with(
+        &app,
+        HOST,
+        "/admin/settings",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(
+        settings_sections(&body),
+        ["account", "alerts", "appearance", "backup", "system"]
+    );
+}
+
+#[tokio::test]
+async fn author_account_section_renders() {
+    let app = app_with(&[]).await;
+    for role in ["author", "editor"] {
+        let cookie = signed_in_as(&app, role).await;
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings/account",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{role}: {body}");
+        assert!(body.contains("id=\"account\""), "{role}: {body}");
+        assert!(
+            body.contains("action=\"/admin/settings/password\""),
+            "{role}"
+        );
+        // Nothing from the admin-only sections reaches the page.
+        assert!(!body.contains("featherpost restore"), "{role}");
+        assert!(!body.contains("PUBLIC_HOST"), "{role}");
+    }
+}
+
+#[tokio::test]
+async fn account_description_mentions_members_only_for_admins() {
+    let app = app_with(&[]).await;
+    for (role, sees_members) in [("admin", true), ("editor", false), ("author", false)] {
+        let cookie = if role == "admin" {
+            signed_in(&app).await
+        } else {
+            signed_in_as(&app, role).await
+        };
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings/account",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{role}: {body}");
+        assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
+        assert_eq!(
+            body.contains("Thêm người viết ở mục Thành viên"),
+            sees_members,
+            "{role}"
+        );
+    }
+}

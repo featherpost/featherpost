@@ -338,6 +338,8 @@ pub struct LibraryRow {
     pub variants: Option<String>,
     pub variant_error: Option<String>,
     pub clean: bool,
+    /// Who uploaded it first; `None` for rows from before users were kept.
+    pub uploaded_by: Option<i64>,
     /// Used by at least one post.
     pub used: bool,
 }
@@ -379,7 +381,7 @@ pub async fn list(
 ) -> anyhow::Result<Vec<LibraryRow>> {
     let sql = format!(
         "SELECT m.id, m.path, m.mime, m.size_bytes, m.width, m.height, m.original_name, m.alt, \
-         m.created_at, m.variants, m.variant_error, m.clean, {USED} AS used \
+         m.created_at, m.variants, m.variant_error, m.clean, m.uploaded_by, {USED} AS used \
          FROM media m {} ORDER BY m.created_at DESC, m.id DESC LIMIT ?2 OFFSET ?3",
         library_where(usage, pattern)
     );
@@ -416,7 +418,7 @@ pub async fn library_row(
 ) -> anyhow::Result<Option<LibraryRow>> {
     let sql = format!(
         "SELECT m.id, m.path, m.mime, m.size_bytes, m.width, m.height, m.original_name, m.alt, \
-         m.created_at, m.variants, m.variant_error, m.clean, {USED} AS used \
+         m.created_at, m.variants, m.variant_error, m.clean, m.uploaded_by, {USED} AS used \
          FROM media m WHERE m.id = ?"
     );
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
@@ -454,23 +456,27 @@ pub struct UsedBy {
 pub async fn used_by(
     conn: &mut SqliteConnection,
     id: i64,
+    author_id: Option<i64>,
     limit: i64,
 ) -> anyhow::Result<(Vec<UsedBy>, i64)> {
     const USERS: &str = "SELECT post_id FROM post_media WHERE media_id = ?1 \
          UNION SELECT id FROM posts WHERE cover_media_id = ?1";
+    const FILTER: &str = "(?2 IS NULL OR author_id = ?2)";
     let posts = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT id, title, kind FROM posts WHERE id IN ({USERS}) \
-         ORDER BY updated_at DESC, id DESC LIMIT ?2"
+        "SELECT id, title, kind FROM posts WHERE id IN ({USERS}) AND {FILTER} \
+         ORDER BY updated_at DESC, id DESC LIMIT ?3"
     )))
     .bind(id)
+    .bind(author_id)
     .bind(limit)
     .fetch_all(&mut *conn)
     .await
     .with_context(|| format!("cannot read the posts using media {id}"))?;
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT COUNT(*) FROM ({USERS})"
+        "SELECT COUNT(*) FROM posts WHERE id IN ({USERS}) AND {FILTER}"
     )))
     .bind(id)
+    .bind(author_id)
     .fetch_one(&mut *conn)
     .await
     .with_context(|| format!("cannot count the posts using media {id}"))?;

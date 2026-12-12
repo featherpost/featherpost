@@ -4,9 +4,12 @@ use jiff::civil::Time;
 
 use crate::db::{self, Db};
 use crate::repo;
+use crate::repo::users::User;
+use crate::security::permissions::Perm;
 use crate::services::ServiceError;
+use crate::services::access;
 use crate::services::backup::{self, BackupParts, Destination};
-use crate::services::posts::PostListItem;
+use crate::services::posts::{AuthorFilter, PostListItem};
 use crate::services::storage::{Level, Snapshot};
 
 const RECENT_POSTS: i64 = 5;
@@ -50,11 +53,14 @@ impl StorageTile {
     }
 }
 
-/// The dashboard data. "This month" starts at midnight on the first day of
-/// `now`'s month in the site time zone `tz`. `snapshot` is the cached disk
-/// reading (no I/O here).
+/// The dashboard data `actor` sees: post numbers and recent posts of
+/// everybody for those who see every post, else their own; the disk only
+/// for those who manage storage. "This month" starts at midnight on the
+/// first day of `now`'s month in the site time zone `tz`. `snapshot` is
+/// the cached disk reading (no I/O here).
 pub async fn overview(
     db: &Db,
+    actor: &User,
     tz: &jiff::tz::TimeZone,
     now: jiff::Timestamp,
     snapshot: Option<&Snapshot>,
@@ -65,8 +71,10 @@ pub async fn overview(
         .first_of_month()
         .to_datetime(Time::midnight());
     let month_start = tz.to_timestamp(first).map_err(anyhow::Error::from)?;
-    let counts = repo::posts::status_counts(&db.read, &db::timestamp(month_start)).await?;
-    let recent = repo::posts::recent(&db.read, RECENT_POSTS).await?;
+    let author_id = AuthorFilter::Any.author_id(actor);
+    let counts =
+        repo::posts::status_counts(&db.read, &db::timestamp(month_start), author_id).await?;
+    let recent = repo::posts::recent(&db.read, author_id, RECENT_POSTS).await?;
     Ok(Overview {
         published: counts.published,
         published_this_month: counts.published_this_month,
@@ -75,7 +83,9 @@ pub async fn overview(
         next_scheduled_at: counts.next_scheduled_at,
         trash: counts.trash,
         recent,
-        storage: snapshot.map(StorageTile::from_snapshot),
+        storage: snapshot
+            .filter(|_| access::can(actor, Perm::StorageManage))
+            .map(StorageTile::from_snapshot),
     })
 }
 

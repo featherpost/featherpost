@@ -7,6 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use crate::app::AppState;
+use crate::security::permissions::Perm;
 use crate::services;
 use crate::web::cookies;
 use crate::web::extract::CurrentUser;
@@ -106,6 +107,23 @@ pub(crate) async fn require_session(
     Redirect::to(&format!("/admin/login?next={}", percent_encode(&target))).into_response()
 }
 
+/// Answer the admin 404 page unless the signed-in account holds `perm`
+/// (the same table as `services::access::can`). Runs after
+/// [`require_session`], which puts the [`CurrentUser`] into the request;
+/// without one it refuses. It runs before any extractor reads the body, so
+/// a refused upload never takes the upload slot.
+pub(crate) async fn require_perm(perm: Perm, req: Request, next: Next) -> Response {
+    let allowed = req
+        .extensions()
+        .get::<CurrentUser>()
+        .is_some_and(|c| services::access::can(&c.user, perm));
+    if allowed {
+        next.run(req).await
+    } else {
+        crate::error::AppError::NotFound.into_response()
+    }
+}
+
 /// Path and query of a same-origin `Referer`.
 pub(crate) fn referer_path(headers: &HeaderMap) -> Option<String> {
     let host = headers.get(header::HOST)?.to_str().ok()?;
@@ -196,6 +214,10 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
     ) {
         return true;
     }
+    // Members and their links change nothing the public blog shows.
+    if path == "/admin/users" || path.starts_with("/admin/users/") {
+        return true;
+    }
     let one_id = |rest: &str| !rest.is_empty() && !rest.contains('/');
     path.strip_prefix("/api/v1/posts/")
         .and_then(|rest| rest.strip_suffix("/autosave"))
@@ -260,6 +282,8 @@ mod tests {
             "/admin/posts/7/preview",
             "/admin/themes/upload",
             "/admin/themes/paper@1.0.0/preview",
+            "/admin/users/invite",
+            "/admin/users/3/lock",
         ] {
             assert!(keeps_page_cache(&Method::POST, path), "{path}");
         }

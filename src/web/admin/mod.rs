@@ -11,18 +11,23 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
 use crate::security::passwords::PasswordProblem;
-use crate::services::ServiceError;
+use crate::security::permissions::Perm;
+use crate::services::{ServiceError, access};
 use crate::web::extract::CurrentUser;
-use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, require_session};
+use crate::web::middleware::{
+    clear_page_cache, no_store, require_perm, require_same_origin, require_session,
+};
 
 mod assets;
 mod auth;
 mod backup;
 mod blog;
+mod csp;
 pub(crate) mod dashboard;
 mod errors;
 mod export;
 mod import;
+mod invite;
 mod media;
 mod more;
 mod notifications;
@@ -31,6 +36,7 @@ mod settings;
 mod setup;
 mod storage;
 mod themes;
+mod users;
 
 pub(crate) use posts::public_base;
 
@@ -40,7 +46,27 @@ pub(crate) use posts::public_base;
 /// handler set its own), in every mode.
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
 pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
+    // The routers only some roles reach, each behind its permission and
+    // refused with the admin 404 page. Mount a new one here.
+    let gated = Router::new()
+        .merge(gate(settings::admin_routes(), Perm::SettingsManage))
+        .merge(gate(settings::backup_routes(), Perm::BackupManage))
+        .merge(gate(backup::routes(), Perm::BackupManage))
+        .merge(
+            gate(backup::callback_routes(), Perm::BackupManage)
+                // Outside the gate: a refused callback drops the OAuth state too.
+                .route_layer(SetResponseHeaderLayer::appending(
+                    header::SET_COOKIE,
+                    crate::web::cookies::clear_drive_oauth_cookie(state.cfg.mode),
+                )),
+        )
+        .merge(gate(export::routes(), Perm::ExportDownload))
+        .merge(gate(blog::routes(), Perm::BlogManage))
+        .merge(gate(themes::routes(), Perm::BlogManage))
+        .merge(gate(storage::routes(), Perm::StorageManage))
+        .merge(gate(users::routes(), Perm::UserManage));
     let protected = Router::new()
+        .merge(gated)
         .merge(dashboard::routes())
         .merge(more::routes())
         .merge(notifications::routes())
@@ -48,11 +74,6 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
-        .merge(backup::routes())
-        .merge(export::routes())
-        .merge(blog::routes())
-        .merge(themes::routes())
-        .merge(storage::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.
@@ -62,6 +83,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(assets::routes())
         .merge(setup::routes())
         .merge(auth::public_routes())
+        .merge(invite::routes())
         // The wildcard in `errors` needs a non-empty rest, so the bare
         // trailing slash is handled here, with or without a session.
         .route(
@@ -84,12 +106,14 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
             header::HeaderName::from_static("x-robots-tag"),
             HeaderValue::from_static("noindex, nofollow"),
         ))
-        // A handler may set its own policy (the editor does); every other
-        // admin response gets this strict one.
-        .layer(SetResponseHeaderLayer::if_not_present(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
-        ))
+        // The admin policy (a handler's own, like the editor's, or the
+        // default) with scripts limited to the admin assets path.
+        .layer(from_fn_with_state(state.clone(), csp::apply))
+}
+
+/// `router` behind the permission check.
+fn gate(router: Router<AppState>, perm: Perm) -> Router<AppState> {
+    router.route_layer(from_fn(move |req, next| require_perm(perm, req, next)))
 }
 
 /// What one admin page needs to render.
@@ -127,9 +151,10 @@ pub(crate) async fn render_page(
     page: Page<'_>,
 ) -> Result<Html<String>, AppError> {
     let locale = locale_for(headers, page.user);
+    let can = |perm: Perm| page.user.is_some_and(|u| access::can(&u.user, perm));
     let unread = match page.user {
         // The bell is not worth failing the page for.
-        Some(_) => crate::services::notifications::unread_count(&state.db)
+        Some(u) => crate::services::notifications::unread_count(&state.db, &u.user)
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(%err, "cannot count unread notifications");
@@ -138,18 +163,30 @@ pub(crate) async fn render_page(
         None => 0,
     };
     // The disk share next to "Lưu trữ", from the cached reading (no disk
-    // access); shown from the warning level up.
+    // access); shown from the warning level up, to those who see Storage.
     let storage_nav = match page.user {
-        Some(_) => crate::services::storage::cached(&state.storage_parts())
-            .await
-            .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
-            .map(|snap| {
-                context! {
-                    percent => snap.disk.percent(),
-                    level => snap.level.code(),
-                }
-            }),
-        None => None,
+        Some(_) if can(Perm::StorageManage) => {
+            crate::services::storage::cached(&state.storage_parts())
+                .await
+                .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
+                .map(|snap| {
+                    context! {
+                        percent => snap.disk.percent(),
+                        level => snap.level.code(),
+                    }
+                })
+        }
+        _ => None,
+    };
+    // What the navigation and the pages offer (every route checks again).
+    let can = context! {
+        blog => can(Perm::BlogManage),
+        storage => can(Perm::StorageManage),
+        users => can(Perm::UserManage),
+        settings_admin => can(Perm::SettingsManage),
+        html => can(Perm::HtmlPostUpload),
+        purge => can(Perm::PostPurge),
+        all_posts => can(Perm::PostEditAny),
     };
     let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
     let user = page.user.map(|u| {
@@ -164,6 +201,7 @@ pub(crate) async fn render_page(
             display_name => &u.user.display_name,
             username => &u.user.username,
             initial => initial,
+            role => access::role(&u.user).code(),
         }
     });
     let html = state.admin.render(
@@ -173,6 +211,7 @@ pub(crate) async fn render_page(
             color_mode => color_mode,
             active => page.active,
             user => user,
+            can => can,
             csrf => page.csrf,
             unread => unread,
             storage_nav => storage_nav,

@@ -3,6 +3,8 @@
 //! the answer and raise `update.available` once per newer version.
 //! Off by default: nothing goes out until the switch is on.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -268,6 +270,7 @@ pub async fn check(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyhow::Res
             KIND,
             Severity::Info,
             &json!({ "version": version, "url": url }),
+            None,
             true,
             &channels,
         )
@@ -288,6 +291,7 @@ pub async fn check(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyhow::Res
 /// Switching it on forgets the last result, so the first check runs at
 /// the job's next tick (within 10 minutes).
 pub async fn set_enabled(db: &Db, actor: &User, on: bool) -> Result<(), ServiceError> {
+    access::require(actor, Perm::SettingsManage)?;
     let was = enabled(db).await?;
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     repo::settings::set(&mut *tx, UPDATE_CHECK_KEY, &on).await?;

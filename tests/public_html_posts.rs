@@ -481,7 +481,7 @@ async fn services_show_html_posts_and_keep_text_paths_away() {
     assert_eq!(feed[0].kind, "html");
 
     assert!(matches!(
-        posts::get_for_edit(&app.db, id).await,
+        posts::get_for_edit(&app.db, &admin_reader(), id).await,
         Err(ServiceError::NotFound)
     ));
     let content = r#"{"type":"doc","content":[]}"#;
@@ -572,7 +572,9 @@ async fn versions_store_word_count_and_excerpt() {
     )
     .await
     .unwrap();
-    let versions = html_posts::versions(&app.db, id).await.unwrap();
+    let versions = html_posts::versions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(versions[0].word_count, 5);
     assert_eq!(versions[0].excerpt, "Just a few words here");
     assert_eq!(versions[1].word_count, 452);

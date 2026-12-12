@@ -109,6 +109,7 @@ async fn raise_external(app: &TestApp) -> i64 {
         "disk.level",
         Severity::Critical,
         &json!({"level": "critical", "percent": 91, "free": 9 * GB}),
+        None,
         true,
         &channels,
     )

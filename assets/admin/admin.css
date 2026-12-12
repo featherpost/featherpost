@@ -1100,6 +1100,26 @@ button.button { cursor: pointer; font-family: inherit; }
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
+/* The author filter (who see every post) and the search, side by side. */
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.author-filter { display: flex; gap: 8px; margin: 0; }
+.author-filter.is-auto button[type=submit] { display: none; }
+.author-filter select {
+  height: 40px;
+  max-width: 220px;
+  padding-left: 12px;
+  border: 1px solid var(--button-border);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
 .search input {
   width: 260px;
   max-width: 100%;
@@ -1140,11 +1160,13 @@ button.button { cursor: pointer; font-family: inherit; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.cell-author,
 .cell-tags,
 .cell-updated {
   color: var(--muted);
   font-size: 13px;
 }
+.cell-author { white-space: nowrap; }
 .cell-updated { white-space: nowrap; }
 .chip {
   display: inline-block;
@@ -1233,6 +1255,8 @@ button.button { cursor: pointer; font-family: inherit; }
 @media (max-width: 640px) {
   .tabs { width: 100%; }
   .search, .search input { width: 100%; }
+  .list-filters, .author-filter { width: 100%; }
+  .author-filter select { flex: 1; max-width: none; min-width: 0; height: 44px; }
   .post-table, .post-table tbody { display: block; }
   .post-table thead { display: none; }
   .post-table tr {
@@ -1245,6 +1269,7 @@ button.button { cursor: pointer; font-family: inherit; }
   .post-table td { padding: 0; border: 0; }
   .cell-tags { grid-column: 1 / -1; }
   .cell-tags:empty { display: none; }
+  .cell-author { grid-column: 1 / -1; }
   .cell-status { grid-row: 2; }
   .cell-updated { grid-row: 2; justify-self: end; }
   .cell-actions {
@@ -1719,6 +1744,10 @@ button.button { cursor: pointer; font-family: inherit; }
   font-weight: 600;
 }
 .list-label .nav-level { margin-left: 6px; }
+/* Pending invites beside "Thành viên" in the phone menu. */
+.nav-count { background: var(--chip-bg); color: var(--chip-text); }
+/* Why the phone menu has fewer entries for editors and authors. */
+.more-note { margin: 0; font-size: 13px; text-align: center; }
 .recent { padding: 18px 20px; }
 .recent-head {
   display: flex;
@@ -3289,4 +3318,189 @@ code.system-note { background: transparent; padding: 0; }
   .history-table .cell-took { grid-column: 2 / 4; grid-row: 2; font-size: 13px; text-align: left; }
   .history-table .cell-took:not(:empty)::before { content: "\00a0·\00a0"; }
   .history-table .cell-details { grid-column: 1 / -1; grid-row: 3; font-size: 13px; }
+}
+
+/* Members (Thành viên): the table on wide screens, a list of people on
+   phones; dialogs and the person sheet are drawn over the list. */
+.members-title { display: flex; flex-direction: column; gap: 4px; }
+.member { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.member-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.member-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.member-name strong { overflow-wrap: anywhere; }
+.member-handle,
+.member-meta { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.member-role { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.member-role .hint { font-size: 12px; }
+.members-table tr.is-locked .member,
+.members-list .is-locked { opacity: 0.75; }
+.role-form { display: flex; align-items: center; gap: 8px; margin: 0; }
+.role-form select {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--button-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.row-menu { position: relative; }
+.row-menu summary { list-style: none; }
+.row-menu summary::-webkit-details-marker { display: none; }
+.row-menu[open] summary { background: var(--selected); }
+.row-menu-body {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(21 23 28 / 12%);
+  white-space: normal;
+}
+.row-menu-body form { margin: 0; }
+.row-menu-body .hint { margin: 6px 8px 4px; font-size: 12px; }
+.row-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.row-menu-item:hover { background: var(--selected); }
+.row-menu-item.action-danger { color: var(--danger); }
+.members-list { display: none; }
+.members-pending h2,
+.members-roles h2 { margin: 0 0 12px; font-size: 16px; }
+.pending-list { margin: 0 0 12px; padding: 0; list-style: none; }
+.pending-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--divider);
+}
+.pending-actions { display: flex; align-items: center; gap: 12px; }
+.pending-actions form { margin: 0; }
+.role-rows { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.role-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; font-size: 14px; }
+.role-row dt { font-weight: 600; }
+.role-row dd { margin: 0; color: var(--text-2); }
+.members-roles-short { display: none; }
+.members-foot { font-size: 13px; }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.overlay-backdrop { position: absolute; inset: 0; background: rgb(21 23 28 / 45%); }
+.dialog-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  box-shadow: 0 16px 48px rgb(21 23 28 / 20%);
+}
+.dialog-head { display: flex; align-items: center; gap: 8px; }
+.dialog-head h2 { margin: 0; font-size: 18px; }
+.dialog-back { display: none; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.link-field { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.link-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.link-actions:not(:has(button:not([hidden]))) { display: none; }
+.link-email-form { display: flex; flex-direction: column; gap: 12px; }
+.link-email-form .button { align-self: flex-start; }
+.link-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sheet-handle { display: none; }
+.sheet-actions { padding: 0; }
+.sheet-actions form { margin: 0; }
+.sheet-actions form + form { border-top: 1px solid var(--divider); }
+.sheet-actions .row-menu-item { min-height: 48px; padding: 0 16px; border-radius: 0; }
+.sheet-actions a.row-menu-item { text-decoration: none; }
+.sheet-actions form + a.row-menu-item { border-top: 1px solid var(--divider); }
+.sheet-confirm p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.sheet-confirm .purge-actions { justify-content: flex-end; }
+.sheet-confirm .purge-actions form { margin: 0; }
+body.has-sheet { overflow: hidden; }
+
+@media (max-width: 767px) {
+  .members-table { display: none; }
+  .members-list { display: block; margin: 0; padding: 0; list-style: none; }
+  .members-list li + li { border-top: 1px solid var(--divider); }
+  .member-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 64px;
+    padding: 10px 16px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .member-row .member-text { flex: 1; }
+  .members-invite { width: 44px; min-height: 44px; padding: 0; }
+  .members-invite-text { display: none; }
+  .members-roles { display: none; }
+  .members-roles-short { display: block; padding: 0 16px; border-top: 1px solid var(--border); }
+  .members-roles-short .disclosure-body { margin: 0; font-size: 14px; color: var(--text-2); }
+  .pending-row { flex-direction: column; align-items: flex-start; }
+
+  /* Dialogs fill the screen; the person sheet rises from the bottom. */
+  .overlay { padding: 0; align-items: stretch; }
+  .dialog-card {
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .dialog-back { display: inline-flex; padding: 0 6px; }
+  .dialog-cancel { display: none; }
+  .dialog-actions { margin-top: auto; }
+  .dialog-actions .button { flex: 1; min-height: 48px; }
+  .overlay.is-sheet { align-items: flex-end; }
+  .overlay.is-sheet .dialog-card {
+    max-height: 85vh;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+  }
+  .sheet-handle {
+    display: block;
+    align-self: center;
+    width: 40px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--button-border);
+  }
+  .dialog-card .field input { font-size: 16px; }
 }

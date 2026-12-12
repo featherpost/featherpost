@@ -9,7 +9,8 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::services::{ServiceError, posts};
+use crate::security::permissions::Perm;
+use crate::services::{ServiceError, access, posts};
 use crate::web::admin::{Page, render_page};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 use crate::web::middleware::referer_path;
@@ -110,7 +111,9 @@ pub(crate) async fn confirm_purge(
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
     // Any kind of post: an HTML post has no revision to read the title from.
-    let post = posts::get(&state.db, id).await?;
+    let post = posts::get(&state.db, &current.user, id).await?;
+    // Who may not purge does not see the page either.
+    access::require(&current.user, Perm::PostPurge)?;
     if post.deleted_at.is_none() {
         return Err(AppError::NotFound);
     }

@@ -39,7 +39,9 @@ async fn create_returns_id_and_edit_url() {
     let v = json_of(&reply);
     let id = v["id"].as_i64().unwrap();
     assert_eq!(v["edit_url"], format!("/admin/posts/{id}/edit"));
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.status, "draft");
     // The editor compares it with the page's after a form save.
     assert_eq!(v["revision_id"], json!(ed.post.current_revision_id));
@@ -52,7 +54,7 @@ async fn autosave_returns_saved_at() {
     let id = json_of(&api_post(&app, HOST, "/api/v1/posts", &cookie, "").await)["id"]
         .as_i64()
         .unwrap();
-    let before = posts::get_for_edit(&app.db, id)
+    let before = posts::get_for_edit(&app.db, &admin_reader(), id)
         .await
         .unwrap()
         .post
@@ -66,7 +68,9 @@ async fn autosave_returns_saved_at() {
         saved.parse::<jiff::Timestamp>().is_ok(),
         "not RFC 3339: {saved}"
     );
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.autosave.unwrap().body_text, "hello");
     assert_eq!(ed.post.current_revision_id, before);
 }

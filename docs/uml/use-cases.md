@@ -8,7 +8,8 @@ Requirements IDs (R1–R8) refer to [system design §2](../system-design.md#2-re
 |-------|-----|-------|
 | Reader | anonymous visitor of the public blog | v0.1 |
 | Administrator | owner of the blog; full access | v0.1 |
-| Editor, Author | additional accounts with limited rights | v0.4 |
+| Editor | additional account: edits, publishes and purges anybody's posts, uploads HTML posts, manages images and tags (impl.) | v0.4 |
+| Author | additional account: writes, publishes and trashes their own posts, imports Markdown, uploads images (impl.) | v0.4 |
 | Operator | person who installs and upgrades the server (often the administrator) | v0.1 |
 | Scheduler | the app's own background jobs, acting on time | v0.1 |
 | Google | OIDC identity provider | v0.1 (optional) |
@@ -40,7 +41,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     admin((Administrator))
-    editor((Editor / Author<br/>v0.4))
+    editor((Editor<br/>impl.))
+    author((Author<br/>impl.))
     scheduler((Scheduler))
     subgraph content["Featherpost: admin, content"]
         write([Write a rich-text post])
@@ -58,11 +60,21 @@ flowchart LR
     admin --> trash
     admin --> revisions
     editor --> write
+    editor --> importf
     editor --> publish
+    editor --> media
+    editor --> trash
+    editor --> revisions
+    author --> write
+    author --> importf
+    author --> publish
+    author --> media
     scheduler --> publish
     write -. includes .-> autosave
     importf -. creates a draft for .-> write
 ```
+
+An editor acts on everybody's posts and images and may upload HTML posts; an author acts on their own posts only (Markdown imports, no HTML posts), uses every image of the library but deletes only their own, and may restore their trashed posts but not purge them. Permissions: [security §4.4](../security.md#44-authorization).
 
 ## 4. Administrator: site and operations
 
@@ -81,8 +93,16 @@ flowchart LR
         storage([Watch storage and clean up])
         notify([Receive notifications])
         audit([Read the audit log])
-        users([Manage users<br/>v0.4])
+        users([Manage members: invite, role, lock, reset link<br/>impl.])
+        join([Join through an invite link<br/>impl.])
+        account([Manage own account<br/>impl.])
     end
+    member((Editor / Author<br/>impl.))
+    member --> join
+    member --> signin
+    member --> account
+    member --> notify
+    admin --> account
     operator --> setup
     admin --> signin
     admin --> theme

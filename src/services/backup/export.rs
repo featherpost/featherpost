@@ -8,6 +8,8 @@
 //! goes away or takes nothing for the stall limit cancels the export. The
 //! backup chain and its bookkeeping are never touched.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
@@ -103,6 +105,9 @@ pub struct ExportJob {
 /// database copy and one pack (`Err(DiskFull)`); a refused export leaves no
 /// run row. Writes the audit row `backup.export`.
 pub async fn begin(parts: &BackupParts<'_>, actor: &User) -> Result<ExportJob, BackupError> {
+    if !access::can(actor, Perm::ExportDownload) {
+        return Err(BackupError::NotFound);
+    }
     let cfg = parts.cfg;
     run::passphrase(cfg)?;
     let db_size = std::fs::metadata(&cfg.database_path)?.len();

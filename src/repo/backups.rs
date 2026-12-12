@@ -670,6 +670,35 @@ mod tests {
             .unwrap()
     }
 
+    /// `users_content_update` names its columns by hand: every `users`
+    /// column but `last_login_at` must be in it, or a change to a new
+    /// column would not count as content for the backup job.
+    #[tokio::test]
+    async fn users_trigger_watches_every_column_but_last_login() {
+        let (_dir, db) = test_db().await;
+        let sql: String = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'users_content_update'",
+        )
+        .fetch_one(&db.read)
+        .await
+        .unwrap();
+        let start = sql.find("UPDATE OF").expect("UPDATE OF") + "UPDATE OF".len();
+        let end = sql.find(" ON users").expect("ON users");
+        let mut watched: Vec<String> = sql[start..end]
+            .split(',')
+            .map(|c| c.trim().to_string())
+            .collect();
+        watched.sort();
+        let mut columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('users')")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        columns.retain(|c| c != "last_login_at");
+        columns.sort();
+        assert_eq!(watched, columns);
+    }
+
     #[tokio::test]
     async fn counter_bumps_on_content_tables() {
         let (_dir, db) = test_db().await;
@@ -787,7 +816,7 @@ mod tests {
         .execute(&db.write)
         .await
         .unwrap();
-        notifications::insert(&db.write, "x.y", "info", &serde_json::json!({}))
+        notifications::insert(&db.write, "x.y", "info", &serde_json::json!({}), None)
             .await
             .unwrap();
         assert_eq!(seq(&db).await, before);

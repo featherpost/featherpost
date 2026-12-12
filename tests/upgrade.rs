@@ -49,13 +49,27 @@ async fn every_release_fixture_upgrades_and_renders() {
         let tags: Vec<&str> = post.tags.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(tags, ["Hà Nội", "rust"], "{name}");
 
+        // An administrator in memory: sees every post.
+        let reader = featherpost::services::users::User {
+            id: 0,
+            username: "reader".to_string(),
+            display_name: "Reader".to_string(),
+            password_hash: None,
+            role: "admin".to_string(),
+            locale: None,
+            color_mode: "system".to_string(),
+            disabled_at: None,
+            last_login_at: None,
+        };
         for (filter, label) in [
             (AdminFilter::Published, "published"),
             (AdminFilter::Drafts, "draft"),
             (AdminFilter::Scheduled, "scheduled"),
             (AdminFilter::Trash, "trash"),
         ] {
-            let page = posts::list_admin(&db, filter, 1, 50).await.unwrap();
+            let page = posts::list_admin(&db, &reader, filter, posts::AuthorFilter::Any, 1, 50)
+                .await
+                .unwrap();
             assert_eq!(page.total, 1, "{name}: {label} count");
         }
 

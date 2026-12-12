@@ -1,6 +1,8 @@
 //! What the admin does by hand: connect Google Drive (the consent link,
 //! then the callback's code), disconnect it, and ask for a backup now.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use crate::config::DeployMode;
 use crate::repo;
 use crate::security::rate_limit::RateLimiter;
 use crate::security::tokens;
+use crate::services::ServiceError;
 use crate::services::users::User;
 
 /// The callback's path; Google sends the browser back there.
@@ -105,6 +108,9 @@ pub async fn finish_connect(
     redirect: &str,
     now: Timestamp,
 ) -> Result<(), BackupError> {
+    if !access::can(actor, Perm::BackupManage) {
+        return Err(BackupError::NotFound);
+    }
     let client = parts
         .cfg
         .backup
@@ -175,14 +181,17 @@ async fn record_connect(parts: &BackupParts<'_>, actor: &User) -> anyhow::Result
 pub async fn disconnect_detached<S: BackupSource + Send + Sync + 'static>(
     source: S,
     actor: User,
-) -> anyhow::Result<()> {
-    tokio::spawn(async move { disconnect(&source.backup_parts(), &actor).await }).await?
+) -> Result<(), ServiceError> {
+    tokio::spawn(async move { disconnect(&source.backup_parts(), &actor).await })
+        .await
+        .map_err(anyhow::Error::from)?
 }
 
 /// Ask Google to forget the refresh token (a failure is ignored), delete
 /// `drive.json` and audit `backup.drive_disconnected`. Backups already on
 /// Drive stay there.
-pub async fn disconnect(parts: &BackupParts<'_>, actor: &User) -> anyhow::Result<()> {
+pub async fn disconnect(parts: &BackupParts<'_>, actor: &User) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BackupManage)?;
     let ep = parts.drive.clone();
     let secrets_dir = parts.cfg.secrets_dir();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
@@ -192,7 +201,8 @@ pub async fn disconnect(parts: &BackupParts<'_>, actor: &User) -> anyhow::Result
         }
         drive::delete_token(&secrets_dir)
     })
-    .await??;
+    .await
+    .map_err(anyhow::Error::from)??;
     repo::audit::insert(
         &parts.db.write,
         Some(actor.id),
@@ -238,7 +248,8 @@ pub async fn request_run(
     parts: &BackupParts<'_>,
     limiter: &RateLimiter,
     actor: &User,
-) -> anyhow::Result<RunRequest> {
+) -> Result<RunRequest, ServiceError> {
+    access::require(actor, Perm::BackupManage)?;
     if super::usable(parts).is_empty() {
         return Ok(RunRequest::NoDestination);
     }

@@ -32,12 +32,18 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/backup/drive/connect",
             get(to_section).post(start),
         )
-        .route(connect::CALLBACK_PATH, get(callback))
         .route(
             "/admin/settings/backup/drive/disconnect",
             get(to_section).post(disconnect),
         )
         .route("/admin/backup/run", get(progress).post(run_now))
+}
+
+/// Google's redirect back, on its own so [`super::routes`] can clear the
+/// OAuth cookie outside the permission gate: every answer drops it, the
+/// refused 404 included.
+pub(crate) fn callback_routes() -> Router<AppState> {
+    Router::new().route(connect::CALLBACK_PATH, get(callback))
 }
 
 #[derive(Deserialize)]
@@ -99,8 +105,8 @@ async fn start(
 
 /// `GET …/drive/callback`: Google's redirect back. The state must match
 /// the signed cookie; the code is then traded and the connection saved.
-/// Every answer goes back to the section and clears the cookie; the code
-/// and tokens are never shown.
+/// Every answer goes back to the section (the cookie is cleared by the
+/// layer of [`callback_routes`]); the code and tokens are never shown.
 async fn callback(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -135,6 +141,7 @@ async fn callback(
                 .await;
                 match finished {
                     Ok(()) => Redirect::to(&format!("{SECTION}?saved=drive_connected")),
+                    Err(backup::BackupError::NotFound) => return Err(AppError::NotFound),
                     Err(err) => {
                         tracing::warn!(code = err.code(), "Google Drive connect failed");
                         failed(err.code())
@@ -143,12 +150,7 @@ async fn callback(
             }
         },
     };
-    let mut res = to.into_response();
-    res.headers_mut().append(
-        header::SET_COOKIE,
-        cookies::clear_drive_oauth_cookie(state.cfg.mode),
-    );
-    Ok(res)
+    Ok(to.into_response())
 }
 
 /// `POST …/drive/disconnect`.
@@ -157,9 +159,7 @@ async fn disconnect(
     Extension(current): Extension<CurrentUser>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    connect::disconnect_detached(state.clone(), current.user.clone())
-        .await
-        .map_err(AppError::Internal)?;
+    connect::disconnect_detached(state.clone(), current.user.clone()).await?;
     Ok(Redirect::to(&format!("{SECTION}?saved=drive_disconnected")).into_response())
 }
 
@@ -188,9 +188,7 @@ async fn run_now(
         .into_iter()
         .find(|page| form.return_to.as_deref() == Some(*page))
         .unwrap_or(SECTION);
-    let asked = connect::request_run(&state.backup_parts(), &state.limiter, &current.user)
-        .await
-        .map_err(AppError::Internal)?;
+    let asked = connect::request_run(&state.backup_parts(), &state.limiter, &current.user).await?;
     Ok(Redirect::to(&format!("{back}?notice={}", asked.code())).into_response())
 }
 
@@ -628,23 +626,28 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
 /// Storage › Backup history: the summary, one page of runs and the pager.
 pub(super) async fn history_context(
     state: &AppState,
+    current: &CurrentUser,
     locale: Locale,
     page: u32,
-) -> anyhow::Result<Value> {
+) -> Result<Value, AppError> {
     let parts = state.backup_parts();
     let now = Timestamp::now();
-    let status = backup::status(&parts, now, None).await?;
-    let progress = connect::progress(&parts).await?;
+    let status = backup::status(&parts, now, None)
+        .await
+        .map_err(AppError::Internal)?;
+    let progress = connect::progress(&parts)
+        .await
+        .map_err(AppError::Internal)?;
     let site = services::settings::site(&state.db).await?;
     let tz = &site.timezone;
     let mut page = page.max(1);
-    let (mut runs, total) = backup::history(&state.db, page).await?;
+    let (mut runs, total) = backup::history(&state.db, &current.user, page).await?;
     let per_page = i64::from(backup::HISTORY_PER_PAGE);
     let pages = (total + per_page - 1) / per_page;
     // Past the end: the last page.
     if pages > 0 && i64::from(page) > pages {
         page = u32::try_from(pages).unwrap_or(u32::MAX);
-        runs = backup::history(&state.db, page).await?.0;
+        runs = backup::history(&state.db, &current.user, page).await?.0;
     }
     let rows: Vec<Value> = runs
         .iter()

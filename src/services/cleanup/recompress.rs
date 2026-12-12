@@ -218,7 +218,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             }
             Head::Fits(..) | Head::Not => continue,
         };
-        let (used_by, _) = library::used_by(db, row.id, USED_BY_MAX).await?;
+        let (used_by, _) = library::used_by(db, None, row.id, USED_BY_MAX).await?;
         items.push(Item {
             key: row.id.to_string(),
             thumb: Some(thumb(&row)),

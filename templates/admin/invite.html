@@ -1,0 +1,48 @@
+{% extends "auth_layout.html" %}
+{#- Joining with an invite link. Every dead link shows the same page. -#}
+{% block title %}{{ t("invite.title") }}{% endblock %}
+{% block content %}
+{%- if dead is defined %}
+<div class="card form">
+<div class="form-head">
+<h1>{{ t("invite.dead") }}</h1>
+<p class="muted">{{ t("invite.dead_hint") }}</p>
+</div>
+</div>
+{%- elif locked_minutes is defined %}
+<div class="card form">
+<p class="alert" role="alert">{{ t("login.locked", minutes=locked_minutes) }}</p>
+</div>
+{%- else %}
+<form class="card form" method="post" action="{{ action }}">
+<div class="form-head">
+<span class="chip">{{ t("invite.badge", role=t(role_key)) }}</span>
+<h1>{{ t("invite.heading", site=site_title) }}</h1>
+<p class="muted">{{ t(intro_key, name=invited_by) }}</p>
+</div>
+{% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="field">
+<label for="display_name">{{ t("form.display_name") }}</label>
+<input id="display_name" name="display_name" autocomplete="name" required maxlength="80" value="{{ display_name }}" aria-describedby="display-name-hint">
+<span class="hint" id="display-name-hint">{{ t("invite.display_name_hint") }}</span>
+</div>
+<div class="field">
+<label for="username">{{ t("form.username") }}</label>
+<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._@\-]+" value="{{ username or '' }}" aria-describedby="username-hint">
+<span class="hint" id="username-hint">{{ t("form.username_hint") }}</span>
+</div>
+<div class="field">
+<label for="password">{{ t("form.password") }}</label>
+<input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" aria-describedby="password-hint">
+<span class="hint" id="password-hint">{{ t("form.password_hint") }}</span>
+</div>
+<div class="field">
+<label for="password_confirm">{{ t("form.password_confirm") }}</label>
+<input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="12">
+</div>
+<button class="button button-primary button-block" type="submit">{{ t("invite.submit") }}</button>
+<p class="help">{{ t("invite.expires", expires=expires) }}</p>
+</form>
+{%- endif %}
+{% endblock %}

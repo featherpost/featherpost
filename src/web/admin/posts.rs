@@ -13,9 +13,13 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
+use crate::security::permissions::Perm;
 use crate::security::preview;
-use crate::services::posts::{self, AdminFilter, PostListItem};
+use crate::services::posts::{self, AdminFilter, AuthorFilter, PostListItem};
+use crate::services::{access, accounts};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::middleware::require_perm;
+use axum::middleware::from_fn;
 
 mod editor;
 mod html;
@@ -32,12 +36,20 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/posts/html/new",
             get(html::new_page)
                 .post(html::create)
-                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT))
+                // Before the upload slot is taken and the body read.
+                .route_layer(from_fn(|req, next| {
+                    require_perm(Perm::HtmlPostUpload, req, next)
+                })),
         )
         .route("/admin/posts/{id}/html", get(html::show).post(html::save))
         .route(
             "/admin/posts/{id}/html/versions",
-            post(html::upload_version).layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+            post(html::upload_version)
+                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT))
+                .route_layer(from_fn(|req, next| {
+                    require_perm(Perm::HtmlPostUpload, req, next)
+                })),
         )
         .route(
             "/admin/posts/{id}/html/versions/{version}/current",
@@ -70,6 +82,22 @@ struct ListQuery {
     notice: Option<String>,
     /// The post the notice is about (for the Undo form); numeric or ignored.
     post: Option<String>,
+    /// `mine` or the ID of an account; anything else, an unknown ID
+    /// included, shows everybody's posts (an author only ever sees their own).
+    author: Option<String>,
+}
+
+/// The `author` query value as a filter.
+fn author_filter(value: Option<&str>) -> AuthorFilter {
+    match value.map(str::trim) {
+        Some("mine") => AuthorFilter::Mine,
+        Some(id) => id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map_or(AuthorFilter::Any, AuthorFilter::User),
+        None => AuthorFilter::Any,
+    }
 }
 
 /// The tabs, in display order: query value, catalog key, filter.
@@ -119,6 +147,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
         updated_date => updated_date,
         view_url => view_url,
         html => item.kind == "html",
+        author_name => item.author_name,
         // Built from a number: nothing to escape (minijinja would escape `/`).
         edit_url => Value::from_safe_string(edit_url),
     }
@@ -137,11 +166,12 @@ pub(crate) fn public_base(state: &AppState) -> String {
 /// browser to the public host. Saves nothing; the form carries only `_csrf`.
 async fn preview(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
     // Unknown and trashed posts get no link.
-    posts::check_previewable(&state.db, id).await?;
+    posts::check_previewable(&state.db, &current.user, id).await?;
     let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
     let token = preview::sign(&state.preview_key, id, expires_at);
     Ok(Redirect::to(&format!(
@@ -150,8 +180,17 @@ async fn preview(
     )))
 }
 
-/// A list URL for a tab, search text and page.
-fn list_url(status: &str, q: &str, page: u32) -> String {
+/// The `author` query value of a filter (`None` for everybody's posts).
+fn author_value(author: AuthorFilter) -> Option<String> {
+    match author {
+        AuthorFilter::Any => None,
+        AuthorFilter::Mine => Some("mine".to_string()),
+        AuthorFilter::User(id) => Some(id.to_string()),
+    }
+}
+
+/// A list URL for a tab, search text, page and author filter.
+fn list_url(status: &str, q: &str, page: u32, author: AuthorFilter) -> String {
     let mut pairs: Vec<(&str, String)> = Vec::new();
     if status != "all" {
         pairs.push(("status", status.to_string()));
@@ -161,6 +200,9 @@ fn list_url(status: &str, q: &str, page: u32) -> String {
     }
     if page > 1 {
         pairs.push(("page", page.to_string()));
+    }
+    if let Some(value) = author_value(author) {
+        pairs.push(("author", value));
     }
     let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
     if query.is_empty() {
@@ -193,13 +235,27 @@ async fn list(
         .unwrap_or(1)
         .max(1);
 
+    // Those who see only their own posts have no filter to keep.
+    let all_posts = access::can(&current.user, Perm::PostEditAny);
+    let people = if all_posts {
+        accounts::post_authors(&state.db, &current.user).await?
+    } else {
+        Vec::new()
+    };
+    let author = match author_filter(query.author.as_deref()) {
+        _ if !all_posts => AuthorFilter::Any,
+        // No such account: everybody's posts, and the value is dropped from
+        // every link, so the list and the filter agree.
+        AuthorFilter::User(id) if !people.iter().any(|p| p.id == id) => AuthorFilter::Any,
+        author => author,
+    };
     let fetch = |page_no| {
-        let (db, q) = (&state.db, &q);
+        let (db, actor, q) = (&state.db, &current.user, &q);
         async move {
             if q.is_empty() {
-                posts::list_admin(db, filter, page_no, PER_PAGE).await
+                posts::list_admin(db, actor, filter, author, page_no, PER_PAGE).await
             } else {
-                posts::search_admin(db, q, page_no, PER_PAGE).await
+                posts::search_admin(db, actor, q, author, page_no, PER_PAGE).await
             }
         }
     };
@@ -225,11 +281,39 @@ async fn list(
         .map(|(name, key, _)| {
             context! {
                 key => *key,
-                href => list_url(name, "", 1),
+                href => list_url(name, "", 1, author),
                 current => *name == status,
             }
         })
         .collect();
+
+    // The author filter's choices: everybody, mine, then each person.
+    let authors: Option<Vec<Value>> = if all_posts {
+        let locale = super::locale_for(&headers, Some(&current));
+        let selected = author_value(author).unwrap_or_default();
+        let mut choices = vec![
+            (String::new(), super::text(locale, "posts.author_any")),
+            ("mine".to_string(), super::text(locale, "posts.author_mine")),
+        ];
+        choices.extend(people.into_iter().map(|p| {
+            let label = if p.locked {
+                super::text(locale, "posts.author_locked").replace("{name}", &p.display_name)
+            } else {
+                p.display_name
+            };
+            (p.id.to_string(), label)
+        }));
+        Some(
+            choices
+                .into_iter()
+                .map(|(value, label)| {
+                    context! { selected => value == selected, value => value, label => label }
+                })
+                .collect(),
+        )
+    } else {
+        None
+    };
 
     let notice = query.notice.as_deref().and_then(trash::notice_key);
     let undo_id = match (query.notice.as_deref(), query.post.as_deref()) {
@@ -249,11 +333,13 @@ async fn list(
             status_tabs => tabs,
             status => status,
             q => &q,
+            authors => authors,
+            author => author_value(author),
             first => first,
             last => last,
             total => total,
-            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1)),
-            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1)),
+            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1, author)),
+            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1, author)),
         },
     };
     super::render_page(&state, &headers, page).await

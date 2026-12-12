@@ -18,8 +18,9 @@ use super::{public_base, status_key};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
-use crate::services::ServiceError;
+use crate::security::permissions::Perm;
 use crate::services::html_posts::{self, DisplayMode, HTML_ZIP_MAX, HtmlMeta, HtmlPost};
+use crate::services::{ServiceError, access};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
@@ -80,6 +81,7 @@ pub(crate) async fn new_page(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    access::require(&current.user, Perm::HtmlPostUpload)?;
     let ctx = Ctx {
         state: &state,
         headers: &headers,
@@ -98,6 +100,8 @@ pub(crate) async fn create(
     headers: HeaderMap,
     mut upload: CsrfUpload<HtmlUpload>,
 ) -> Result<Response, AppError> {
+    // The service refuses too; this also keeps the form page from showing.
+    access::require(&current.user, Perm::HtmlPostUpload)?;
     let ctx = Ctx {
         state: &state,
         headers: &headers,
@@ -163,7 +167,7 @@ pub(crate) async fn show(
         current: &current,
         csrf: &csrf,
     };
-    let stored = html_posts::get(&state.db, id).await?;
+    let stored = html_posts::get(&state.db, &current.user, id).await?;
     let mut view = View::stored(stored);
     view.saved = query.saved.as_deref().and_then(page_saved_key);
     view.notice = query.notice.as_deref().and_then(notice_key);
@@ -248,7 +252,7 @@ pub(crate) async fn upload_version(
         csrf: &csrf,
     };
     if let Some(percent) = upload.disk_full {
-        let mut view = View::stored(html_posts::get(&state.db, id).await?);
+        let mut view = View::stored(html_posts::get(&state.db, &current.user, id).await?);
         view.version_error = Some(disk_full_text(ctx.locale(), percent));
         view.version_disk_full = true;
         return render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await;
@@ -274,7 +278,7 @@ pub(crate) async fn upload_version(
             Err(err) => return Err(err.into()),
         },
     };
-    let mut view = View::stored(html_posts::get(&state.db, id).await?);
+    let mut view = View::stored(html_posts::get(&state.db, &current.user, id).await?);
     view.version_error = Some(error);
     render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await
 }
@@ -321,7 +325,7 @@ async fn rerender(
     form: &MetaForm,
     errors: FieldErrors,
 ) -> Result<Response, AppError> {
-    let mut view = View::stored(html_posts::get(&ctx.state.db, id).await?);
+    let mut view = View::stored(html_posts::get(&ctx.state.db, &ctx.current.user, id).await?);
     view.title.clone_from(&form.title);
     view.summary.clone_from(&form.summary);
     view.slug.clone_from(&form.slug);

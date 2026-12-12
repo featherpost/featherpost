@@ -400,11 +400,13 @@ async fn render_delete(
     id: i64,
     status: StatusCode,
 ) -> Result<Response, AppError> {
+    // An image the user may not delete has no delete page either.
     let row = library::get(&state.db, id)
         .await
         .map_err(AppError::Internal)?
+        .filter(|row| library::may_manage(&current.user, row.uploaded_by))
         .ok_or(AppError::NotFound)?;
-    let (used_by, more) = used_by(state, id).await?;
+    let (used_by, more) = used_by(state, current, id).await?;
     let page = super::Page {
         template: "media_delete.html",
         active: "media",
@@ -428,9 +430,14 @@ async fn render_delete(
     Ok(csrf.attach((status, html).into_response()))
 }
 
-/// The posts using image `id` for the template, and how many more there are.
-async fn used_by(state: &AppState, id: i64) -> Result<(Vec<Value>, i64), AppError> {
-    let (posts, total) = library::used_by(&state.db, id, library::USED_BY_MAX)
+/// The posts using image `id` that `current` may see, for the template,
+/// and how many more of those there are.
+async fn used_by(
+    state: &AppState,
+    current: &CurrentUser,
+    id: i64,
+) -> Result<(Vec<Value>, i64), AppError> {
+    let (posts, total) = library::used_by(&state.db, Some(&current.user), id, library::USED_BY_MAX)
         .await
         .map_err(AppError::Internal)?;
     let more = total - i64::try_from(posts.len()).unwrap_or(0);
@@ -559,7 +566,7 @@ async fn render(
 
     // Choosing a cover: the post must exist and not be in the trash.
     let pick = match spot.pick {
-        Some(id) => match posts::get(&state.db, id).await {
+        Some(id) => match posts::get(&state.db, &current.user, id).await {
             Ok(post) if post.deleted_at.is_none() => Some(post),
             Ok(_) | Err(ServiceError::NotFound) => None,
             Err(err) => return Err(err.into()),
@@ -588,7 +595,7 @@ async fn render(
     };
     let details = match &selected {
         Some(row) => {
-            let (used_by, more) = used_by(state, row.id).await?;
+            let (used_by, more) = used_by(state, current, row.id).await?;
             let (variants_key, variants_n, warning) = variants_state(row);
             let (alt, alt_error) = match &extras.alt_error {
                 Some((sent, key)) => (sent.as_str(), Some(*key)),

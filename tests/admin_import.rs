@@ -431,7 +431,13 @@ async fn missing_images_can_be_added_and_confirm_opens_the_editor_with_a_notice(
     assert!(body.contains("Imported: 2 images stored."), "{body}");
     let body = unescape(&body);
     assert!(body.contains(r#""src": "/media/"#), "{body}");
-    assert_eq!(posts::get(&app.db, id).await.unwrap().status, "draft");
+    assert_eq!(
+        posts::get(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .status,
+        "draft"
+    );
 
     // Confirm again: the same post.
     let again = post(&app, &cookie, &format!("{report}/confirm"), &[]).await;
@@ -441,9 +447,16 @@ async fn missing_images_can_be_added_and_confirm_opens_the_editor_with_a_notice(
     let reply = page(&app, &cookie, &report).await;
     assert_eq!(reply.0, StatusCode::SEE_OTHER);
     assert_eq!(location(&reply), format!("/admin/posts/{id}/edit"));
-    let list = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
-        .await
-        .unwrap();
+    let list = posts::list_admin(
+        &app.db,
+        &admin_reader(),
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        20,
+    )
+    .await
+    .unwrap();
     assert_eq!(list.total, 1);
 }
 
@@ -749,4 +762,63 @@ async fn a_full_disk_refuses_import_uploads() {
     );
     // No import session was opened.
     assert!(!body.contains("/cancel"), "{body}");
+}
+
+#[tokio::test]
+async fn author_import_skips_html_entries() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let refused = "Authors cannot import HTML posts yet";
+
+    // A single HTML file: refused on step 1.
+    let page_html = b"<html><head><title>Map</title></head><body><p>Hi</p></body></html>";
+    let reply = upload_to(&app, &cookie, "/admin/import", "map.html", page_html).await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+    assert!(reply.2.contains(refused), "{}", reply.2);
+    // A zip with only HTML: refused too.
+    let only_html = zip(&[("index.html", page_html.as_slice())]);
+    let reply = upload_to(&app, &cookie, "/admin/import", "map.zip", &only_html).await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+    assert!(reply.2.contains(refused), "{}", reply.2);
+
+    // A zip with both: the Markdown entry is chosen, the HTML one reported.
+    let mixed = zip(&[
+        ("index.html", page_html.as_slice()),
+        ("post.md", b"# From Markdown\n\nText.\n"),
+    ]);
+    let report = start(&app, &cookie, "mixed.zip", &mixed).await;
+    let (_, _, body) = page(&app, &cookie, &report).await;
+    assert!(body.contains("From Markdown"), "{body}");
+    assert!(body.contains(refused), "{body}");
+    // Choosing the HTML entry is refused and changes nothing.
+    let reply = post(
+        &app,
+        &cookie,
+        &format!("{report}/entry"),
+        &[("entry", "index.html")],
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+    assert!(reply.2.contains(refused), "{}", reply.2);
+    let reply = post(&app, &cookie, &format!("{report}/confirm"), &[]).await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    let to = location(&reply).to_string();
+    assert!(to.contains("/edit?saved=imported"), "{to}");
+    let author = featherpost::repo::users::find_by_username(&app.db.read, "author@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    let page = posts::list_admin(
+        &app.db,
+        &author,
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        50,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].kind, "text");
+    assert_eq!(page.items[0].title, "From Markdown");
 }

@@ -1,5 +1,6 @@
 //! SQL queries, one file per aggregate. The only module that contains SQL.
 
+pub mod account_links;
 pub mod audit;
 pub mod backups;
 pub mod cleanup;

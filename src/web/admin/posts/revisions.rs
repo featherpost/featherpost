@@ -34,15 +34,15 @@ pub(crate) async fn show(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let editable = posts::get_for_edit(&state.db, id).await?;
-    let summaries = posts::revisions(&state.db, id).await?;
+    let editable = posts::get_for_edit(&state.db, &current.user, id).await?;
+    let summaries = posts::revisions(&state.db, &current.user, id).await?;
     let current_id = editable.revision.id;
     // Without a (numeric) `rev`: the current revision, not a newer autosave.
     let selected_id = match query.rev.as_deref().map(str::parse::<i64>) {
         Some(Ok(rev)) => rev,
         _ => current_id,
     };
-    let selected = posts::revision(&state.db, id, selected_id).await?;
+    let selected = posts::revision(&state.db, &current.user, id, selected_id).await?;
     // Re-rendered from the stored document, not from the stored HTML.
     let body_html = match doc::render(&selected.content_json) {
         Ok(rendered) => Some(rendered.html),

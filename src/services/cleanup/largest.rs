@@ -32,7 +32,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
             || media_url(&row.path),
             |v| media_url(&variant_path(&row.path, v.w)),
         );
-        let (used_by, _) = library::used_by(db, row.id, USED_BY_MAX).await?;
+        let (used_by, _) = library::used_by(db, None, row.id, USED_BY_MAX).await?;
         items.push(Item {
             key: format!("media:{}", row.id),
             label: row.original_name,

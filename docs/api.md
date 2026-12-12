@@ -19,7 +19,7 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 | Security headers (impl.) | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` on all responses; admin adds `X-Robots-Tag: noindex, nofollow` and a strict CSP |
 | Forms (planned) | `application/x-www-form-urlencoded` or `multipart/form-data`; every state-changing request needs a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx) |
 | JSON endpoints (planned) | Only under a versioned prefix `/api/v{N}/` (see [§6](#6-json-api-versioned)); `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
-| Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` no permission / bad CSRF, `404`, `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` disk full (`disk_full`), `503` unhealthy |
+| Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` bad CSRF or origin, `404` not found or not allowed for the role (never `403`, [security §4.4](security.md#44-authorization)), `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` disk full (`disk_full`), `503` unhealthy |
 
 ## 3. Health
 
@@ -80,6 +80,20 @@ Every pages response, `404`s and `405`s included, carries the isolation headers 
 
 All under `/admin`. Require a session unless noted.
 
+**Roles (impl.).** Every signed-in role reaches the dashboard, posts, import, images, notifications, the More page and Settings › Account and Admin appearance; services then check the permission and ownership of each object ([security §4.4](security.md#44-authorization)): an author gets `404` for someone else's post, image change or import, and for HTML post routes; an editor reaches every post and image, while an import session belongs to the user who uploaded it, whatever the role. Refusals are `404`, except an author's HTML import, which is refused with a `422` message on step 1 (or step 2 when the entry changes or the draft is confirmed). These routers are for administrators only and answer the admin `404` page to editors and authors before the body is read (route layer `require_perm`, then the service check):
+
+| Routes | Permission |
+|--------|------------|
+| `/admin/blog…`, `/admin/settings/site`, `/admin/settings/logo…`, `/admin/settings/icon…`, `/admin/themes…` | `BlogManage` |
+| `/admin/storage…` | `StorageManage` |
+| `/admin/settings/backup…` (Drive connect, callback, disconnect included), `/admin/backup/run` | `BackupManage` |
+| `/admin/export` | `ExportDownload` |
+| `/admin/settings/alerts…`, `/admin/settings/system` | `SettingsManage` |
+| `/admin/users…` | `UserManage` |
+| `/admin/posts/html/new`, `/admin/posts/{id}/html/versions` (administrators and editors) | `HtmlPostUpload` |
+
+The navigation, the phone More page and Settings list only what the account may open. `tests/roles.rs` holds the expected status of every admin and API route for each role.
+
 | Path | Methods | Description |
 |------|---------|-------------|
 | `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, five recent posts |
@@ -92,7 +106,9 @@ All under `/admin`. Require a session unless noted.
 | `/admin/settings/username`, `/admin/settings/password`, `/admin/settings/sessions`, `/admin/settings/preferences`, `/admin/settings/site` (impl.) | POST | Change username (current password required; unique ignoring case), change password (other sessions end), sign out other devices, admin language and colour mode, site title, description, language (`en` or `vi`) and time zone (IANA name). Account forms answer `303` to `/admin/settings/account?saved=…`, preferences to `/admin/settings/appearance?saved=preferences`, the site form to `/admin/blog/info?saved=site`. A GET on these addresses is `303` to the matching section |
 | `/admin/settings/logo`, `/admin/settings/icon` (impl.) | POST | `multipart/form-data`: `_csrf`, then `file`. Sets the blog's logo or page icon (rules in [security.md](security.md) §4.7); `303` to `/admin/blog/logo?saved=logo\|icon`, `422` with the Logo and icon section and a message naming the file when the image is refused, `403` without a valid token |
 | `/admin/settings/logo/remove`, `/admin/settings/icon/remove` (impl.) | POST | Removes the logo (the header shows the name only) or the own icon (the theme's icon comes back); `303` to `/admin/blog/logo?saved=logo_removed\|icon_removed` |
-| `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS and fonts; no session |
+| `/admin/assets/{name}` (impl.) | GET | Embedded admin CSS, scripts and fonts; no session. The only place admin pages load scripts from |
+| `/admin/invite/{token}` (impl.) | GET, POST | Public invite page, no session: display name (prefilled), username, password twice. POST creates the account with the invite's role, uses up the link, signs the person in (the browser's previous session ends) and `303`s to `/admin`; field errors `422`. An unknown, used, revoked or expired link is the same "no longer valid" page with `404`. `Referrer-Policy: same-origin` (not `no-referrer`: Chrome would send `Origin: null` on the form POST), `Cache-Control: no-store`; shares the sign-in rate limiter per client IP (`429` while locked; every POST counts until one succeeds); the token never appears in request logs |
+| `/admin/reset/{token}` (impl.) | GET, POST | Public password reset page, same rules: new password twice; POST sets it, ends every session of the account, uses up the link and answers `200` with a page pointing to sign-in. A locked account's link is dead |
 | `/admin/auth/google`, `/admin/auth/google/callback` | GET | Google sign-in (OIDC + PKCE) |
 | `/admin/account` | GET, POST | Linked Google account (v0.4) |
 | `/admin/posts?status=&q=&page=` (impl.) | GET | Post list with status tabs, search and paging (a page past the end shows the last page); `notice=` (`trashed`, `restored`, `purged`, `in_trash`, `not_in_trash`) and `post=` show a notice with Undo. HTML posts carry an "HTML" chip and link to their own page |
@@ -113,7 +129,7 @@ All under `/admin`. Require a session unless noted.
 | `/admin/posts/{id}/html/versions` (impl.) | POST | Multipart upload of a new version (same rules as a new post); it becomes current; `303` to `?saved=version`, a refused file `422` with the message in the versions card |
 | `/admin/posts/{id}/html/versions/{n}/current` (impl.) | POST | Make version `n` current again (rollback; no version is ever deleted); `303` to `?saved=rolled_back`, the current version to `?notice=already_current`, an unknown version 404 |
 | `/admin/import` (impl.) | GET | Step 1: drop zone (a file, several files or a folder on desktop; files or a `.zip` on phones), the unfinished imports of the signed-in user (open, cancel) and `?notice=cancelled`. Works without JavaScript for one file |
-| `/admin/import` (impl.) | POST | `multipart/form-data`: `_csrf`, optional `skipped` (paths the browser left out, at most 2 000 lines and 64 KiB), then `file`: a `.md`/`.markdown`/`.html`/`.htm` file or a `.zip` (folders and several files are zipped in the browser first) of at most 100 MiB; body limit 101 MiB (past the cap the rest is read and dropped, then the `422`). Streamed to a new import session on disk, then analysed. `303` to `/admin/import/{id}`; a refused upload is a `422` on step 1 with the reason (`.docx`, a single image, no entry, an `.md` over 512 KiB, more than 500 images, a bad zip, M8's HTML rules) and leaves no session. One heavy upload (theme, HTML post, import, add images, confirm) runs at a time, app-wide; the next waits before its body is read |
+| `/admin/import` (impl.) | POST | `multipart/form-data`: `_csrf`, optional `skipped` (paths the browser left out, at most 2 000 lines and 64 KiB), then `file`: a `.md`/`.markdown`/`.html`/`.htm` file or a `.zip` (folders and several files are zipped in the browser first) of at most 100 MiB; body limit 101 MiB (past the cap the rest is read and dropped, then the `422`). Streamed to a new import session on disk, then analysed. `303` to `/admin/import/{id}`; a refused upload is a `422` on step 1 with the reason (`.docx`, a single image, no entry, an `.md` over 512 KiB, more than 500 images, a bad zip, M8's HTML rules, an HTML file or entry from an author: not allowed for their role) and leaves no session. One heavy upload (theme, HTML post, import, add images, confirm) runs at a time, app-wide; the next waits before its body is read |
 | `/admin/import/{id}` (impl.) | GET | Step 2, the report: kind, entry file (changeable), draft title, counts (images matched, missing, external; files skipped), one row per image reference with its result, missing images with the add form, warnings (cut title or tags, dates, slug), a note listing JPEGs with a GPS location (removed when they are stored), skipped files, front matter used and ignored, other Markdown files, external and removed links; for HTML, the entry page, missing local files and external resources. `id` is 32 lowercase hex; a malformed, unknown, expired or other user's id is the import `404` page. A confirmed session `303`s to its post |
 | `/admin/import/{id}/entry` (impl.) | POST | Field `entry`: choose another candidate (may switch the kind); `303` back; not a candidate `400`; refused `422` on step 2 |
 | `/admin/import/{id}/files` (impl.) | POST | Add missing images: multipart `_csrf`, then `file` (an image or a `.zip` of images; several are zipped in the browser); each image whose name matches one missing reference, or one file whose check failed (invalid or too large), ignoring case, is placed there (replacing the failed file); others are listed as not used. `303` back; refused `422` on step 2; an HTML session or a confirmed one `303`s to the report |
@@ -144,9 +160,18 @@ All under `/admin`. Require a session unless noted.
 | `/admin/notifications` (impl.), `/admin/notifications/{id}/read`, `/admin/notifications/read-all` | GET, POST | Notification centre (30 per page); POST marks one (then opens what it is about) or all as read |
 | `/admin/settings/alerts` (impl.), `/admin/settings/alerts/test` | GET, POST | Alert channels and recipients; test send |
 | `/admin/settings/system` (impl.) | GET, POST | Version and the optional daily update check |
-| `/admin/users`, `/admin/audit` | GET, POST | Users, audit log |
+| `/admin/users` (impl.) | GET | Members (administrators only): accounts with role, last sign-in and status, pending invites (name, role, created, expiry; never the link) and what each role may do. `?done=` shows a notice after an action, `?error=self\|last_admin\|locked` the reason one was refused |
+| `/admin/users/{id}` (impl.) | GET | One person's sheet over the list (the phone layout; also the page without JavaScript): role cards, reset link, sign out, lock or unlock |
+| `/admin/users/invite` (impl.) | GET, POST | The invite dialog; POST (`display_name`, `role` = `admin`\|`editor`\|`author`) makes an invite link valid 48 hours and answers `200` with the link shown once (`Cache-Control: no-store`); field errors `422` |
+| `/admin/users/invites/{id}/renew`, `/admin/users/invites/{id}/revoke` (impl.) | POST | Renew: revoke the invite and make a new link with the same name and role, shown once (`200`). Revoke: `303` to the list. A used or revoked invite is `404` |
+| `/admin/users/{id}/role` (impl.) | POST | `role`: change someone else's role; every session of theirs ends; demoting an administrator revokes the links they made. `303` to the list; yourself or the last active administrator: `303` with `?error=` |
+| `/admin/users/{id}/lock`, `/admin/users/{id}/unlock` (impl.) | POST | Lock (cannot sign in, every session ends, unused links they made and their reset links revoked; not yourself, not the last active administrator) or unlock; `303` to the list |
+| `/admin/users/{id}/sessions` (impl.) | POST | Sign out every device of someone else; `303` to the list |
+| `/admin/users/{id}/reset-link` (impl.) | POST | Make a password reset link valid 1 hour (older unused reset links of the account stop working), shown once (`200`, `no-store`); a locked account: `303` with `?error=locked` |
+| `/admin/users/invites/{id}/email`, `/admin/users/{id}/reset-link/email` (impl.) | POST | "Send by email" (only when SMTP is configured, otherwise `404`): `token` (the link just shown) and `to`; the address is not stored, the audit row records only that an email went. `200` with the dialog again, `422` when the address is invalid or sending failed; a dead link `404` |
+| `/admin/audit` | GET | Audit log (planned) |
 
-Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect). Forms, the JSON API and assets keep their own error bodies.
+Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect), and so does a route the signed-in role may not use. Forms, the JSON API and assets keep their own error bodies.
 
 Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, requests redirect (303) to `/admin/login?next=…`: GET returns to the same page, other methods to the same-origin `Referer` page. `next` is followed only when it is `/admin`, `/admin/…` or `/admin?…` in printable ASCII with no `.`/`..` segment.
 
@@ -183,7 +208,7 @@ v1 is authenticated by the admin session cookie and therefore needs a CSRF token
 
 A media item is `{"id", "url", "thumb_url", "width", "height", "alt", "name", "bytes", "used"}`: `url` is the stored original (`/media/…`), `thumb_url` the 640 px variant once it exists, else the original, `name` the file name it was first uploaded with, `bytes` the size of the stored original, `used` whether a post (any revision, or a trashed post) or a cover uses it.
 
-The write endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
+The write endpoints need the session cookie, the `X-CSRF-Token` header (equal to the CSRF cookie) and a same-origin `Origin` or `Referer`. They answer JSON only: no redirects, even without a session. Every response carries `API-Version: 1`, errors and unknown `/api/v1/...` paths included (those get a JSON 404). Every role may use v1; the services check ownership, so an author gets `404 not_found` for autosaving someone else's post or changing someone else's image (an editor may). The request body limit is 3 MiB. The editor reads an error answer that is not JSON (a reverse proxy's page) from its status: 413 `too_large`, 401 `unauthenticated`, 403 `csrf`, other 4xx stop, 5xx retry.
 
 Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}`:
 
@@ -224,8 +249,11 @@ fpost [serve]                       run the server (default)
 fpost migrate                       apply migrations and exit                       (impl.)
 fpost healthcheck                   exit 0 if GET /healthz on BIND_ADDR returns 200 (impl.)
 fpost create-admin --username U [--name N]
-                                    create the administrator, or reset its password  (impl.)
-                                    and end its sessions; password on stdin
+                                    create the first account (an administrator), or   (impl.)
+                                    reset the password of an existing account of any
+                                    role and end its sessions; password on stdin.
+                                    Refuses to add a second account: invite people
+                                    from Members (/admin/users)
 fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
                                     restore the blog from a backup or a downloaded copy into DATA_DIR     (impl.)
                                     (stop the server first); exit 0 done, 1 refused

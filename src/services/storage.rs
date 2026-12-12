@@ -492,6 +492,7 @@ pub async fn evaluate_alert(
                 "disk.level",
                 severity,
                 &params,
+                None,
                 external,
                 &channels,
             )

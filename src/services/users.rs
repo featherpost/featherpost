@@ -175,8 +175,8 @@ pub async fn create_or_reset_admin(
             false
         }
         None => {
-            // v0.1 has a single administrator: a mistyped name must not
-            // quietly create a second one.
+            // A mistyped name must not quietly create a second account;
+            // more people join through invite links (Thành viên screen).
             if let Some(existing) = repo::users::first_username(&mut *tx).await? {
                 return Err(ServiceError::OtherAdminExists(existing));
             }
@@ -305,6 +305,28 @@ mod tests {
         let typo = create_or_reset_admin(&db, "a@b.tset", "A", NEW).await;
         assert!(matches!(typo, Err(ServiceError::OtherAdminExists(ref e)) if e == "a@b.test"));
         assert_eq!(crate::repo::users::count(&db.read).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn create_admin_cli_still_refuses_second_account() {
+        let (_dir, db) = test_db().await;
+        create_or_reset_admin(&db, "root", "Root", PW)
+            .await
+            .unwrap();
+        crate::repo::users::insert_with_role(&db.write, "lan", "Lan", "x", "author")
+            .await
+            .unwrap();
+        let typo = create_or_reset_admin(&db, "roots", "Root", NEW).await;
+        assert!(matches!(typo, Err(ServiceError::OtherAdminExists(ref e)) if e == "root"));
+        assert_eq!(crate::repo::users::count(&db.read).await.unwrap(), 2);
+        // An existing account of any role can still have its password reset.
+        assert!(!create_or_reset_admin(&db, "lan", "Lan", NEW).await.unwrap());
+        let lan = crate::repo::users::find_by_username(&db.read, "lan")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(lan.role, "author");
+        assert!(auth::sign_in(&db, "lan", NEW, None).await.is_ok());
     }
 
     #[tokio::test]

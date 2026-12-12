@@ -31,6 +31,8 @@ use tokio::sync::SemaphorePermit;
 use crate::db::{self, Db};
 use crate::render::i18n::{Locale, translate};
 use crate::repo;
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::html_posts::{self, HTML_FILE_MAX, HtmlParts};
 use crate::services::media::{self, Stored};
 use crate::services::posts::{self, Imported};
@@ -38,7 +40,7 @@ use crate::services::slugs::valid_slug;
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, staging};
 
-use analyse::{base_name, extension, refused};
+use analyse::{base_name, extension, is_html, refused};
 use session::{FILES, Meta, State};
 
 pub use crate::render::front_matter::FRONT_MATTER_MAX;
@@ -75,6 +77,7 @@ pub const MESSAGE_KEYS: &[&str] = &[
     "error.import_too_many_images",
     "error.import_entry",
     "error.import_add_type",
+    "import.html_not_allowed",
     "import.missing_placeholder",
     "import.warn_several_entries",
     "import.warn_invalid_utf8",
@@ -494,7 +497,10 @@ fn new_session_blocking(
 /// file, or the zip's names); a Markdown bundle is unpacked into `files/`
 /// (allowed files only). `client_skipped` lists the files the browser left
 /// out. Any refusal removes the session. `permit` is the heavy upload
-/// slot, held by the blocking work.
+/// slot, held by the blocking work. For an `actor` who may not import HTML
+/// a single HTML file, or a zip with no Markdown file, is refused
+/// (`import.html_not_allowed`), and a zip's entry is chosen among its
+/// Markdown files.
 pub async fn start(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -505,10 +511,12 @@ pub async fn start(
 ) -> Result<String, ServiceError> {
     let SessionDir { id, dir } = session;
     let (owner, tz, now) = (actor.id, parts.site_tz.clone(), jiff::Timestamp::now());
+    let html_allowed = access::can(actor, Perm::ImportHtml);
     let work_dir = dir.clone();
     let (result, _permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
-        let result = start_blocking(&work_dir, owner, &upload, client_skipped).and_then(|meta| {
+        let started = start_blocking(&work_dir, owner, html_allowed, &upload, client_skipped);
+        let result = started.and_then(|meta| {
             let analysis = analyse::analyse(&work_dir, &meta, &tz, now)?;
             Ok((meta, analysis))
         });
@@ -520,7 +528,7 @@ pub async fn start(
     .await
     .map_err(internal)?;
     let (meta, analysis) = result?;
-    let stored = finish_analysis(parts, &dir, meta, analysis).await;
+    let stored = finish_analysis(parts, actor, &dir, meta, analysis).await;
     if stored.is_err() {
         let dir = dir.clone();
         let _ = blocking(move || staging::remove_dir(&dir)).await;
@@ -531,6 +539,7 @@ pub async fn start(
 fn start_blocking(
     dir: &Path,
     owner: i64,
+    html_allowed: bool,
     upload: &UploadFile,
     client_skipped: Vec<String>,
 ) -> Result<Meta, ServiceError> {
@@ -577,6 +586,9 @@ fn start_blocking(
             meta.file_count = 1;
         }
         "html" | "htm" => {
+            if !html_allowed {
+                return Err(refused("import.html_not_allowed"));
+            }
             if size > HTML_FILE_MAX as u64 {
                 return Err(refused("error.html_file_too_large"));
             }
@@ -596,8 +608,19 @@ fn start_blocking(
             // A path equal to an earlier one but for case is not unpacked
             // (see `unpack_markdown`), so it is no entry choice either.
             let listing = analyse::without_case_twins(listing);
-            let (kind, entry, several) =
-                analyse::choose_entry(&listing).ok_or_else(|| refused("error.import_no_entry"))?;
+            // Someone who may not import HTML gets a Markdown entry or none.
+            let choosable: Vec<String> = listing
+                .iter()
+                .filter(|path| html_allowed || !is_html(path))
+                .cloned()
+                .collect();
+            let (kind, entry, several) = analyse::choose_entry(&choosable).ok_or_else(|| {
+                if listing.iter().any(|path| is_html(path)) && !html_allowed {
+                    refused("import.html_not_allowed")
+                } else {
+                    refused("error.import_no_entry")
+                }
+            })?;
             meta.candidates = analyse::candidates(&listing);
             meta.kind = Some(kind);
             meta.entry = Some(entry);
@@ -610,15 +633,20 @@ fn start_blocking(
     Ok(meta)
 }
 
-/// Add the database checks to an analysis (the front matter slug), then
-/// store the report and the session as open.
+/// Add the database checks to an analysis (the front matter slug) and, for
+/// an `actor` who may not import HTML, the warning that the HTML entries
+/// are refused; then store the report and the session as open.
 async fn finish_analysis(
     parts: &ImportParts<'_>,
+    actor: &User,
     dir: &Path,
     mut meta: Meta,
     analysis: analyse::Analysis,
 ) -> Result<(), ServiceError> {
     let mut report = analysis.report;
+    if !access::can(actor, Perm::ImportHtml) && meta.candidates.iter().any(|c| is_html(c)) {
+        report.warnings.push("import.html_not_allowed".to_string());
+    }
     if let Some(slug) = analysis.front_slug {
         if !valid_slug(&slug) {
             report.warnings.push("import.warn_slug_invalid".to_string());
@@ -674,8 +702,10 @@ pub async fn report(
 
 /// Make `entry` (one of the report's `candidates`) the entry file and
 /// analyse again; the kind follows the file (a Markdown entry unpacks the
-/// bundle first). Another file is `InvalidInput("error.import_entry")`. A
-/// refused analysis leaves the session as it was.
+/// bundle first). Another file is `InvalidInput("error.import_entry")`; an
+/// HTML entry for an `actor` who may not import HTML is refused
+/// (`import.html_not_allowed`). A refused analysis leaves the session as it
+/// was.
 pub async fn set_entry(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -688,6 +718,9 @@ pub async fn set_entry(
         return Err(ServiceError::InvalidInput("error.import_entry"));
     }
     let kind = analyse::kind_of(entry);
+    if kind == Kind::Html && !access::can(actor, Perm::ImportHtml) {
+        return Err(refused("import.html_not_allowed"));
+    }
     meta.kind = Some(kind);
     meta.entry = Some(entry.to_string());
     meta.entry_chosen = true;
@@ -713,7 +746,7 @@ pub async fn set_entry(
     .await
     .map_err(internal)?;
     let (meta, analysis) = result?;
-    finish_analysis(parts, &dir, meta, analysis).await
+    finish_analysis(parts, actor, &dir, meta, analysis).await
 }
 
 /// Where the web layer writes an "add missing images" upload named `name`
@@ -769,7 +802,7 @@ pub async fn add_files(
     .await
     .map_err(internal)?;
     let (meta, analysis) = result?;
-    finish_analysis(parts, &dir, meta, analysis).await
+    finish_analysis(parts, actor, &dir, meta, analysis).await
 }
 
 fn add_files_blocking(
@@ -912,7 +945,8 @@ fn add_files_blocking(
 /// row are written in one transaction; missing images become boxes
 /// labelled in `locale`. HTML: an HTML post through `html_posts`, with the
 /// chosen entry. The session then keeps only its `meta.json`, so a second
-/// confirm returns the same draft.
+/// confirm returns the same draft. An HTML session of an `actor` who may
+/// not import HTML is refused (`import.html_not_allowed`).
 ///
 /// The work runs in a task of its own that owns `permit` (the upload
 /// slot) until the session is marked: a caller that goes away (the client
@@ -994,8 +1028,16 @@ async fn confirm_holding(
         other => other?,
     };
     let (created, _permit) = match meta.kind {
-        Some(Kind::Html) => confirm_html(parts, actor, permit, &dir, &meta).await?,
-        _ => confirm_markdown(parts, actor, permit, &dir, &meta, locale).await?,
+        Some(Kind::Html) => {
+            if !access::can(actor, Perm::ImportHtml) {
+                return Err(refused("import.html_not_allowed"));
+            }
+            confirm_html(parts, actor, permit, &dir, &meta).await?
+        }
+        _ => {
+            access::require(actor, Perm::ImportText)?;
+            confirm_markdown(parts, actor, permit, &dir, &meta, locale).await?
+        }
     };
     let mut meta = meta;
     meta.state = State::Confirmed;
@@ -1563,7 +1605,7 @@ mod tests {
             ReportState::Confirmed(created) => created,
             ReportState::Open(_) => panic!("the dropped confirm left the session open"),
         };
-        crate::services::posts::get(&db, created.post_id)
+        crate::services::posts::get(&db, &actor, created.post_id)
             .await
             .unwrap();
         let rows: Vec<String> = sqlx::query_scalar("SELECT path FROM media ORDER BY path")

@@ -2,6 +2,8 @@
 
 use fp_theme::archive::ArchiveError;
 
+pub mod access;
+pub mod accounts;
 pub mod alerts;
 pub mod auth;
 pub mod backup;
@@ -43,7 +45,8 @@ pub enum ServiceError {
     PasswordMismatch,
     #[error("already set up")]
     AlreadySetUp,
-    /// v0.1 has one administrator; the value is the existing account's name.
+    /// The CLI does not add a second account (people join through invite
+    /// links); the value is the oldest account's name.
     #[error("another administrator exists: {0}")]
     OtherAdminExists(String),
     /// Invalid input; the value is the catalog key of the message to show.

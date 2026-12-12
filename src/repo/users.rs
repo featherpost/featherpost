@@ -13,10 +13,11 @@ pub struct User {
     pub locale: Option<String>,
     pub color_mode: String,
     pub disabled_at: Option<String>,
+    pub last_login_at: Option<String>,
 }
 
-const COLUMNS: &str =
-    "id, username, display_name, password_hash, role, locale, color_mode, disabled_at";
+const COLUMNS: &str = "id, username, display_name, password_hash, role, locale, color_mode, \
+     disabled_at, last_login_at";
 
 /// Number of user accounts.
 pub async fn count(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
@@ -69,6 +70,100 @@ pub async fn insert(
             .execute(db)
             .await?;
     Ok(done.last_insert_rowid())
+}
+
+/// Create a user with a role; returns the new ID.
+pub async fn insert_with_role(
+    db: impl SqliteExecutor<'_>,
+    username: &str,
+    display_name: &str,
+    password_hash: &str,
+    role: &str,
+) -> anyhow::Result<i64> {
+    let done = sqlx::query(
+        "INSERT INTO users (username, display_name, password_hash, role) VALUES (?, ?, ?, ?)",
+    )
+    .bind(username)
+    .bind(display_name)
+    .bind(password_hash)
+    .bind(role)
+    .execute(db)
+    .await?;
+    Ok(done.last_insert_rowid())
+}
+
+/// Every account, oldest first.
+pub async fn list_all(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<User>> {
+    let sql = format!("SELECT {COLUMNS} FROM users ORDER BY id");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .fetch_all(db)
+        .await?)
+}
+
+/// When account `id` was made (stored timestamp format) and how many of
+/// its posts are out of the trash; `None` for an unknown account.
+pub async fn joined_and_post_count(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+) -> anyhow::Result<Option<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT u.created_at, \
+         (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id AND p.deleted_at IS NULL) \
+         FROM users u WHERE u.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Change the account's role.
+pub async fn set_role(db: impl SqliteExecutor<'_>, id: i64, role: &str) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE users SET role = ?, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(role)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Lock (`true`) or unlock (`false`) the account.
+pub async fn set_disabled(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    disabled: bool,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE users SET disabled_at = CASE WHEN ? THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') END, \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
+    )
+    .bind(disabled)
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Administrators that are not locked.
+pub async fn count_active_admins(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL",
+    )
+    .fetch_one(db)
+    .await?)
+}
+
+/// Record a sign-in at `at` (a timestamp from the caller's clock). This is
+/// not a content change for the backup counter.
+pub async fn set_last_login(db: impl SqliteExecutor<'_>, id: i64, at: &str) -> anyhow::Result<()> {
+    sqlx::query("UPDATE users SET last_login_at = ? WHERE id = ?")
+        .bind(at)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 /// Rename the account.

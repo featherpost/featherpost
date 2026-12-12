@@ -161,7 +161,7 @@ async fn raise(
 ) -> anyhow::Result<()> {
     let channels = notifications::channels(parts.db, parts.notify.senders).await?;
     let mut tx = parts.db.write.begin().await?;
-    notifications::raise(&mut tx, kind, severity, params, external, &channels).await?;
+    notifications::raise(&mut tx, kind, severity, params, None, external, &channels).await?;
     if let Some(key) = flag {
         repo::settings::set(&mut *tx, key, &true).await?;
     }

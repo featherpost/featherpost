@@ -13,6 +13,8 @@
 //! - At start-up a run left `running` becomes `interrupted`
 //!   ([`interrupt_running`]); items already done stay done.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -271,8 +273,13 @@ pub trait CleanupSource: StorageSource + Send + Sync {
     fn cleanup_parts(&self) -> CleanupParts<'_>;
 }
 
-/// The preview of `tool`.
-pub async fn preview(state: &impl CleanupSource, tool: Tool) -> Result<Preview, ServiceError> {
+/// The preview of `tool`, as `actor`.
+pub async fn preview(
+    state: &impl CleanupSource,
+    actor: &User,
+    tool: Tool,
+) -> Result<Preview, ServiceError> {
+    access::require(actor, Perm::StorageManage)?;
     match tool {
         Tool::Largest => Ok(largest::preview(state).await?),
         Tool::UnusedImages => Ok(unused::preview(state).await?),
@@ -314,6 +321,7 @@ pub async fn start(
     tool: Tool,
     keys: Vec<String>,
 ) -> Result<i64, ServiceError> {
+    access::require(actor, Perm::StorageManage)?;
     if !tool.is_built() || tool.view_only() {
         return Err(ServiceError::NotFound);
     }
@@ -525,6 +533,7 @@ pub async fn finish(
         "cleanup.finished",
         severity,
         &params,
+        None,
         false,
         &Channels::default(),
     )

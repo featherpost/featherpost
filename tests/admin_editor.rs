@@ -64,7 +64,7 @@ fn post_data(body: &str) -> Value {
 }
 
 async fn manual_revisions(app: &TestApp, id: i64) -> Vec<posts::RevisionSummary> {
-    posts::revisions(&app.db, id)
+    posts::revisions(&app.db, &admin_reader(), id)
         .await
         .unwrap()
         .into_iter()
@@ -73,10 +73,17 @@ async fn manual_revisions(app: &TestApp, id: i64) -> Vec<posts::RevisionSummary>
 }
 
 async fn post_count(app: &TestApp) -> i64 {
-    posts::list_admin(&app.db, posts::AdminFilter::All, 1, 50)
-        .await
-        .unwrap()
-        .total
+    posts::list_admin(
+        &app.db,
+        &admin_reader(),
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        50,
+    )
+    .await
+    .unwrap()
+    .total
 }
 
 #[tokio::test]
@@ -113,7 +120,7 @@ async fn edit_page_embeds_post_data() {
     assert!(data["autosave"].is_null());
     // The current revision: the editor clears its local copy only once a
     // newer one exists.
-    let current = posts::get_for_edit(&app.db, id)
+    let current = posts::get_for_edit(&app.db, &admin_reader(), id)
         .await
         .unwrap()
         .post
@@ -169,13 +176,19 @@ async fn editor_csp_allows_inline_styles_only_here() {
         format!("/admin/posts/{id}/revisions"),
     ] {
         let csp = page(&app, &cookie, &path).await.1["content-security-policy"].clone();
-        assert_eq!(csp, EDITOR_CSP, "{path}");
+        assert_eq!(
+            csp,
+            format!("{EDITOR_CSP}; script-src http://localhost/admin/assets/"),
+            "{path}"
+        );
         assert!(!csp.contains('\n'), "one CSP header only: {csp}");
     }
     for path in ["/admin/posts", "/admin", "/admin/settings"] {
         let csp = page(&app, &cookie, path).await.1["content-security-policy"].clone();
         assert_eq!(
-            csp, "default-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+            csp,
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; \
+             script-src http://localhost/admin/assets/",
             "{path}"
         );
     }
@@ -204,7 +217,9 @@ async fn form_save_creates_revision() {
         format!("/admin/posts/{id}/edit?saved=draft")
     );
     assert_eq!(manual_revisions(&app, id).await.len(), before + 1);
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.title, "T2");
     assert_eq!(ed.revision.body_text, "two");
     assert_eq!(ed.tags.len(), 2);
@@ -231,7 +246,9 @@ async fn form_publish_saves_then_publishes() {
         reply.1["location"],
         format!("/admin/posts/{id}/edit?saved=published")
     );
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.status, "published");
     assert_eq!(ed.revision.body_text, "new text");
     assert_eq!(ed.post.title, "Ready");
@@ -287,7 +304,9 @@ async fn form_schedule_needs_time() {
         reply.1["location"],
         format!("/admin/posts/{id}/edit?saved=scheduled")
     );
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.status, "scheduled");
 
     let body = form(&[
@@ -334,7 +353,11 @@ async fn form_errors_keep_input() {
     assert!(csp.contains("'unsafe-inline'"));
     // Nothing was saved.
     assert_eq!(
-        posts::get_for_edit(&app.db, id).await.unwrap().post.title,
+        posts::get_for_edit(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .post
+            .title,
         "T"
     );
 
@@ -416,7 +439,9 @@ async fn create_via_form() {
         .unwrap_or_else(|| panic!("unexpected {location}"))
         .parse()
         .unwrap();
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.title, "Từ biểu mẫu");
     assert_eq!(post_count(&app).await, 1);
 }
@@ -483,7 +508,9 @@ async fn long_posts_fit_in_the_form() {
     ]);
     let reply = submit(&app, &cookie, &format!("/admin/posts/{id}"), &body).await;
     assert_eq!(reply.0, 303, "{}", &reply.2[..reply.2.len().min(200)]);
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.revision.body_text, text.trim_end());
 }
 
@@ -636,7 +663,9 @@ async fn restore_from_page() {
         reply.1["location"],
         format!("/admin/posts/{id}/edit?saved=restored")
     );
-    let editable = posts::get_for_edit(&app.db, id).await.unwrap();
+    let editable = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert!(editable.revision.content_json.contains("bản cũ"));
     assert_eq!(editable.revision.title, "Cũ");
 
@@ -810,7 +839,9 @@ async fn document_is_embedded_once() {
     )
     .await;
     assert_eq!(reply.0, 303, "{}", reply.2);
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.post.title, "New title");
     assert_eq!(
         serde_json::from_str::<Value>(&ed.revision.content_json).unwrap(),
@@ -831,7 +862,9 @@ async fn document_is_embedded_once() {
     )
     .await;
     assert_eq!(reply.0, 303, "{}", reply.2);
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&ed.revision.content_json).unwrap(),
         doc("from the editor")

@@ -35,19 +35,35 @@ impl Filter {
     }
 }
 
-/// Insert a notification; returns its id.
+/// Whose notifications a reader sees: the rows addressed to `user_id`,
+/// and with `admin` also the unaddressed ones (system notices) and every
+/// post notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reader {
+    pub user_id: i64,
+    pub admin: bool,
+}
+
+/// The reader condition, on `?1` (user id) and `?2` (admin); fixed SQL.
+const READER: &str = "(user_id = ?1 OR (?2 AND (user_id IS NULL OR kind LIKE 'post.%')))";
+
+/// Insert a notification for `user_id` (`None`: administrators); returns
+/// its id.
 pub async fn insert(
     db: impl SqliteExecutor<'_>,
     kind: &str,
     severity: &str,
     params: &serde_json::Value,
+    user_id: Option<i64>,
 ) -> anyhow::Result<i64> {
     let id = sqlx::query_scalar(
-        "INSERT INTO notifications (kind, severity, params) VALUES (?, ?, ?) RETURNING id",
+        "INSERT INTO notifications (kind, severity, params, user_id) VALUES (?, ?, ?, ?) \
+         RETURNING id",
     )
     .bind(kind)
     .bind(severity)
     .bind(params.to_string())
+    .bind(user_id)
     .fetch_one(db)
     .await
     .context("cannot insert a notification")?;
@@ -69,19 +85,22 @@ pub async fn insert_delivery(
     Ok(())
 }
 
-/// Rows matching `filter`, newest first.
+/// Rows `reader` sees matching `filter`, newest first.
 pub async fn list(
     db: impl SqliteExecutor<'_>,
+    reader: Reader,
     filter: Filter,
     limit: i64,
     offset: i64,
 ) -> anyhow::Result<Vec<Row>> {
     let sql = format!(
         "SELECT id, kind, severity, params, read_at, created_at FROM notifications \
-         WHERE {} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+         WHERE {READER} AND {} ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4",
         filter.clause()
     );
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(reader.user_id)
+        .bind(reader.admin)
         .bind(limit)
         .bind(offset)
         .fetch_all(db)
@@ -89,38 +108,53 @@ pub async fn list(
         .context("cannot list notifications")
 }
 
-/// How many rows match `filter`.
-pub async fn count(db: impl SqliteExecutor<'_>, filter: Filter) -> anyhow::Result<i64> {
+/// How many rows `reader` sees match `filter`.
+pub async fn count(
+    db: impl SqliteExecutor<'_>,
+    reader: Reader,
+    filter: Filter,
+) -> anyhow::Result<i64> {
     let sql = format!(
-        "SELECT COUNT(*) FROM notifications WHERE {}",
+        "SELECT COUNT(*) FROM notifications WHERE {READER} AND {}",
         filter.clause()
     );
     sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(reader.user_id)
+        .bind(reader.admin)
         .fetch_one(db)
         .await
         .context("cannot count notifications")
 }
 
 /// Mark one notification read (it keeps its first read time); returns the
-/// row, or `None` when it does not exist.
-pub async fn mark_read(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<Option<Row>> {
-    sqlx::query_as(
+/// row, or `None` when it does not exist or `reader` does not see it.
+pub async fn mark_read(
+    db: impl SqliteExecutor<'_>,
+    reader: Reader,
+    id: i64,
+) -> anyhow::Result<Option<Row>> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "UPDATE notifications \
          SET read_at = coalesce(read_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
-         WHERE id = ? RETURNING id, kind, severity, params, read_at, created_at",
-    )
+         WHERE {READER} AND id = ?3 RETURNING id, kind, severity, params, read_at, created_at"
+    )))
+    .bind(reader.user_id)
+    .bind(reader.admin)
     .bind(id)
     .fetch_optional(db)
     .await
     .context("cannot mark a notification read")
 }
 
-/// Mark every unread notification read; returns how many changed.
-pub async fn mark_all_read(db: impl SqliteExecutor<'_>) -> anyhow::Result<u64> {
-    let done = sqlx::query(
+/// Mark every unread notification `reader` sees read; returns how many
+/// changed.
+pub async fn mark_all_read(db: impl SqliteExecutor<'_>, reader: Reader) -> anyhow::Result<u64> {
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE notifications SET read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-         WHERE read_at IS NULL",
-    )
+         WHERE {READER} AND read_at IS NULL"
+    )))
+    .bind(reader.user_id)
+    .bind(reader.admin)
     .execute(db)
     .await
     .context("cannot mark notifications read")?;

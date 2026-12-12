@@ -113,6 +113,7 @@ async fn download(
         Err(BackupError::Busy) => {
             return Ok(Redirect::to("/admin/export?notice=busy").into_response());
         }
+        Err(BackupError::NotFound) => return Err(AppError::NotFound),
         Err(err) => {
             tracing::warn!(code = err.code(), "the export did not start");
             let messages = Messages {

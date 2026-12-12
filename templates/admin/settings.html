@@ -10,7 +10,7 @@
 {% if saved %}<p class="notice" role="status">{% if saved_count %}{{ t(saved, count=saved_count) }}{% else %}{{ t(saved) }}{% endif %}</p>{% endif %}
 {%- if current == "account" %}
 <section class="card section" id="account">
-<div class="section-head"><h2 class="section-title">{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc") }}</span></div>
+<div class="section-head"><h2 class="section-title">{{ t("settings.account") }}</h2><span class="muted">{{ t("settings.account_desc_admin" if may_manage_users else "settings.account_desc") }}</span></div>
 <details class="disclosure"{% if username_error %} open{% endif %}>
 <summary><span class="disclosure-text"><strong>{{ t("settings.username_row", name=account_username) }}</strong><span class="muted">{{ t("settings.username_summary") }}</span></span>{{ icon("chevron-down", 18) }}</summary>
 <form class="section-form disclosure-body" method="post" action="/admin/settings/username">

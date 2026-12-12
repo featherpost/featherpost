@@ -1,9 +1,12 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
-{% block title %}{{ t("nav.posts") }}{% endblock %}
+{#- Those who see only their own posts get "My posts", without the author
+    column and filter. -#}
+{%- set list_title = t("nav.posts") if can.all_posts else t("posts.mine_title") %}
+{% block title %}{{ list_title }}{% endblock %}
 {% block content %}
 <div class="page-head">
-<h1>{{ t("nav.posts") }}</h1>
+<h1>{{ list_title }}</h1>
 <div class="actions">
 <a class="button" href="/admin/import">{{ icon("upload") }}{{ t("posts.import") }}</a>
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
@@ -26,12 +29,28 @@
 <a class="tab-link" href="{{ tab.href }}"{% if tab.current %} aria-current="page"{% endif %}>{{ t(tab.key) }}</a>
 {%- endfor %}
 </nav>
+<div class="list-filters">
+{%- if authors %}
+<form class="author-filter" method="get" action="/admin/posts">
+{%- if status != "all" %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+{%- if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+<label class="visually-hidden" for="author-filter">{{ t("posts.author_filter") }}</label>
+<select id="author-filter" name="author" data-auto-submit>
+{%- for a in authors %}
+<option value="{{ a.value }}"{% if a.selected %} selected{% endif %}>{{ a.label }}</option>
+{%- endfor %}
+</select>
+<button class="button" type="submit">{{ t("posts.author_apply") }}</button>
+</form>
+{%- endif %}
 {%- if status == "all" %}
 <form class="search" method="get" action="/admin/posts" role="search">
+{%- if author %}<input type="hidden" name="author" value="{{ author }}">{% endif %}
 <label class="visually-hidden" for="post-search">{{ t("posts.search") }}</label>
 <input id="post-search" name="q" type="search" value="{{ q }}" placeholder="{{ t('posts.search') }}">
 </form>
 {%- endif %}
+</div>
 </div>
 <section class="card post-card">
 {%- if rows %}
@@ -39,6 +58,9 @@
 <thead>
 <tr>
 <th scope="col">{{ t("posts.col_title") }}</th>
+{%- if can.all_posts %}
+<th scope="col">{{ t("posts.col_author") }}</th>
+{%- endif %}
 <th scope="col">{{ t("posts.col_status") }}</th>
 <th scope="col">{{ t("posts.col_tags") }}</th>
 <th scope="col">{{ t("posts.col_updated") }}</th>
@@ -52,6 +74,9 @@
 <span class="post-title-line"><a class="post-title" href="{{ post.edit_url }}">{{ post.title or t("posts.untitled") }}</a>{% if post.html %} <span class="chip chip-kind">{{ t("posts.kind_html") }}</span>{% endif %}</span>
 <span class="post-slug">{% if post.slug %}/posts/{{ post.slug }}{% else %}{{ t("posts.no_slug") }}{% endif %}</span>
 </td>
+{%- if can.all_posts %}
+<td class="cell-author">{{ post.author_name }}</td>
+{%- endif %}
 <td class="cell-status"><span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span></td>
 <td class="cell-tags">{% if post.tags %}<ul class="tag-list">{% for tag in post.tags %}<li class="tag">{{ tag.name }}</li>{% endfor %}</ul>{% endif %}</td>
 <td class="cell-updated"><time datetime="{{ post.updated_at }}" data-format="date">{{ post.updated_date }}</time></td>
@@ -61,7 +86,9 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="icon-action" type="submit">{{ icon("restore", 17) }}<span class="action-label">{{ t("posts.restore") }}</span></button>
 </form>
+{%- if can.purge %}
 <a class="icon-action action-danger" href="/admin/posts/{{ post.id }}/purge">{{ icon("trash", 17) }}<span class="action-label">{{ t("posts.purge") }}</span></a>
+{%- endif %}
 {%- else %}
 {%- if post.view_url %}
 <a class="icon-action" href="{{ post.view_url }}" target="_blank" rel="noopener">{{ icon("eye", 17) }}<span class="action-label">{{ t("posts.view") }}</span></a>
@@ -80,7 +107,7 @@
 {%- else %}
 <div class="empty">
 {%- if status == "trash" %}
-<p>{{ t("posts.empty_trash") }}</p>
+<p>{{ t("posts.empty_trash" if can.purge else "posts.empty_trash_author") }}</p>
 {%- elif q %}
 <p>{{ t("posts.empty_search") }}</p>
 {%- else %}
@@ -90,7 +117,7 @@
 </div>
 {%- endif %}
 <footer class="list-foot">
-<span class="muted">{{ t("posts.trash_note") }}</span>
+<span class="muted">{{ t("posts.trash_note" if can.purge else "posts.trash_note_author") }}</span>
 <span class="pager">
 <span class="muted">{% if total %}{{ first }}–{{ last }} / {{ total }}{% else %}0{% endif %}</span>
 {%- if prev_url %}<a href="{{ prev_url }}" rel="prev">{{ t("posts.prev") }}</a>{% endif %}

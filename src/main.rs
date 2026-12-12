@@ -38,8 +38,9 @@ enum Command {
     Migrate,
     /// Exit 0 if the local server answers `GET /healthz` with 200 (for Docker HEALTHCHECK).
     Healthcheck,
-    /// Create the administrator, or reset its password. Reads the password
-    /// from the first line of stdin.
+    /// Create the first account (an administrator), or reset the password of
+    /// an existing account of any role. Reads the password from the first
+    /// line of stdin. More people join through invite links (Thành viên).
     CreateAdmin {
         /// Account name used to sign in: 3 to 64 letters, digits and `. _ - @`.
         #[arg(long)]
@@ -496,7 +497,7 @@ async fn create_admin(database: &db::Db, username: &str, name: Option<&str>) -> 
         Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
         Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
         Err(ServiceError::OtherAdminExists(existing)) => bail!(
-            "an administrator already exists ({existing}); run create-admin with that username to reset its password"
+            "an account already exists ({existing}); invite more people from the admin's Thành viên (Members) screen, or run create-admin with an existing username to reset its password"
         ),
         Err(err) => return Err(err.into()),
     }

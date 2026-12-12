@@ -343,3 +343,51 @@ async fn upload_on_a_full_disk_is_507_disk_full() {
     let reply = upload(&app, &cookie, false, &[("a.jpg", &jpeg(40, 30))]).await;
     assert_eq!(reply.0, 403, "{}", reply.2);
 }
+
+#[tokio::test]
+async fn author_changes_own_image_not_others() {
+    let app = app_with(&[]).await;
+    let author = signed_in_as(&app, "author").await;
+    let admin = signed_in(&app).await;
+    let theirs = json_of(&upload(&app, &admin, true, &[("a.jpg", &jpeg(10, 10))]).await)["id"]
+        .as_i64()
+        .unwrap();
+    let reply = upload(&app, &author, true, &[("b.jpg", &jpeg(12, 12))]).await;
+    assert_eq!(reply.0, 201, "{}", reply.2);
+    let mine = json_of(&reply)["id"].as_i64().unwrap();
+
+    let alt = json!({"alt": "mine"}).to_string();
+    let reply = api(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/media/{theirs}"),
+        &author,
+        &alt,
+    )
+    .await;
+    assert_eq!(reply.0, 404, "{}", reply.2);
+    assert_eq!(code(&reply), "not_found");
+    let reply = api(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/media/{mine}"),
+        &author,
+        &alt,
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    // Both still listed: the library is shared.
+    let reply = list(&app, &author, "").await;
+    assert_eq!(reply.0, 200);
+    assert_eq!(json_of(&reply)["items"].as_array().unwrap().len(), 2);
+    let editor = signed_in_as(&app, "editor").await;
+    let reply = api(
+        &app,
+        Method::PATCH,
+        &format!("/api/v1/media/{theirs}"),
+        &editor,
+        &alt,
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+}

@@ -1,0 +1,47 @@
+{% extends "auth_layout.html" %}
+{% from "macros.html" import icon %}
+{#- Setting a new password through a reset link. Every dead link shows
+    the same page. -#}
+{% block title %}{{ t("reset.title") }}{% endblock %}
+{% block content %}
+{%- if dead is defined %}
+<div class="card form">
+<div class="form-head">
+<h1>{{ t("reset.dead") }}</h1>
+<p class="muted">{{ t("invite.dead_hint") }}</p>
+</div>
+</div>
+{%- elif locked_minutes is defined %}
+<div class="card form">
+<p class="alert" role="alert">{{ t("login.locked", minutes=locked_minutes) }}</p>
+</div>
+{%- elif done is defined %}
+<div class="card form">
+<div class="form-head">
+<h1>{{ t("reset.done_title") }}</h1>
+<p class="muted">{{ t("reset.done") }}</p>
+</div>
+<a class="button button-primary button-block" href="/admin/login">{{ icon("login") }}{{ t("login.submit") }}</a>
+</div>
+{%- else %}
+<form class="card form" method="post" action="{{ action }}">
+<div class="form-head">
+<h1>{{ t("reset.title") }}</h1>
+<p class="muted">{{ t("reset.intro", name=name) }}</p>
+</div>
+{% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="field">
+<label for="password">{{ t("reset.new_password") }}</label>
+<input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" aria-describedby="password-hint">
+<span class="hint" id="password-hint">{{ t("form.password_hint") }}</span>
+</div>
+<div class="field">
+<label for="password_confirm">{{ t("form.password_confirm") }}</label>
+<input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="12">
+</div>
+<button class="button button-primary button-block" type="submit">{{ t("reset.submit") }}</button>
+<p class="help">{{ t("invite.expires", expires=expires) }}</p>
+</form>
+{%- endif %}
+{% endblock %}

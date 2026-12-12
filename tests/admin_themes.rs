@@ -601,3 +601,16 @@ async fn a_full_disk_refuses_theme_uploads() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn editor_theme_upload_refused_before_body() {
+    let app = app_with(&[]).await;
+    let editor = signed_in_as(&app, "editor").await;
+    let big = vec![0u8; themes::THEME_ZIP_MAX + 2 * 1024 * 1024];
+    let (status, _, _) = upload(&app, &editor, &big).await;
+    assert_eq!(status, 404);
+    // The refusal came before the upload slot was taken.
+    let permit =
+        tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit()).await;
+    assert!(permit.is_ok(), "the refused upload kept the slot");
+}

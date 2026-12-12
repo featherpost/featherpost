@@ -1,6 +1,7 @@
 //! Hourly housekeeping: expired sessions, WAL checkpoint, orphaned
-//! temporary folders, expired import sessions, notifications older than
-//! 90 days, and the daily and weekly database checks.
+//! temporary folders, expired import sessions, notifications and dead
+//! invite or reset links older than 90 days, and the daily and weekly
+//! database checks.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -62,6 +63,9 @@ pub struct Report {
     pub imports_removed: u64,
     /// Notifications older than 90 days removed (with their deliveries).
     pub notifications_removed: u64,
+    /// Used, revoked or expired invite and reset links older than 90 days
+    /// removed.
+    pub links_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -75,9 +79,9 @@ fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedD
 }
 
 /// One maintenance pass at `now`: purge sessions, sweep temporary folders
-/// older than an hour, expired import sessions, notifications and backup runs older than
-/// 90 days, and checkpoint every time, optimize daily, check
-/// integrity weekly. A failing step is logged and counted; the remaining
+/// older than an hour, expired import sessions, notifications, backup runs
+/// and dead account links older than 90 days, and checkpoint every time,
+/// optimize daily, check integrity weekly. A failing step is logged and counted; the remaining
 /// steps still run.
 pub async fn run(
     db: &Db,
@@ -111,6 +115,13 @@ pub async fn run(
         Ok(n) => report.notifications_removed = n,
         Err(err) => {
             tracing::warn!(%err, "maintenance: purging old notifications failed");
+            report.failures += 1;
+        }
+    }
+    match services::accounts::purge_links(db, now).await {
+        Ok(n) => report.links_removed = n,
+        Err(err) => {
+            tracing::warn!(%err, "maintenance: purging old account links failed");
             report.failures += 1;
         }
     }
@@ -222,5 +233,37 @@ mod tests {
             left,
             vec![(2, "failed".to_string()), (3, "running".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn purges_dead_account_links_older_than_90_days() {
+        let (dir, db) = crate::db::test_db().await;
+        let dirs = DataDirs {
+            pages: dir.path().join("pages"),
+            themes: dir.path().join("themes"),
+            media: dir.path().join("media"),
+            tmp: dir.path().join("tmp"),
+        };
+        let now = jiff::Timestamp::now();
+        let old = crate::db::timestamp(now - jiff::SignedDuration::from_hours(24 * 100));
+        for (hash, revoked) in [("dead", Some(old.clone())), ("live", None)] {
+            sqlx::query(
+                "INSERT INTO account_links (kind, token_hash, created_at, expires_at, revoked_at) \
+                 VALUES ('invite', ?, ?, '2999-01-01T00:00:00.000Z', ?)",
+            )
+            .bind(hash)
+            .bind(&old)
+            .bind(revoked)
+            .execute(&db.write)
+            .await
+            .unwrap();
+        }
+        let report = run(&db, &dirs, now, &mut Schedule::default()).await;
+        assert_eq!((report.failures, report.links_removed), (0, 1));
+        let left: Vec<String> = sqlx::query_scalar("SELECT token_hash FROM account_links")
+            .fetch_all(&db.read)
+            .await
+            .unwrap();
+        assert_eq!(left, ["live"]);
     }
 }

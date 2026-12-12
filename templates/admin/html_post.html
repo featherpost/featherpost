@@ -122,7 +122,7 @@
 {%- endif %}
 </div>
 <div class="html-messages" id="html-version-alerts">
-{%- if version_error %}<p class="alert" role="alert">{{ version_error }}{% if version_disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif %}
+{%- if version_error %}<p class="alert" role="alert">{{ version_error }}{% if version_disk_full and can.storage %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif %}
 </div>
 <table class="version-table">
 <thead>

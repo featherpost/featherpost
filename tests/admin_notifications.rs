@@ -21,6 +21,7 @@ async fn raise(app: &TestApp, kind: &str, severity: Severity, params: serde_json
         kind,
         severity,
         &params,
+        None,
         false,
         &Channels::default(),
     )
@@ -55,6 +56,7 @@ async fn raise_rolled_back_leaves_no_row() {
         "disk.level",
         Severity::Warning,
         &json!({"level": "warning"}),
+        None,
         true,
         &Channels {
             email: true,
@@ -80,6 +82,7 @@ async fn external_queues_one_delivery_per_channel() {
         "disk.level",
         Severity::Warning,
         &json!({"level": "warning"}),
+        None,
         true,
         &Channels {
             email: true,
@@ -106,6 +109,7 @@ async fn not_external_queues_nothing() {
         "theme.installed",
         Severity::Info,
         &json!({}),
+        None,
         false,
         &Channels {
             email: true,
@@ -127,13 +131,15 @@ async fn warnings_tab_lists_only_warning_and_critical() {
     raise(&app, "theme.installed", Severity::Info, json!({})).await;
     let w = raise(&app, "disk.level", Severity::Warning, json!({})).await;
     let c = raise(&app, "disk.level", Severity::Critical, json!({})).await;
-    let page = notifications::list(&app.db, Tab::Warnings, 1)
+    let page = notifications::list(&app.db, &admin_reader(), Tab::Warnings, 1)
         .await
         .unwrap();
     let ids: Vec<i64> = page.items.iter().map(|n| n.id).collect();
     assert_eq!(ids, [c, w]);
     assert_eq!(page.total, 2);
-    let all = notifications::list(&app.db, Tab::All, 1).await.unwrap();
+    let all = notifications::list(&app.db, &admin_reader(), Tab::All, 1)
+        .await
+        .unwrap();
     assert_eq!(all.total, 3);
 }
 
@@ -147,12 +153,16 @@ async fn thirty_per_page_newest_first() {
             first = id;
         }
     }
-    let one = notifications::list(&app.db, Tab::All, 1).await.unwrap();
+    let one = notifications::list(&app.db, &admin_reader(), Tab::All, 1)
+        .await
+        .unwrap();
     assert_eq!(one.items.len(), 30);
     assert_eq!(one.total, 31);
     assert_eq!(one.pages(), 2);
     assert!(one.items[0].id > one.items[29].id);
-    let two = notifications::list(&app.db, Tab::All, 2).await.unwrap();
+    let two = notifications::list(&app.db, &admin_reader(), Tab::All, 2)
+        .await
+        .unwrap();
     assert_eq!(two.items.len(), 1);
     assert_eq!(two.items[0].id, first);
 }
@@ -162,12 +172,31 @@ async fn mark_all_read_clears_the_unread_count() {
     let app = app_with(&[]).await;
     raise(&app, "theme.installed", Severity::Info, json!({})).await;
     raise(&app, "disk.level", Severity::Warning, json!({})).await;
-    assert_eq!(notifications::unread_count(&app.db).await.unwrap(), 2);
-    let unread = notifications::list(&app.db, Tab::Unread, 1).await.unwrap();
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin_reader())
+            .await
+            .unwrap(),
+        2
+    );
+    let unread = notifications::list(&app.db, &admin_reader(), Tab::Unread, 1)
+        .await
+        .unwrap();
     assert_eq!(unread.total, 2);
-    assert_eq!(notifications::mark_all_read(&app.db).await.unwrap(), 2);
-    assert_eq!(notifications::unread_count(&app.db).await.unwrap(), 0);
-    let unread = notifications::list(&app.db, Tab::Unread, 1).await.unwrap();
+    assert_eq!(
+        notifications::mark_all_read(&app.db, &admin_reader())
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin_reader())
+            .await
+            .unwrap(),
+        0
+    );
+    let unread = notifications::list(&app.db, &admin_reader(), Tab::Unread, 1)
+        .await
+        .unwrap();
     assert_eq!(unread.total, 0);
 }
 
@@ -200,7 +229,9 @@ async fn publishing_a_due_post_raises_one_notification() {
         .unwrap();
     let later = now + jiff::SignedDuration::from_secs(2);
     assert_eq!(posts::publish_due(&app.db, later).await.unwrap(), [id]);
-    let page = notifications::list(&app.db, Tab::All, 1).await.unwrap();
+    let page = notifications::list(&app.db, &admin_reader(), Tab::All, 1)
+        .await
+        .unwrap();
     assert_eq!(page.items.len(), 1);
     let n = &page.items[0];
     assert_eq!(n.kind, "post.scheduled_published");
@@ -229,7 +260,9 @@ async fn uploading_a_theme_raises_theme_installed() {
     )
     .await;
     assert!(status.is_redirection(), "{status}");
-    let page = notifications::list(&app.db, Tab::All, 1).await.unwrap();
+    let page = notifications::list(&app.db, &admin_reader(), Tab::All, 1)
+        .await
+        .unwrap();
     assert_eq!(page.items.len(), 1);
     let n = &page.items[0];
     assert_eq!(n.kind, "theme.installed");
@@ -248,6 +281,7 @@ async fn maintenance_purges_notifications_older_than_90_days() {
         "disk.level",
         Severity::Warning,
         &json!({}),
+        None,
         true,
         &Channels {
             email: true,
@@ -372,7 +406,12 @@ async fn reading_a_disk_notice_goes_to_storage() {
     .await;
     assert_eq!(status, 303);
     assert_eq!(headers["location"], "/admin/storage");
-    assert_eq!(notifications::unread_count(&app.db).await.unwrap(), 0);
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin_reader())
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -392,7 +431,12 @@ async fn read_all_goes_back_to_the_tab() {
     .await;
     assert_eq!(status, 303);
     assert_eq!(headers["location"], "/admin/notifications?tab=unread");
-    assert_eq!(notifications::unread_count(&app.db).await.unwrap(), 0);
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin_reader())
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -415,4 +459,195 @@ async fn page(app: &TestApp) -> String {
     let (status, _, body) = get_signed_in(app, HOST, "/admin", &[("accept-language", b"vi")]).await;
     assert_eq!(status, 200);
     body
+}
+
+// ---- Who sees which notice (roles) ----
+
+/// The account `signed_in_as(app, role)` created.
+async fn member(app: &TestApp, role: &str) -> featherpost::services::users::User {
+    repo::users::find_by_username(&app.db.read, &format!("{role}@example.com"))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn admin_user(app: &TestApp) -> featherpost::services::users::User {
+    repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// A post by `user`, scheduled and then published by the scheduler.
+async fn schedule_post(app: &TestApp, user: &featherpost::services::users::User) -> i64 {
+    let now: jiff::Timestamp = "2026-06-01T00:00:00Z".parse().unwrap();
+    let id = posts::create(&app.db, user).await.unwrap();
+    let content = json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "x"}]}
+    ]})
+    .to_string();
+    let draft = Draft {
+        title: "Hẹn giờ",
+        summary: "",
+        slug: None,
+        content_json: &content,
+        tags: &[],
+        cover_media_id: None,
+    };
+    posts::save(&app.db, user, id, &draft).await.unwrap();
+    posts::schedule(
+        &app.db,
+        user,
+        id,
+        now + jiff::SignedDuration::from_secs(1),
+        now,
+    )
+    .await
+    .unwrap();
+    id
+}
+
+async fn publish_due(app: &TestApp) {
+    let later: jiff::Timestamp = "2026-06-01T00:00:05Z".parse().unwrap();
+    posts::publish_due(&app.db, later).await.unwrap();
+}
+
+async fn ids(app: &TestApp, user: &featherpost::services::users::User) -> Vec<i64> {
+    notifications::list(&app.db, user, Tab::All, 1)
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .map(|n| n.id)
+        .collect()
+}
+
+#[tokio::test]
+async fn scheduled_notice_goes_to_author_and_admins() {
+    let app = app_with(&[]).await;
+    signed_in_as(&app, "author").await;
+    signed_in_as(&app, "editor").await;
+    let author = member(&app, "author").await;
+    let editor = member(&app, "editor").await;
+    let admin = admin_user(&app).await;
+    schedule_post(&app, &author).await;
+    publish_due(&app).await;
+    let user_id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM notifications")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(user_id, Some(author.id));
+    assert_eq!(ids(&app, &author).await.len(), 1);
+    assert_eq!(ids(&app, &admin).await.len(), 1);
+    assert!(ids(&app, &editor).await.is_empty());
+    assert_eq!(
+        notifications::unread_count(&app.db, &author).await.unwrap(),
+        1
+    );
+    assert_eq!(
+        notifications::unread_count(&app.db, &editor).await.unwrap(),
+        0
+    );
+    // Read state is on the row: the author reading it reads it for admins.
+    assert_eq!(
+        notifications::mark_all_read(&app.db, &author)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin).await.unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn system_notice_hidden_from_editor() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let editor = member(&app, "editor").await;
+    let admin = admin_user(&app).await;
+    let id = raise(
+        &app,
+        "disk.level",
+        Severity::Warning,
+        json!({"level": "warning", "percent": 82, "free": 7_200_000_000_u64}),
+    )
+    .await;
+    assert!(ids(&app, &editor).await.is_empty());
+    assert_eq!(ids(&app, &admin).await, [id]);
+    assert_eq!(
+        notifications::unread_count(&app.db, &editor).await.unwrap(),
+        0
+    );
+    // Reading what one cannot see changes nothing.
+    assert_eq!(
+        notifications::mark_all_read(&app.db, &editor)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        notifications::mark_read(&app.db, &editor, id)
+            .await
+            .unwrap(),
+        None
+    );
+    let (status, headers, _) = post_form_from(
+        &app,
+        HOST,
+        &format!("/admin/notifications/{id}/read"),
+        &cookie,
+        &format!("_csrf={CSRF}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(headers["location"], "/admin/notifications");
+    let (status, _, _) = post_form_from(
+        &app,
+        HOST,
+        "/admin/notifications/read-all",
+        &cookie,
+        &format!("_csrf={CSRF}"),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        notifications::unread_count(&app.db, &admin).await.unwrap(),
+        1
+    );
+    // No badge on the editor's bell, and the page does not list it.
+    let (_, _, body) = get_with(
+        &app,
+        HOST,
+        "/admin/notifications",
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert!(!bell(&body).contains("bell-badge"), "{body}");
+    assert!(!body.contains("82%"), "{body}");
+}
+
+#[tokio::test]
+async fn locked_author_notice_goes_to_admins_only() {
+    let app = app_with(&[]).await;
+    signed_in_as(&app, "author").await;
+    let author = member(&app, "author").await;
+    let admin = admin_user(&app).await;
+    schedule_post(&app, &author).await;
+    repo::users::set_disabled(&app.db.write, author.id, true)
+        .await
+        .unwrap();
+    publish_due(&app).await;
+    let user_id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM notifications")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(user_id, None);
+    assert_eq!(ids(&app, &admin).await.len(), 1);
+    assert!(ids(&app, &author).await.is_empty());
 }

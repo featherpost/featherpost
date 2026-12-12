@@ -281,6 +281,8 @@ pub struct PostListRow {
     /// The cover image as JSON (see `cover_json!`); `None` without one.
     #[serde(skip)]
     pub cover_json: Option<String>,
+    /// Display name of the post's author; empty when it has none.
+    pub author_name: String,
 }
 
 impl PostListRow {
@@ -334,15 +336,19 @@ const LIST_COLUMNS: &str = concat!(
      COALESCE((SELECT excerpt FROM html_page_versions \
      WHERE html_page_versions.id = posts.current_html_version_id), '') AS excerpt, ",
     cover_json!(),
-    " AS cover_json"
+    " AS cover_json, \
+     COALESCE((SELECT display_name FROM users WHERE users.id = posts.author_id), '') \
+     AS author_name"
 );
 
 /// One page of posts for the admin, most recently changed first: trashed
-/// posts only (`trashed`), or live posts, optionally with one status.
+/// posts only (`trashed`), or live posts, optionally with one status and
+/// one author (`author_id`).
 pub async fn list_admin<'c, E>(
     db: E,
     status: Option<&str>,
     trashed: bool,
+    author_id: Option<i64>,
     limit: i64,
     offset: i64,
 ) -> anyhow::Result<(Vec<PostListRow>, i64)>
@@ -350,11 +356,15 @@ where
     E: SqliteExecutor<'c> + Copy,
 {
     let trash = if trashed { "IS NOT NULL" } else { "IS NULL" };
-    let filter = format!("WHERE deleted_at {trash} AND (?1 IS NULL OR status = ?1)");
+    let filter = format!(
+        "WHERE deleted_at {trash} AND (?1 IS NULL OR status = ?1) \
+         AND (?2 IS NULL OR author_id = ?2)"
+    );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+        "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?3 OFFSET ?4"
     )))
     .bind(status)
+    .bind(author_id)
     .bind(limit)
     .bind(offset)
     .fetch_all(db)
@@ -363,6 +373,7 @@ where
         "SELECT count(*) FROM posts {filter}"
     )))
     .bind(status)
+    .bind(author_id)
     .fetch_one(db)
     .await?;
     Ok((rows, total))
@@ -385,6 +396,7 @@ pub struct StatusCounts {
 pub async fn status_counts(
     db: impl SqliteExecutor<'_>,
     month_start_utc: &str,
+    author_id: Option<i64>,
 ) -> anyhow::Result<StatusCounts> {
     Ok(sqlx::query_as(
         "SELECT \
@@ -396,20 +408,27 @@ pub async fn status_counts(
          MIN(CASE WHEN deleted_at IS NULL AND status = 'scheduled' THEN published_at END) \
              AS next_scheduled_at, \
          COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash \
-         FROM posts",
+         FROM posts WHERE (?2 IS NULL OR author_id = ?2)",
     )
     .bind(month_start_utc)
+    .bind(author_id)
     .fetch_one(db)
     .await?)
 }
 
-/// The most recently updated live posts, newest first.
-pub async fn recent(db: impl SqliteExecutor<'_>, limit: i64) -> anyhow::Result<Vec<PostListRow>> {
+/// The most recently updated live posts, newest first, optionally only
+/// one author's.
+pub async fn recent(
+    db: impl SqliteExecutor<'_>,
+    author_id: Option<i64>,
+    limit: i64,
+) -> anyhow::Result<Vec<PostListRow>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {LIST_COLUMNS} FROM posts WHERE deleted_at IS NULL \
-         ORDER BY updated_at DESC, id DESC LIMIT ?1"
+         AND (?2 IS NULL OR author_id = ?2) ORDER BY updated_at DESC, id DESC LIMIT ?1"
     )))
     .bind(limit)
+    .bind(author_id)
     .fetch_all(db)
     .await?)
 }
@@ -634,12 +653,13 @@ pub async fn unindex(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<()>
 /// Post IDs matching an FTS5 query (built by `services::search::fts_query`),
 /// best match first, and the total number of matches. `published_only` keeps
 /// published posts; `exclude_trashed` drops trashed ones (implied by
-/// `published_only`).
+/// `published_only`); `author_id` keeps one author's posts.
 pub async fn search<'c, E>(
     db: E,
     fts_query: &str,
     published_only: bool,
     exclude_trashed: bool,
+    author_id: Option<i64>,
     limit: i64,
     offset: i64,
 ) -> anyhow::Result<(Vec<i64>, i64)>
@@ -654,18 +674,21 @@ where
         ""
     };
     let from = format!(
-        "FROM posts_fts JOIN posts ON posts.id = posts_fts.rowid WHERE posts_fts MATCH ?{filter}"
+        "FROM posts_fts JOIN posts ON posts.id = posts_fts.rowid WHERE posts_fts MATCH ?1{filter} \
+         AND (?2 IS NULL OR posts.author_id = ?2)"
     );
     let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT posts.id {from} ORDER BY bm25(posts_fts), posts.id DESC LIMIT ? OFFSET ?"
+        "SELECT posts.id {from} ORDER BY bm25(posts_fts), posts.id DESC LIMIT ?3 OFFSET ?4"
     )))
     .bind(fts_query)
+    .bind(author_id)
     .bind(limit)
     .bind(offset)
     .fetch_all(db)
     .await?;
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {from}")))
         .bind(fts_query)
+        .bind(author_id)
         .fetch_one(db)
         .await?;
     Ok((ids, total))
@@ -830,11 +853,11 @@ pub(crate) mod tests {
     async fn search_matches_without_accents() {
         let (_dir, db) = test_db().await;
         let id = published(&db, "Sao lưu dữ liệu", "").await;
-        let (ids, total) = search(&db.read, r#""sao" "luu"*"#, false, false, 10, 0)
+        let (ids, total) = search(&db.read, r#""sao" "luu"*"#, false, false, None, 10, 0)
             .await
             .unwrap();
         assert_eq!((ids, total), (vec![id], 1));
-        let (ids, _) = search(&db.read, r#""khac"*"#, false, false, 10, 0)
+        let (ids, _) = search(&db.read, r#""khac"*"#, false, false, None, 10, 0)
             .await
             .unwrap();
         assert!(ids.is_empty());
@@ -851,16 +874,16 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
         }
-        let (ids, total) = search(&db.read, r#""rust"*"#, false, false, 10, 0)
+        let (ids, total) = search(&db.read, r#""rust"*"#, false, false, None, 10, 0)
             .await
             .unwrap();
         assert_eq!((ids.len(), total), (3, 3));
-        let (ids, total) = search(&db.read, r#""rust"*"#, true, false, 10, 0)
+        let (ids, total) = search(&db.read, r#""rust"*"#, true, false, None, 10, 0)
             .await
             .unwrap();
         assert_eq!(total, 2);
         assert!(!ids.contains(&draft));
-        let (page2, total) = search(&db.read, r#""rust"*"#, true, false, 1, 1)
+        let (page2, total) = search(&db.read, r#""rust"*"#, true, false, None, 1, 1)
             .await
             .unwrap();
         assert_eq!((page2.len(), total), (1, 2));
@@ -868,7 +891,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(
-            search(&db.read, r#""rust"*"#, true, false, 10, 0)
+            search(&db.read, r#""rust"*"#, true, false, None, 10, 0)
                 .await
                 .unwrap()
                 .1,
@@ -884,11 +907,11 @@ pub(crate) mod tests {
         set_deleted(&db.write, gone, Some("2026-01-02T00:00:00.000Z"))
             .await
             .unwrap();
-        let (ids, total) = search(&db.read, r#""zebra"*"#, false, false, 10, 0)
+        let (ids, total) = search(&db.read, r#""zebra"*"#, false, false, None, 10, 0)
             .await
             .unwrap();
         assert_eq!((ids.len(), total), (2, 2));
-        let (ids, total) = search(&db.read, r#""zebra"*"#, false, true, 10, 0)
+        let (ids, total) = search(&db.read, r#""zebra"*"#, false, true, None, 10, 0)
             .await
             .unwrap();
         assert_eq!((ids, total), (vec![live], 1));
@@ -900,14 +923,14 @@ pub(crate) mod tests {
         let id = published(&db, "old", "").await;
         index(&db.write, id, "new", "", "").await.unwrap();
         assert!(
-            search(&db.read, r#""old"*"#, false, false, 10, 0)
+            search(&db.read, r#""old"*"#, false, false, None, 10, 0)
                 .await
                 .unwrap()
                 .0
                 .is_empty()
         );
         assert_eq!(
-            search(&db.read, r#""new"*"#, false, false, 10, 0)
+            search(&db.read, r#""new"*"#, false, false, None, 10, 0)
                 .await
                 .unwrap()
                 .0,
@@ -915,7 +938,7 @@ pub(crate) mod tests {
         );
         unindex(&db.write, id).await.unwrap();
         assert!(
-            search(&db.read, r#""new"*"#, false, false, 10, 0)
+            search(&db.read, r#""new"*"#, false, false, None, 10, 0)
                 .await
                 .unwrap()
                 .0

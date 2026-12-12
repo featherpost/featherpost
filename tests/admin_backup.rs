@@ -396,6 +396,34 @@ async fn callback_rejects_bad_state() {
     assert!(html.contains("role=\"alert\""), "{html}");
 }
 
+#[tokio::test]
+async fn refused_callback_still_clears_the_oauth_cookie() {
+    let mut app = app_with(&split_vars(GOOGLE)).await;
+    let (root, seen) = stub_replies(Vec::new());
+    use_endpoints(&mut app, &root);
+    let editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let (url, set) = start_connect(&app, &admin).await;
+    let oauth = set.split(';').next().unwrap();
+    let state = query(&url, "state");
+    // Someone without the backup permission lands on the callback with it.
+    let with = format!("{editor}; {oauth}");
+    let reply = get_with(
+        &app,
+        ADMIN,
+        &format!("/admin/settings/backup/drive/callback?code=4%2Fcode&state={state}"),
+        &[("cookie", with.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404, "{}", reply.2);
+    let cleared = reply.1["set-cookie"]
+        .lines()
+        .find(|c| c.starts_with("fp_drive_oauth="))
+        .expect("the OAuth cookie is cleared");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    assert!(seen.lock().unwrap().is_empty(), "Google was not called");
+}
+
 fn json_reply(body: serde_json::Value) -> StubReply {
     StubReply::new(200, body.to_string()).header("content-type", "application/json")
 }

@@ -8,10 +8,19 @@ use crate::security::{passwords, tokens};
 use crate::services::ServiceError;
 
 /// A freshly created session. `token` goes into the cookie; only its hash is stored.
-#[derive(Debug)]
 pub struct NewSession {
     pub token: String,
     pub user_id: i64,
+}
+
+/// Without the token: a log line must not carry a working session.
+impl std::fmt::Debug for NewSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewSession")
+            .field("token", &"<hidden>")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
 }
 
 /// True while no account exists (first run).
@@ -85,6 +94,7 @@ pub async fn sign_in(
     let now = crate::db::timestamp(jiff::Timestamp::now());
     repo::sessions::delete_expired(&mut *tx, &now).await?;
     repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
+    repo::users::set_last_login(&mut *tx, user_id, &now).await?;
     repo::audit::insert(
         &mut *tx,
         Some(user_id),

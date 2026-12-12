@@ -109,7 +109,7 @@ async fn audit(e: &Env, action: &str) -> Vec<String> {
 }
 
 async fn admin_search(e: &Env, q: &str) -> Vec<i64> {
-    posts::search_admin(&e.db, q, 1, 10)
+    posts::search_admin(&e.db, &e.user, q, posts::AuthorFilter::Any, 1, 10)
         .await
         .unwrap()
         .items
@@ -142,7 +142,7 @@ async fn create_from_a_single_file_makes_a_draft_with_version_one() {
     assert_eq!(post.display_mode, "embedded");
     assert!(post.current_revision_id.is_none());
 
-    let versions = html_posts::versions(&e.db, id).await.unwrap();
+    let versions = html_posts::versions(&e.db, &e.user, id).await.unwrap();
     assert_eq!(versions.len(), 1);
     let v1 = &versions[0];
     assert_eq!((v1.version, v1.entry.as_str()), (1, "index.html"));
@@ -190,7 +190,7 @@ async fn create_from_a_zip_lists_skipped_files() {
     // No <title>: the file name without its extension.
     assert_eq!(post.title, "My Site");
     assert_eq!(post.slug.as_deref(), Some("my-site"));
-    let v = &html_posts::versions(&e.db, id).await.unwrap()[0];
+    let v = &html_posts::versions(&e.db, &e.user, id).await.unwrap()[0];
     assert_eq!(v.skipped, ["notes.docx", "run.exe"]);
     assert_eq!(v.file_count, 2);
     assert_eq!(
@@ -277,7 +277,7 @@ async fn add_version_and_rollback_keep_every_version() {
     .unwrap();
     assert!(e.clears() > before);
 
-    let versions = html_posts::versions(&e.db, id).await.unwrap();
+    let versions = html_posts::versions(&e.db, &e.user, id).await.unwrap();
     assert_eq!(
         versions
             .iter()
@@ -296,7 +296,7 @@ async fn add_version_and_rollback_keep_every_version() {
         .await
         .unwrap();
     assert!(e.clears() > before);
-    let versions = html_posts::versions(&e.db, id).await.unwrap();
+    let versions = html_posts::versions(&e.db, &e.user, id).await.unwrap();
     assert_eq!(
         versions
             .iter()
@@ -350,7 +350,13 @@ async fn a_refused_version_changes_nothing() {
     .await
     .unwrap_err();
     assert!(matches!(err, ServiceError::Refused { .. }), "{err:?}");
-    assert_eq!(html_posts::versions(&e.db, id).await.unwrap().len(), 1);
+    assert_eq!(
+        html_posts::versions(&e.db, &e.user, id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(
         files_under(&e.pages_dir().join(id.to_string())),
         ["v1/index.html"]
@@ -384,7 +390,7 @@ async fn text_posts_are_not_html_posts() {
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        html_posts::versions(&e.db, id).await,
+        html_posts::versions(&e.db, &e.user, id).await,
         Err(ServiceError::NotFound)
     ));
 }
