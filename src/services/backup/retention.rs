@@ -116,8 +116,9 @@ pub async fn apply(
 mod tests {
     use super::*;
     use crate::repo::backups::NewObject;
+    use crate::services::backup::Destination;
     use crate::services::backup::run::tests::Fixture;
-    use crate::services::backup::run::{RunKind, RunOutcome};
+    use crate::services::backup::run::{RunKind, RunOutcome, place_prefix};
 
     fn stamp_of(outcome: &RunOutcome) -> String {
         match outcome {
@@ -263,13 +264,14 @@ mod tests {
         let f = Fixture::new().await;
         base_files(&f);
         f.set_keep(7).await;
+        let place = place_prefix(Destination::S3, &f.remote);
         // An unreadable manifest from an older chain, as a restore records it.
         let mut conn = f.state.db.write.acquire().await.unwrap();
         repo::backups::insert_object(
             &mut conn,
             &NewObject {
                 destination: "s3".into(),
-                chain: "s3:0123456789abcdef:20200101T000000Z".into(),
+                chain: format!("{}0123456789abcdef:20200101T000000Z", place),
                 kind: "manifest".into(),
                 name: "manifests/20200101T000000Z.json.gz.age".into(),
                 remote_id: None,
@@ -311,13 +313,14 @@ mod tests {
         let f = Fixture::new().await;
         base_files(&f);
         f.set_keep(7).await;
+        let place = place_prefix(Destination::S3, &f.remote);
         // An unreadable manifest that stays kept (newest stamp).
         let mut conn = f.state.db.write.acquire().await.unwrap();
         repo::backups::insert_object(
             &mut conn,
             &NewObject {
                 destination: "s3".into(),
-                chain: "s3:0123456789abcdef:20991231T000000Z".into(),
+                chain: format!("{}0123456789abcdef:20991231T000000Z", place),
                 kind: "manifest".into(),
                 name: "manifests/20991231T000000Z.json.gz.age".into(),
                 remote_id: None,

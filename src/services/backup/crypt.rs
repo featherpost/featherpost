@@ -41,6 +41,12 @@ pub(super) fn hex(bytes: &[u8]) -> String {
     })
 }
 
+/// The first 12 hex digits of the SHA-256 of `text`: a short name that
+/// tells two texts apart without showing them.
+pub(super) fn short_hash(text: &str) -> String {
+    hex(&Sha256::digest(text.as_bytes()))[..12].to_string()
+}
+
 /// What was written: its size and SHA-256 (lowercase hex).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sealed {
@@ -49,10 +55,27 @@ pub struct Sealed {
 }
 
 /// Counts and hashes what passes through.
-struct HashWriter<W> {
+pub(super) struct HashWriter<W> {
     inner: W,
     hash: Sha256,
     size: u64,
+}
+
+impl HashWriter<io::Sink> {
+    /// Counts and hashes, keeping nothing (a download checked as it
+    /// streams).
+    pub(super) fn sink() -> Self {
+        Self {
+            inner: io::sink(),
+            hash: Sha256::new(),
+            size: 0,
+        }
+    }
+
+    /// The bytes written and their SHA-256 (lowercase hex).
+    pub(super) fn finish(self) -> (u64, String) {
+        (self.size, hex(&self.hash.finalize()))
+    }
 }
 
 impl<W: Write> Write for HashWriter<W> {

@@ -9,10 +9,12 @@ use super::{BackupError, Remote, RemoteEntry};
 /// Objects are files under `root`. Every call is recorded in `calls` as
 /// `"<op> <name or prefix>"`; `fail_on` makes the next call whose record
 /// starts with its text fail once with its error; `on_put` runs once, at
-/// the next put, before anything is stored (to panic or to block there).
+/// the next put, before anything is stored (to panic or to block there);
+/// `got_to` records where each `get` wrote.
 pub struct FsRemote {
     root: PathBuf,
     pub calls: Mutex<Vec<String>>,
+    pub got_to: Mutex<Vec<PathBuf>>,
     pub fail_on: Mutex<Option<(String, BackupError)>>,
     pub on_put: Mutex<Option<PutHook>>,
 }
@@ -25,6 +27,7 @@ impl FsRemote {
         Self {
             root,
             calls: Mutex::new(Vec::new()),
+            got_to: Mutex::new(Vec::new()),
             fail_on: Mutex::new(None),
             on_put: Mutex::new(None),
         }
@@ -50,6 +53,11 @@ impl FsRemote {
 impl Remote for FsRemote {
     fn kind(&self) -> &'static str {
         "fs"
+    }
+
+    /// The folder: another `FsRemote` root is another place.
+    fn place(&self) -> String {
+        self.root.to_string_lossy().into_owned()
     }
 
     fn put(
@@ -78,8 +86,18 @@ impl Remote for FsRemote {
 
     fn get(&self, name: &str, _id: Option<&str>, to: &Path) -> Result<(), BackupError> {
         self.record(format!("get {name}"))?;
+        self.got_to.lock().unwrap().push(to.to_path_buf());
         match std::fs::copy(self.path(name), to) {
             Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(BackupError::PackMissing),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn get_hashed(&self, name: &str, _id: Option<&str>) -> Result<(u64, String), BackupError> {
+        self.record(format!("hash {name}"))?;
+        match super::super::crypt::sha256_file(&self.path(name)) {
+            Ok(found) => Ok(found),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(BackupError::PackMissing),
             Err(e) => Err(e.into()),
         }

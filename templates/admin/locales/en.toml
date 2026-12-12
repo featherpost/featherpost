@@ -948,6 +948,7 @@
 "storage.history_sent" = "{size} · database"
 "storage.history_sent_files" = "{size} · database, {n} new files"
 "storage.history_removed" = ". Deleted {n} old backups, freed {size} at the destination."
+"storage.history_dropped" = "{n} files changed while being read, left for the next backup."
 "storage.history_no_change" = "No change since the previous backup"
 "storage.history_interrupted" = "Stopped part way (the server stopped or restarted)."
 "storage.history_checked" = "Backup {stamp} · downloaded, decrypted, database intact"

@@ -30,6 +30,8 @@ pub struct CheckOutcome {
 }
 
 /// Check the newest backup of the active destination through `remote`.
+/// A check cut off by the network (`code: network`) is recorded in the
+/// history but does not count as the week's check.
 ///
 /// `Err(Busy)` when a backup or cleanup holds the turn and
 /// `Err(NotConfigured)` without a destination or without a backup yet; both
@@ -98,12 +100,16 @@ pub async fn check(
     )
     .await
     .map_err(internal)?;
-    repo::settings::set(&mut *tx, LAST_CHECK_AT_KEY, &crate::db::timestamp(now))
-        .await
-        .map_err(internal)?;
-    repo::settings::set(&mut *tx, LAST_CHECK_OK_KEY, &code.is_none())
-        .await
-        .map_err(internal)?;
+    // Cut off by the network, the backup was not checked: the check stays
+    // due (the job raises no alert for it either).
+    if code != Some(BackupError::Network.code()) {
+        repo::settings::set(&mut *tx, LAST_CHECK_AT_KEY, &crate::db::timestamp(now))
+            .await
+            .map_err(internal)?;
+        repo::settings::set(&mut *tx, LAST_CHECK_OK_KEY, &code.is_none())
+            .await
+            .map_err(internal)?;
+    }
     tx.commit().await.map_err(internal)?;
     guard.armed = false;
     parts.progress.store(0, Ordering::Relaxed);
@@ -393,6 +399,14 @@ mod tests {
         *f.remote.fail_on.lock().unwrap() = Some(("get manifests/".into(), BackupError::Network));
         let out = check_with(&f, &cfg).await;
         assert_eq!(out.code, Some("network"));
+        let run = repo::backups::last_run(&f.state.db.read, "restore_check")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.error.as_deref(), Some("network"));
+        // Not counted as a check: the next one is still due.
+        assert_eq!(setting::<String>(&f, LAST_CHECK_AT_KEY).await, None);
+        assert_eq!(setting::<bool>(&f, LAST_CHECK_OK_KEY).await, None);
         // The turn is free again.
         assert!(check_with(&f, &cfg).await.ok);
     }

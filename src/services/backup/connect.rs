@@ -55,7 +55,7 @@ pub fn start_connect(parts: &BackupParts<'_>, redirect: &str) -> Result<ConnectS
         .google
         .as_ref()
         .ok_or(BackupError::NotConfigured)?;
-    let pkce = drive::pkce();
+    let pkce = drive::pkce()?;
     let state = tokens::random_hex();
     let url = drive::authorize_url(
         parts.drive,

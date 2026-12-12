@@ -19,6 +19,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::super::crypt::HashWriter;
 use super::{BackupError, Remote, RemoteEntry, retry_with, with_retry};
 use crate::config::{GoogleClient, Secret};
 
@@ -201,16 +202,17 @@ pub struct Pkce {
     pub challenge: String,
 }
 
-/// A fresh PKCE pair: a 64-character random verifier.
-pub fn pkce() -> Pkce {
+/// A fresh PKCE pair: a 64-character random verifier. `Io` when the OS
+/// random number generator fails.
+pub fn pkce() -> Result<Pkce, BackupError> {
     let mut bytes = [0_u8; 48];
-    getrandom::fill(&mut bytes).expect("OS random number generator unavailable");
+    getrandom::fill(&mut bytes).map_err(|e| BackupError::Io(e.to_string()))?;
     let verifier = URL_SAFE_NO_PAD.encode(bytes);
     let challenge = challenge_of(&verifier);
-    Pkce {
+    Ok(Pkce {
         verifier,
         challenge,
-    }
+    })
 }
 
 /// base64url(SHA-256(verifier)), unpadded.
@@ -724,7 +726,8 @@ impl Drive {
         }
     }
 
-    fn get_once(&self, id: &str, to: &Path) -> Result<(), BackupError> {
+    /// One download of the file `id`, written to `out`.
+    fn get_once(&self, id: &str, out: &mut dyn Write) -> Result<(), BackupError> {
         let url = endpoint(&self.ep.api, &["files", id], &[("alt", "media")])?;
         let reply = self.authed(|bearer| {
             Ok(reply!(
@@ -735,7 +738,6 @@ impl Drive {
             return Err(BackupError::PackMissing);
         }
         let mut reader = self.check(reply)?.into_reader();
-        let mut out = File::create(to)?;
         let mut buf = vec![0u8; BUF];
         loop {
             let n = reader.read(&mut buf).map_err(|err| {
@@ -747,14 +749,25 @@ impl Drive {
             }
             out.write_all(&buf[..n])?;
         }
-        out.sync_all()?;
         Ok(())
+    }
+
+    /// The file id of `name`: `id` when known, else looked up.
+    fn id_of(&self, name: &str, id: Option<&str>) -> Result<String, BackupError> {
+        match id {
+            Some(id) => Ok(id.to_string()),
+            None => self.find_id(name)?.ok_or(BackupError::PackMissing),
+        }
     }
 }
 
 impl Remote for Drive {
     fn kind(&self) -> &'static str {
         "drive"
+    }
+
+    fn place(&self) -> String {
+        self.token.folder_id.clone()
     }
 
     fn put(
@@ -814,15 +827,14 @@ impl Remote for Drive {
     }
 
     fn get(&self, name: &str, id: Option<&str>, to: &Path) -> Result<(), BackupError> {
-        let result = match id {
-            Some(id) => Ok(id.to_string()),
-            None => self
-                .find_id(name)
-                .and_then(|id| id.ok_or(BackupError::PackMissing)),
-        }
-        .and_then(|id| {
+        let result = self.id_of(name, id).and_then(|id| {
             retry_with(&self.sleep, || {
-                let result = self.get_once(&id, to);
+                let result = File::create(to)
+                    .map_err(BackupError::from)
+                    .and_then(|mut out| {
+                        self.get_once(&id, &mut out)?;
+                        Ok(out.sync_all()?)
+                    });
                 if result.is_err() {
                     let _ = std::fs::remove_file(to);
                 }
@@ -833,6 +845,15 @@ impl Remote for Drive {
             let _ = std::fs::remove_file(to);
         }
         result
+    }
+
+    fn get_hashed(&self, name: &str, id: Option<&str>) -> Result<(u64, String), BackupError> {
+        let id = self.id_of(name, id)?;
+        retry_with(&self.sleep, || {
+            let mut sink = HashWriter::sink();
+            self.get_once(&id, &mut sink)?;
+            Ok(sink.finish())
+        })
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>, BackupError> {
@@ -959,6 +980,16 @@ mod tests {
         drive
     }
 
+    #[test]
+    fn drive_place_is_the_folder() {
+        let root: url::Url = "http://127.0.0.1:1/".parse().unwrap();
+        assert_eq!(drive(&root).place(), "FOLDER");
+        let mut other = token();
+        other.folder_id = "OTHER".into();
+        let moved = Drive::new(endpoints(&root), google(), other);
+        assert_ne!(moved.place(), drive(&root).place());
+    }
+
     fn access_reply() -> Reply {
         Reply::new(
             200,
@@ -1035,8 +1066,8 @@ mod tests {
             challenge_of("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
-        let a = pkce();
-        let b = pkce();
+        let a = pkce().unwrap();
+        let b = pkce().unwrap();
         assert_ne!(a.verifier, b.verifier);
         assert!((43..=64).contains(&a.verifier.len()), "{}", a.verifier);
         assert!(
@@ -1489,6 +1520,44 @@ mod tests {
         assert_eq!(seen[1].line, "GET /drive/v3/files/ID1?alt=media HTTP/1.1");
         assert_eq!(seen[3].line, "GET /drive/v3/files/ID7?alt=media HTTP/1.1");
         assert_eq!(seen.len(), 6, "a missing file is not retried");
+    }
+
+    #[test]
+    fn get_hashed_streams_without_a_file() {
+        let (root, seen) = stub_replies(vec![
+            access_reply(),
+            Reply::new(200, "pack bytes"),
+            json(
+                200,
+                serde_json::json!({"files": [{"id": "ID7", "name": "packs__b.tar", "size": "3"}]}),
+            ),
+            Reply::new(200, "abc"),
+            api_error(404, "notFound", "File not found"),
+        ]);
+        let drive = drive(&root);
+        let digest = |bytes: &[u8]| {
+            let mut sink = HashWriter::sink();
+            sink.write_all(bytes).unwrap();
+            sink.finish()
+        };
+        assert_eq!(
+            drive.get_hashed("packs/a.tar", Some("ID1")).unwrap(),
+            digest(b"pack bytes")
+        );
+        assert_eq!(
+            drive.get_hashed("packs/b.tar", None).unwrap(),
+            digest(b"abc")
+        );
+        assert_eq!(
+            drive
+                .get_hashed("packs/a.tar", Some("ID1"))
+                .unwrap_err()
+                .code(),
+            "pack_missing"
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[1].line, "GET /drive/v3/files/ID1?alt=media HTTP/1.1");
+        assert_eq!(seen[3].line, "GET /drive/v3/files/ID7?alt=media HTTP/1.1");
     }
 
     #[test]

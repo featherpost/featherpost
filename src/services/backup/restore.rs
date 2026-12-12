@@ -22,7 +22,9 @@ use super::manifest::{self, FileEntry, Manifest, ObjRef, ROOTS};
 use super::pack;
 use super::remote::drive::{self, DriveEndpoints, DriveToken};
 use super::remote::{Remote, RemoteEntry};
-use super::run::{CHAIN_KEY, KEY_ID_KEY, LAST_GOOD_AT_KEY, LAST_SEQ_KEY, blocking, remove_work};
+use super::run::{
+    CHAIN_KEY, KEY_ID_KEY, LAST_GOOD_AT_KEY, LAST_SEQ_KEY, blocking, place_prefix, remove_work,
+};
 use super::{BackupError, DESTINATION_KEY, Destination, LAST_SUCCESS_AT_KEY, crypt};
 use crate::config::Config;
 use crate::db::Db;
@@ -139,36 +141,62 @@ pub fn stamp_time(stamp: &str) -> Option<Timestamp> {
     .ok()
 }
 
-/// A working folder, removed with what it holds when dropped.
-struct Scratch(PathBuf);
+/// A working folder, removed with what it holds when dropped; its parent
+/// too when that is `base` and nothing else is left in it.
+struct Scratch {
+    dir: PathBuf,
+    base: Option<PathBuf>,
+}
 
 impl Scratch {
     /// `dir`, emptied first.
     fn at(dir: PathBuf) -> Result<Self, BackupError> {
         remove_work(&dir)?;
         fs::create_dir_all(&dir)?;
-        Ok(Self(dir))
+        Ok(Self { dir, base: None })
     }
 
-    /// A new folder (mode 0700) in the system's temporary folder, for work
-    /// that writes nothing in the data folder: `--list`, `--check` and the
-    /// manifests read by [`rebuild_state`].
+    /// A new folder (mode 0700) in the system's temporary folder (which
+    /// honours `TMPDIR`), for the manifests read by [`rebuild_state`].
     fn outside(label: &str) -> Result<Self, BackupError> {
+        Self::new_in(&std::env::temp_dir(), label, None)
+    }
+
+    /// The folder of `--list` and `--check`: under `DATA_DIR/tmp/restore-check`
+    /// when the data folder exists (on disk; the system's temporary folder
+    /// may be a small RAM disk, as in the Docker setup), else in the
+    /// system's temporary folder. Only the downloaded manifests and the
+    /// snapshot go there; packs are checked as they stream.
+    fn for_check(cfg: &Config, label: &str) -> Result<Self, BackupError> {
+        if cfg.data_dir.is_dir() {
+            let base = cfg.tmp_dir().join("restore-check");
+            fs::create_dir_all(&base)?;
+            Self::new_in(&base, label, Some(base.clone()))
+        } else {
+            Self::outside(label)
+        }
+    }
+
+    fn new_in(parent: &Path, label: &str, base: Option<PathBuf>) -> Result<Self, BackupError> {
         use std::os::unix::fs::DirBuilderExt as _;
-        let dir = std::env::temp_dir().join(format!("fpost-{label}-{}", random_hex()?));
+        let dir = parent.join(format!("fpost-{label}-{}", random_hex()?));
         fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        Ok(Self(dir))
+        Ok(Self { dir, base })
     }
 
     fn path(&self) -> &Path {
-        &self.0
+        &self.dir
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(err) = remove_work(&self.0) {
+        if let Err(err) = remove_work(&self.dir) {
             tracing::warn!(%err, "cannot remove a restore working folder");
+        }
+        if let Some(base) = &self.base {
+            // Still used by another check: left for it.
+            let _ = fs::remove_dir(base);
         }
     }
 }
@@ -379,8 +407,27 @@ fn fetch_verified(
     Ok(())
 }
 
+/// Download `obj` without keeping it, hashing it as it arrives, and compare
+/// its size and SHA-256 with the manifest's.
+fn verify_streamed(
+    remote: &dyn Remote,
+    listing: &HashMap<String, RemoteEntry>,
+    obj: &ObjRef,
+) -> Result<(), BackupError> {
+    let entry = listing.get(&obj.name).ok_or(BackupError::PackMissing)?;
+    let (size, sha256) = remote.get_hashed(&obj.name, entry.id.as_deref())?;
+    if size != obj.size || sha256 != obj.sha256 {
+        return Err(BackupError::Integrity(format!(
+            "{} is damaged: its size or SHA-256 does not match the manifest",
+            obj.name
+        )));
+    }
+    Ok(())
+}
+
 /// Download every pack, one at a time, and check its SHA-256; with
 /// `staging`, also extract the manifest's files of each pack there.
+/// Without, a pack is only hashed as it streams: no pack file is written.
 /// Returns the files written.
 fn fetch_packs(
     remote: &dyn Remote,
@@ -401,11 +448,11 @@ fn fetch_packs(
     let zip = work.join("pack.zip");
     let mut written = 0;
     for (i, obj) in m.packs.iter().enumerate() {
-        fetch_verified(remote, listing, obj, &sealed)?;
         let Some(staging) = staging else {
-            fs::remove_file(&sealed)?;
+            verify_streamed(remote, listing, obj)?;
             continue;
         };
+        fetch_verified(remote, listing, obj, &sealed)?;
         let want = by_pack.remove(&(i as u32 + 1)).unwrap_or_default();
         let plain = if obj.name.ends_with(".age") {
             let opened = crypt::open_file(&sealed, &zip, false, passphrase);
@@ -465,14 +512,16 @@ async fn inspect(path: &Path, m: &Manifest) -> Result<i64, BackupError> {
 
 /// List the backups at the destination, oldest first. Encrypted manifests
 /// are read when `passphrase` is given; nothing is written in the data
-/// folder.
+/// folder except a temporary folder under `tmp/` (see
+/// [`Scratch::for_check`]), removed afterwards.
 pub fn list(
+    cfg: &Config,
     remote: &dyn Remote,
     passphrase: Option<&str>,
 ) -> Result<Vec<ListedBackup>, BackupError> {
     let listing = remote.list("")?;
     let sizes: HashMap<&str, u64> = listing.iter().map(|e| (e.name.as_str(), e.size)).collect();
-    let scratch = Scratch::outside("list")?;
+    let scratch = Scratch::for_check(cfg, "list")?;
     let mut out = Vec::new();
     for (stamp, entry) in manifests(&listing) {
         let encrypted = entry.name.ends_with(".age");
@@ -501,8 +550,8 @@ pub fn list(
 }
 
 /// `fpost restore`: list (`opts.list`), check (`opts.check`, which writes
-/// nothing in the data folder) or restore a backup, then rebuild the local
-/// backup state. See the module documentation for the order of the steps.
+/// nothing in the data folder but its temporary folder under `tmp/`) or
+/// restore a backup, then rebuild the local backup state. See the module documentation for the order of the steps.
 pub async fn restore(
     cfg: &Config,
     remote: &dyn Remote,
@@ -510,10 +559,10 @@ pub async fn restore(
     opts: &RestoreOptions,
 ) -> Result<RestoreReport, BackupError> {
     if opts.list {
-        return blocking(|| list(remote, passphrase)).map(RestoreReport::Listed);
+        return blocking(|| list(cfg, remote, passphrase)).map(RestoreReport::Listed);
     }
     if opts.check {
-        return check(remote, passphrase, opts).await;
+        return check(cfg, remote, passphrase, opts).await;
     }
     restore_into(cfg, remote, passphrase, opts).await
 }
@@ -526,15 +575,16 @@ fn listing_of(remote: &dyn Remote) -> Result<HashMap<String, RemoteEntry>, Backu
         .collect())
 }
 
-/// `--check`: every pack downloaded and hashed, the snapshot downloaded,
-/// decrypted and opened, all in a temporary folder outside the data folder
-/// that is removed afterwards.
+/// `--check`: every pack downloaded and hashed as it streams (no pack file
+/// is kept), the snapshot downloaded, decrypted and opened in a temporary
+/// folder (see [`Scratch::for_check`]) that is removed afterwards.
 async fn check(
+    cfg: &Config,
     remote: &dyn Remote,
     passphrase: Option<&str>,
     opts: &RestoreOptions,
 ) -> Result<RestoreReport, BackupError> {
-    let scratch = Scratch::outside("check")?;
+    let scratch = Scratch::for_check(cfg, "check")?;
     let work = scratch.path();
     let db_file = work.join("snapshot.db");
     let m = blocking(|| -> Result<Manifest, BackupError> {
@@ -806,7 +856,8 @@ async fn forget_chain(db: &Db, destination: Destination) -> anyhow::Result<()> {
 /// - The run the snapshot was taken by (left `running` in it) ends as a
 ///   success with its stamp.
 /// - Settings: `backup_destination`, `backup_chain`
-///   (`<destination>:<key_id>:<oldest readable stamp>`), `backup_key_id`,
+///   (`<destination>:<place>:<key_id>:<oldest readable stamp>`, as a run
+///   writes it), `backup_key_id`,
 ///   `backup_last_seq` (the restored change counter, so an unchanged blog
 ///   skips its next scheduled run), and `backup_last_success_at` and
 ///   `backup_last_good_at` (the backup's time).
@@ -855,8 +906,10 @@ pub async fn rebuild_state(
         .map(|(_, m)| m.stamp.as_str())
         .min()
         .unwrap_or(&restored.stamp);
-    let chain = format!("{dest}:{}:{start}", restored.key_id);
-    let other_chain = format!("{dest}:unknown");
+    // The format of `run`'s chains, at the place `remote` writes to.
+    let place = place_prefix(destination, remote);
+    let chain = format!("{place}{}:{start}", restored.key_id);
+    let other_chain = format!("{place}unknown");
     let mut known: HashMap<&str, &str> = HashMap::new();
     for (name, m) in &readable {
         known.insert(name, "");
@@ -1004,6 +1057,8 @@ fn sent_by(m: &Manifest, listing: &[RemoteEntry]) -> RunCounts {
                 .filter(|f| new_packs.contains(&f.pack))
                 .count() as u64,
         ),
+        // Not in the manifest: the files it left out are unknown here.
+        files_dropped: 0,
         bytes_sent: as_i64(pack_bytes + m.snapshot.size + manifest_size),
         removed: 0,
         freed_bytes: 0,
@@ -1026,7 +1081,7 @@ pub fn drive_paste_flow(
         .google
         .as_ref()
         .ok_or(BackupError::NotConfigured)?;
-    let pkce = drive::pkce();
+    let pkce = drive::pkce()?;
     let state = random_hex()?;
     let url = drive::authorize_url(
         ep,
@@ -1276,7 +1331,8 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(chain.starts_with("s3:plain:"), "{chain}");
+        let place = crate::services::backup::run::place_prefix(Destination::S3, &remote_of(&f));
+        assert!(chain.starts_with(&format!("{place}plain:")), "{chain}");
 
         // The restored blog continues the chain: nothing changed, so a
         // scheduled run skips, and a manual one sends no pack.
@@ -1643,7 +1699,7 @@ mod tests {
         cfg_a.backup.passphrase = Some(Secret::new(PASS));
         let second = success(&f.run_with(&cfg_a, RunKind::Manual, 1).await);
 
-        let listed = list(&remote_of(&f), None).unwrap();
+        let listed = list(&f.state.cfg, &remote_of(&f), None).unwrap();
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].stamp, first);
         assert!(!listed[0].encrypted && listed[0].readable);
@@ -1656,10 +1712,10 @@ mod tests {
         assert!(listed[1].encrypted && !listed[1].readable);
         assert!(listed[1].size > 0);
 
-        let listed = list(&remote_of(&f), Some(PASS)).unwrap();
+        let listed = list(&f.state.cfg, &remote_of(&f), Some(PASS)).unwrap();
         assert!(listed[1].readable);
 
-        // Through `restore`, which writes nothing.
+        // Through `restore`, which writes nothing (no data folder yet).
         let b = tempfile::tempdir().unwrap();
         let cfg = cfg_b(b.path(), None);
         let report = restore(
@@ -1700,16 +1756,17 @@ mod tests {
             }
         );
         assert!(!cfg.data_dir.exists());
-        // Every pack was downloaded and hashed.
+        // Every pack was hashed while downloaded, none kept as a file.
         let remote = remote_of(&f);
         restore(&cfg, &remote, None, &check).await.unwrap();
+        let calls = remote.calls.lock().unwrap().clone();
         assert!(
-            remote
-                .calls
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|c| c.starts_with("get packs/"))
+            calls.iter().any(|c| c.starts_with("hash packs/")),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().all(|c| !c.starts_with("get packs/")),
+            "{calls:?}"
         );
 
         // A pack with the right size and a changed byte fails.
@@ -1723,6 +1780,56 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code(), "integrity");
         assert!(!cfg.data_dir.exists());
+    }
+
+    #[tokio::test]
+    async fn check_and_list_work_under_data_tmp_when_it_exists() {
+        let f = Fixture::new().await;
+        f.write("media/ab/1.jpg", b"one");
+        success(&f.run(RunKind::Manual, 0).await);
+        let b = tempfile::tempdir().unwrap();
+        let cfg = cfg_b(b.path(), None);
+        std::fs::create_dir_all(&cfg.data_dir).unwrap();
+        let scratch = cfg.tmp_dir().join("restore-check");
+        for opts in [
+            RestoreOptions {
+                check: true,
+                ..opts()
+            },
+            RestoreOptions {
+                list: true,
+                ..opts()
+            },
+        ] {
+            let remote = remote_of(&f);
+            restore(&cfg, &remote, None, &opts).await.unwrap();
+            let got = remote.got_to.lock().unwrap().clone();
+            assert!(!got.is_empty());
+            for path in &got {
+                assert!(
+                    path.starts_with(&scratch),
+                    "{} outside {}",
+                    path.display(),
+                    scratch.display()
+                );
+            }
+            assert!(!scratch.exists(), "the working folder is removed");
+        }
+        // Nothing else was written in the data folder.
+        let left: Vec<_> = walkdir(&cfg.data_dir);
+        assert!(left.iter().all(|p| p.is_dir()), "{left:?}");
+    }
+
+    fn walkdir(dir: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                out.extend(walkdir(&path));
+            }
+            out.push(path);
+        }
+        out
     }
 
     #[tokio::test]

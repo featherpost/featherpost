@@ -34,6 +34,10 @@ pub struct RemoteEntry {
 pub trait Remote: Send + Sync {
     /// `"drive"` or `"s3"`.
     fn kind(&self) -> &'static str;
+    /// Where the backups go, as a text that changes when they would land
+    /// elsewhere: the Drive folder id; the S3 endpoint, bucket and prefix.
+    /// Never holds a secret. A change starts a new chain.
+    fn place(&self) -> String;
     /// Upload `file` (`size` bytes, SHA-256 `sha256`) as `name`; returns the
     /// remote id where the destination has one.
     fn put(
@@ -47,6 +51,10 @@ pub trait Remote: Send + Sync {
     /// replaced; on error it is removed, so callers pass a fresh temporary
     /// path. A missing object is [`BackupError::PackMissing`].
     fn get(&self, name: &str, id: Option<&str>, to: &Path) -> Result<(), BackupError>;
+    /// Download `name` (or the object `id`) and return its size and SHA-256
+    /// (lowercase hex), keeping nothing: the bytes are hashed as they
+    /// arrive. A missing object is [`BackupError::PackMissing`].
+    fn get_hashed(&self, name: &str, id: Option<&str>) -> Result<(u64, String), BackupError>;
     /// Every object whose name starts with `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<RemoteEntry>, BackupError>;
     /// Delete permanently; an object already gone is fine.

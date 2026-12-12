@@ -22,23 +22,106 @@ const PERIOD: Duration = Duration::from_secs(60);
 /// A slot missed while the blog was stopped runs this long after start-up.
 pub const CATCH_UP_DELAY: SignedDuration = SignedDuration::from_mins(5);
 
-/// One look at `now`, for a job started at `started_at`.
+/// A failure the tests inject at the start of a look.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+enum Hook {
+    Panic,
+    Fail,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TICK_HOOK: std::cell::Cell<Option<Hook>> = const { std::cell::Cell::new(None) };
+}
+
+/// How long the same failure of a look is logged only at debug level.
+const QUIET_REPEAT: Duration = Duration::from_secs(60 * 60);
+
+/// The failures of the looks, so that one that repeats every minute (the
+/// database unreachable, say) is logged as an error once an hour.
+#[derive(Default)]
+struct ErrorLog {
+    last: Option<(String, std::time::Instant)>,
+}
+
+impl ErrorLog {
+    /// Whether `text`, failing at `now`, is logged as an error: it differs
+    /// from the last failure, or that one was logged an hour ago or more.
+    fn loud(&mut self, text: &str, now: std::time::Instant) -> bool {
+        if let Some((last, at)) = &self.last
+            && last == text
+            && now.duration_since(*at) < QUIET_REPEAT
+        {
+            return false;
+        }
+        self.last = Some((text.to_string(), now));
+        true
+    }
+
+    /// A look went well: the next failure is news.
+    fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
+/// One look at `now`, for a job started at `started_at`. The stale alert
+/// is looked at even when an earlier step failed.
 pub async fn tick(
     parts: &BackupParts<'_>,
     started_at: Timestamp,
     now: Timestamp,
 ) -> anyhow::Result<()> {
+    match open(parts, now).await {
+        Ok(Some(remote)) => tick_with(parts, remote.as_ref(), started_at, now).await,
+        Ok(None) => Ok(()),
+        Err(err) => with_stale(parts, now, Err(err)).await,
+    }
+}
+
+/// The destination's client; `None` when none is usable (after the "no
+/// backup place" notice, and dropping a "Back up now" asked for meanwhile,
+/// so it does not fire once a destination is set up later).
+async fn open(parts: &BackupParts<'_>, now: Timestamp) -> anyhow::Result<Option<Box<dyn Remote>>> {
+    #[cfg(test)]
+    match TICK_HOOK.take() {
+        Some(Hook::Panic) => panic!("injected tick panic"),
+        Some(Hook::Fail) => anyhow::bail!("injected tick failure"),
+        None => {}
+    }
     backup::sync_configured_at(parts, now).await?;
     let Some(destination) = backup::active(parts).await? else {
+        parts.manual.store(false, Ordering::Release);
         alerts::notify_unconfigured(parts).await?;
-        return Ok(());
+        return Ok(None);
     };
-    let remote = backup::open_remote(parts, destination)?;
-    tick_with(parts, remote.as_ref(), started_at, now).await
+    Ok(Some(backup::open_remote(parts, destination)?))
+}
+
+/// The stale alert after the other steps of a look, whatever their
+/// `result`.
+async fn with_stale(
+    parts: &BackupParts<'_>,
+    now: Timestamp,
+    result: anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let stale = alerts::notify_stale(parts, now).await;
+    result.and(stale.map(drop))
 }
 
 /// [`tick`] once a destination is usable, through `remote`.
 async fn tick_with(
+    parts: &BackupParts<'_>,
+    remote: &dyn Remote,
+    started_at: Timestamp,
+    now: Timestamp,
+) -> anyhow::Result<()> {
+    let result = runs(parts, remote, started_at, now).await;
+    with_stale(parts, now, result).await
+}
+
+/// The manual run, the scheduled run and the restore check that are due.
+async fn runs(
     parts: &BackupParts<'_>,
     remote: &dyn Remote,
     started_at: Timestamp,
@@ -59,6 +142,9 @@ async fn tick_with(
         }
         if finished(parts, outcome).await? && backup::check_due(parts.db, now).await? {
             match check(parts, remote, now).await {
+                // The network cut it off: checked again after the next
+                // scheduled backup, without an alert.
+                Ok(outcome) if outcome.code == Some(BackupError::Network.code()) => {}
                 Ok(outcome) => alerts::notify_check(parts, &outcome).await?,
                 // No backup to check yet, or the turn is taken: next time.
                 Err(BackupError::NotConfigured | BackupError::Busy) => {}
@@ -66,7 +152,6 @@ async fn tick_with(
             }
         }
     }
-    alerts::notify_stale(parts, now).await?;
     Ok(())
 }
 
@@ -92,7 +177,9 @@ async fn finished(
 /// Look every minute and when woken, until `stop` turns true (or its
 /// sender is dropped). A look is not raced with `stop`: a run or check in
 /// progress goes on until it ends or the process exits, and a run cut off
-/// that way is marked interrupted at the next start.
+/// that way is marked interrupted at the next start. A look that panics
+/// or fails is logged (the same failure as an error once an hour) and the
+/// next one goes on.
 pub fn spawn<S: BackupSource + Send + Sync + 'static>(
     state: S,
     mut stop: watch::Receiver<bool>,
@@ -101,6 +188,7 @@ pub fn spawn<S: BackupSource + Send + Sync + 'static>(
         let started_at = Timestamp::now();
         let mut timer = interval(PERIOD);
         timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let mut errors = ErrorLog::default();
         loop {
             {
                 let parts = state.backup_parts();
@@ -113,8 +201,19 @@ pub fn spawn<S: BackupSource + Send + Sync + 'static>(
                     }
                 }
             }
-            if let Err(err) = tick(&state.backup_parts(), started_at, Timestamp::now()).await {
-                tracing::warn!(error = %format!("{err:#}"), "backup: the job failed");
+            let parts = state.backup_parts();
+            let failure =
+                match backup::catch_panic(tick(&parts, started_at, Timestamp::now())).await {
+                    Some(Ok(())) => None,
+                    Some(Err(err)) => Some(format!("{err:#}")),
+                    None => Some("a look panicked".to_string()),
+                };
+            match failure {
+                None => errors.clear(),
+                Some(text) if errors.loud(&text, std::time::Instant::now()) => {
+                    tracing::error!(error = %text, "backup: the job failed");
+                }
+                Some(text) => tracing::debug!(error = %text, "backup: the job failed again"),
             }
             if *stop.borrow() {
                 break;
@@ -299,6 +398,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn check_cut_off_by_the_network_is_retried_without_alert() {
+        let e = env(S3_VARS, "UTC").await;
+        e.schedule(24, "03:00").await;
+        let first = at("2026-12-01T03:00:00Z");
+        *e.remote.fail_on.lock().unwrap() = Some(("get manifests/".into(), BackupError::Network));
+        e.tick(long_ago(), first).await;
+        assert_eq!(e.runs("restore_check").await, 1);
+        assert_eq!(e.notes("backup.check_failed").await, 0);
+        let last: Option<String> = repo::settings::get(&e.state.db.read, backup::LAST_CHECK_AT_KEY)
+            .await
+            .unwrap();
+        assert_eq!(last, None);
+        // The next backup is checked again, not a week later.
+        e.tick(long_ago(), first + SignedDuration::from_hours(24))
+            .await;
+        assert_eq!(e.runs("restore_check").await, 2);
+        assert_eq!(e.notes("backup.check_ok").await, 1);
+    }
+
+    #[tokio::test]
     async fn stale_alert_once_then_cleared() {
         let e = env(S3_VARS, "UTC").await;
         let t0 = at("2026-12-12T10:00:00Z");
@@ -353,6 +472,63 @@ mod tests {
         e.tick(long_ago(), at("2026-12-12T21:00:00Z")).await;
         assert_eq!(e.notes("backup.failed").await, 3);
         assert_eq!(e.deliveries("backup.failed").await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_tick_does_not_stop_the_job() {
+        let e = env(&[("TELEGRAM_BOT_TOKEN", "123456:token")], "UTC").await;
+        // The first look (at once) panics; the next one still runs.
+        TICK_HOOK.set(Some(Hook::Panic));
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let job = spawn(e.state.clone(), stop_rx);
+        let mut waited = 0;
+        while TICK_HOOK.get().is_some() && waited < 500 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            waited += 1;
+        }
+        e.state.backup_wake.notify_one();
+        let mut waited = 0;
+        while e.notes("backup.unconfigured").await == 0 && waited < 500 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            waited += 1;
+        }
+        assert_eq!(e.notes("backup.unconfigured").await, 1);
+        stop_tx.send(true).unwrap();
+        job.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stale_raised_when_an_earlier_step_fails() {
+        let e = env(S3_VARS, "UTC").await;
+        let now = at("2026-12-12T10:00:00Z");
+        e.set(backup::CONFIGURED_AT_KEY, "2026-12-11T09:00:00.000Z")
+            .await;
+        TICK_HOOK.set(Some(Hook::Fail));
+        let result = tick(&e.state.backup_parts(), now, now).await;
+        assert!(result.is_err());
+        assert_eq!(e.notes("backup.stale").await, 1);
+    }
+
+    #[tokio::test]
+    async fn manual_request_dropped_without_a_destination() {
+        let e = env(&[("TELEGRAM_BOT_TOKEN", "123456:token")], "UTC").await;
+        e.state.backup_manual.store(true, Ordering::Release);
+        let now = at("2026-12-12T10:00:00Z");
+        tick(&e.state.backup_parts(), now, now).await.unwrap();
+        assert!(!e.state.backup_manual.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn same_error_logged_once_an_hour() {
+        let mut log = ErrorLog::default();
+        let t0 = std::time::Instant::now();
+        assert!(log.loud("boom", t0));
+        assert!(!log.loud("boom", t0 + Duration::from_secs(60)));
+        assert!(log.loud("other", t0 + Duration::from_secs(120)));
+        assert!(!log.loud("other", t0 + Duration::from_secs(180)));
+        assert!(log.loud("other", t0 + Duration::from_secs(120 + 3600)));
+        log.clear();
+        assert!(log.loud("other", t0 + Duration::from_secs(120 + 3601)));
     }
 
     #[tokio::test]

@@ -119,6 +119,14 @@ impl From<std::io::Error> for BackupError {
     }
 }
 
+/// Run `fut`; `None` when it panicked (the backup job runs each look
+/// through it, so a panic does not end the job).
+pub async fn catch_panic<'a, T>(
+    fut: impl std::future::Future<Output = T> + Send + 'a,
+) -> Option<T> {
+    run::CatchUnwind(Box::pin(fut)).await.ok()
+}
+
 /// How long finished backup runs are kept.
 pub const RUNS_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 90);
 

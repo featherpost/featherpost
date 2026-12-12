@@ -948,6 +948,7 @@
 "storage.history_sent" = "{size} · database"
 "storage.history_sent_files" = "{size} · database, {n} tệp mới"
 "storage.history_removed" = ". Đã xóa {n} bản cũ, giải phóng {size} trên kho."
+"storage.history_dropped" = "{n} tệp thay đổi khi đang đọc, để lần sau."
 "storage.history_no_change" = "Không có thay đổi kể từ bản trước"
 "storage.history_interrupted" = "Bị dừng giữa chừng (máy tắt hoặc khởi động lại)."
 "storage.history_checked" = "Bản {stamp} · đã tải về, giải mã, database toàn vẹn"

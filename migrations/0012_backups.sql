@@ -9,6 +9,7 @@ CREATE TABLE backup_runs (
     stamp         TEXT,                       -- the backup's stamp (success, restore_check: the one checked)
     db_bytes      INTEGER NOT NULL DEFAULT 0, -- snapshot size sent
     files_new     INTEGER NOT NULL DEFAULT 0,
+    files_dropped INTEGER NOT NULL DEFAULT 0, -- changed or gone while read; sent next time
     bytes_sent    INTEGER NOT NULL DEFAULT 0,
     removed       INTEGER NOT NULL DEFAULT 0, -- backups deleted by retention
     freed_bytes   INTEGER NOT NULL DEFAULT 0,
@@ -24,7 +25,7 @@ CREATE INDEX backup_runs_started ON backup_runs (started_at DESC, id DESC);
 CREATE TABLE backup_objects (
     id          INTEGER PRIMARY KEY,
     destination TEXT NOT NULL,
-    chain       TEXT NOT NULL,     -- destination + key_id + chain start stamp
+    chain       TEXT NOT NULL,     -- destination + place + key_id + chain start stamp
     kind        TEXT NOT NULL CHECK (kind IN ('snapshot', 'manifest', 'pack')),
     name        TEXT NOT NULL,     -- relative name, e.g. packs/…-1.zip.age
     remote_id   TEXT,              -- Drive file id; NULL for S3

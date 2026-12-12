@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use percent_encoding::utf8_percent_encode;
 
+use super::super::crypt::HashWriter;
 use super::sigv4;
 use super::{BackupError, Remote, RemoteEntry, retry_with};
 use crate::config::S3Config;
@@ -130,7 +131,8 @@ impl S3 {
         ))
     }
 
-    fn get_once(&self, url: &url::Url, to: &Path) -> Result<(), BackupError> {
+    /// One `GET` of `url`, its body written to `out`.
+    fn get_once(&self, url: &url::Url, out: &mut dyn Write) -> Result<(), BackupError> {
         let mut headers = Vec::new();
         let signature = self.sign("GET", url, &mut headers, EMPTY_SHA256);
         let response = with_headers(self.agent.get(url.as_str()), &headers)
@@ -143,7 +145,6 @@ impl S3 {
             other => other?,
         };
         let mut reader = body.into_reader();
-        let mut out = File::create(to)?;
         let mut buf = vec![0u8; BUF];
         loop {
             let n = reader.read(&mut buf).map_err(|err| {
@@ -155,7 +156,6 @@ impl S3 {
             }
             out.write_all(&buf[..n])?;
         }
-        out.sync_all()?;
         Ok(())
     }
 
@@ -226,6 +226,10 @@ impl Remote for S3 {
         "s3"
     }
 
+    fn place(&self) -> String {
+        format!("{}|{}|{}", self.endpoint, self.bucket, self.prefix)
+    }
+
     fn put(
         &self,
         name: &str,
@@ -256,11 +260,25 @@ impl Remote for S3 {
     fn get(&self, name: &str, _id: Option<&str>, to: &Path) -> Result<(), BackupError> {
         let url = self.object_url(name);
         retry_with(&self.sleep, || {
-            let result = self.get_once(&url, to);
+            let result = File::create(to)
+                .map_err(BackupError::from)
+                .and_then(|mut out| {
+                    self.get_once(&url, &mut out)?;
+                    Ok(out.sync_all()?)
+                });
             if result.is_err() {
                 let _ = std::fs::remove_file(to);
             }
             result
+        })
+    }
+
+    fn get_hashed(&self, name: &str, _id: Option<&str>) -> Result<(u64, String), BackupError> {
+        let url = self.object_url(name);
+        retry_with(&self.sleep, || {
+            let mut sink = HashWriter::sink();
+            self.get_once(&url, &mut sink)?;
+            Ok(sink.finish())
         })
     }
 
@@ -405,6 +423,26 @@ mod tests {
         format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{code}</Code><Message>{message}</Message><RequestId>1</RequestId></Error>"
         )
+    }
+
+    #[test]
+    fn s3_place_is_endpoint_bucket_and_prefix() {
+        let endpoint: url::Url = "https://s3.example.com".parse().unwrap();
+        let base = client(endpoint.clone());
+        assert_eq!(client(endpoint.clone()).place(), base.place());
+        let mut bucket = client(endpoint.clone());
+        bucket.bucket = "other".into();
+        let mut prefix = client(endpoint.clone());
+        prefix.prefix = "elsewhere/".into();
+        let host = client("https://r2.example.com".parse().unwrap());
+        let mut region = client(endpoint);
+        region.region = "eu-west-1".into();
+        for moved in [&bucket, &prefix, &host] {
+            assert_ne!(moved.place(), base.place());
+        }
+        // The region and the keys do not move the backups.
+        assert_eq!(region.place(), base.place());
+        assert!(!base.place().contains(SECRET));
     }
 
     #[test]
@@ -638,6 +676,29 @@ mod tests {
         let endpoint = url::Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
         assert_eq!(client(endpoint).list("").unwrap_err().code(), "remote");
         assert_eq!(*count.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn s3_get_hashed_keeps_nothing_and_retries_from_scratch() {
+        let busy = error_xml("SlowDown", "Please reduce your request rate.");
+        let (endpoint, seen) = stub(vec![(503, busy), (200, "pack bytes".into())]);
+        let got = client(endpoint).get_hashed("packs/p.zip", None).unwrap();
+        let (size, sha256) = {
+            let mut sink = HashWriter::sink();
+            sink.write_all(b"pack bytes").unwrap();
+            sink.finish()
+        };
+        assert_eq!(got, (size, sha256));
+        assert_eq!(got.0, 10);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[1].line, "GET /bkt/fp/packs/p.zip HTTP/1.1");
+
+        let (endpoint, _) = stub(vec![(404, error_xml("NoSuchKey", "gone"))]);
+        let err = client(endpoint)
+            .get_hashed("packs/p.zip", None)
+            .unwrap_err();
+        assert_eq!(err.code(), "pack_missing");
     }
 
     #[test]

@@ -51,11 +51,23 @@ pub const DISK_MARGIN: u64 = 256 * 1024 * 1024;
 
 /// Change counter at the last good run.
 pub const LAST_SEQ_KEY: &str = "backup_last_seq";
-/// `<destination>:<key_id>:<stamp of the chain's first run>`.
+/// `<destination>:<place>:<key_id>:<stamp of the chain's first run>`; see
+/// [`place_prefix`].
 pub const CHAIN_KEY: &str = "backup_chain";
 pub const KEY_ID_KEY: &str = "backup_key_id";
 pub const LAST_GOOD_AT_KEY: &str = "backup_last_good_at";
 pub const STALE_NOTIFIED_KEY: &str = "backup_stale_notified";
+
+/// `<destination>:<place>:`, the start of every chain whose objects are
+/// where `remote` puts them; `<place>` is a short hash of
+/// [`Remote::place`].
+pub(super) fn place_prefix(destination: Destination, remote: &dyn Remote) -> String {
+    format!(
+        "{}:{}:",
+        destination.code(),
+        crypt::short_hash(&remote.place())
+    )
+}
 
 /// Run a backup to the active destination through `remote`.
 ///
@@ -412,14 +424,16 @@ async fn steps(
         return Err(BackupError::DiskFull);
     }
 
-    // 2. Chain: a new one when the destination or the key changed since
+    // 2. Chain: a new one when the destination, the place there (another
+    // Drive folder, S3 bucket, prefix or endpoint) or the key changed since
     // the last success.
     let key_id = crypt::key_id(passphrase.as_deref());
     let stamp = free_stamp(db, destination, now).await?;
     let stored: Option<String> = repo::settings::get(&db.read, CHAIN_KEY)
         .await
         .map_err(internal)?;
-    let prefix = format!("{}:{key_id}:", destination.code());
+    let place = place_prefix(destination, remote);
+    let prefix = format!("{place}{key_id}:");
     let (chain, new_chain) = match stored {
         Some(chain) if chain.starts_with(&prefix) => (chain, false),
         _ => (format!("{prefix}{stamp}"), true),
@@ -439,6 +453,10 @@ async fn steps(
         .map_err(internal)?;
     let data_dir = cfg.data_dir.clone();
     let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
+    #[cfg(test)]
+    if let Some(hook) = tests::AFTER_WALK.take() {
+        hook();
+    }
     let is_new = |f: &WalkedFile| {
         sent.get(&f.path)
             .is_none_or(|s| i64::try_from(f.size).ok() != Some(s.size) || s.mtime_ns != f.mtime_ns)
@@ -497,6 +515,7 @@ async fn steps(
         let built = file_work(move || build_pack(&data_dir, &work_dir, &dst, todo)).await?;
         todo = built.rest;
         if built.dropped > 0 {
+            counts.files_dropped += i64::try_from(built.dropped).unwrap_or(i64::MAX);
             tracing::info!(
                 run_id,
                 files = built.dropped,
@@ -657,6 +676,11 @@ async fn steps(
         repo::backups::clear_sent_files(&mut *tx)
             .await
             .map_err(internal)?;
+        // Objects left at an earlier place are not counted, kept or
+        // deleted from here on (they stay where they are).
+        repo::backups::forget_other_places(&mut tx, destination.code(), &place)
+            .await
+            .map_err(internal)?;
     } else {
         repo::backups::delete_sent_files(&mut tx, &gone)
             .await
@@ -720,6 +744,9 @@ pub(super) mod tests {
     thread_local! {
         /// Free disk bytes [`free_bytes`] reports instead of the real ones.
         pub(in crate::services::backup) static FAKE_FREE: Cell<Option<u64>> =
+            const { Cell::new(None) };
+        /// Runs once, after the files are listed and before they are packed.
+        pub(in crate::services::backup) static AFTER_WALK: Cell<Option<Box<dyn FnOnce()>>> =
             const { Cell::new(None) };
     }
 
@@ -785,6 +812,15 @@ pub(super) mod tests {
             )
             .await
             .unwrap()
+        }
+
+        /// A run through `remote` (another place) at `hours`.
+        pub async fn run_on(&self, remote: &FsRemote, kind: RunKind, hours: i64) -> RunOutcome {
+            let now: Timestamp = "2026-12-12T09:00:00Z".parse().unwrap();
+            let at = now + jiff::SignedDuration::from_hours(hours);
+            run(&self.state.backup_parts(), remote, kind, None, at)
+                .await
+                .unwrap()
         }
 
         pub async fn run(&self, kind: RunKind, hours: i64) -> RunOutcome {
@@ -1104,7 +1140,14 @@ pub(super) mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(chain, format!("s3:{}:{stamp}", m.key_id));
+        assert_eq!(
+            chain,
+            format!(
+                "{}{}:{stamp}",
+                place_prefix(Destination::S3, &f.remote),
+                m.key_id
+            )
+        );
 
         // No manifest's packs span two chains.
         for manifest in f.objects("manifest").await {
@@ -1126,6 +1169,98 @@ pub(super) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(run.files_new, 1);
+    }
+
+    #[tokio::test]
+    async fn new_place_starts_new_chain_and_forgets_the_old_one() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        f.set_keep(7).await;
+        success(&f.run(RunKind::Manual, 0).await);
+        success(&f.run(RunKind::Manual, 1).await);
+        // Drive connected to another folder, or another bucket or prefix.
+        let moved = FsRemote::new(f.dir.path().join("remote-2"));
+        let stamp = success(&f.run_on(&moved, RunKind::Scheduled, 2).await);
+
+        // Every file is sent again, to the new place.
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.files_new, 4);
+        let names: Vec<String> = moved
+            .list("")
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                format!("manifests/{stamp}.json.gz"),
+                format!("packs/{stamp}-1.zip"),
+                format!("snapshots/{stamp}.db.gz"),
+            ]
+        );
+        let chain: String = repo::settings::get(&f.state.db.read, CHAIN_KEY)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            chain,
+            format!("{}plain:{stamp}", place_prefix(Destination::S3, &moved))
+        );
+        assert_ne!(
+            place_prefix(Destination::S3, &moved),
+            place_prefix(Destination::S3, &f.remote)
+        );
+        // Only the new place is counted, kept and cleaned up; the old one
+        // is left as it was.
+        for kind in ["manifest", "pack", "snapshot"] {
+            let objects = f.objects(kind).await;
+            assert_eq!(objects.len(), 1, "{kind}");
+            assert_eq!(objects[0].chain, chain);
+        }
+        assert!(
+            moved
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| !c.starts_with("delete"))
+        );
+        assert_eq!(f.remote_names("manifests/").len(), 2);
+
+        // The new chain goes on at the new place.
+        f.write("media/ef/5.jpg", b"five");
+        success(&f.run_on(&moved, RunKind::Manual, 3).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.files_new, 1);
+    }
+
+    #[tokio::test]
+    async fn files_gone_while_read_are_counted_and_sent_later() {
+        let f = Fixture::new().await;
+        base_files(&f);
+        let gone = f.state.cfg.data_dir.join("media/ab/2.jpg");
+        AFTER_WALK.set(Some(Box::new(move || std::fs::remove_file(gone).unwrap())));
+        success(&f.run(RunKind::Manual, 0).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((run.files_new, run.files_dropped), (3, 1));
+        // Back again: the next run sends it.
+        f.write("media/ab/2.jpg", b"two two");
+        success(&f.run(RunKind::Manual, 1).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((run.files_new, run.files_dropped), (1, 0));
     }
 
     #[tokio::test]

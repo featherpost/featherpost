@@ -18,6 +18,8 @@ pub struct RunRow {
     pub stamp: Option<String>,
     pub db_bytes: i64,
     pub files_new: i64,
+    /// Files that changed or vanished while read (sent by the next run).
+    pub files_dropped: i64,
     pub bytes_sent: i64,
     pub removed: i64,
     pub freed_bytes: i64,
@@ -32,6 +34,7 @@ pub struct RunRow {
 pub struct RunCounts {
     pub db_bytes: i64,
     pub files_new: i64,
+    pub files_dropped: i64,
     pub bytes_sent: i64,
     pub removed: i64,
     pub freed_bytes: i64,
@@ -75,7 +78,7 @@ pub struct SentFile {
 }
 
 const RUN_COLUMNS: &str = "id, kind, status, destination, stamp, db_bytes, files_new, \
-     bytes_sent, removed, freed_bytes, error, started_by, started_at, finished_at";
+     files_dropped, bytes_sent, removed, freed_bytes, error, started_by, started_at, finished_at";
 
 /// The change counter now.
 pub async fn content_seq(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
@@ -135,13 +138,14 @@ pub async fn finish_run(
     error: Option<&str>,
 ) -> anyhow::Result<()> {
     sqlx::query(
-        "UPDATE backup_runs SET status = ?, db_bytes = ?, files_new = ?, bytes_sent = ?, \
-         removed = ?, freed_bytes = ?, stamp = ?, error = ?, \
+        "UPDATE backup_runs SET status = ?, db_bytes = ?, files_new = ?, files_dropped = ?, \
+         bytes_sent = ?, removed = ?, freed_bytes = ?, stamp = ?, error = ?, \
          finished_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?",
     )
     .bind(status)
     .bind(counts.db_bytes)
     .bind(counts.files_new)
+    .bind(counts.files_dropped)
     .bind(counts.bytes_sent)
     .bind(counts.removed)
     .bind(counts.freed_bytes)
@@ -439,6 +443,36 @@ pub async fn forget_destination(
         .execute(&mut *conn)
         .await
         .context("cannot forget the backup objects")?;
+    Ok(())
+}
+
+/// Forget the objects of `destination` (with their manifest links) whose
+/// chain does not start with `place`: they are at a place the backups no
+/// longer go to.
+pub async fn forget_other_places(
+    conn: &mut SqliteConnection,
+    destination: &str,
+    place: &str,
+) -> anyhow::Result<()> {
+    const ELSEWHERE: &str = "SELECT id FROM backup_objects \
+         WHERE destination = ?1 AND substr(chain, 1, length(?2)) != ?2";
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM backup_manifest_packs WHERE manifest_id IN ({ELSEWHERE}) \
+         OR pack_id IN ({ELSEWHERE})"
+    )))
+    .bind(destination)
+    .bind(place)
+    .execute(&mut *conn)
+    .await
+    .context("cannot forget the manifest links of an earlier place")?;
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "DELETE FROM backup_objects WHERE id IN ({ELSEWHERE})"
+    )))
+    .bind(destination)
+    .bind(place)
+    .execute(&mut *conn)
+    .await
+    .context("cannot forget the backup objects of an earlier place")?;
     Ok(())
 }
 

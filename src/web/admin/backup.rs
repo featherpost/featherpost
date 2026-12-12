@@ -544,6 +544,13 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
                         ),
                 );
             }
+            if run.files_dropped > 0 {
+                text.push_str(if text.ends_with('.') { " " } else { ". " });
+                text.push_str(
+                    &super::text(locale, "storage.history_dropped")
+                        .replace("{n}", &run.files_dropped.to_string()),
+                );
+            }
             text
         }
         ("skipped", _) => super::text(locale, "storage.history_no_change"),

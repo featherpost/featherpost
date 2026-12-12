@@ -890,6 +890,7 @@ fn counts(
     featherpost::repo::backups::RunCounts {
         db_bytes,
         files_new,
+        files_dropped: 0,
         bytes_sent,
         removed,
         freed_bytes,
@@ -1111,7 +1112,10 @@ async fn history_lists_runs_newest_first_paged_50() {
         "success",
         "2026-12-12T09:00:00Z",
         18,
-        counts(1_000_000, 1, 3_200_000, 1, 140_000_000),
+        featherpost::repo::backups::RunCounts {
+            files_dropped: 2,
+            ..counts(1_000_000, 1, 3_200_000, 1, 140_000_000)
+        },
         Some("b"),
         None,
         None,
@@ -1132,7 +1136,10 @@ async fn history_lists_runs_newest_first_paged_50() {
     }
     // Details built from the counts and codes; the kind; the duration.
     assert!(
-        html.contains("3 MB · database, 1 tệp mới. Đã xóa 1 bản cũ, giải phóng 140 MB trên kho."),
+        html.contains(
+            "3 MB · database, 1 tệp mới. Đã xóa 1 bản cũ, giải phóng 140 MB trên kho. \
+             2 tệp thay đổi khi đang đọc, để lần sau."
+        ),
         "{html}"
     );
     assert!(html.contains("3 MB · database</td>"), "{html}");

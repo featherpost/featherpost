@@ -57,7 +57,8 @@ enum Command {
     /// usage error.
     Restore {
         /// Print the backups (stamp, local time, size, encrypted) and exit.
-        /// Like `--check`, it writes nothing in the data folder, except
+        /// Like `--check`, it writes nothing in the data folder except its
+        /// own temporary folder under `tmp/` (removed afterwards) and
         /// `secrets/drive.json` when Google Drive has no saved connection
         /// and the sign-in runs first.
         #[arg(long, conflicts_with_all = ["snapshot", "check", "force"])]
@@ -66,9 +67,10 @@ enum Command {
         /// newest by default.
         #[arg(long, value_name = "STAMP")]
         snapshot: Option<String>,
-        /// Download and verify the backup (every pack's SHA-256, the
-        /// database) without writing to the data folder, except
-        /// `secrets/drive.json` when the Google Drive sign-in runs first.
+        /// Download and verify the backup (every pack's SHA-256, hashed as
+        /// it streams; the database) without writing to the data folder,
+        /// except its own temporary folder under `tmp/` (removed afterwards)
+        /// and `secrets/drive.json` when the Google Drive sign-in runs first.
         #[arg(long, conflicts_with = "force")]
         check: bool,
         /// Move the database and the media, pages and themes folders into
@@ -615,6 +617,10 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     }
     served?;
 
+    // A backup that outlasted the wait above still holds a connection:
+    // `close` may wait for it. That is acceptable: SQLite is crash-safe, and
+    // if the process is killed meanwhile the next start marks the run
+    // interrupted and empties its working folder.
     database.close().await;
     tracing::info!("shut down cleanly");
     Ok(())
