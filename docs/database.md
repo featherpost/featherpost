@@ -208,6 +208,7 @@ CREATE TABLE backup_runs (
     stamp         TEXT,                       -- the backup's stamp (success, restore_check: the one checked)
     db_bytes      INTEGER NOT NULL DEFAULT 0, -- snapshot size sent
     files_new     INTEGER NOT NULL DEFAULT 0,
+    files_dropped INTEGER NOT NULL DEFAULT 0, -- changed or gone while read; sent next time
     bytes_sent    INTEGER NOT NULL DEFAULT 0,
     removed       INTEGER NOT NULL DEFAULT 0, -- backups deleted by retention
     freed_bytes   INTEGER NOT NULL DEFAULT 0,
@@ -223,7 +224,7 @@ CREATE INDEX backup_runs_started ON backup_runs (started_at DESC, id DESC);
 CREATE TABLE backup_objects (
     id          INTEGER PRIMARY KEY,
     destination TEXT NOT NULL,
-    chain       TEXT NOT NULL,     -- destination + key_id + chain start stamp
+    chain       TEXT NOT NULL,     -- destination + place + key_id + chain start stamp
     kind        TEXT NOT NULL CHECK (kind IN ('snapshot', 'manifest', 'pack')),
     name        TEXT NOT NULL,     -- relative name, e.g. packs/…-1.zip.age
     remote_id   TEXT,              -- Drive file id; NULL for S3
@@ -270,8 +271,8 @@ Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_fai
 
 Backups (0012; [decisions](decisions.md) 79 to 86):
 
-- `backup_runs`: one row per attempt, `kind` `scheduled`, `manual` or `restore_check`, kept 90 days by the hourly maintenance job. A single `running` row at a time (partial unique index); at start-up a `running` row becomes `interrupted`. `error` is a stable code (`drive_unauthorized`, `drive_quota`, `s3_denied`, `s3_not_found`, `network`, `disk_full`, `passphrase`, `pack_missing`, `integrity`, `remote`, ...) or short text with secrets removed.
-- `backup_objects`: the remote objects this blog wrote and has not deleted (`snapshot`, `manifest`, `pack`), named relative to the backup root (`packs/<stamp>-<n>.zip.age`); `remote_id` is the Drive file id (NULL for S3). `chain` is destination + key id + the stamp the chain started. `unreadable = 1` marks a manifest whose content is unknown because it was made with another passphrase (retention keeps the packs it might need).
+- `backup_runs`: one row per attempt, `kind` `scheduled`, `manual` or `restore_check`, kept 90 days by the hourly maintenance job. A single `running` row at a time (partial unique index); at start-up a `running` row becomes `interrupted`. `files_dropped` counts the files that changed or vanished while a run read them (sent by the next run; shown in the history details). `error` is a stable code (`drive_unauthorized`, `drive_quota`, `s3_denied`, `s3_not_found`, `network`, `disk_full`, `passphrase`, `pack_missing`, `integrity`, `remote`, ...) or short text with secrets removed.
+- `backup_objects`: the remote objects this blog wrote and has not deleted (`snapshot`, `manifest`, `pack`), named relative to the backup root (`packs/<stamp>-<n>.zip.age`); `remote_id` is the Drive file id (NULL for S3). `chain` is `<destination>:<place>:<key_id>:<stamp the chain started>`, where `<place>` is the first 12 hex digits of a SHA-256 of where the backups go (the Drive folder id; the S3 endpoint, bucket and prefix). A new place starts a new chain, and the successful run that starts it forgets the rows of earlier places (the objects stay there, untouched), so the size, the count of backups kept and retention only see the current place. `unreadable = 1` marks a manifest whose content is unknown because it was made with another passphrase (retention keeps the packs it might need).
 - `backup_manifest_packs`: the packs each kept backup needs; retention deletes a pack only when no kept manifest references it.
 - `backup_files`: the files already sent in the current chain (`path` relative to `DATA_DIR`, `size`, `mtime_ns`, the pack that holds it). A file is sent again when its size or mtime differs; the table is emptied when the chain changes and rebuilt by `fpost restore`.
 - `content_version` holds one counter. Insert, update and delete triggers bump it on `users`, `posts`, `post_revisions`, `tags`, `post_tags`, `site_images`, `themes`, `html_page_versions`, `media`, `post_media` and `settings`, except the `settings` keys `storage_snapshot`, `alert_disk_*`, `update_*` and `backup_*`. `sessions`, `audit_log`, `notifications`, `notification_deliveries`, `cleanup_runs` and the `backup_*` tables are not counted. A scheduled backup is skipped when the counter equals `backup_last_seq` and the chain key is unchanged. The storage cleanup runner bumps it itself, because deleting orphan files changes no row. A new setting that the app rewrites on its own must be added to the exclusion list in a new migration.

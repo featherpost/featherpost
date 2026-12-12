@@ -129,7 +129,7 @@ All the variables are in the [configuration table](#configuration); they are rea
 2. Configure the OAuth consent screen (user type External) with the account that owns the Drive.
 3. **Publish the app: set its status to "In production".** While it stays in "Testing", Google revokes the access after 7 days and backups start failing (the admin shows an alert).
 4. Create credentials: OAuth client ID, type **Web application**. Add the authorized redirect URIs `https://<your ADMIN_HOST>/admin/settings/backup/drive/callback` and `http://localhost` (the second one is used by `fpost restore` on a new machine).
-5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect in Settings › Backup. In `DEPLOY_MODE=local` connecting works only on `localhost` or `127.0.0.1`; otherwise it needs an `https` `ADMIN_HOST`.
+5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect in Settings › Backup. In `DEPLOY_MODE=local` connecting works only when the admin is opened on a loopback host (`localhost`, `127.0.0.1` or `[::1]`; Google itself accepts plain `http` redirects only to `localhost` and `127.0.0.1`); otherwise it needs an `https` `ADMIN_HOST`.
 
 The refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
 
@@ -137,20 +137,20 @@ The refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by t
 
 **Schedule and retention.** Settings › Backup sets how often to back up (every 1, 6, 12 or 24 hours; default 6), the start time in the blog's time zone (default 03:00) and how many backups to keep (7, 14, 30, 60 or 90; default 14). "Back up now" in Settings › Backup or on the Storage page runs one at once. Old backups are deleted only after a new one has succeeded. History for the last 90 days is under Storage › Backup history. A failed backup, a failed restore check and more than 24 hours without a good backup are shown in the admin and sent by email and Telegram if you set those up (Settings › Alerts).
 
-**Weekly restore check.** Once a week Featherpost downloads the newest backup's database, decrypts it, runs SQLite's `integrity_check` and confirms every file pack the backup needs is still at the destination. A failed check raises an alert; you do not need to remember to test your backups.
+**Weekly restore check.** Once a week Featherpost downloads the newest backup's database, decrypts it, runs SQLite's `integrity_check` and confirms every file pack the backup needs is still at the destination. A failed check raises an alert (a check the network cut off is simply tried again after the next backup); you do not need to remember to test your backups.
 
 **Restore on a new machine.** Install Featherpost as usual with the same `.env` (the backup variables and, if used, `BACKUP_PASSPHRASE`), an empty data folder, and do not start the blog yet. Then:
 
 ```bash
 docker compose run --rm -it featherpost fpost restore --list      # see the backups
-docker compose run --rm -it featherpost fpost restore --check      # optional: verify without writing
+docker compose run --rm -it featherpost fpost restore --check      # optional: verify without restoring
 docker compose run --rm -it featherpost fpost restore             # restore the newest backup
 docker compose up -d
 ```
 
 Without Docker, run `fpost restore` with the same environment. Details:
 
-- `--list` prints each backup's stamp, time, size and whether it is encrypted. `--snapshot STAMP` restores that one instead of the newest. `--check` downloads and verifies a backup (every pack's SHA-256 and the database) and writes nothing to the data folder. `--from drive` or `--from s3` chooses the source when both are set up (otherwise S3 if its variables are set, else Google Drive).
+- `--list` prints each backup's stamp, time, size and whether it is encrypted. `--snapshot STAMP` restores that one instead of the newest. `--check` downloads and verifies a backup (every pack's SHA-256 and the database) and writes nothing except its own temporary folder under `DATA_DIR/tmp`, removed afterwards (packs are hashed as they download and never stored). `--from drive` or `--from s3` chooses the source when both are set up (otherwise S3 if its variables are set, else Google Drive).
 - On a new machine Google Drive is not connected yet: the command prints an address. Open it in any browser, approve, and the browser ends on a page that does not load; copy that page's address from the address bar and paste it into the terminal. The `http://localhost` redirect URI from the client setup must be allowed.
 - If the backup is encrypted and `BACKUP_PASSPHRASE` is not set, the command asks for the passphrase (not shown as you type). Set the variable to the same passphrase before starting the blog, or the next backup starts a new, unencrypted chain.
 - It refuses to run when the data folder already holds a blog. With `--force` it first moves the database and the `media/`, `pages/` and `themes/` folders to `DATA_DIR/pre-restore-<stamp>/`; nothing is deleted.
