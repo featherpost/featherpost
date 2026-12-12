@@ -19,7 +19,7 @@ Engineering documentation for Featherpost. Start with the system design, then re
 
 ## Status
 
-Alpha. Version **0.1** (milestones M0 to M6: server, admin, editor, public blog, themes engine, dashboard, maintenance, release checks) is implemented. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
+Alpha. Version **0.1** (server, admin, editor, public blog, dashboard, maintenance, release checks) is implemented; work toward v0.2 and v0.3 (milestones M7 to M15: themes, HTML posts, import, theme kit, images, fonts, storage alerts, backups, full-copy download and restore) is under way. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
 
 ## Keeping docs current
 

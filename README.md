@@ -100,8 +100,8 @@ fpost create-admin --username you [--name "Your name"]
                     # create the administrator, or reset its password and sign out
                     # its sessions; reads the password from stdin
 fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
-fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3]
-                    # restore the blog from a backup (see Backups); exit 0 done, 1 refused or failed
+fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
+                    # restore the blog from a backup or a downloaded copy (see Backups); exit 0 done, 1 refused or failed
 ```
 
 In Docker: `docker compose exec featherpost fpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
@@ -153,10 +153,32 @@ Without Docker, run `fpost restore` with the same environment. Details:
 - `--list` prints each backup's stamp, time, size and whether it is encrypted. `--snapshot STAMP` restores that one instead of the newest. `--check` downloads and verifies a backup (every pack's SHA-256 and the database) and writes nothing except its own temporary folder under `DATA_DIR/tmp`, removed afterwards (packs are hashed as they download and never stored). `--from drive` or `--from s3` chooses the source when both are set up (otherwise S3 if its variables are set, else Google Drive).
 - On a new machine Google Drive is not connected yet: the command prints an address. Open it in any browser, approve, and the browser ends on a page that does not load; copy that page's address from the address bar and paste it into the terminal. The `http://localhost` redirect URI from the client setup must be allowed.
 - If the backup is encrypted and `BACKUP_PASSPHRASE` is not set, the command asks for the passphrase (not shown as you type). Set the variable to the same passphrase before starting the blog, or the next backup starts a new, unencrypted chain.
+- `--file PATH` restores from a downloaded copy (below) instead of a destination. It cannot be combined with `--from`, `--list` or `--snapshot`; `--check` and `--force` work as usual. Afterwards the backup chain is forgotten, so the next backup is a full one.
 - It refuses to run when the data folder already holds a blog. With `--force` it first moves the database and the `media/`, `pages/` and `themes/` folders to `DATA_DIR/pre-restore-<stamp>/`; nothing is deleted.
 - **Stop the server first** (`docker compose stop featherpost`). Restore and server lock `DATA_DIR/restore.lock` against each other, so `fpost serve` will not start during a restore and `fpost restore` will not run beside a server.
 - Everything is downloaded and checked before anything is put in place, and the database is written last; if a download or a check fails, the data folder is as it was. Restored files keep their modification times, so the next backup continues the same chain instead of sending everything again.
 - Afterwards it prints how many posts and files came back. Start the blog with `fpost serve` (or `docker compose up -d`) and sign in; sessions are not part of a backup.
+
+## Download a full copy
+
+To keep a copy yourself, or to move the blog without a Google Drive or S3 destination, open Storage (Lưu trữ) in the admin and click "Tải bản export (.zip)" on the Backup card. That is the only way into the page; there is no link in Settings. The page asks for your current password, then streams `featherpost-<stamp>.zip`: the same content as a backup (see "What is backed up"), written as one zip that `fpost restore --file` reads.
+
+- The file is encrypted only when `BACKUP_PASSPHRASE` is set. Otherwise it holds everything, password hashes and alert emails included, so store it like a password.
+- A download is not a backup: it does not change the backup chain, and the Storage history lists it as an export. Each download is written to the audit log as `backup.export`.
+- While a download runs, scheduled backups wait. A download the browser stops reading for 5 minutes is cancelled, and a failed one ends as a failed download, never as a file that looks complete.
+
+## Move the blog to another server
+
+1. On the old server, download a full copy (above) and keep the `.zip`.
+2. On the new server, install Featherpost with the same `.env` (and `BACKUP_PASSPHRASE` if the copy is encrypted), an empty data folder, and do not start the blog. Put the file in the data folder (the `data` volume in Docker; it appears as `/data` inside the container).
+3. Restore from it, then start:
+
+```bash
+docker compose run --rm -it featherpost fpost restore --file /data/featherpost-<stamp>.zip
+docker compose up -d
+```
+
+Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once.
 
 ## Theme kit
 

@@ -139,6 +139,7 @@ All under `/admin`. Require a session unless noted.
 | `/admin/settings/backup/drive/callback` (impl.) | GET | Google's return: checks the state and the admin session, exchanges the code, finds or creates the "Featherpost backup" folder, writes `DATA_DIR/secrets/drive.json` and redirects to Settings › Backup |
 | `/admin/settings/backup/drive/disconnect` (impl.) | POST | Revokes the token at Google (a failure is ignored), deletes `drive.json`; backups already on Drive stay |
 | `/admin/backup/run` (impl.) | GET, POST | POST: back up now (a run in progress is refused, not queued). GET: `{running, bytes_sent, started_at}` as JSON, which the Storage page's progress line polls |
+| `/admin/export` (impl.) | GET, POST | Download a full copy. GET: the page (reached from the Backup card on Storage; no link in Settings), `?notice=busy` when a backup or cleanup holds the turn. POST: current password (rate limited like the account forms; a wrong one shows the page again), then a streamed `application/zip` named `featherpost-<stamp>.zip`, `Cache-Control: no-store`. Audited as `backup.export`. A failed or cancelled run aborts the body, so the browser shows a failed download |
 | `/admin/storage/backups` (impl.) | GET | Backup history, the runs of the last 90 days, paged (`?page=`) |
 | `/admin/notifications` (impl.), `/admin/notifications/{id}/read`, `/admin/notifications/read-all` | GET, POST | Notification centre (30 per page); POST marks one (then opens what it is about) or all as read |
 | `/admin/settings/alerts` (impl.), `/admin/settings/alerts/test` | GET, POST | Alert channels and recipients; test send |
@@ -225,8 +226,8 @@ fpost healthcheck                   exit 0 if GET /healthz on BIND_ADDR returns 
 fpost create-admin --username U [--name N]
                                     create the administrator, or reset its password  (impl.)
                                     and end its sessions; password on stdin
-fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3]
-                                    restore the blog from a backup into DATA_DIR     (impl.)
+fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
+                                    restore the blog from a backup or a downloaded copy into DATA_DIR     (impl.)
                                     (stop the server first); exit 0 done, 1 refused
                                     or failed, 2 usage
 fpost theme check <dir|zip> [--json] [--strict]
@@ -247,6 +248,7 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 
 - The destination is S3 when the `BACKUP_S3_*` variables are set, otherwise Google Drive; `--from drive` or `--from s3` chooses when both are set.
 - `--list` prints each backup's stamp, local time, size and whether it is encrypted, then exits. It cannot be combined with `--snapshot`, `--check` or `--force`.
+- `--file PATH` restores from a downloaded copy (`featherpost-<stamp>.zip`, see `/admin/export`) instead of a destination, with the same checks, `--check`, `--force` and passphrase rules. It cannot be combined with `--from`, `--list` or `--snapshot` (the file holds one backup); a file that is not a copy this blog made is refused. Afterwards the backup chain is forgotten (the next backup is a full one). In Docker: `docker compose run --rm -it featherpost fpost restore --file /data/featherpost-<stamp>.zip`.
 - `--snapshot STAMP` restores that backup instead of the newest (stamps are those `--list` prints, for example `20261212T090200Z`).
 - `--check` downloads and verifies the backup (every pack's SHA-256, `PRAGMA integrity_check`, the post count) and writes nothing except its own temporary folder under `DATA_DIR/tmp` (`tmp/restore-check/`, removed afterwards; the system's temporary folder, which honours `TMPDIR`, when the data folder does not exist yet); exit 0 or 1. Packs are hashed as they download and never stored, so only the manifest and the database copy are written there. `--list` reads its manifests in the same place. It cannot be combined with `--force`.
 - Without `--force` the command refuses when a database file or a non-empty `media/`, `pages/` or `themes/` folder exists (before any download or prompt). With `--force` it moves those to `DATA_DIR/pre-restore-<stamp>/` and deletes nothing.
