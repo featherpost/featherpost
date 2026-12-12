@@ -734,7 +734,7 @@ pub enum AuthorFilter {
 impl AuthorFilter {
     /// The author to filter on for `actor`: someone who may not edit
     /// anybody's posts only ever sees their own.
-    fn author_id(self, actor: &User) -> Option<i64> {
+    pub(crate) fn author_id(self, actor: &User) -> Option<i64> {
         if !access::can(actor, Perm::PostEditAny) {
             return Some(actor.id);
         }

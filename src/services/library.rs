@@ -26,7 +26,7 @@ use crate::services::access;
 use crate::services::image_clean::CleanError;
 use crate::services::images::file_name;
 use crate::services::media::{self, Checked, IMAGE_MAX, ImageProblem};
-use crate::services::posts::Page;
+use crate::services::posts::{AuthorFilter, Page};
 use crate::services::staging;
 use crate::services::users::User;
 
@@ -250,10 +250,18 @@ pub async fn get(db: &Db, id: i64) -> anyhow::Result<Option<MediaRow>> {
         .map(MediaRow::from))
 }
 
-/// Up to `limit` posts using image `id` and how many there are in all.
-pub async fn used_by(db: &Db, id: i64, limit: i64) -> anyhow::Result<(Vec<PostRef>, i64)> {
+/// Up to `limit` posts using image `id` and how many there are in all,
+/// among the posts `actor` may see (an author: their own; `None`: the
+/// system, every post).
+pub async fn used_by(
+    db: &Db,
+    actor: Option<&User>,
+    id: i64,
+    limit: i64,
+) -> anyhow::Result<(Vec<PostRef>, i64)> {
+    let author_id = actor.and_then(|actor| AuthorFilter::Any.author_id(actor));
     let mut conn = db.read.acquire().await.context("cannot read media use")?;
-    let (posts, total) = repo::media::used_by(&mut conn, id, limit).await?;
+    let (posts, total) = repo::media::used_by(&mut conn, id, author_id, limit).await?;
     let posts = posts
         .into_iter()
         .map(|p| PostRef {

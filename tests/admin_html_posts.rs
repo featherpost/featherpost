@@ -1139,3 +1139,32 @@ async fn editor_uploads_html_post() {
     assert_eq!(stored.post.author_id, Some(editor.id));
     assert_eq!(stored.versions.len(), 2);
 }
+
+#[tokio::test]
+async fn author_html_upload_refused_before_body() {
+    let app = app_with(&[]).await;
+    let admin_cookie = signed_in(&app).await;
+    let existing = create(&app, &admin_cookie).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let big = vec![0u8; HTML_ZIP_MAX + 2 * 1024 * 1024];
+    for path in [
+        "/admin/posts/html/new".to_string(),
+        format!("/admin/posts/{existing}/html/versions"),
+    ] {
+        // Someone else holds the upload slot: the refusal must not wait
+        // for it (nor read the body).
+        let held = staging::upload_permit().await;
+        let reply = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            upload(&app, &cookie, &path, "big.zip", &big),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{path}: the refusal waited for the upload slot"));
+        assert_eq!(reply.0, StatusCode::NOT_FOUND, "{path}");
+        drop(held);
+        let permit =
+            tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
+                .await;
+        assert!(permit.is_ok(), "{path}: the refused upload kept the slot");
+    }
+}

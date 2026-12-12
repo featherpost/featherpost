@@ -13,9 +13,12 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
+use crate::security::permissions::Perm;
 use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, AuthorFilter, PostListItem};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::middleware::require_perm;
+use axum::middleware::from_fn;
 
 mod editor;
 mod html;
@@ -32,12 +35,20 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/posts/html/new",
             get(html::new_page)
                 .post(html::create)
-                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT))
+                // Before the upload slot is taken and the body read.
+                .route_layer(from_fn(|req, next| {
+                    require_perm(Perm::HtmlPostUpload, req, next)
+                })),
         )
         .route("/admin/posts/{id}/html", get(html::show).post(html::save))
         .route(
             "/admin/posts/{id}/html/versions",
-            post(html::upload_version).layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT)),
+            post(html::upload_version)
+                .layer(DefaultBodyLimit::max(html::UPLOAD_LIMIT))
+                .route_layer(from_fn(|req, next| {
+                    require_perm(Perm::HtmlPostUpload, req, next)
+                })),
         )
         .route(
             "/admin/posts/{id}/html/versions/{version}/current",
