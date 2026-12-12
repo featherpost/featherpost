@@ -70,7 +70,7 @@ struct ListQuery {
 }
 
 /// "5 minutes ago" style text for `created_at` (RFC 3339) seen at `now`.
-fn relative_time(locale: Locale, created_at: &str, now: jiff::Timestamp) -> String {
+pub(super) fn relative_time(locale: Locale, created_at: &str, now: jiff::Timestamp) -> String {
     let Ok(at) = created_at.parse::<jiff::Timestamp>() else {
         return created_at.to_string();
     };

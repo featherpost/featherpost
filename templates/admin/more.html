@@ -6,7 +6,9 @@
 <a class="card account-card" href="{{ '/admin/settings/account'|safe }}"><span class="avatar avatar-large">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span>@{{ user.username }} · {{ t("more.account") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {#- Literal paths only: the hrefs below are printed with |safe. -#}
 <nav class="list" aria-label="{{ t('nav.more_label') }}">
-{%- for key, href in [["blog", "/admin/blog"], ["storage", "/admin/storage"], ["settings", "/admin/settings"]] %}
+{%- set more_items = [["blog", "/admin/blog"], ["storage", "/admin/storage"]] %}
+{%- if user.is_admin %}{% set more_items = more_items + [["users", "/admin/users"]] %}{% endif %}
+{%- for key, href in more_items + [["settings", "/admin/settings"]] %}
 <a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}{% if key == "storage" and storage_nav is defined and storage_nav %} <span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {%- endfor %}
 </nav>

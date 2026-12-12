@@ -214,6 +214,10 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
     ) {
         return true;
     }
+    // Members and their links change nothing the public blog shows.
+    if path == "/admin/users" || path.starts_with("/admin/users/") {
+        return true;
+    }
     let one_id = |rest: &str| !rest.is_empty() && !rest.contains('/');
     path.strip_prefix("/api/v1/posts/")
         .and_then(|rest| rest.strip_suffix("/autosave"))
@@ -278,6 +282,8 @@ mod tests {
             "/admin/posts/7/preview",
             "/admin/themes/upload",
             "/admin/themes/paper@1.0.0/preview",
+            "/admin/users/invite",
+            "/admin/users/3/lock",
         ] {
             assert!(keeps_page_cache(&Method::POST, path), "{path}");
         }

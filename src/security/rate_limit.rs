@@ -135,15 +135,20 @@ fn record_failure(entries: &mut Entries, keys: &[String], now: Instant) {
 /// IPv6 clients are grouped by their /64 (one home or one server usually
 /// owns a whole /64). The account name is hashed so a key never exceeds ~70 bytes.
 pub fn login_keys(ip: IpAddr, username: &str) -> Vec<String> {
-    let ip_key = match ip {
+    let name = crate::security::tokens::sha256_hex(&username.trim().to_lowercase());
+    vec![ip_key(ip), format!("name:{name}")]
+}
+
+/// The key of a client IP alone (an IPv6 client by its /64), the one the
+/// public invite and reset pages count under.
+pub fn ip_key(ip: IpAddr) -> String {
+    match ip {
         IpAddr::V4(v4) => format!("ip:{v4}"),
         IpAddr::V6(v6) => {
             let s = v6.segments();
             format!("ip6:{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
         }
-    };
-    let name = crate::security::tokens::sha256_hex(&username.trim().to_lowercase());
-    vec![ip_key, format!("name:{name}")]
+    }
 }
 
 #[cfg(test)]

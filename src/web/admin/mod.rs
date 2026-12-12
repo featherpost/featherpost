@@ -27,6 +27,7 @@ pub(crate) mod dashboard;
 mod errors;
 mod export;
 mod import;
+mod invite;
 mod media;
 mod more;
 mod notifications;
@@ -35,6 +36,7 @@ mod settings;
 mod setup;
 mod storage;
 mod themes;
+mod users;
 
 pub(crate) use posts::public_base;
 
@@ -45,8 +47,7 @@ pub(crate) use posts::public_base;
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
 pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     // The routers only some roles reach, each behind its permission and
-    // refused with the admin 404 page. Mount a new one here; Task 7's users
-    // routes go here with `Perm::UserManage`.
+    // refused with the admin 404 page. Mount a new one here.
     let gated = Router::new()
         .merge(gate(settings::admin_routes(), Perm::SettingsManage))
         .merge(gate(settings::backup_routes(), Perm::BackupManage))
@@ -54,7 +55,8 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(gate(export::routes(), Perm::ExportDownload))
         .merge(gate(blog::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))
-        .merge(gate(storage::routes(), Perm::StorageManage));
+        .merge(gate(storage::routes(), Perm::StorageManage))
+        .merge(gate(users::routes(), Perm::UserManage));
     let protected = Router::new()
         .merge(gated)
         .merge(dashboard::routes())
@@ -73,6 +75,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(assets::routes())
         .merge(setup::routes())
         .merge(auth::public_routes())
+        .merge(invite::routes())
         // The wildcard in `errors` needs a non-empty rest, so the bare
         // trailing slash is handled here, with or without a session.
         .route(
@@ -177,6 +180,8 @@ pub(crate) async fn render_page(
             display_name => &u.user.display_name,
             username => &u.user.username,
             initial => initial,
+            // Navigation to administrator-only screens (Thành viên).
+            is_admin => crate::services::access::can(&u.user, Perm::UserManage),
         }
     });
     let html = state.admin.render(

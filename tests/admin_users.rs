@@ -1,0 +1,545 @@
+//! The members screen (Thành viên) and the public invite and reset pages.
+
+mod common;
+
+use axum::http::StatusCode;
+use common::*;
+use featherpost::repo;
+use featherpost::security::permissions::Role;
+use featherpost::services::accounts;
+
+const HOST: &str = "localhost";
+const VI: (&str, &[u8]) = ("accept-language", b"vi");
+const DEAD: &str = "Lời mời không còn hiệu lực, hãy xin link mới";
+const NEW_PASSWORD: &str = "a long new passphrase here";
+
+/// GET as `cookie` (may be empty) in Vietnamese.
+async fn get_as(app: &TestApp, path: &str, cookie: &str) -> Reply {
+    let mut headers: Vec<(&str, &[u8])> = vec![VI];
+    if !cookie.is_empty() {
+        headers.push(("cookie", cookie.as_bytes()));
+    }
+    get_with(app, HOST, path, &headers).await
+}
+
+/// POST a form as `cookie` in Vietnamese; `_csrf` is added.
+async fn post_as(app: &TestApp, path: &str, cookie: &str, body: &str) -> Reply {
+    let body = format!("_csrf={CSRF}&{body}");
+    post_form_from(app, HOST, path, cookie, &body, &[VI], None).await
+}
+
+/// A cookie header with only the CSRF cookie (a browser without a session).
+fn csrf_only(app: &TestApp) -> String {
+    format!("{}={CSRF}", csrf_name(app))
+}
+
+/// The token of the first `/admin/{kind}/…` link in `html`.
+fn token_in(html: &str, kind: &str) -> String {
+    let marker = format!("/admin/{kind}/");
+    let start = html
+        .find(&marker)
+        .unwrap_or_else(|| panic!("no link: {html}"))
+        + marker.len();
+    html[start..]
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect()
+}
+
+async fn admin_user(app: &TestApp) -> repo::users::User {
+    repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn user_named(app: &TestApp, username: &str) -> repo::users::User {
+    repo::users::find_by_username(&app.db.read, username)
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+fn accept_body(name: &str, username: &str, password: &str) -> String {
+    format!(
+        "display_name={}&username={username}&password={}&password_confirm={}",
+        name.replace(' ', "+"),
+        password.replace(' ', "+"),
+        password.replace(' ', "+"),
+    )
+}
+
+#[tokio::test]
+async fn admin_invites_and_person_joins() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let (status, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Lan+Anh&role=author",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(page.contains("Đã tạo link mời cho Lan Anh"), "{page}");
+    let token = token_in(&page, "invite");
+    assert_eq!(token.len(), 64);
+
+    let (status, headers, form) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert!(form.contains(r#"value="Lan Anh""#), "{form}");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["cache-control"], "no-store");
+
+    let (status, headers, body) = post_as(
+        &app,
+        &format!("/admin/invite/{token}"),
+        &csrf_only(&app),
+        &accept_body("Lan Anh", "lan", PASSWORD),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    assert_eq!(headers["location"], "/admin");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    let session = set_cookie(&headers, session_name(&app)).expect("session cookie");
+    let cookie = format!("{session}; {}", csrf_only(&app));
+    let (status, _, _) = get_as(&app, "/admin", &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (_, _, members) = get_as(&app, "/admin/users", &admin).await;
+    assert!(members.contains("@lan"), "{members}");
+    assert!(members.contains("Tác giả ·"), "{members}");
+    assert!(
+        members.contains("2 tài khoản · 0 lời mời đang chờ"),
+        "{members}"
+    );
+}
+
+#[tokio::test]
+async fn accepting_ends_the_old_session_of_the_browser() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let link = accounts::invite(&app.db, &actor, "Lan", Role::Editor, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let (status, _, body) = post_as(
+        &app,
+        &format!("/admin/invite/{}", link.token),
+        &admin,
+        &accept_body("Lan", "lan", PASSWORD),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The administrator's session in this browser is gone.
+    let (status, headers, _) = get_as(&app, "/admin/users", &admin).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers["location"].starts_with("/admin/login"));
+}
+
+#[tokio::test]
+async fn invite_form_errors_keep_the_typed_values() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let link = accounts::invite(&app.db, &actor, "Lan", Role::Author, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let path = format!("/admin/invite/{}", link.token);
+    let (status, _, body) = post_as(
+        &app,
+        &path,
+        &csrf_only(&app),
+        &accept_body("Lan Anh", "lan", "short"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains(r#"value="Lan Anh""#), "{body}");
+    assert!(body.contains(r#"value="lan""#), "{body}");
+    // The link still works.
+    let (status, _, _) = get_as(&app, &path, "").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn dead_link_page_is_the_same() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let now = jiff::Timestamp::now();
+    let used = accounts::invite(&app.db, &actor, "Used", Role::Author, now)
+        .await
+        .unwrap();
+    accounts::accept_invite(
+        &app.db,
+        &used.token,
+        "Used",
+        "used",
+        PASSWORD,
+        PASSWORD,
+        None,
+        now,
+    )
+    .await
+    .unwrap();
+    let old = now - jiff::SignedDuration::from_hours(49);
+    let expired = accounts::invite(&app.db, &actor, "Old", Role::Author, old)
+        .await
+        .unwrap();
+    let revoked = accounts::invite(&app.db, &actor, "Gone", Role::Author, now)
+        .await
+        .unwrap();
+    accounts::revoke_invite(&app.db, &actor, revoked.id, now)
+        .await
+        .unwrap();
+    let unknown = "ab".repeat(32);
+
+    let mut pages = Vec::new();
+    for token in [
+        unknown.as_str(),
+        &used.token,
+        &expired.token,
+        &revoked.token,
+    ] {
+        let (status, headers, body) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert!(body.contains(DEAD), "{body}");
+        assert!(!body.contains(token));
+        pages.push(body);
+    }
+    assert!(pages.windows(2).all(|w| w[0] == w[1]));
+    // Posting to a dead link shows the same page.
+    let (status, _, body) = post_as(
+        &app,
+        &format!("/admin/invite/{}", expired.token),
+        &csrf_only(&app),
+        &accept_body("Old", "old", PASSWORD),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body, pages[0]);
+}
+
+#[tokio::test]
+async fn pending_invite_list_never_shows_link() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let (_, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=H%C3%A0&role=editor",
+    )
+    .await;
+    let token = token_in(&page, "invite");
+    let (status, _, members) = get_as(&app, "/admin/users", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(members.contains("Lời mời đang chờ"), "{members}");
+    assert!(members.contains("Hà · Biên tập viên"), "{members}");
+    assert!(members.contains("chưa dùng"), "{members}");
+    assert!(!members.contains("/admin/invite/"), "{members}");
+    assert!(!members.contains(&token));
+}
+
+#[tokio::test]
+async fn renew_and_revoke_invites() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let link = accounts::invite(&app.db, &actor, "Hà", Role::Author, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let (status, _, page) = post_as(
+        &app,
+        &format!("/admin/users/invites/{}/renew", link.id),
+        &admin,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let fresh = token_in(&page, "invite");
+    assert_ne!(fresh, link.token);
+    let (status, _, _) = get_as(&app, &format!("/admin/invite/{}", link.token), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = get_as(&app, &format!("/admin/invite/{fresh}"), "").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let pending = accounts::list(&app.db, &actor, jiff::Timestamp::now())
+        .await
+        .unwrap()
+        .invites;
+    let (status, headers, _) = post_as(
+        &app,
+        &format!("/admin/users/invites/{}/revoke", pending[0].id),
+        &admin,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers["location"].starts_with("/admin/users"));
+    let (status, _, _) = get_as(&app, &format!("/admin/invite/{fresh}"), "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn email_button_only_with_smtp() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let (_, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Lan&role=author",
+    )
+    .await;
+    assert!(page.contains("/admin/invite/"), "{page}");
+    assert!(!page.contains("Gửi qua email"), "{page}");
+
+    let app = app_with(&[
+        ("SMTP_URL", "smtps://mail.example.com"),
+        ("SMTP_FROM", "blog@example.com"),
+    ])
+    .await;
+    let admin = signed_in(&app).await;
+    let (_, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Lan&role=author",
+    )
+    .await;
+    assert!(page.contains("Gửi qua email"), "{page}");
+    assert!(page.contains("Chia sẻ…"), "{page}");
+}
+
+#[tokio::test]
+async fn editor_gets_404_on_users_pages() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let admin = admin_user(&app).await;
+    for role in ["editor", "author"] {
+        let cookie = signed_in_as(&app, role).await;
+        for path in [
+            "/admin/users",
+            "/admin/users/invite",
+            &format!("/admin/users/{}", admin.id),
+        ] {
+            let (status, _, _) = get_as(&app, path, &cookie).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{role} GET {path}");
+        }
+        for path in [
+            "/admin/users/invite".to_string(),
+            format!("/admin/users/{}/role", admin.id),
+            format!("/admin/users/{}/lock", admin.id),
+            format!("/admin/users/{}/reset-link", admin.id),
+            "/admin/users/invites/1/renew".to_string(),
+        ] {
+            let (status, _, _) = post_as(&app, &path, &cookie, "display_name=X&role=admin").await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{role} POST {path}");
+        }
+    }
+    let after = admin_user(&app).await;
+    assert_eq!(after.role, "admin");
+    assert!(after.disabled_at.is_none());
+}
+
+#[tokio::test]
+async fn invite_page_rate_limited() {
+    let app = app_with(&[]).await;
+    let path = format!("/admin/invite/{}", "cd".repeat(32));
+    let body = format!("_csrf={CSRF}&{}", accept_body("X", "xyz", PASSWORD));
+    let peer: std::net::SocketAddr = "203.0.113.9:5000".parse().unwrap();
+    for _ in 0..5 {
+        let (status, _, _) = post_form_from(
+            &app,
+            HOST,
+            &path,
+            &csrf_only(&app),
+            &body,
+            &[VI],
+            Some(peer),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let (status, _, page) = post_form_from(
+        &app,
+        HOST,
+        &path,
+        &csrf_only(&app),
+        &body,
+        &[VI],
+        Some(peer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(page.contains("Thử quá nhiều lần"), "{page}");
+    // The reset page shares the limiter.
+    let reset = format!("/admin/reset/{}", "cd".repeat(32));
+    let (status, _, _) = post_form_from(
+        &app,
+        HOST,
+        &reset,
+        &csrf_only(&app),
+        &body,
+        &[VI],
+        Some(peer),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Another client is not locked.
+    let other: std::net::SocketAddr = "198.51.100.4:5000".parse().unwrap();
+    let (status, _, _) = post_form_from(
+        &app,
+        HOST,
+        &path,
+        &csrf_only(&app),
+        &body,
+        &[VI],
+        Some(other),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn reset_link_sets_a_new_password() {
+    let app = app_with(&[]).await;
+    // Made first: setting up the administrator again ends its sessions.
+    let editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let target = user_named(&app, "editor@example.com").await;
+    let (status, _, page) = post_as(
+        &app,
+        &format!("/admin/users/{}/reset-link", target.id),
+        &admin,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let token = token_in(&page, "reset");
+    let path = format!("/admin/reset/{token}");
+
+    let (status, headers, form) = get_as(&app, &path, "").await;
+    assert_eq!(status, StatusCode::OK, "{form}");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["cache-control"], "no-store");
+    let pw = NEW_PASSWORD.replace(' ', "+");
+    let (status, _, done) = post_as(
+        &app,
+        &path,
+        &csrf_only(&app),
+        &format!("password={pw}&password_confirm={pw}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert!(done.contains("/admin/login"), "{done}");
+    // Every session of the account ended; the new password works.
+    let (status, _, _) = get_as(&app, "/admin", &editor).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    featherpost::services::auth::sign_in(&app.db, "editor@example.com", NEW_PASSWORD, None)
+        .await
+        .unwrap();
+    // Used up.
+    let (status, _, _) = get_as(&app, &path, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn role_lock_and_unlock_from_the_page() {
+    let app = app_with(&[]).await;
+    // Made first: setting up the administrator again ends its sessions.
+    let editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let target = user_named(&app, "editor@example.com").await;
+
+    let (status, headers, _) = post_as(
+        &app,
+        &format!("/admin/users/{}/role", target.id),
+        &admin,
+        "role=author",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, page) = get_as(&app, &headers["location"], &admin).await;
+    assert!(page.contains("Đã lưu vai trò"), "{page}");
+    assert_eq!(user_named(&app, "editor@example.com").await.role, "author");
+    // The role change signed the person out.
+    let (status, _, _) = get_as(&app, "/admin", &editor).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+
+    let (status, _, _) = post_as(
+        &app,
+        &format!("/admin/users/{}/lock", target.id),
+        &admin,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
+    assert!(page.contains("Đã khoá"), "{page}");
+    assert!(page.contains("Mở khoá"), "{page}");
+
+    let (status, _, _) = post_as(
+        &app,
+        &format!("/admin/users/{}/unlock", target.id),
+        &admin,
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(
+        user_named(&app, "editor@example.com")
+            .await
+            .disabled_at
+            .is_none()
+    );
+
+    // The mobile sheet of a person shows the role cards and the actions.
+    let (status, _, sheet) = get_as(&app, &format!("/admin/users/{}", target.id), &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(sheet.contains("Lưu vai trò"), "{sheet}");
+    assert!(sheet.contains("Tạo link đặt lại mật khẩu"), "{sheet}");
+    assert!(
+        sheet.contains("Đổi vai trò hoặc khoá sẽ đăng xuất"),
+        "{sheet}"
+    );
+}
+
+#[tokio::test]
+async fn own_account_cannot_be_changed_and_the_last_admin_is_marked() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let me = admin_user(&app).await;
+    let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
+    assert!(
+        page.contains("Quản trị viên duy nhất, không đổi được"),
+        "{page}"
+    );
+    assert!(page.contains("Bạn"), "{page}");
+
+    let (status, headers, _) =
+        post_as(&app, &format!("/admin/users/{}/lock", me.id), &admin, "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let (_, _, page) = get_as(&app, &headers["location"], &admin).await;
+    assert!(page.contains(r#"role="alert""#), "{page}");
+    assert!(admin_user(&app).await.disabled_at.is_none());
+
+    // An unknown person is the admin 404.
+    let (status, _, _) = post_as(&app, "/admin/users/9999/lock", &admin, "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn members_entry_only_for_admins() {
+    let app = app_with(&[]).await;
+    let editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    for path in ["/admin", "/admin/more"] {
+        let (_, _, page) = get_as(&app, path, &admin).await;
+        assert!(page.contains(r#"href="/admin/users""#), "{path}: {page}");
+        let (_, _, page) = get_as(&app, path, &editor).await;
+        assert!(!page.contains(r#"href="/admin/users""#), "{path}: {page}");
+    }
+}

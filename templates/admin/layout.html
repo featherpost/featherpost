@@ -34,6 +34,9 @@
 <nav class="sidebar" aria-label="{{ t('admin.label') }}">
 <div class="brand">{{ logo(26) }}<strong>Featherpost</strong>{{ bell(unread_count, bell_current) }}</div>
 {%- for key, href in sidebar %}
+{%- if key == "settings" and user is defined and user and user.is_admin %}
+<a href="{{ '/admin/users'|safe }}"{% if active == "users" %} aria-current="page"{% endif %} class="nav-item">{{ icon("users") }}<span>{{ t("nav.users") }}</span></a>
+{%- endif %}
 <a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="nav-item">{{ icon(key) }}<span>{{ t("nav." ~ key) }}</span>{% if key == "storage" and storage_nav is defined and storage_nav %}<span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</a>
 {%- endfor %}
 {%- if user is defined and user %}

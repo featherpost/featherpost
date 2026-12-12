@@ -1,0 +1,229 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{#- The members screen. A dialog (invite form, link just made) or a
+    person's sheet is drawn over the list by the server: no JavaScript
+    needed. Wide screens show the table, phones the list of people. -#}
+{% block title %}{{ t("nav.users") }}{% endblock %}
+{% block body_class %}{% if invite_form is defined or new_link is defined or person is defined %} class="has-sheet"{% endif %}{% endblock %}
+{% block content %}
+<div class="page-head">
+<div class="members-title">
+<h1>{{ t("nav.users") }}</h1>
+<p class="muted">{{ t("members.summary", people=people_count, invites=invite_count) }}</p>
+</div>
+<div class="actions">
+<a class="button button-primary members-invite" href="/admin/users/invite" aria-label="{{ t('members.invite') }}">{{ icon("plus") }}<span class="members-invite-text">{{ t("members.invite") }}</span></a>
+</div>
+</div>
+{%- if notice is defined and notice %}
+<p class="notice" role="status">{{ t(notice) }}</p>
+{%- endif %}
+{%- if error is defined and error %}
+<p class="alert" role="alert">{{ t(error) }}</p>
+{%- endif %}
+
+<section class="card post-card members-card" aria-label="{{ t('nav.users') }}">
+<table class="post-table members-table">
+<thead>
+<tr>
+<th scope="col">{{ t("members.col_person") }}</th>
+<th scope="col">{{ t("members.col_role") }}</th>
+<th scope="col">{{ t("members.col_last_login") }}</th>
+<th scope="col"><span class="visually-hidden">{{ t("members.col_actions") }}</span></th>
+</tr>
+</thead>
+<tbody>
+{%- for p in people %}
+<tr{% if p.locked %} class="is-locked"{% endif %}>
+<td>
+<span class="member">
+<span class="avatar">{{ p.initial }}</span>
+<span class="member-text">
+<span class="member-name"><strong>{{ p.display_name }}</strong>{% if p.is_self %} <span class="chip">{{ t("members.you") }}</span>{% endif %}{% if p.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
+<span class="member-handle">@{{ p.username }}</span>
+</span>
+</span>
+</td>
+<td class="cell-role">
+{%- if p.can_change %}
+<form class="role-form" method="post" action="/admin/users/{{ p.id }}/role">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="visually-hidden" for="role-{{ p.id }}">{{ t("members.col_role") }}: {{ p.display_name }}</label>
+<select id="role-{{ p.id }}" name="role">
+{%- for r in roles %}
+<option value="{{ r.code }}"{% if r.code == p.role %} selected{% endif %}>{{ t(r.name_key) }}</option>
+{%- endfor %}
+</select>
+<button class="button button-small" type="submit">{{ t("members.save_role") }}</button>
+</form>
+{%- else %}
+<span class="member-role"><strong>{{ t(p.role_key) }}</strong>{% if p.is_last_admin %}<span class="hint">{{ t("members.only_admin") }}</span>{% endif %}</span>
+{%- endif %}
+</td>
+<td class="cell-updated">{{ p.last_login }}</td>
+<td class="cell-actions">
+{%- if p.locked %}
+<form method="post" action="/admin/users/{{ p.id }}/unlock">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-small" type="submit">{{ t("members.unlock") }}</button>
+</form>
+{%- elif p.can_change %}
+<details class="row-menu">
+<summary class="icon-action" aria-label="{{ t('members.actions_for', name=p.display_name) }}">{{ icon("more", 18) }}</summary>
+<div class="row-menu-body">
+<form method="post" action="/admin/users/{{ p.id }}/reset-link">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="row-menu-item" type="submit">{{ t("members.reset_link") }}</button>
+</form>
+<form method="post" action="/admin/users/{{ p.id }}/sessions">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="row-menu-item" type="submit">{{ t("members.sign_out_all") }}</button>
+</form>
+<form method="post" action="/admin/users/{{ p.id }}/lock">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="row-menu-item action-danger" type="submit">{{ t("members.lock") }}</button>
+</form>
+<p class="hint">{{ t("members.menu_note", name=p.display_name) }}</p>
+</div>
+</details>
+{%- endif %}
+</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+<ul class="members-list">
+{%- for p in people %}
+<li{% if p.locked %} class="is-locked"{% endif %}>
+{%- if p.can_change or p.locked %}<a class="member-row" href="/admin/users/{{ p.id }}">{% else %}<span class="member-row">{% endif %}
+<span class="avatar">{{ p.initial }}</span>
+<span class="member-text">
+<span class="member-name"><strong>{{ p.display_name }}</strong>{% if p.is_self %} <span class="chip">{{ t("members.you") }}</span>{% else %} <span class="member-handle">@{{ p.username }}</span>{% endif %}{% if p.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
+<span class="member-meta">{{ t(p.role_key) }} · {{ p.last_login }}</span>
+</span>
+{%- if p.can_change or p.locked %}<span class="chevron">{{ icon("chevron", 16) }}</span></a>{% else %}</span>{% endif %}
+</li>
+{%- endfor %}
+</ul>
+</section>
+
+{%- if invites %}
+<section class="card members-pending">
+<h2>{{ t("members.pending_title") }} ({{ invite_count }})</h2>
+<ul class="pending-list">
+{%- for i in invites %}
+<li class="pending-row">
+<span class="member-text">
+<strong>{{ i.display_name }} · {{ t(i.role_key) }}</strong>
+<span class="member-meta">{{ t("members.pending_row", created=i.created, expires=i.expires) }}</span>
+</span>
+<span class="pending-actions">
+<form method="post" action="/admin/users/invites/{{ i.id }}/renew">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-small" type="submit">{{ t("members.renew") }}</button>
+</form>
+<form method="post" action="/admin/users/invites/{{ i.id }}/revoke">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="link-button action-danger" type="submit">{{ t("members.revoke") }}</button>
+</form>
+</span>
+</li>
+{%- endfor %}
+</ul>
+<p class="hint">{{ t("members.pending_note") }}</p>
+</section>
+{%- endif %}
+
+<section class="card members-roles">
+<h2>{{ t("members.roles_title") }}</h2>
+<dl class="role-rows">
+{%- for r in roles %}
+<div class="role-row"><dt>{{ t(r.name_key) }}</dt><dd>{{ t("members.can_" ~ r.code) }}</dd></div>
+{%- endfor %}
+</dl>
+</section>
+<details class="card disclosure members-roles-short">
+<summary><span class="disclosure-text"><strong>{{ t("members.roles_title") }}</strong></span>{{ icon("chevron-down", 16) }}</summary>
+<p class="disclosure-body">{{ t("members.roles_short") }}</p>
+</details>
+<p class="muted members-foot">{{ t("members.footnote") }}</p>
+
+{%- block overlay %}
+{%- if invite_form is defined %}
+<div class="overlay">
+<a class="overlay-backdrop" href="/admin/users" tabindex="-1" aria-hidden="true"></a>
+<form class="card form dialog-card" method="post" action="/admin/users/invite" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+<div class="dialog-head">
+<a class="icon-action dialog-back" href="/admin/users" aria-label="{{ t('members.close') }}">{{ icon("back", 20) }}</a>
+<h2 id="invite-title">{{ t("members.invite") }}</h2>
+</div>
+<p class="muted">{{ t("members.invite_text") }}</p>
+{%- if invite_form.error %}
+<p class="alert" role="alert">{{ t(invite_form.error) }}</p>
+{%- endif %}
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="field">
+<label for="invite-name">{{ t("form.display_name") }}</label>
+<input id="invite-name" name="display_name" required maxlength="80" autocomplete="off" value="{{ invite_form.display_name }}" aria-describedby="invite-name-hint">
+<span class="hint" id="invite-name-hint">{{ t("members.display_name_hint") }}</span>
+</div>
+<fieldset class="mode-choices">
+<legend>{{ t("members.col_role") }}</legend>
+{%- for r in roles %}
+<label class="mode-choice"><input type="radio" name="role" value="{{ r.code }}"{% if r.code == invite_form.role %} checked{% endif %}><span><strong>{{ t(r.name_key) }}</strong><span class="muted">{{ t("members.desc_" ~ r.code) }}</span></span></label>
+{%- endfor %}
+</fieldset>
+<div class="dialog-actions">
+<a class="button dialog-cancel" href="/admin/users">{{ t("members.cancel") }}</a>
+<button class="button button-primary" type="submit">{{ t("members.create_link") }}</button>
+</div>
+</form>
+</div>
+{%- elif new_link is defined %}
+<div class="overlay">
+<a class="overlay-backdrop" href="/admin/users" tabindex="-1" aria-hidden="true"></a>
+<section class="card dialog-card" role="dialog" aria-modal="true" aria-labelledby="link-title">
+<div class="dialog-head">
+<h2 id="link-title">{{ t("members." ~ new_link.kind ~ "_created", name=new_link.display_name) }}</h2>
+</div>
+<div class="field">
+<label for="new-link">{% if new_link.kind == "invite" %}{{ t("members.invite_label", role=t(new_link.role_key)) }}{% else %}{{ t("members.reset_label") }}{% endif %}</label>
+<input id="new-link" class="link-field" type="text" readonly value="{{ new_link.url }}">
+</div>
+<div class="link-actions">
+<button class="button" type="button" data-copy="{{ new_link.url }}" data-copied="{{ t('members.copied') }}" hidden>{{ icon("copy") }}<span>{{ t("members.copy") }}</span></button>
+<button class="button" type="button" data-share="{{ new_link.url }}" data-share-title="{{ t('members.' ~ new_link.kind ~ '_created', name=new_link.display_name) }}" hidden>{{ icon("share") }}<span>{{ t("members.share") }}</span></button>
+</div>
+{%- if new_link.email_sent %}
+<p class="notice" role="status">{{ t("members.email_sent") }}</p>
+{%- endif %}
+{%- if new_link.email_on %}
+<details class="disclosure link-email"{% if new_link.email_error %} open{% endif %}>
+<summary><span class="disclosure-text"><strong>{{ t("members.email") }}</strong><span class="muted">{{ t("members.email_note") }}</span></span>{{ icon("chevron-down", 16) }}</summary>
+<form class="disclosure-body link-email-form" method="post" action="{{ new_link.email_action }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="token" value="{{ new_link.token }}">
+{%- if new_link.email_error %}
+<p class="alert" role="alert">{{ t(new_link.email_error) }}</p>
+{%- endif %}
+<div class="field">
+<label for="link-to">{{ t("members.email_to") }}</label>
+<input id="link-to" name="to" type="email" required autocomplete="off" value="{{ new_link.email_to }}">
+</div>
+<button class="button" type="submit">{{ icon("send") }}{{ t("members.email_send") }}</button>
+</form>
+</details>
+{%- endif %}
+<ul class="link-notes">
+<li>{{ t("members.link_once", expires=new_link.expires) }}</li>
+<li>{{ t("members." ~ new_link.kind ~ "_private", name=new_link.display_name) }}</li>
+<li>{{ t("members." ~ new_link.kind ~ "_gone") }}</li>
+</ul>
+<div class="dialog-actions">
+<a class="button button-primary" href="/admin/users">{{ t("members.done") }}</a>
+</div>
+</section>
+</div>
+{%- endif %}
+{%- endblock %}
+{% endblock %}

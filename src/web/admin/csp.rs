@@ -4,7 +4,7 @@
 //! would let markup injected into an admin page load a post's `.js` file.
 
 use axum::extract::{Request, State};
-use axum::http::{HeaderValue, header};
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
@@ -39,11 +39,25 @@ fn plain_host(host: &str) -> bool {
 /// host (the request was already routed by it) and always use https; `local`
 /// mode has no configured host, so it takes the request's own, if plain.
 fn origin(state: &AppState, req: &Request) -> Option<String> {
+    origin_for(state, request_host(req))
+}
+
+/// The admin origin for links written into a page (`https://admin.host`,
+/// or locally `http://` and the request's `Host`); `None` when unknown.
+pub(crate) fn admin_origin(state: &AppState, headers: &HeaderMap) -> Option<String> {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    origin_for(state, host)
+}
+
+fn origin_for(state: &AppState, request_host: Option<String>) -> Option<String> {
     let cfg = &state.cfg;
     match cfg.mode {
         DeployMode::Split => cfg.admin_host.as_deref().map(|h| format!("https://{h}")),
         DeployMode::Single => cfg.public_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Local => request_host(req)
+        DeployMode::Local => request_host
             .filter(|h| plain_host(h))
             .map(|h| format!("http://{}", h.to_ascii_lowercase())),
     }

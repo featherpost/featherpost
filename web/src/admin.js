@@ -6,6 +6,7 @@ import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
 import { initStorage } from "./storage.js";
 import { initBackup, initBackupProgress } from "./backup.js";
+import { initShare } from "./share.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -183,3 +184,4 @@ initBlogFonts(document);
 initStorage(document);
 initBackup(document);
 initBackupProgress(document);
+initShare(document, navigator);
