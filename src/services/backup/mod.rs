@@ -349,7 +349,7 @@ fn drive_token(cfg: &Config) -> Option<DriveToken> {
 
 fn usable_with(cfg: &Config, drive_connected: bool) -> Vec<Destination> {
     let mut found = Vec::new();
-    if cfg.backup.google.is_some() && drive_connected {
+    if cfg.google.is_some() && drive_connected {
         found.push(Destination::Drive);
     }
     if cfg.backup.s3.is_some() {
@@ -381,12 +381,7 @@ pub async fn active(parts: &BackupParts<'_>) -> anyhow::Result<Option<Destinatio
 pub fn open_remote(parts: &BackupParts<'_>, d: Destination) -> anyhow::Result<Box<dyn Remote>> {
     match d {
         Destination::Drive => {
-            let client = parts
-                .cfg
-                .backup
-                .google
-                .clone()
-                .ok_or(BackupError::NotConfigured)?;
+            let client = parts.cfg.google.clone().ok_or(BackupError::NotConfigured)?;
             let token = remote::drive::load_token(&parts.cfg.secrets_dir())?
                 .ok_or(BackupError::NotConfigured)?;
             Ok(Box::new(remote::drive::Drive::new(
@@ -573,7 +568,7 @@ pub async fn save_settings(
 }
 
 /// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let (name, port) = match host.strip_prefix("[::1]") {
         Some(rest) => ("[::1]", rest),
         None => host.split_once(":").unwrap_or((host, "")),
@@ -655,7 +650,7 @@ pub async fn status(
         remote_bytes,
         backups_kept,
         s3_configured: parts.cfg.backup.s3.is_some(),
-        google_configured: parts.cfg.backup.google.is_some(),
+        google_configured: parts.cfg.google.is_some(),
         drive_redirect_ok: parts.cfg.mode != DeployMode::Local
             || host.is_some_and(is_loopback_host),
     })

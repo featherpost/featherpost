@@ -17,7 +17,6 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::super::crypt::HashWriter;
 use super::{BackupError, Remote, RemoteEntry, retry_with, with_retry};
@@ -196,28 +195,12 @@ pub fn delete_token(secrets_dir: &Path) -> anyhow::Result<()> {
     }
 }
 
-/// A PKCE pair (RFC 7636, S256).
-pub struct Pkce {
-    pub verifier: String,
-    pub challenge: String,
-}
+pub use crate::services::google::Pkce;
 
-/// A fresh PKCE pair: a 64-character random verifier. `Io` when the OS
-/// random number generator fails.
+/// A fresh PKCE pair (see [`crate::services::google::pkce`]). `Io` when the
+/// OS random number generator fails.
 pub fn pkce() -> Result<Pkce, BackupError> {
-    let mut bytes = [0_u8; 48];
-    getrandom::fill(&mut bytes).map_err(|e| BackupError::Io(e.to_string()))?;
-    let verifier = URL_SAFE_NO_PAD.encode(bytes);
-    let challenge = challenge_of(&verifier);
-    Ok(Pkce {
-        verifier,
-        challenge,
-    })
-}
-
-/// base64url(SHA-256(verifier)), unpadded.
-fn challenge_of(verifier: &str) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    crate::services::google::pkce().map_err(|e| BackupError::Io(e.to_string()))
 }
 
 /// Google's consent page for the Drive connection.
@@ -1061,11 +1044,6 @@ mod tests {
         assert_eq!(pair(&pairs, "code_challenge_method"), Some("S256"));
         assert_eq!(pair(&pairs, "state"), Some("st4te"));
 
-        // RFC 7636 appendix B.
-        assert_eq!(
-            challenge_of("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
         let a = pkce().unwrap();
         let b = pkce().unwrap();
         assert_ne!(a.verifier, b.verifier);
@@ -1075,7 +1053,10 @@ mod tests {
                 .bytes()
                 .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
         );
-        assert_eq!(a.challenge, challenge_of(&a.verifier));
+        assert_eq!(
+            a.challenge,
+            crate::services::google::challenge_of(&a.verifier)
+        );
     }
 
     #[test]

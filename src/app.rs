@@ -25,6 +25,7 @@ use crate::services::backup::export::OwnedBackupParts;
 use crate::services::backup::remote::drive::DriveEndpoints;
 use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
+use crate::services::google::GoogleEndpoints;
 use crate::services::html_posts::HtmlParts;
 use crate::services::notifications::{NotifyParts, NotifySource};
 use crate::services::senders::{RealSenders, Senders};
@@ -87,6 +88,8 @@ pub struct AppState {
     /// Google's endpoints for the Drive connection and client; tests put a
     /// local server in their place.
     pub drive_endpoints: Arc<DriveEndpoints>,
+    /// Google sign-in endpoints (injectable for tests).
+    pub google_endpoints: Arc<GoogleEndpoints>,
 }
 
 impl AppState {
@@ -124,6 +127,7 @@ impl AppState {
             backup_progress: Arc::new(AtomicU64::new(0)),
             backup_manual: Arc::new(AtomicBool::new(false)),
             drive_endpoints: Arc::new(DriveEndpoints::google()),
+            google_endpoints: Arc::new(GoogleEndpoints::google()),
         })
     }
 }
