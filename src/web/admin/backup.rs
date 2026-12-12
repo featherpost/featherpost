@@ -194,7 +194,7 @@ async fn run_now(
     Ok(Redirect::to(&format!("{back}?notice={}", asked.code())).into_response())
 }
 
-/// `GET /admin/backup/run`: `{running, bytes_sent, started_at}`.
+/// `GET /admin/backup/run`: `{running, bytes_sent, started_at, kind}`.
 async fn progress(State(state): State<AppState>) -> Result<Response, AppError> {
     let progress = connect::progress(&state.backup_parts())
         .await
@@ -471,6 +471,8 @@ pub(super) async fn card_context(state: &AppState, locale: Locale) -> anyhow::Re
         check => check,
         running => progress.running,
         sent => i18n::format_bytes(locale, progress.bytes_sent),
+        exporting => progress.kind.as_deref() == Some("export"),
+        mb => export_mb(progress.bytes_sent),
     })
 }
 
@@ -489,6 +491,11 @@ fn took(locale: Locale, secs: i64) -> String {
         .replace("{m}", &(minutes % 60).to_string())
 }
 
+/// Megabytes as the page's poller counts them (rounded, like its size text).
+fn export_mb(bytes: u64) -> u64 {
+    (bytes + 500_000) / 1_000_000
+}
+
 /// One history row for the template.
 fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: u64) -> Value {
     let run = &entry.run;
@@ -499,6 +506,7 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
         }
         ("manual", None) => super::text(locale, "storage.history_kind_manual"),
         ("restore_check", _) => super::text(locale, "storage.history_kind_check"),
+        ("export", _) => super::text(locale, "storage.history_kind_export"),
         _ => super::text(locale, "storage.history_kind_scheduled"),
     };
     let (tone, result) = match (run.status.as_str(), check) {
@@ -514,13 +522,25 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
         .as_deref()
         .map(|s| backup::alerts::stamp_text(s, tz))
         .unwrap_or_default();
+    let export = run.kind == "export";
     let details = match (run.status.as_str(), check) {
+        ("running", _) if export => super::text(locale, "storage.backup_exporting")
+            .replace("{mb}", &export_mb(sent).to_string()),
         ("running", _) => super::text(locale, "settings.backup_running")
             .replace("{size}", &i18n::format_bytes(locale, sent)),
         ("success", true) => {
             super::text(locale, "storage.history_checked").replace("{stamp}", &stamp)
         }
         ("interrupted", _) => super::text(locale, "storage.history_interrupted"),
+        ("success", false) if export => super::text(locale, "storage.history_export_files")
+            .replace(
+                "{size}",
+                &i18n::format_bytes(locale, run.bytes_sent.max(0) as u64),
+            )
+            .replace("{n}", &run.files_new.to_string()),
+        ("failed", false) if export && run.error.as_deref() == Some("cancelled") => {
+            super::text(locale, "storage.history_cancelled")
+        }
         (_, true) => super::text(locale, "storage.history_check_error")
             .replace("{stamp}", &stamp)
             .replace("{reason}", &reason(locale, run.error.as_deref())),

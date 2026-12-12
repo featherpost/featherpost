@@ -75,6 +75,17 @@ export function backupNextPoll(progress) {
   return progress && progress.running ? 3000 : null;
 }
 
+/** The running line: the export wording (`{mb}` megabytes) for an export,
+ * else the backup wording (`{size}`). */
+export function runningText(template, exportTemplate, progress, lang) {
+  if (progress && progress.kind === "export" && exportTemplate) {
+    var mb = Math.floor((progress.bytes_sent + 5e5) / 1e6);
+    return String(exportTemplate).split("{mb}").join(String(mb));
+  }
+  var size = formatBytes(progress && progress.bytes_sent, lang);
+  return String(template).split("{size}").join(size);
+}
+
 /** The page to load once the run has ended: the same one without the
  * one-time `notice` and `error` messages ("Backup started" again). */
 export function reloadUrl(href) {
@@ -118,9 +129,13 @@ export function initBackupProgress(doc) {
             location.replace(reloadUrl(location.href));
             return;
           }
-          var size = formatBytes(progress.bytes_sent, lang);
           Array.prototype.forEach.call(lines, function (line) {
-            line.textContent = String(line.getAttribute("data-template")).split("{size}").join(size);
+            line.textContent = runningText(
+              line.getAttribute("data-template"),
+              line.getAttribute("data-template-export"),
+              progress,
+              lang,
+            );
           });
           setTimeout(poll, 3000);
         });

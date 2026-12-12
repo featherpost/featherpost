@@ -95,7 +95,7 @@
 <p class="backup-wide">{{ backup.destination }} · {{ backup.schedule }} · {{ lock|safe }}</p>
 <p class="backup-narrow">{{ backup.destination }} · {{ t("storage.backup_every", n=backup.every) }} · {{ lock|safe }}</p>
 {%- if backup.running %}
-<p class="muted" role="status" data-backup-sent data-template="{{ t('settings.backup_running') }}">{{ t("settings.backup_running", size=backup.sent) }}</p>
+<p class="muted" role="status" data-backup-sent data-template="{{ t('settings.backup_running') }}" data-template-export="{{ t('storage.backup_exporting') }}">{% if backup.exporting %}{{ t("storage.backup_exporting", mb=backup.mb) }}{% else %}{{ t("settings.backup_running", size=backup.sent) }}{% endif %}</p>
 {%- else %}
 {%- set next = (" · " ~ t("settings.backup_next", time=backup.next)) if backup.next else "" %}
 <p class="muted backup-wide">{% if backup.last %}{{ t("storage.backup_last") }} <strong class="text-ok">{{ backup.last }}</strong> {{ t("storage.backup_sent", size=backup.last_size) }}{% else %}{{ t("settings.backup_none_yet") }}{% endif %}{{ next }}</p>

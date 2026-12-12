@@ -627,6 +627,7 @@ async fn run_now_rate_limited_and_busy_message() {
     assert_eq!(body["running"], true);
     assert_eq!(body["bytes_sent"], 2_500_000);
     assert!(body["started_at"].is_string(), "{body}");
+    assert_eq!(body["kind"], "scheduled");
 
     // No usable destination: refused.
     let app = app_with(&[]).await;
@@ -648,7 +649,7 @@ async fn run_now_rate_limited_and_busy_message() {
     let body: serde_json::Value = serde_json::from_str(&reply.2).unwrap();
     assert_eq!(
         body,
-        serde_json::json!({"running": false, "bytes_sent": 0, "started_at": null})
+        serde_json::json!({"running": false, "bytes_sent": 0, "started_at": null, "kind": null})
     );
 }
 
@@ -1369,4 +1370,60 @@ async fn history_page_numbers_are_lenient() {
     // The Storage page ignores a page number.
     let html = page(&app, "localhost", "/admin/storage?page=x").await;
     assert!(html.contains("Lịch sử"), "{html}");
+}
+
+#[tokio::test]
+async fn history_shows_export_rows() {
+    let app = app_with(S3).await;
+    let _ = signed_in(&app).await;
+    add_run(
+        &app,
+        "export",
+        "success",
+        "2026-12-10T09:00:00Z",
+        30,
+        counts(0, 12, 3_200_000, 0, 0),
+        None,
+        None,
+        None,
+    )
+    .await;
+    add_run(
+        &app,
+        "export",
+        "failed",
+        "2026-12-11T09:00:00Z",
+        5,
+        counts(0, 0, 0, 0, 0),
+        None,
+        Some("cancelled"),
+        None,
+    )
+    .await;
+    let html = page(&app, "localhost", "/admin/storage/backups").await;
+    assert!(html.contains("Tải về máy"), "{html}");
+    assert!(html.contains("3 MB · 12 tệp"), "{html}");
+    assert!(html.contains("Đã hủy"), "{html}");
+    assert!(!html.contains("Bấm tay"), "{html}");
+}
+
+#[tokio::test]
+async fn running_export_shows_its_own_label_and_template() {
+    let app = app_with(S3).await;
+    featherpost::repo::backups::insert_run(&app.db.write, "export", "download", None)
+        .await
+        .unwrap()
+        .unwrap();
+    app.state
+        .backup_progress
+        .store(4_000_000, Ordering::Relaxed);
+    let reply = get_signed_in(&app, "localhost", "/admin/backup/run", &[]).await;
+    let body: serde_json::Value = serde_json::from_str(&reply.2).unwrap();
+    assert_eq!(body["kind"], "export");
+    let html = page(&app, "localhost", "/admin/storage/backups").await;
+    assert!(html.contains("Đang tải bản export… (4 MB)"), "{html}");
+    assert!(
+        tag_with(&html, "data-backup-sent")
+            .contains("data-template-export=\"Đang tải bản export… ({mb} MB)\""),
+    );
 }

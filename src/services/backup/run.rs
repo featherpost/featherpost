@@ -26,6 +26,8 @@ use crate::services::users::User;
 pub enum RunKind {
     Scheduled,
     Manual,
+    /// A full copy built for download; never sent to a destination.
+    Export,
 }
 
 impl RunKind {
@@ -33,6 +35,7 @@ impl RunKind {
         match self {
             Self::Scheduled => "scheduled",
             Self::Manual => "manual",
+            Self::Export => "export",
         }
     }
 }
@@ -1336,6 +1339,31 @@ pub(super) mod tests {
             success(&f.run(RunKind::Manual, 0).await),
             "20261212T090001Z"
         );
+    }
+
+    #[tokio::test]
+    async fn backup_busy_while_export_running() {
+        let f = Fixture::new().await;
+        repo::backups::insert_run(&f.state.db.write, RunKind::Export.code(), "download", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(RunKind::Export.code(), "export");
+        let err = run(
+            &f.state.backup_parts(),
+            &f.remote,
+            RunKind::Manual,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "busy");
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM backup_runs")
+            .fetch_one(&f.state.db.read)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[tokio::test]
