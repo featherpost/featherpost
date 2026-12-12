@@ -466,6 +466,22 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
     Ok(themes)
 }
 
+/// `Ok` when `actor` may get a signed preview link of the theme `key`: an
+/// administrator, and `key` installed. The link itself is then the
+/// permission (it is checked again only for being installed and loading).
+pub async fn check_previewable(
+    parts: &ThemeParts<'_>,
+    actor: &User,
+    key: &str,
+) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
+    if list(parts).await?.iter().any(|t| t.key == key) {
+        Ok(())
+    } else {
+        Err(ServiceError::NotFound)
+    }
+}
+
 /// Make the theme `key` the live one: it is loaded and checked again, the
 /// setting is stored, the theme swapped and the page cache cleared.
 /// Unknown keys are `NotFound`; a version that no longer loads is refused

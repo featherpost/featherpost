@@ -32,12 +32,18 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/backup/drive/connect",
             get(to_section).post(start),
         )
-        .route(connect::CALLBACK_PATH, get(callback))
         .route(
             "/admin/settings/backup/drive/disconnect",
             get(to_section).post(disconnect),
         )
         .route("/admin/backup/run", get(progress).post(run_now))
+}
+
+/// Google's redirect back, on its own so [`super::routes`] can clear the
+/// OAuth cookie outside the permission gate: every answer drops it, the
+/// refused 404 included.
+pub(crate) fn callback_routes() -> Router<AppState> {
+    Router::new().route(connect::CALLBACK_PATH, get(callback))
 }
 
 #[derive(Deserialize)]
@@ -99,8 +105,8 @@ async fn start(
 
 /// `GET …/drive/callback`: Google's redirect back. The state must match
 /// the signed cookie; the code is then traded and the connection saved.
-/// Every answer goes back to the section and clears the cookie; the code
-/// and tokens are never shown.
+/// Every answer goes back to the section (the cookie is cleared by the
+/// layer of [`callback_routes`]); the code and tokens are never shown.
 async fn callback(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -144,12 +150,7 @@ async fn callback(
             }
         },
     };
-    let mut res = to.into_response();
-    res.headers_mut().append(
-        header::SET_COOKIE,
-        cookies::clear_drive_oauth_cookie(state.cfg.mode),
-    );
-    Ok(res)
+    Ok(to.into_response())
 }
 
 /// `POST …/drive/disconnect`.

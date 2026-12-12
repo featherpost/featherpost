@@ -408,6 +408,72 @@ async fn invite_page_rate_limited() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// A failed sign-in from the test client, under its own account name so
+/// only the IP key of the limiter adds up.
+async fn failed_login(app: &TestApp, i: usize) -> StatusCode {
+    let body = format!("_csrf={CSRF}&username=nobody{i}%40example.com&password=wrong+one&next=");
+    post_form_from(app, HOST, "/admin/login", &csrf_only(app), &body, &[], None)
+        .await
+        .0
+}
+
+#[tokio::test]
+async fn accepting_an_invite_keeps_earlier_sign_in_failures() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let (_, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Lan&role=author",
+    )
+    .await;
+    let token = token_in(&page, "invite");
+    for i in 0..3 {
+        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
+    }
+    let (status, _, body) = post_as(
+        &app,
+        &format!("/admin/invite/{token}"),
+        &csrf_only(&app),
+        &accept_body("Lan", "lan", PASSWORD),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    // The accept neither counted nor wiped the three failures: two more lock.
+    for i in 3..5 {
+        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
+    }
+    assert_eq!(failed_login(&app, 5).await, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_password_reset_keeps_earlier_sign_in_failures() {
+    let app = app_with(&[]).await;
+    let _editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let target = user_named(&app, "editor@example.com").await;
+    let path = format!("/admin/users/{}/reset-link", target.id);
+    let (_, _, page) = post_as(&app, &path, &admin, "").await;
+    let token = token_in(&page, "reset");
+    for i in 0..3 {
+        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
+    }
+    let pw = NEW_PASSWORD.replace(' ', "+");
+    let (status, _, done) = post_as(
+        &app,
+        &format!("/admin/reset/{token}"),
+        &csrf_only(&app),
+        &format!("password={pw}&password_confirm={pw}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    for i in 3..5 {
+        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
+    }
+    assert_eq!(failed_login(&app, 5).await, StatusCode::TOO_MANY_REQUESTS);
+}
+
 #[tokio::test]
 async fn reset_link_sets_a_new_password() {
     let app = app_with(&[]).await;

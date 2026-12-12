@@ -171,13 +171,11 @@ async fn delete(
 /// link (the page posts this form into a new tab).
 async fn preview(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     PathParams(key): PathParams<String>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    let installed = themes::list(&state.theme_parts()).await?;
-    if !installed.iter().any(|t| t.key == key) {
-        return Err(AppError::NotFound);
-    }
+    themes::check_previewable(&state.theme_parts(), &current.user, &key).await?;
     let url = crate::web::preview::theme_preview_url(&state, &key);
     Ok(Redirect::to(&url).into_response())
 }

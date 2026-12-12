@@ -100,7 +100,25 @@ async fn blog_and_themes_refuse_non_admins() {
             role,
             themes::save_options(&parts, &actor, &[]).await,
         );
+        refused(
+            "themes::check_previewable",
+            role,
+            themes::check_previewable(&parts, &actor, "default").await,
+        );
     }
+    // An administrator gets a link for an installed theme only.
+    let admin = User {
+        role: "admin".to_string(),
+        ..member("admin")
+    };
+    themes::check_previewable(&parts, &admin, "default")
+        .await
+        .unwrap();
+    refused(
+        "themes::check_previewable unknown",
+        "admin",
+        themes::check_previewable(&parts, &admin, "paper@9.9.9").await,
+    );
 }
 
 #[tokio::test]

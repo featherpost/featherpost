@@ -52,6 +52,14 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(gate(settings::admin_routes(), Perm::SettingsManage))
         .merge(gate(settings::backup_routes(), Perm::BackupManage))
         .merge(gate(backup::routes(), Perm::BackupManage))
+        .merge(
+            gate(backup::callback_routes(), Perm::BackupManage)
+                // Outside the gate: a refused callback drops the OAuth state too.
+                .route_layer(SetResponseHeaderLayer::appending(
+                    header::SET_COOKIE,
+                    crate::web::cookies::clear_drive_oauth_cookie(state.cfg.mode),
+                )),
+        )
         .merge(gate(export::routes(), Perm::ExportDownload))
         .merge(gate(blog::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))

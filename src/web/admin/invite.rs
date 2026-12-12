@@ -5,7 +5,8 @@
 //! The pages send no `Referer` (the token is in the address) and are never
 //! stored. They share the sign-in rate limiter, per client IP: a GET is
 //! refused while the IP is locked, and every POST counts as a failure until
-//! it succeeds.
+//! it succeeds. A POST that works only takes back its own count: it never
+//! wipes the failed sign-ins of the IP.
 
 use std::time::Instant;
 
@@ -275,7 +276,7 @@ async fn accept(
     .await;
     let outcome = match result {
         Ok(session) => {
-            state.limiter.succeed(&keys);
+            state.limiter.withdraw(&keys);
             tracing::info!(user_id = session.user_id, "invite accepted");
             return Ok((
                 [(
@@ -321,7 +322,7 @@ async fn reset(
     .await;
     let outcome = match result {
         Ok(()) => {
-            state.limiter.succeed(&keys);
+            state.limiter.withdraw(&keys);
             let html = render(&state, &headers, &csrf.value, kind, &token, View::Done).await?;
             return Ok(csrf.attach(html.into_response()));
         }

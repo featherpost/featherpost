@@ -523,7 +523,8 @@ pub async fn change_role(
     repo::sessions::delete_for_user_except(&mut *tx, user.id, None).await?;
     let mut detail = json!({ "from": user.role, "to": role.code() });
     if from == Role::Admin {
-        let revoked = repo::account_links::revoke_created_by(&mut *tx, user.id).await?;
+        let now = db::timestamp(Timestamp::now());
+        let revoked = repo::account_links::revoke_created_by(&mut *tx, user.id, &now).await?;
         detail["links_revoked"] = json!(revoked);
     }
     audit(&mut *tx, actor.id, "user.role_changed", user.id, &detail).await?;
@@ -545,7 +546,8 @@ pub async fn lock(db: &Db, actor: &User, user_id: i64) -> Result<(), ServiceErro
     repo::users::set_disabled(&mut *tx, user.id, true).await?;
     repo::sessions::delete_for_user_except(&mut *tx, user.id, None).await?;
     let now = db::timestamp(Timestamp::now());
-    let revoked = repo::account_links::revoke_created_by(&mut *tx, user.id).await?
+    // One clock for both: the links of one lock share their revoke time.
+    let revoked = repo::account_links::revoke_created_by(&mut *tx, user.id, &now).await?
         + repo::account_links::revoke_resets_for(&mut *tx, user.id, &now).await?;
     let detail = json!({ "links_revoked": revoked });
     audit(&mut *tx, actor.id, "user.disabled", user.id, &detail).await?;

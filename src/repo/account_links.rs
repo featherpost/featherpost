@@ -129,17 +129,19 @@ pub async fn revoke(db: impl SqliteExecutor<'_>, id: i64, now: &str) -> anyhow::
     Ok(done.rows_affected() == 1)
 }
 
-/// Revoke every unused, unrevoked link that this account created (used when
-/// the account is locked); returns the number of rows revoked.
+/// Revoke at `now` every unused, unrevoked link that this account created
+/// (used when the account is locked or demoted); returns the number of rows
+/// revoked.
 pub async fn revoke_created_by(
     db: impl SqliteExecutor<'_>,
     creator_id: i64,
+    now: &str,
 ) -> anyhow::Result<u64> {
     let done = sqlx::query(
-        "UPDATE account_links \
-         SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+        "UPDATE account_links SET revoked_at = ? \
          WHERE created_by = ? AND used_at IS NULL AND revoked_at IS NULL",
     )
+    .bind(now)
     .bind(creator_id)
     .execute(db)
     .await?;
@@ -259,8 +261,11 @@ mod tests {
         let used = invite(&db.write, "2", a, LATER).await;
         invite(&db.write, "3", b, LATER).await;
         mark_used(&db.write, used, None, NOW).await.unwrap();
-        assert_eq!(revoke_created_by(&db.write, a).await.unwrap(), 1);
+        assert_eq!(revoke_created_by(&db.write, a, NOW).await.unwrap(), 1);
         assert_eq!(pending_invites(&db.read, NOW).await.unwrap().len(), 1);
+        // Stamped with the caller's clock, like every other revoke.
+        let revoked = find_by_hash(&db.read, "1").await.unwrap().unwrap();
+        assert_eq!(revoked.revoked_at.as_deref(), Some(NOW));
     }
 
     #[tokio::test]
