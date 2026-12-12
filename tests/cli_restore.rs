@@ -360,6 +360,21 @@ async fn restore_from_export_file_roundtrip() {
         );
         assert_eq!(mtime(&data.join(path)), mtime(&src.join(path)), "{path}");
     }
+    // The export that made the file was `running` in its snapshot: it ends
+    // as a success with its stamp, not left to be marked interrupted.
+    let settled = format!(
+        "SELECT COUNT(*) FROM backup_runs WHERE kind = 'export' \
+         AND status = 'success' AND stamp = '{stamp}' AND finished_at IS NOT NULL"
+    );
+    assert_eq!(scalar(&db, &settled).await, 1);
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT COUNT(*) FROM backup_runs WHERE status IN ('running', 'interrupted')"
+        )
+        .await,
+        0
+    );
     // The chain is forgotten: the next backup starts a new one.
     assert_eq!(scalar(&db, "SELECT COUNT(*) FROM backup_files").await, 0);
     assert_eq!(

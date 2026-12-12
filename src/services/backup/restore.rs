@@ -812,7 +812,7 @@ async fn restore_into(
             ))
         })?;
     if opts.from_file {
-        let forgotten = forget_after_file(&db).await;
+        let forgotten = forget_after_file(&db, remote, &m).await;
         db.close().await;
         if let Err(err) = forgotten {
             tracing::warn!(error = %format!("{err:#}"), "cannot forget the backup chain");
@@ -855,12 +855,55 @@ async fn restore_into(
     })
 }
 
+/// The run that took the restored snapshot was `running` in it: a backup
+/// or an export ends as a success with the backup's stamp; a
+/// `restore_check` (its snapshot taken mid-check) as interrupted. Without
+/// this, the next start would mark it interrupted.
+async fn settle_snapshot_run(
+    conn: &mut sqlx::SqliteConnection,
+    restored: &Manifest,
+    listing: &[RemoteEntry],
+) -> anyhow::Result<()> {
+    let Some(run) = repo::backups::running_run(&mut *conn).await? else {
+        return Ok(());
+    };
+    if run.kind == "restore_check" {
+        repo::backups::finish_run(
+            &mut *conn,
+            run.id,
+            "interrupted",
+            &RunCounts::default(),
+            None,
+            None,
+        )
+        .await
+    } else {
+        let counts = sent_by(restored, listing);
+        repo::backups::finish_run(
+            &mut *conn,
+            run.id,
+            "success",
+            &counts,
+            Some(&restored.stamp),
+            None,
+        )
+        .await
+    }
+}
+
 /// After a restore from a downloaded copy (spec "`fpost restore --file`"):
 /// the file is not a destination, so nothing is rebuilt from it. The sent
 /// files and the chain are forgotten: the next backup to Drive or S3 starts
-/// a new chain and sends every file once. The other backup tables are kept.
-async fn forget_after_file(db: &Db) -> anyhow::Result<()> {
+/// a new chain and sends every file once. The other backup tables are kept;
+/// the export that made the file ends as a success, as after a rebuild.
+async fn forget_after_file(
+    db: &Db,
+    remote: &dyn Remote,
+    restored: &Manifest,
+) -> anyhow::Result<()> {
+    let listing = blocking(|| remote.list(""))?;
     let mut tx = db.write.begin().await?;
+    settle_snapshot_run(&mut tx, restored, &listing).await?;
     repo::backups::clear_sent_files(&mut *tx).await?;
     repo::settings::delete(&mut *tx, CHAIN_KEY).await?;
     tx.commit().await?;
@@ -1009,30 +1052,7 @@ pub async fn rebuild_state(
         .collect();
     repo::backups::upsert_sent_files(&mut tx, &files).await?;
 
-    if let Some(run) = repo::backups::running_run(&mut *tx).await? {
-        if run.kind == "restore_check" {
-            repo::backups::finish_run(
-                &mut *tx,
-                run.id,
-                "interrupted",
-                &RunCounts::default(),
-                None,
-                None,
-            )
-            .await?;
-        } else {
-            let counts = sent_by(restored, &listing);
-            repo::backups::finish_run(
-                &mut *tx,
-                run.id,
-                "success",
-                &counts,
-                Some(&restored.stamp),
-                None,
-            )
-            .await?;
-        }
-    }
+    settle_snapshot_run(&mut tx, restored, &listing).await?;
 
     let seq = repo::backups::content_seq(&mut *tx).await?;
     repo::settings::set(&mut *tx, DESTINATION_KEY, &dest).await?;
