@@ -632,6 +632,35 @@ async fn editor_filters_the_list_by_author() {
 }
 
 #[tokio::test]
+async fn unknown_author_filter_shows_everybody() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let admin = author(&app).await;
+    let me = member(&app, "editor").await;
+    draft(&app, &admin, "Bài của quản trị").await;
+    draft(&app, &me, "Bài của biên tập").await;
+    // No such account: the list and the filter agree on "everybody", and
+    // the stale value is not carried on by the tabs or the search.
+    let body = list(
+        &app,
+        &cookie,
+        "?author=99999",
+        &[("accept-language", b"vi")],
+    )
+    .await
+    .2;
+    assert!(
+        body.contains("Bài của quản trị") && body.contains("Bài của biên tập"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<option value=\"\" selected>Mọi tác giả</option>"),
+        "{body}"
+    );
+    assert!(!body.contains("99999"), "{body}");
+}
+
+#[tokio::test]
 async fn author_cannot_open_or_change_others_post() {
     let app = app_with(&[]).await;
     let cookie = signed_in_as(&app, "author").await;

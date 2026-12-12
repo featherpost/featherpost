@@ -19,7 +19,7 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
 use crate::security::permissions::Role;
-use crate::services::accounts::{self, LinkKind, Member};
+use crate::services::accounts::{self, LinkKind, Member, Members};
 use crate::services::{self, ServiceError};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
@@ -50,6 +50,19 @@ pub(super) fn role_key(role: Role) -> &'static str {
         Role::Admin => "role.admin",
         Role::Editor => "role.editor",
         Role::Author => "role.author",
+    }
+}
+
+/// The day of a stored UTC timestamp in the blog's time zone: `14/12/2026`
+/// (Vietnamese) or `2026-12-14`; the stored text if it does not parse.
+fn local_date(locale: Locale, tz: &TimeZone, stamp: &str) -> String {
+    let Ok(at) = stamp.parse::<Timestamp>() else {
+        return stamp.to_string();
+    };
+    let local = tz.to_datetime(at);
+    match locale {
+        Locale::Vi => local.strftime("%d/%m/%Y").to_string(),
+        _ => local.strftime("%Y-%m-%d").to_string(),
     }
 }
 
@@ -91,6 +104,12 @@ fn key_for(table: &[(&str, &'static str)], code: Option<&str>) -> Option<&'stati
 struct ListQuery {
     done: Option<String>,
     error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PersonQuery {
+    /// `lock`: the sheet asks once more before locking.
+    confirm: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -162,10 +181,23 @@ async fn members_page(
     template: &str,
     extra: Value,
 ) -> Result<Html<String>, AppError> {
+    let members = accounts::list(&state.db, &current.user, Timestamp::now()).await?;
+    members_page_of(state, headers, current, csrf, template, &members, extra).await
+}
+
+/// [`members_page`] for a list already read.
+async fn members_page_of(
+    state: &AppState,
+    headers: &HeaderMap,
+    current: &CurrentUser,
+    csrf: &str,
+    template: &str,
+    members: &Members,
+    extra: Value,
+) -> Result<Html<String>, AppError> {
     let now = Timestamp::now();
     let locale = locale_for(headers, Some(current));
     let site = services::settings::site(&state.db).await?;
-    let members = accounts::list(&state.db, &current.user, now).await?;
     let people: Vec<Value> = members
         .people
         .iter()
@@ -224,10 +256,13 @@ async fn list(
 
 /// `GET /admin/users/{id}`: one person's sheet over the list (the phone
 /// layout's bottom sheet; also the page without JavaScript).
+/// With `?confirm=lock` the sheet asks once more before locking (phones
+/// have no row menu to open first, and this works without JavaScript).
 async fn person(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
+    Query(query): Query<PersonQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
@@ -239,13 +274,25 @@ async fn person(
         .iter()
         .find(|m| m.id == id)
         .ok_or(AppError::NotFound)?;
-    let extra = context! { person => person_value(locale, member, now) };
-    let html = members_page(
+    let facts = accounts::person_facts(&state.db, &current.user, id).await?;
+    let site = services::settings::site(&state.db).await?;
+    let confirm_lock = query.confirm.as_deref() == Some("lock")
+        && !member.locked
+        && !member.is_self
+        && !member.is_last_admin;
+    let extra = context! {
+        person => person_value(locale, member, now),
+        joined => local_date(locale, &site.timezone, &facts.joined_at),
+        post_count => facts.post_count,
+        confirm_lock => confirm_lock,
+    };
+    let html = members_page_of(
         &state,
         &headers,
         &current,
         &csrf.value,
         "users_person.html",
+        &members,
         extra,
     )
     .await?;

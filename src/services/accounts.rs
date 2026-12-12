@@ -690,6 +690,32 @@ pub async fn list(db: &Db, actor: &User, now: Timestamp) -> Result<Members, Serv
     Ok(Members { people, invites })
 }
 
+/// What a person's sheet says besides the list row (admins only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonFacts {
+    /// When the account was made, stored timestamp format.
+    pub joined_at: String,
+    /// Posts by the account, not counting the trash.
+    pub post_count: i64,
+}
+
+/// The join date and post count of account `user_id`; `NotFound` for an
+/// unknown account.
+pub async fn person_facts(
+    db: &Db,
+    actor: &User,
+    user_id: i64,
+) -> Result<PersonFacts, ServiceError> {
+    access::require_admin(actor)?;
+    let (joined_at, post_count) = repo::users::joined_and_post_count(&db.read, user_id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    Ok(PersonFacts {
+        joined_at,
+        post_count,
+    })
+}
+
 /// How many invites are pending at `now` (admins only), for the phone
 /// menu's badge.
 pub async fn pending_invite_count(
@@ -1261,6 +1287,10 @@ mod tests {
             ));
             assert!(matches!(
                 list(&db, &e, now).await,
+                Err(ServiceError::NotFound)
+            ));
+            assert!(matches!(
+                person_facts(&db, &e, a.id).await,
                 Err(ServiceError::NotFound)
             ));
             assert!(matches!(

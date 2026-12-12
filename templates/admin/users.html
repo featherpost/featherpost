@@ -9,7 +9,7 @@
 <div class="page-head">
 <div class="members-title">
 <h1>{{ t("nav.users") }}</h1>
-<p class="muted">{{ t("members.summary", people=people_count, invites=invite_count) }}</p>
+<p class="muted">{{ t("members.people_one" if people_count == 1 else "members.people", n=people_count) }} · {{ t("members.invites_one" if invite_count == 1 else "members.invites", n=invite_count) }}</p>
 </div>
 <div class="actions">
 <a class="button button-primary members-invite" href="/admin/users/invite" aria-label="{{ t('members.invite') }}">{{ icon("plus") }}<span class="members-invite-text">{{ t("members.invite") }}</span></a>

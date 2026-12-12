@@ -82,8 +82,8 @@ struct ListQuery {
     notice: Option<String>,
     /// The post the notice is about (for the Undo form); numeric or ignored.
     post: Option<String>,
-    /// `mine` or a user ID; anything else shows everybody's posts (an
-    /// author only ever sees their own).
+    /// `mine` or the ID of an account; anything else, an unknown ID
+    /// included, shows everybody's posts (an author only ever sees their own).
     author: Option<String>,
 }
 
@@ -237,10 +237,17 @@ async fn list(
 
     // Those who see only their own posts have no filter to keep.
     let all_posts = access::can(&current.user, Perm::PostEditAny);
-    let author = if all_posts {
-        author_filter(query.author.as_deref())
+    let people = if all_posts {
+        accounts::post_authors(&state.db, &current.user).await?
     } else {
-        AuthorFilter::Any
+        Vec::new()
+    };
+    let author = match author_filter(query.author.as_deref()) {
+        _ if !all_posts => AuthorFilter::Any,
+        // No such account: everybody's posts, and the value is dropped from
+        // every link, so the list and the filter agree.
+        AuthorFilter::User(id) if !people.iter().any(|p| p.id == id) => AuthorFilter::Any,
+        author => author,
     };
     let fetch = |page_no| {
         let (db, actor, q) = (&state.db, &current.user, &q);
@@ -282,7 +289,6 @@ async fn list(
 
     // The author filter's choices: everybody, mine, then each person.
     let authors: Option<Vec<Value>> = if all_posts {
-        let people = accounts::post_authors(&state.db, &current.user).await?;
         let locale = super::locale_for(&headers, Some(&current));
         let selected = author_value(author).unwrap_or_default();
         let mut choices = vec![

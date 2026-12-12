@@ -580,6 +580,120 @@ async fn role_lock_and_unlock_from_the_page() {
 }
 
 #[tokio::test]
+async fn sheet_asks_once_more_before_locking() {
+    let app = app_with(&[]).await;
+    let _editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let target = user_named(&app, "editor@example.com").await;
+    let sheet_path = format!("/admin/users/{}", target.id);
+    let (_, _, sheet) = get_as(&app, &sheet_path, &admin).await;
+    // The sheet's "Khoá tài khoản" only opens the question.
+    let ask = format!(r#"href="/admin/users/{}?confirm=lock""#, target.id);
+    assert!(sheet.contains(&ask), "{sheet}");
+
+    let (status, _, confirm) = get_as(&app, &format!("{sheet_path}?confirm=lock"), &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(confirm.contains("Khoá tài khoản của editor?"), "{confirm}");
+    let lock_form = format!(
+        r#"<form class="sheet-confirm-form" method="post" action="/admin/users/{}/lock">"#,
+        target.id
+    );
+    assert!(confirm.contains(&lock_form), "{confirm}");
+    assert!(
+        confirm.contains(&format!(r#"href="/admin/users/{}">Huỷ</a>"#, target.id)),
+        "{confirm}"
+    );
+    assert!(!confirm.contains(&ask), "{confirm}");
+    // Asking locks nothing.
+    assert!(
+        user_named(&app, "editor@example.com")
+            .await
+            .disabled_at
+            .is_none()
+    );
+
+    // Nothing to ask for your own account.
+    let me = admin_user(&app).await;
+    let (_, _, own) = get_as(
+        &app,
+        &format!("/admin/users/{}?confirm=lock", me.id),
+        &admin,
+    )
+    .await;
+    assert!(!own.contains("sheet-confirm-form"), "{own}");
+}
+
+#[tokio::test]
+async fn sheet_shows_join_date_and_post_count() {
+    let app = app_with(&[]).await;
+    let _editor = signed_in_as(&app, "editor").await;
+    let admin = signed_in(&app).await;
+    let target = user_named(&app, "editor@example.com").await;
+    let path = format!("/admin/users/{}", target.id);
+    let (_, _, sheet) = get_as(&app, &path, &admin).await;
+    // The template escapes `/`.
+    let sheet = sheet.replace("&#x2f;", "/");
+    let joined = sheet.split("tham gia ").nth(1).expect("join date");
+    let date: Vec<&str> = joined[..10].split('/').collect();
+    assert_eq!(
+        date.iter().map(|p| p.len()).collect::<Vec<_>>(),
+        [2, 2, 4],
+        "{joined}"
+    );
+    assert!(joined[10..].starts_with(" · 0 bài"), "{joined}");
+
+    // Posts in the trash do not count.
+    featherpost::services::posts::create(&app.db, &target)
+        .await
+        .unwrap();
+    let gone = featherpost::services::posts::create(&app.db, &target)
+        .await
+        .unwrap();
+    featherpost::services::posts::trash(&app.db, &target, gone)
+        .await
+        .unwrap();
+    let (_, _, sheet) = get_as(&app, &path, &admin).await;
+    assert!(sheet.contains(" · 1 bài"), "{sheet}");
+    let english = [
+        ("accept-language", &b"en"[..]),
+        ("cookie", admin.as_bytes()),
+    ];
+    let (_, _, sheet) = get_with(&app, HOST, &path, &english).await;
+    assert!(sheet.contains(" · 1 post<"), "{sheet}");
+    assert!(sheet.contains("joined "), "{sheet}");
+}
+
+#[tokio::test]
+async fn members_summary_counts_in_english() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let english = [
+        ("accept-language", &b"en"[..]),
+        ("cookie", admin.as_bytes()),
+    ];
+    let (_, _, page) = get_with(&app, HOST, "/admin/users", &english).await;
+    assert!(page.contains("1 account · 0 pending invites"), "{page}");
+    post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Lan&role=author",
+    )
+    .await;
+    let (_, _, page) = get_with(&app, HOST, "/admin/users", &english).await;
+    assert!(page.contains("1 account · 1 pending invite<"), "{page}");
+    post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "display_name=Ha&role=author",
+    )
+    .await;
+    let (_, _, page) = get_with(&app, HOST, "/admin/users", &english).await;
+    assert!(page.contains("1 account · 2 pending invites"), "{page}");
+}
+
+#[tokio::test]
 async fn own_account_cannot_be_changed_and_the_last_admin_is_marked() {
     let app = app_with(&[]).await;
     let admin = signed_in(&app).await;
@@ -652,3 +766,4 @@ async fn email_step_shows_the_link_again_unstored() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
+

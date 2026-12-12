@@ -3447,6 +3447,11 @@ code.system-note { background: transparent; padding: 0; }
 .sheet-actions form { margin: 0; }
 .sheet-actions form + form { border-top: 1px solid var(--divider); }
 .sheet-actions .row-menu-item { min-height: 48px; padding: 0 16px; border-radius: 0; }
+.sheet-actions a.row-menu-item { text-decoration: none; }
+.sheet-actions form + a.row-menu-item { border-top: 1px solid var(--divider); }
+.sheet-confirm p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.sheet-confirm .purge-actions { justify-content: flex-end; }
+.sheet-confirm .purge-actions form { margin: 0; }
 body.has-sheet { overflow: hidden; }
 
 @media (max-width: 767px) {

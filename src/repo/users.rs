@@ -100,6 +100,22 @@ pub async fn list_all(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<User>> 
         .await?)
 }
 
+/// When account `id` was made (stored timestamp format) and how many of
+/// its posts are out of the trash; `None` for an unknown account.
+pub async fn joined_and_post_count(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+) -> anyhow::Result<Option<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT u.created_at, \
+         (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id AND p.deleted_at IS NULL) \
+         FROM users u WHERE u.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Change the account's role.
 pub async fn set_role(db: impl SqliteExecutor<'_>, id: i64, role: &str) -> anyhow::Result<()> {
     sqlx::query(
