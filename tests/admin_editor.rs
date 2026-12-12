@@ -169,13 +169,19 @@ async fn editor_csp_allows_inline_styles_only_here() {
         format!("/admin/posts/{id}/revisions"),
     ] {
         let csp = page(&app, &cookie, &path).await.1["content-security-policy"].clone();
-        assert_eq!(csp, EDITOR_CSP, "{path}");
+        assert_eq!(
+            csp,
+            format!("{EDITOR_CSP}; script-src http://localhost/admin/assets/"),
+            "{path}"
+        );
         assert!(!csp.contains('\n'), "one CSP header only: {csp}");
     }
     for path in ["/admin/posts", "/admin", "/admin/settings"] {
         let csp = page(&app, &cookie, path).await.1["content-security-policy"].clone();
         assert_eq!(
-            csp, "default-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+            csp,
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; \
+             script-src http://localhost/admin/assets/",
             "{path}"
         );
     }

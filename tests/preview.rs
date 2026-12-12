@@ -231,7 +231,7 @@ async fn editor_lets_its_form_reach_the_public_host_in_split_mode() {
     assert_eq!(reply.0, 200, "{}", reply.2);
     let csp = &reply.1["content-security-policy"];
     assert!(
-        csp.ends_with(&format!("form-action 'self' https://{PUBLIC}")),
+        csp.contains(&format!("form-action 'self' https://{PUBLIC}; script-src ")),
         "{csp}"
     );
 }

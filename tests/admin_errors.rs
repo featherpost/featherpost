@@ -240,3 +240,87 @@ async fn trailing_slash_redirect_is_admin_host_only_in_split_mode() {
     assert_eq!(status, 404);
     assert!(!headers.contains_key("location"));
 }
+
+/// Every admin policy allows scripts from the admin assets path of its own
+/// origin and nothing else, in every mode and for every kind of page.
+#[tokio::test]
+async fn every_admin_policy_restricts_scripts() {
+    let apps = [
+        (app_with(&[]).await, "localhost", "http://localhost"),
+        (
+            app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "myblog.test")]).await,
+            "myblog.test",
+            "https://myblog.test",
+        ),
+        (
+            split_app().await,
+            "admin.example.com",
+            "https://admin.example.com",
+        ),
+    ];
+    for (app, host, origin) in &apps {
+        let want = format!("script-src {origin}/admin/assets/");
+        let cookie = signed_in(app).await;
+        // The dashboard, the editor (its own policy), an admin 404 page and
+        // the sign-in page (no session).
+        for (path, signed) in [
+            ("/admin", true),
+            ("/admin/posts/new", true),
+            ("/admin/nope", true),
+            ("/admin/login", false),
+        ] {
+            let extra: Vec<(&str, &[u8])> = if signed {
+                vec![("cookie", cookie.as_bytes())]
+            } else {
+                vec![]
+            };
+            let (status, headers, body) = get_with(app, host, path, &extra).await;
+            assert!(status == 200 || status == 404, "{path} {status} {body}");
+            let csp = &headers["content-security-policy"];
+            assert!(csp.contains(&want), "{path} in {origin}: {csp}");
+            assert!(!csp.contains("script-src 'self'"), "{path}: {csp}");
+            assert_eq!(csp.matches("script-src").count(), 1, "{path}: {csp}");
+        }
+    }
+}
+
+/// The admin's own scripts all come from the assets path, and no page has
+/// inline script code (inline data blocks are not executed).
+#[tokio::test]
+async fn admin_pages_load_scripts_only_from_the_assets_path() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for path in ["/admin", "/admin/posts/new", "/admin/media"] {
+        let (status, _, body) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(status, 200, "{path}");
+        let mut rest = body.as_str();
+        let mut srcs = 0;
+        while let Some(at) = rest.find("<script") {
+            let tag_end = rest[at..].find('>').unwrap() + at;
+            let tag = &rest[at..tag_end];
+            if let Some(from) = tag.find("src=\"") {
+                let url = &tag[from + 5..];
+                let url = &url[..url.find('"').unwrap()];
+                assert!(url.starts_with("/admin/assets/"), "{path}: {url}");
+                srcs += 1;
+            } else {
+                assert!(
+                    tag.contains("type=\"application/json\""),
+                    "{path}: inline script {tag}"
+                );
+            }
+            rest = &rest[tag_end..];
+        }
+        assert!(srcs > 0, "{path} loads no script");
+        // No inline event handlers (they would be blocked as well).
+        for attr in [
+            " onclick=",
+            " onchange=",
+            " onsubmit=",
+            " oninput=",
+            " onload=",
+        ] {
+            assert!(!body.contains(attr), "{path}: {attr}");
+        }
+    }
+}

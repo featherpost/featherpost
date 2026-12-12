@@ -915,3 +915,65 @@ async fn a_full_disk_refuses_html_uploads_and_new_versions() {
     assert_eq!(posts_after, posts_before);
     assert_eq!(html_posts::versions(&app.db, id).await.unwrap().len(), 1);
 }
+
+/// In `single` mode an HTML post's script is served on the admin's origin,
+/// but the admin policy does not allow it.
+#[tokio::test]
+async fn html_post_script_not_allowed_on_admin() {
+    const BLOG: &str = "myblog.test";
+    let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", BLOG)]).await;
+    let cookie = signed_in(&app).await;
+    let files = zip(&[
+        (
+            "index.html",
+            b"<title>T</title><script src=\"app.js\"></script>",
+        ),
+        ("app.js", b"console.log(1)"),
+    ]);
+    let reply = post_multipart(
+        &app,
+        BLOG,
+        "/admin/posts/html/new",
+        &cookie,
+        Some(CSRF),
+        "site.zip",
+        &files,
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    let id: i64 = location(&reply)
+        .strip_prefix("/admin/posts/")
+        .and_then(|rest| rest.split('/').next())
+        .and_then(|id| id.parse().ok())
+        .unwrap();
+    posts::publish(&app.db, &admin(&app).await, id)
+        .await
+        .unwrap();
+
+    // The script is reachable on the admin's own origin...
+    let url = featherpost::web::pages::page_url(&app.state.cfg, id, 1, "app.js");
+    let origin = format!("https://{BLOG}");
+    // Single mode serves it under `/p/` of the same host.
+    let path = url.strip_prefix(&origin).unwrap_or(&url);
+    assert!(path.starts_with("/p/"), "{url}");
+    let (status, _, _) = get(&app, BLOG, path).await;
+    assert_eq!(status, 200, "{path}");
+
+    // ...but no `script-src` source of the admin policy covers it.
+    let (_, headers, _) = get_with(&app, BLOG, "/admin", &[("cookie", cookie.as_bytes())]).await;
+    let csp = &headers["content-security-policy"];
+    let sources: Vec<&str> = csp
+        .split(';')
+        .map(str::trim)
+        .find_map(|d| d.strip_prefix("script-src "))
+        .expect("script-src")
+        .split_whitespace()
+        .collect();
+    assert!(!sources.is_empty());
+    for source in sources {
+        let allowed = source
+            .strip_prefix(&origin)
+            .is_some_and(|prefix| path.starts_with(prefix) && prefix.ends_with('/'));
+        assert!(!allowed, "{source} allows {path}");
+    }
+}

@@ -19,6 +19,7 @@ mod assets;
 mod auth;
 mod backup;
 mod blog;
+mod csp;
 pub(crate) mod dashboard;
 mod errors;
 mod export;
@@ -84,12 +85,9 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
             header::HeaderName::from_static("x-robots-tag"),
             HeaderValue::from_static("noindex, nofollow"),
         ))
-        // A handler may set its own policy (the editor does); every other
-        // admin response gets this strict one.
-        .layer(SetResponseHeaderLayer::if_not_present(
-            header::CONTENT_SECURITY_POLICY,
-            HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'self'"),
-        ))
+        // The admin policy (a handler's own, like the editor's, or the
+        // default) with scripts limited to the admin assets path.
+        .layer(from_fn_with_state(state.clone(), csp::apply))
 }
 
 /// What one admin page needs to render.
