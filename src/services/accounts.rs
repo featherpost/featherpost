@@ -128,7 +128,10 @@ async fn commit(tx: Tx) -> Result<(), ServiceError> {
 
 /// `NotFound` unless `actor` is, as stored now, an active administrator
 /// (a request made just before the actor was demoted or locked is refused).
-async fn still_admin(conn: impl SqliteExecutor<'_>, actor: &User) -> Result<(), ServiceError> {
+pub(super) async fn still_admin(
+    conn: impl SqliteExecutor<'_>,
+    actor: &User,
+) -> Result<(), ServiceError> {
     match repo::users::find_by_id(conn, actor.id).await? {
         Some(fresh) if fresh.disabled_at.is_none() => access::require_admin(&fresh),
         _ => Err(ServiceError::NotFound),
