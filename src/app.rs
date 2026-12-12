@@ -476,7 +476,31 @@ pub fn router(state: AppState) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(request_span))
+}
+
+/// The span of one request, as tower-http's default (`request`, at debug
+/// level, with method, URI and version), but with the token of an invite
+/// or reset link left out: `RUST_LOG=debug` must not write working links.
+fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
+    tracing::debug_span!(
+        "request",
+        method = %req.method(),
+        uri = %logged_uri(req.uri()),
+        version = ?req.version(),
+    )
+}
+
+/// `uri` as logged: the last segment of `/admin/invite/…` and
+/// `/admin/reset/…` (the token) and their query become `…`.
+fn logged_uri(uri: &axum::http::Uri) -> String {
+    let path = uri.path();
+    for prefix in ["/admin/invite/", "/admin/reset/"] {
+        if path.starts_with(prefix) {
+            return format!("{prefix}…");
+        }
+    }
+    uri.to_string()
 }
 
 async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
@@ -508,4 +532,78 @@ pub(crate) fn request_host(req: &Request) -> Option<String> {
         .and_then(|v| v.to_str().ok())
         .map(str::to_string)
         .or_else(|| req.uri().authority().map(|a| a.as_str().to_string()))
+}
+
+#[cfg(test)]
+mod trace_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use tracing_subscriber::layer::SubscriberExt;
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn trace_logging_never_shows_a_link_token() {
+        let token = "ab".repeat(32);
+        for json in [false, true] {
+            let out = Captured::default();
+            let writer = out.clone();
+            let fmt = tracing_subscriber::fmt::layer().with_writer(move || writer.clone());
+            let requests = || {
+                for path in [
+                    format!("/admin/invite/{token}"),
+                    format!("/admin/reset/{token}?x=1"),
+                    "/admin/posts/kept-path".to_string(),
+                ] {
+                    let req = Request::builder().uri(path).body(()).unwrap();
+                    let span = request_span(&req);
+                    let _entered = span.enter();
+                    tracing::debug!("inside the request");
+                }
+            };
+            if json {
+                let subscriber = tracing_subscriber::registry().with(fmt.json());
+                tracing::subscriber::with_default(subscriber, requests);
+            } else {
+                let subscriber = tracing_subscriber::registry().with(fmt);
+                tracing::subscriber::with_default(subscriber, requests);
+            }
+            let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+            assert!(!text.contains(&token), "{text}");
+            assert!(text.contains("/admin/invite/…"), "{text}");
+            assert!(text.contains("/admin/reset/…"), "{text}");
+            assert!(text.contains("/admin/posts/kept-path"), "{text}");
+        }
+    }
+
+    #[test]
+    fn logged_paths_hide_only_link_tokens() {
+        assert_eq!(
+            logged_uri(&"/admin/invite/abc".parse().unwrap()),
+            "/admin/invite/…"
+        );
+        assert_eq!(
+            logged_uri(&"/admin/reset/abc?q=1".parse().unwrap()),
+            "/admin/reset/…"
+        );
+        assert_eq!(
+            logged_uri(&"/admin/users?done=role".parse().unwrap()),
+            "/admin/users?done=role"
+        );
+        assert_eq!(
+            logged_uri(&"/admin/invite".parse().unwrap()),
+            "/admin/invite"
+        );
+    }
 }

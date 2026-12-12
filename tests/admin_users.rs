@@ -73,7 +73,7 @@ fn accept_body(name: &str, username: &str, password: &str) -> String {
 async fn admin_invites_and_person_joins() {
     let app = app_with(&[]).await;
     let admin = signed_in(&app).await;
-    let (status, _, page) = post_as(
+    let (status, shown_headers, page) = post_as(
         &app,
         "/admin/users/invite",
         &admin,
@@ -81,6 +81,7 @@ async fn admin_invites_and_person_joins() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(shown_headers["cache-control"], "no-store");
     assert!(page.contains("Đã tạo link mời cho Lan Anh"), "{page}");
     let token = token_in(&page, "invite");
     assert_eq!(token.len(), 64);
@@ -204,13 +205,14 @@ async fn dead_link_page_is_the_same() {
         let (status, headers, body) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(headers["cache-control"], "no-store");
         assert!(body.contains(DEAD), "{body}");
         assert!(!body.contains(token));
         pages.push(body);
     }
     assert!(pages.windows(2).all(|w| w[0] == w[1]));
     // Posting to a dead link shows the same page.
-    let (status, _, body) = post_as(
+    let (status, headers, body) = post_as(
         &app,
         &format!("/admin/invite/{}", expired.token),
         &csrf_only(&app),
@@ -218,6 +220,8 @@ async fn dead_link_page_is_the_same() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["cache-control"], "no-store");
+    assert_eq!(headers["referrer-policy"], "no-referrer");
     assert_eq!(body, pages[0]);
 }
 
@@ -250,7 +254,7 @@ async fn renew_and_revoke_invites() {
     let link = accounts::invite(&app.db, &actor, "Hà", Role::Author, jiff::Timestamp::now())
         .await
         .unwrap();
-    let (status, _, page) = post_as(
+    let (status, headers, page) = post_as(
         &app,
         &format!("/admin/users/invites/{}/renew", link.id),
         &admin,
@@ -258,6 +262,7 @@ async fn renew_and_revoke_invites() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
     let fresh = token_in(&page, "invite");
     assert_ne!(fresh, link.token);
     let (status, _, _) = get_as(&app, &format!("/admin/invite/{}", link.token), "").await;
@@ -410,7 +415,7 @@ async fn reset_link_sets_a_new_password() {
     let editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
-    let (status, _, page) = post_as(
+    let (status, headers, page) = post_as(
         &app,
         &format!("/admin/users/{}/reset-link", target.id),
         &admin,
@@ -418,6 +423,7 @@ async fn reset_link_sets_a_new_password() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
     let token = token_in(&page, "reset");
     let path = format!("/admin/reset/{token}");
 
@@ -542,4 +548,41 @@ async fn members_entry_only_for_admins() {
         let (_, _, page) = get_as(&app, path, &editor).await;
         assert!(!page.contains(r#"href="/admin/users""#), "{path}: {page}");
     }
+}
+
+#[tokio::test]
+async fn email_step_shows_the_link_again_unstored() {
+    let app = app_with(&[
+        ("SMTP_URL", "smtps://mail.example.com"),
+        ("SMTP_FROM", "blog@example.com"),
+    ])
+    .await;
+    let admin = signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let link = accounts::invite(&app.db, &actor, "Lan", Role::Author, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    // A bad address is refused before anything is sent.
+    let (status, headers, page) = post_as(
+        &app,
+        &format!("/admin/users/invites/{}/email", link.id),
+        &admin,
+        &format!("token={}&to=not-an-address", link.token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(
+        page.contains(&format!("/admin/invite/{}", link.token)),
+        "{page}"
+    );
+    // A token that is not a live invite is the admin 404.
+    let (status, _, _) = post_as(
+        &app,
+        &format!("/admin/users/invites/{}/email", link.id),
+        &admin,
+        &format!("token={}&to=a%40example.com", "ef".repeat(32)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

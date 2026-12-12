@@ -6,7 +6,7 @@
 //! with a redirect to the list and a fixed notice or refusal code.
 
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
@@ -320,7 +320,7 @@ async fn invite(
             };
             let html =
                 link_dialog(&state, &headers, &current, &csrf.value, &shown, Mail::None).await?;
-            Ok(html.into_response())
+            Ok(unstored(StatusCode::OK, html))
         }
         Err(err) => match form_error_key(&err) {
             Some(key) => {
@@ -353,6 +353,18 @@ enum Mail<'a> {
     None,
     Sent,
     Failed { key: &'static str, to: &'a str },
+}
+
+/// A page that shows a link: never stored, so Back after "Xong" cannot show
+/// it again (set here as well as by the admin-wide layer, which only fills
+/// in a missing value).
+fn unstored(status: StatusCode, html: Html<String>) -> Response {
+    (
+        status,
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        html,
+    )
+        .into_response()
 }
 
 /// The members screen under the dialog that shows a link once: the full
@@ -410,7 +422,7 @@ async fn renew(
         email_action: format!("/admin/users/invites/{}/email", link.id),
     };
     let html = link_dialog(&state, &headers, &current, &csrf.value, &shown, Mail::None).await?;
-    Ok(html.into_response())
+    Ok(unstored(StatusCode::OK, html))
 }
 
 async fn revoke(
@@ -442,7 +454,7 @@ async fn reset_link(
         email_action: format!("/admin/users/{id}/reset-link/email"),
     };
     let html = link_dialog(&state, &headers, &current, &csrf.value, &shown, Mail::None).await?;
-    Ok(html.into_response())
+    Ok(unstored(StatusCode::OK, html))
 }
 
 async fn email_invite(
@@ -513,7 +525,7 @@ async fn email_link(
         },
     };
     let html = link_dialog(state, headers, current, &csrf.value, shown, mail).await?;
-    Ok((status, html).into_response())
+    Ok(unstored(status, html))
 }
 
 /// The list again after an account action, with its notice.
