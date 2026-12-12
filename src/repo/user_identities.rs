@@ -46,6 +46,23 @@ pub async fn find_for_user(
         .await?)
 }
 
+/// Whether an account is linked to an identity of the provider with this
+/// last seen address (compared case-insensitively).
+pub async fn email_linked(
+    db: impl SqliteExecutor<'_>,
+    provider: &str,
+    email: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM user_identities \
+         WHERE provider = ? AND lower(email) = lower(?))",
+    )
+    .bind(provider)
+    .bind(email)
+    .fetch_one(db)
+    .await?)
+}
+
 /// Link an identity to an account; returns its ID. Fails when the subject is
 /// linked already or the account has an identity with this provider.
 pub async fn insert(

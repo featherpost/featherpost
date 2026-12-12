@@ -2,11 +2,12 @@
 
 mod common;
 
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use common::*;
 use featherpost::repo;
 use featherpost::security::permissions::Role;
 use featherpost::services::accounts;
+use featherpost::services::google::IdClaims;
 
 const HOST: &str = "localhost";
 const VI: (&str, &[u8]) = ("accept-language", b"vi");
@@ -60,13 +61,23 @@ async fn user_named(app: &TestApp, username: &str) -> repo::users::User {
         .unwrap()
 }
 
-fn accept_body(name: &str, username: &str, password: &str) -> String {
-    format!(
-        "display_name={}&username={username}&password={}&password_confirm={}",
-        name.replace(' ', "+"),
-        password.replace(' ', "+"),
-        password.replace(' ', "+"),
+/// Join through the invite `link_id` as the Google account of `email`
+/// (the services Google's callback and the setup page call).
+async fn join(app: &TestApp, link_id: i64, email: &str, username: &str) {
+    let now = jiff::Timestamp::now();
+    let claims = IdClaims {
+        sub: format!("sub-{username}"),
+        email: email.to_string(),
+        name: None,
+    };
+    let setup = accounts::check_invite_google(&app.db, link_id, &claims, now)
+        .await
+        .unwrap();
+    accounts::accept_invite(
+        &app.db, &setup, username, username, PASSWORD, PASSWORD, None, now,
     )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -77,36 +88,37 @@ async fn admin_invites_and_person_joins() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=Lan+Anh&role=author",
+        "email=Lan%40Gmail.com&role=author",
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{page}");
     assert_eq!(shown_headers["cache-control"], "no-store");
-    assert!(page.contains("Đã tạo link mời cho Lan Anh"), "{page}");
+    assert!(page.contains("Đã tạo link mời cho lan@gmail.com"), "{page}");
     let token = token_in(&page, "invite");
     assert_eq!(token.len(), 64);
 
     let (status, headers, form) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
     assert_eq!(status, StatusCode::OK, "{form}");
-    assert!(form.contains(r#"value="Lan Anh""#), "{form}");
+    // No username and password form: an invite is accepted with Google.
+    assert!(!form.contains(r#"name="password""#), "{form}");
     assert_eq!(headers["referrer-policy"], "same-origin");
     assert_eq!(headers["cache-control"], "no-store");
-
-    let (status, headers, body) = post_as(
+    // Nothing to post to the link itself.
+    let (status, _, _) = post_as(
         &app,
         &format!("/admin/invite/{token}"),
         &csrf_only(&app),
-        &accept_body("Lan Anh", "lan", PASSWORD),
+        "username=lan&password=x",
     )
     .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    assert_eq!(headers["location"], "/admin");
-    assert_eq!(headers["referrer-policy"], "same-origin");
-    let session = set_cookie(&headers, session_name(&app)).expect("session cookie");
-    let cookie = format!("{session}; {}", csrf_only(&app));
-    let (status, _, _) = get_as(&app, "/admin", &cookie).await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
 
+    let actor = admin_user(&app).await;
+    let pending = accounts::list(&app.db, &actor, jiff::Timestamp::now())
+        .await
+        .unwrap()
+        .invites;
+    join(&app, pending[0].id, "lan@gmail.com", "lan").await;
     let (_, _, members) = get_as(&app, "/admin/users", &admin).await;
     assert!(members.contains("@lan"), "{members}");
     assert!(members.contains("Tác giả ·"), "{members}");
@@ -117,49 +129,39 @@ async fn admin_invites_and_person_joins() {
 }
 
 #[tokio::test]
-async fn accepting_ends_the_old_session_of_the_browser() {
-    let app = app_with(&[]).await;
-    let admin = signed_in(&app).await;
-    let actor = admin_user(&app).await;
-    let link = accounts::invite(&app.db, &actor, "Lan", Role::Editor, jiff::Timestamp::now())
-        .await
-        .unwrap();
-    let (status, _, body) = post_as(
-        &app,
-        &format!("/admin/invite/{}", link.token),
-        &admin,
-        &accept_body("Lan", "lan", PASSWORD),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    // The administrator's session in this browser is gone.
-    let (status, headers, _) = get_as(&app, "/admin/users", &admin).await;
-    assert_eq!(status, StatusCode::SEE_OTHER);
-    assert!(headers["location"].starts_with("/admin/login"));
-}
-
-#[tokio::test]
 async fn invite_form_errors_keep_the_typed_values() {
     let app = app_with(&[]).await;
-    signed_in(&app).await;
-    let actor = admin_user(&app).await;
-    let link = accounts::invite(&app.db, &actor, "Lan", Role::Author, jiff::Timestamp::now())
-        .await
-        .unwrap();
-    let path = format!("/admin/invite/{}", link.token);
+    let admin = signed_in(&app).await;
     let (status, _, body) = post_as(
         &app,
-        &path,
-        &csrf_only(&app),
-        &accept_body("Lan Anh", "lan", "short"),
+        "/admin/users/invite",
+        &admin,
+        "email=not-an-address&role=editor",
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(body.contains(r#"value="Lan Anh""#), "{body}");
-    assert!(body.contains(r#"value="lan""#), "{body}");
-    // The link still works.
-    let (status, _, _) = get_as(&app, &path, "").await;
+    assert!(body.contains(r#"value="not-an-address""#), "{body}");
+    assert!(body.contains("Nhập một địa chỉ email"), "{body}");
+    let (status, _, _) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "email=lan%40gmail.com&role=editor",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
+    let (status, _, body) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "email=LAN%40gmail.com&role=author",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        body.contains("Đã có lời mời đang chờ cho địa chỉ này."),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -168,26 +170,15 @@ async fn dead_link_page_is_the_same() {
     signed_in(&app).await;
     let actor = admin_user(&app).await;
     let now = jiff::Timestamp::now();
-    let used = accounts::invite(&app.db, &actor, "Used", Role::Author, now)
+    let used = accounts::invite(&app.db, &actor, "used@gmail.com", Role::Author, now)
         .await
         .unwrap();
-    accounts::accept_invite(
-        &app.db,
-        &used.token,
-        "Used",
-        "used",
-        PASSWORD,
-        PASSWORD,
-        None,
-        now,
-    )
-    .await
-    .unwrap();
+    join(&app, used.id, "used@gmail.com", "used").await;
     let old = now - jiff::SignedDuration::from_hours(49);
-    let expired = accounts::invite(&app.db, &actor, "Old", Role::Author, old)
+    let expired = accounts::invite(&app.db, &actor, "old@gmail.com", Role::Author, old)
         .await
         .unwrap();
-    let revoked = accounts::invite(&app.db, &actor, "Gone", Role::Author, now)
+    let revoked = accounts::invite(&app.db, &actor, "gone@gmail.com", Role::Author, now)
         .await
         .unwrap();
     accounts::revoke_invite(&app.db, &actor, revoked.id, now)
@@ -211,18 +202,6 @@ async fn dead_link_page_is_the_same() {
         pages.push(body);
     }
     assert!(pages.windows(2).all(|w| w[0] == w[1]));
-    // Posting to a dead link shows the same page.
-    let (status, headers, body) = post_as(
-        &app,
-        &format!("/admin/invite/{}", expired.token),
-        &csrf_only(&app),
-        &accept_body("Old", "old", PASSWORD),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(headers["cache-control"], "no-store");
-    assert_eq!(headers["referrer-policy"], "same-origin");
-    assert_eq!(body, pages[0]);
 }
 
 #[tokio::test]
@@ -233,14 +212,17 @@ async fn pending_invite_list_never_shows_link() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=H%C3%A0&role=editor",
+        "email=ha%40gmail.com&role=editor",
     )
     .await;
     let token = token_in(&page, "invite");
     let (status, _, members) = get_as(&app, "/admin/users", &admin).await;
     assert_eq!(status, StatusCode::OK);
     assert!(members.contains("Lời mời đang chờ"), "{members}");
-    assert!(members.contains("Hà · Biên tập viên"), "{members}");
+    assert!(
+        members.contains("ha@gmail.com · Biên tập viên"),
+        "{members}"
+    );
     assert!(members.contains("chưa dùng"), "{members}");
     assert!(!members.contains("/admin/invite/"), "{members}");
     assert!(!members.contains(&token));
@@ -251,9 +233,15 @@ async fn renew_and_revoke_invites() {
     let app = app_with(&[]).await;
     let admin = signed_in(&app).await;
     let actor = admin_user(&app).await;
-    let link = accounts::invite(&app.db, &actor, "Hà", Role::Author, jiff::Timestamp::now())
-        .await
-        .unwrap();
+    let link = accounts::invite(
+        &app.db,
+        &actor,
+        "ha@gmail.com",
+        Role::Author,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
     let (status, headers, page) = post_as(
         &app,
         &format!("/admin/users/invites/{}/renew", link.id),
@@ -295,7 +283,7 @@ async fn email_button_only_with_smtp() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=Lan&role=author",
+        "email=lan%40gmail.com&role=author",
     )
     .await;
     assert!(page.contains("/admin/invite/"), "{page}");
@@ -311,7 +299,7 @@ async fn email_button_only_with_smtp() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=Lan&role=author",
+        "email=lan%40gmail.com&role=author",
     )
     .await;
     assert!(page.contains("Gửi qua email"), "{page}");
@@ -340,7 +328,8 @@ async fn editor_gets_404_on_users_pages() {
             format!("/admin/users/{}/reset-link", admin.id),
             "/admin/users/invites/1/renew".to_string(),
         ] {
-            let (status, _, _) = post_as(&app, &path, &cookie, "display_name=X&role=admin").await;
+            let (status, _, _) =
+                post_as(&app, &path, &cookie, "email=x%40gmail.com&role=admin").await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{role} POST {path}");
         }
     }
@@ -353,13 +342,18 @@ async fn editor_gets_404_on_users_pages() {
 async fn invite_page_rate_limited() {
     let app = app_with(&[]).await;
     let path = format!("/admin/invite/{}", "cd".repeat(32));
-    let body = format!("_csrf={CSRF}&{}", accept_body("X", "xyz", PASSWORD));
+    let reset = format!("/admin/reset/{}", "cd".repeat(32));
+    let body = format!(
+        "_csrf={CSRF}&password={0}&password_confirm={0}",
+        "x".repeat(12)
+    );
     let peer: std::net::SocketAddr = "203.0.113.9:5000".parse().unwrap();
+    // Failed posts to a link page lock the client out of the invite page too.
     for _ in 0..5 {
         let (status, _, _) = post_form_from(
             &app,
             HOST,
-            &path,
+            &reset,
             &csrf_only(&app),
             &body,
             &[VI],
@@ -368,43 +362,14 @@ async fn invite_page_rate_limited() {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
     }
-    let (status, _, page) = post_form_from(
-        &app,
-        HOST,
-        &path,
-        &csrf_only(&app),
-        &body,
-        &[VI],
-        Some(peer),
-    )
-    .await;
+    let cookie = csrf_only(&app);
+    let headers: [(&str, &[u8]); 2] = [VI, ("cookie", cookie.as_bytes())];
+    let (status, _, page) = send(&app, Method::GET, HOST, &path, &headers, "", Some(peer)).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(page.contains("Thử quá nhiều lần"), "{page}");
-    // The reset page shares the limiter.
-    let reset = format!("/admin/reset/{}", "cd".repeat(32));
-    let (status, _, _) = post_form_from(
-        &app,
-        HOST,
-        &reset,
-        &csrf_only(&app),
-        &body,
-        &[VI],
-        Some(peer),
-    )
-    .await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     // Another client is not locked.
     let other: std::net::SocketAddr = "198.51.100.4:5000".parse().unwrap();
-    let (status, _, _) = post_form_from(
-        &app,
-        HOST,
-        &path,
-        &csrf_only(&app),
-        &body,
-        &[VI],
-        Some(other),
-    )
-    .await;
+    let (status, _, _) = send(&app, Method::GET, HOST, &path, &headers, "", Some(other)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
@@ -415,36 +380,6 @@ async fn failed_login(app: &TestApp, i: usize) -> StatusCode {
     post_form_from(app, HOST, "/admin/login", &csrf_only(app), &body, &[], None)
         .await
         .0
-}
-
-#[tokio::test]
-async fn accepting_an_invite_keeps_earlier_sign_in_failures() {
-    let app = app_with(&[]).await;
-    let admin = signed_in(&app).await;
-    let (_, _, page) = post_as(
-        &app,
-        "/admin/users/invite",
-        &admin,
-        "display_name=Lan&role=author",
-    )
-    .await;
-    let token = token_in(&page, "invite");
-    for i in 0..3 {
-        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
-    }
-    let (status, _, body) = post_as(
-        &app,
-        &format!("/admin/invite/{token}"),
-        &csrf_only(&app),
-        &accept_body("Lan", "lan", PASSWORD),
-    )
-    .await;
-    assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
-    // The accept neither counted nor wiped the three failures: two more lock.
-    for i in 3..5 {
-        assert_eq!(failed_login(&app, i).await, StatusCode::OK);
-    }
-    assert_eq!(failed_login(&app, 5).await, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]
@@ -738,7 +673,7 @@ async fn members_summary_counts_in_english() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=Lan&role=author",
+        "email=lan%40gmail.com&role=author",
     )
     .await;
     let (_, _, page) = get_with(&app, HOST, "/admin/users", &english).await;
@@ -747,7 +682,7 @@ async fn members_summary_counts_in_english() {
         &app,
         "/admin/users/invite",
         &admin,
-        "display_name=Ha&role=author",
+        "email=ha%40gmail.com&role=author",
     )
     .await;
     let (_, _, page) = get_with(&app, HOST, "/admin/users", &english).await;
@@ -811,26 +746,32 @@ async fn email_step_shows_the_link_again_unstored() {
         ("SMTP_FROM", "blog@example.com"),
     ])
     .await;
+    signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let actor = admin_user(&app).await;
-    let link = accounts::invite(&app.db, &actor, "Lan", Role::Author, jiff::Timestamp::now())
+    let target = user_named(&app, "editor@example.com").await;
+    let now = jiff::Timestamp::now();
+    let reset = accounts::create_reset_link(&app.db, &actor, target.id, now)
         .await
         .unwrap();
     // A bad address is refused before anything is sent.
     let (status, headers, page) = post_as(
         &app,
-        &format!("/admin/users/invites/{}/email", link.id),
+        &format!("/admin/users/{}/reset-link/email", target.id),
         &admin,
-        &format!("token={}&to=not-an-address", link.token),
+        &format!("token={}&to=not-an-address", reset.token),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{page}");
     assert_eq!(headers["cache-control"], "no-store");
     assert!(
-        page.contains(&format!("/admin/invite/{}", link.token)),
+        page.contains(&format!("/admin/reset/{}", reset.token)),
         "{page}"
     );
     // A token that is not a live invite is the admin 404.
+    let link = accounts::invite(&app.db, &actor, "lan@gmail.com", Role::Author, now)
+        .await
+        .unwrap();
     let (status, _, _) = post_as(
         &app,
         &format!("/admin/users/invites/{}/email", link.id),

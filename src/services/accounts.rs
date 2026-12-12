@@ -12,12 +12,17 @@ use sqlx::SqliteExecutor;
 
 use crate::db::{self, Db};
 use crate::render::i18n::{self, Locale};
-use crate::repo::{self, account_links::AccountLink, users::User};
+use crate::repo::{self, account_links::AccountLink, user_identities as identities, users::User};
 use crate::security::permissions::{Perm, Role};
-use crate::security::{passwords, tokens};
-use crate::services::auth::{NewSession, valid_text, valid_username};
+use crate::security::{passwords, preview, tokens};
+use crate::services::auth::{self, NewSession, Tx, USERNAME_MAX, valid_text, valid_username};
+use crate::services::google::IdClaims;
 use crate::services::senders::{SEND_TIMEOUT, Senders, redact};
 use crate::services::{ServiceError, access};
+
+/// What the first-time setup after Google needs, defined beside its signed
+/// cookie.
+pub use crate::security::preview::InviteSetup;
 
 /// How long an invite link works.
 pub const INVITE_TTL: SignedDuration = SignedDuration::from_hours(48);
@@ -52,6 +57,9 @@ impl LinkKind {
     }
 }
 
+/// The provider name of Google identities.
+const GOOGLE: &str = "google";
+
 /// A link just made. `token` is shown once and never stored.
 pub struct NewLink {
     pub id: i64,
@@ -75,8 +83,13 @@ impl std::fmt::Debug for NewLink {
 /// account whose password is reset.
 #[derive(Debug)]
 pub struct OpenLink {
+    /// The account's name for a reset; for an invite the name typed before
+    /// invites carried an email, empty since.
     pub display_name: String,
     pub role: Role,
+    /// The Google address an invite is bound to; `None` for a reset and for
+    /// an invite made before invites carried one (it cannot be accepted).
+    pub email: Option<String>,
     /// Stored timestamp format (UTC).
     pub expires_at: String,
     /// The display name of the administrator who made the link, while that
@@ -105,7 +118,10 @@ pub struct Member {
 #[derive(Debug)]
 pub struct PendingInvite {
     pub id: i64,
+    /// The name of an invite made before invites carried an email.
     pub display_name: String,
+    /// The address the invite is bound to (`None` for an old invite).
+    pub email: Option<String>,
     pub role: Role,
     pub created_at: String,
     pub expires_at: String,
@@ -118,8 +134,6 @@ pub struct Members {
     pub people: Vec<Member>,
     pub invites: Vec<PendingInvite>,
 }
-
-type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;
 
 async fn commit(tx: Tx) -> Result<(), ServiceError> {
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -159,17 +173,34 @@ async fn live_link(
     let Some(link) = repo::account_links::find_by_hash(conn, &hash).await? else {
         return Ok(None);
     };
-    let alive = kind.is_none_or(|k| link.kind == k.code())
-        && link.used_at.is_none()
+    let alive = kind.is_none_or(|k| link.kind == k.code()) && is_live(&link, now);
+    Ok(alive.then_some(link))
+}
+
+/// Unused, unrevoked and not expired at `now`.
+fn is_live(link: &AccountLink, now: Timestamp) -> bool {
+    link.used_at.is_none()
         && link.revoked_at.is_none()
         && link
             .expires_at
             .parse::<Timestamp>()
-            .is_ok_and(|expires| expires > now);
-    Ok(alive.then_some(link))
+            .is_ok_and(|expires| expires > now)
 }
 
-/// Store a new link made by `actor`, live until `expires`.
+/// The invite `link_id` when it is live at `now`, else `NotFound`.
+async fn live_invite(
+    conn: impl SqliteExecutor<'_>,
+    link_id: i64,
+    now: Timestamp,
+) -> Result<AccountLink, ServiceError> {
+    repo::account_links::find_by_id(conn, link_id)
+        .await?
+        .filter(|l| l.kind == LinkKind::Invite.code() && is_live(l, now))
+        .ok_or(ServiceError::NotFound)
+}
+
+/// Store a new link made by `actor`, live until `expires`; `invite` is
+/// the address and role of an invite.
 async fn insert_link(
     tx: &mut Tx,
     kind: LinkKind,
@@ -185,11 +216,11 @@ async fn insert_link(
         kind.code(),
         &tokens::sha256_hex(&token),
         user_id,
-        invite.map(|(name, _)| name),
+        None,
         invite.map(|(_, role)| role.code()),
         Some(actor.id),
         &expires_at,
-        None,
+        invite.map(|(email, _)| email),
     )
     .await?;
     Ok(NewLink {
@@ -211,24 +242,47 @@ async fn audit(
     Ok(())
 }
 
-/// Make a one-time invite link for `display_name` with `role` (admins
-/// only), live for [`INVITE_TTL`] from `now`.
+/// An invitee's address: trimmed, lower-cased, one `@` with text on both
+/// sides, at most 254 characters, else `InvalidInput("error.invite_email")`.
+fn invite_email(email: &str) -> Result<String, ServiceError> {
+    let email = email.trim().to_lowercase();
+    if crate::services::alerts::valid_email(&email) {
+        Ok(email)
+    } else {
+        Err(ServiceError::InvalidInput("error.invite_email"))
+    }
+}
+
+/// Make a one-time invite link bound to `email` with `role` (admins only),
+/// live for [`INVITE_TTL`] from `now`. Only the Google account of that
+/// address can accept it. Refused when the address is already linked to
+/// an account or has a pending invite.
 pub async fn invite(
     db: &Db,
     actor: &User,
-    display_name: &str,
+    email: &str,
     role: Role,
     now: Timestamp,
 ) -> Result<NewLink, ServiceError> {
     access::require_admin(actor)?;
-    let name = valid_text(display_name, 80, "error.display_name")?;
+    let email = invite_email(email)?;
     let mut tx = db.begin_immediate().await?;
     still_admin(&mut *tx, actor).await?;
+    if identities::email_linked(&mut *tx, GOOGLE, &email).await? {
+        return Err(ServiceError::InvalidInput("error.invite_email_has_account"));
+    }
+    let stamp = db::timestamp(now);
+    if repo::account_links::pending_invite_with_email(&mut *tx, &email, &stamp)
+        .await?
+        .is_some()
+    {
+        return Err(ServiceError::InvalidInput("error.invite_email_pending"));
+    }
     let link = insert_link(
         &mut tx,
         LinkKind::Invite,
         None,
-        Some((name, role)),
+        Some((&email, role)),
         actor,
         now + INVITE_TTL,
     )
@@ -248,7 +302,9 @@ async fn open_invite(tx: &mut Tx, link_id: i64) -> Result<AccountLink, ServiceEr
 }
 
 /// "Tạo link mới": revoke the invite and make a new link with the same
-/// name and role, live for [`INVITE_TTL`] from `now`.
+/// email and role, live for [`INVITE_TTL`] from `now`. An invite made
+/// before invites carried an email cannot be renewed
+/// (`Conflict("invite_old")`), only revoked.
 pub async fn renew_invite(
     db: &Db,
     actor: &User,
@@ -259,16 +315,18 @@ pub async fn renew_invite(
     let mut tx = db.begin_immediate().await?;
     still_admin(&mut *tx, actor).await?;
     let old = open_invite(&mut tx, link_id).await?;
+    let Some(email) = old.email else {
+        return Err(ServiceError::Conflict("invite_old"));
+    };
     if !repo::account_links::revoke(&mut *tx, old.id, &db::timestamp(now)).await? {
         return Err(ServiceError::NotFound);
     }
-    let name = old.display_name.unwrap_or_default();
     let role = Role::parse(old.role.as_deref().unwrap_or_default());
     let link = insert_link(
         &mut tx,
         LinkKind::Invite,
         None,
-        Some((&name, role)),
+        Some((&email, role)),
         actor,
         now + INVITE_TTL,
     )
@@ -326,6 +384,7 @@ pub async fn open_link(
         LinkKind::Invite => Ok(OpenLink {
             display_name: link.display_name.unwrap_or_default(),
             role: Role::parse(link.role.as_deref().unwrap_or_default()),
+            email: link.email,
             expires_at: link.expires_at,
             invited_by,
         }),
@@ -334,6 +393,7 @@ pub async fn open_link(
             Ok(OpenLink {
                 display_name: user.display_name,
                 role: Role::parse(&user.role),
+                email: None,
                 expires_at: link.expires_at,
                 invited_by,
             })
@@ -352,13 +412,96 @@ async fn active_user(conn: impl SqliteExecutor<'_>, id: Option<i64>) -> Result<U
         .ok_or(ServiceError::NotFound)
 }
 
-/// Accept an invite: create the account with the invite's role, use up the
-/// link, audit `user.joined`, and sign the person in (one transaction).
-/// Like sign-in, the browser's previous session (`old_token`) ends.
+/// Two addresses compared without regard to case.
+fn same_email(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Step 1 of accepting an invite, after Google: the invite `link_id` must be
+/// live at `now` (else `NotFound`), carry an email (else
+/// `Conflict("invite_old")`) equal to the verified address in `claims`
+/// (else `Conflict("google_wrong_account")`), and the Google account must
+/// not be linked to an account yet (else `Conflict("google_taken")`).
+/// Writes nothing.
+pub async fn check_invite_google(
+    db: &Db,
+    link_id: i64,
+    claims: &IdClaims,
+    now: Timestamp,
+) -> Result<InviteSetup, ServiceError> {
+    let link = live_invite(&db.read, link_id, now).await?;
+    let Some(email) = link.email else {
+        return Err(ServiceError::Conflict("invite_old"));
+    };
+    if !same_email(&email, &claims.email) {
+        return Err(ServiceError::Conflict("google_wrong_account"));
+    }
+    if identities::find_by_subject(&db.read, GOOGLE, &claims.sub)
+        .await?
+        .is_some()
+    {
+        return Err(ServiceError::Conflict("google_taken"));
+    }
+    Ok(InviteSetup {
+        link_id: link.id,
+        subject: claims.sub.clone(),
+        email: email.trim().to_lowercase(),
+        name: claims.name.clone(),
+        expires_at: now.as_second() + preview::INVITE_SETUP_TTL_SECS,
+    })
+}
+
+/// A free username suggested from `email`: its local part, lower-cased,
+/// without the characters a username cannot have, padded with `user` when
+/// shorter than 3 characters; then `lan`, `lan2`, `lan3`… until one is free.
+pub async fn suggest_username(db: &Db, email: &str) -> Result<String, ServiceError> {
+    let local = email.trim().split('@').next().unwrap_or_default();
+    // Room for a number after it.
+    let mut base: String = local
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(USERNAME_MAX - 8)
+        .collect();
+    if base.len() < 3 {
+        base.push_str("user");
+    }
+    let mut candidate = base.clone();
+    let mut n = 2_u32;
+    while repo::users::find_by_username(&db.read, &candidate)
+        .await?
+        .is_some()
+    {
+        candidate = format!("{base}{n}");
+        n += 1;
+    }
+    Ok(candidate)
+}
+
+/// The invite of `setup` when it is live at `now` and still bound to the
+/// address Google confirmed, else `NotFound`.
+async fn setup_invite(
+    conn: impl SqliteExecutor<'_>,
+    setup: &InviteSetup,
+    now: Timestamp,
+) -> Result<AccountLink, ServiceError> {
+    let link = live_invite(conn, setup.link_id, now).await?;
+    match &link.email {
+        Some(email) if same_email(email, &setup.email) => Ok(link),
+        _ => Err(ServiceError::NotFound),
+    }
+}
+
+/// Step 2 of accepting an invite (the first-time setup): create the account
+/// with the invite's role and a password, link the Google account of
+/// `setup`, use up the invite, audit `user.joined` and sign the person in,
+/// in one transaction. Like sign-in, the browser's previous session
+/// (`old_token`) ends. A dead invite is `NotFound`; a Google account linked
+/// meanwhile is `Conflict("google_taken")`.
 #[allow(clippy::too_many_arguments)]
 pub async fn accept_invite(
     db: &Db,
-    token: &str,
+    setup: &InviteSetup,
     display_name: &str,
     username: &str,
     password: &str,
@@ -366,8 +509,8 @@ pub async fn accept_invite(
     old_token: Option<&str>,
     now: Timestamp,
 ) -> Result<NewSession, ServiceError> {
-    // A dead link is refused before the password is hashed.
-    open_link(db, LinkKind::Invite, token, now).await?;
+    // A dead invite is refused before the password is hashed.
+    setup_invite(&db.read, setup, now).await?;
     let username = valid_username(username)?;
     let display_name = valid_text(display_name, 80, "error.display_name")?;
     if password != confirm {
@@ -377,9 +520,13 @@ pub async fn accept_invite(
     let hash = passwords::hash(password.to_string()).await?;
 
     let mut tx = db.begin_immediate().await?;
-    let link = live_link(&mut *tx, Some(LinkKind::Invite), token, now)
+    let link = setup_invite(&mut *tx, setup, now).await?;
+    if identities::find_by_subject(&mut *tx, GOOGLE, &setup.subject)
         .await?
-        .ok_or(ServiceError::NotFound)?;
+        .is_some()
+    {
+        return Err(ServiceError::Conflict("google_taken"));
+    }
     if repo::users::find_by_username(&mut *tx, username)
         .await?
         .is_some()
@@ -389,23 +536,21 @@ pub async fn accept_invite(
     let role = Role::parse(link.role.as_deref().unwrap_or_default());
     let user_id =
         repo::users::insert_with_role(&mut *tx, username, display_name, &hash, role.code()).await?;
-    let stamp = db::timestamp(now);
-    if !repo::account_links::mark_used(&mut *tx, link.id, Some(user_id), &stamp).await? {
+    identities::insert(&mut *tx, user_id, GOOGLE, &setup.subject, &setup.email).await?;
+    if !repo::account_links::mark_used(&mut *tx, link.id, Some(user_id), &db::timestamp(now))
+        .await?
+    {
         return Err(ServiceError::NotFound);
     }
-    let detail = json!({ "role": role.code(), "invited_by": link.created_by });
+    let detail = json!({
+        "role": role.code(),
+        "invited_by": link.created_by,
+        "method": "google",
+    });
     audit(&mut *tx, user_id, "user.joined", user_id, &detail).await?;
-    if let Some(old) = old_token {
-        repo::sessions::delete(&mut *tx, &tokens::sha256_hex(old)).await?;
-    }
-    let session = tokens::random_hex();
-    repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&session), user_id).await?;
-    repo::users::set_last_login(&mut *tx, user_id, &stamp).await?;
+    let session = auth::start_session(&mut tx, user_id, old_token, now).await?;
     commit(tx).await?;
-    Ok(NewSession {
-        token: session,
-        user_id,
-    })
+    Ok(session)
 }
 
 /// Make a password reset link for the account `user_id`, live for
@@ -593,10 +738,12 @@ pub async fn sign_out_everywhere(db: &Db, actor: &User, user_id: i64) -> Result<
     commit(tx).await
 }
 
-/// "Gửi qua email": send a live link (`token`, shown once to the admin) to
-/// `to`, when SMTP is configured (else `Conflict("email_off")`). The
-/// address is not stored: the audit row only records that an email went.
-/// `link_base` is the admin's `https://host`.
+/// "Gửi qua email": send a live link (`token`, shown once to the admin),
+/// when SMTP is configured (else `Conflict("email_off")`). An invite goes
+/// to the address it is bound to (`to` is ignored; an old invite without
+/// one is `Conflict("invite_old")`); a reset link goes to `to`, which is
+/// not stored. The audit row only records that an email went. `link_base`
+/// is the admin's `https://host`.
 #[allow(clippy::too_many_arguments)]
 pub async fn send_link_email(
     db: &Db,
@@ -611,15 +758,25 @@ pub async fn send_link_email(
     if !senders.email_configured() {
         return Err(ServiceError::Conflict("email_off"));
     }
-    let to = to.trim();
-    if !crate::services::alerts::valid_email(to) {
-        return Err(ServiceError::InvalidInput("error.link_email"));
-    }
     still_admin(&db.read, actor).await?;
     let link = live_link(&db.read, None, token, now)
         .await?
         .ok_or(ServiceError::NotFound)?;
     let kind = LinkKind::parse(&link.kind).ok_or(ServiceError::NotFound)?;
+    let to = match kind {
+        LinkKind::Invite => link
+            .email
+            .clone()
+            .ok_or(ServiceError::Conflict("invite_old"))?,
+        LinkKind::Reset => {
+            let to = to.trim();
+            if !crate::services::alerts::valid_email(to) {
+                return Err(ServiceError::InvalidInput("error.link_email"));
+            }
+            to.to_string()
+        }
+    };
+    let to = to.as_str();
     // A reset link of an account locked since is dead too.
     open_link(db, kind, token, now).await?;
 
@@ -688,6 +845,7 @@ pub async fn list(db: &Db, actor: &User, now: Timestamp) -> Result<Members, Serv
         .map(|l| PendingInvite {
             id: l.id,
             display_name: l.display_name.unwrap_or_default(),
+            email: l.email,
             role: Role::parse(l.role.as_deref().unwrap_or_default()),
             created_at: l.created_at,
             expires_at: l.expires_at,
@@ -833,19 +991,33 @@ mod tests {
         matches!(result, Err(ServiceError::Conflict(c)) if *c == code)
     }
 
+    /// Step 1 of accepting invite `link_id` with a Google account of `email`.
+    async fn setup_for(db: &Db, link_id: i64, email: &str, now: Timestamp) -> InviteSetup {
+        let claims = IdClaims {
+            sub: format!("sub-{link_id}"),
+            email: email.to_string(),
+            name: None,
+        };
+        check_invite_google(db, link_id, &claims, now)
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn invite_then_accept_creates_user_with_role() {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, " Lan ", Role::Editor, now).await.unwrap();
+        let link = invite(&db, &a, " Lan@Example.com ", Role::Editor, now)
+            .await
+            .unwrap();
         assert_eq!(link.expires_at, timestamp(now + INVITE_TTL));
         let open = open_link(&db, LinkKind::Invite, &link.token, now)
             .await
             .unwrap();
         assert_eq!(
-            (open.display_name.as_str(), open.role),
-            ("Lan", Role::Editor)
+            (open.email.as_deref(), open.role),
+            (Some("lan@example.com"), Role::Editor)
         );
         // An invite token is not a reset token.
         assert!(matches!(
@@ -853,15 +1025,15 @@ mod tests {
             Err(ServiceError::NotFound)
         ));
 
-        let mismatch =
-            accept_invite(&db, &link.token, "Lan", "lan", PW, "other words", None, now).await;
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
+        let mismatch = accept_invite(&db, &setup, "Lan", "lan", PW, "other words", None, now).await;
         assert!(matches!(mismatch, Err(ServiceError::PasswordMismatch)));
-        let taken = accept_invite(&db, &link.token, "Lan", "ROOT", PW, PW, None, now).await;
+        let taken = accept_invite(&db, &setup, "Lan", "ROOT", PW, PW, None, now).await;
         assert!(matches!(
             taken,
             Err(ServiceError::InvalidInput("error.username_taken"))
         ));
-        let s = accept_invite(&db, &link.token, "Lan Anh", "lan", PW, PW, None, now)
+        let s = accept_invite(&db, &setup, "Lan Anh", "lan", PW, PW, None, now)
             .await
             .unwrap();
         let user = reload(&db, s.user_id).await;
@@ -891,10 +1063,13 @@ mod tests {
         add_session(&db, a.id, "other-device").await;
         let before = sessions_of(&db, a.id).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
         accept_invite(
             &db,
-            &link.token,
+            &setup,
             "Lan",
             "lan",
             PW,
@@ -917,10 +1092,15 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
         let shown = format!("{link:?}");
         assert!(!shown.contains(&link.token), "{shown}");
-        let session = accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now)
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
+        let shown = format!("{setup:?}");
+        assert!(!shown.contains("lan@"), "{shown}");
+        let session = accept_invite(&db, &setup, "Lan", "lan", PW, PW, None, now)
             .await
             .unwrap();
         let shown = format!("{session:?}");
@@ -932,7 +1112,9 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
         let open = open_link(&db, LinkKind::Invite, &link.token, now)
             .await
             .unwrap();
@@ -945,7 +1127,10 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
         let late = now + INVITE_TTL + secs(1);
         assert!(
             open_link(
@@ -961,7 +1146,7 @@ mod tests {
             open_link(&db, LinkKind::Invite, &link.token, late).await,
             Err(ServiceError::NotFound)
         ));
-        let accepted = accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, late).await;
+        let accepted = accept_invite(&db, &setup, "Lan", "lan", PW, PW, None, late).await;
         assert!(matches!(accepted, Err(ServiceError::NotFound)));
         assert_eq!(repo::users::count(&db.read).await.unwrap(), 1);
         // An expired invite is no longer pending.
@@ -1027,11 +1212,14 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
-        accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now)
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
             .await
             .unwrap();
-        let again = accept_invite(&db, &link.token, "Lan", "lan2", PW, PW, None, now).await;
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
+        accept_invite(&db, &setup, "Lan", "lan", PW, PW, None, now)
+            .await
+            .unwrap();
+        let again = accept_invite(&db, &setup, "Lan", "lan2", PW, PW, None, now).await;
         assert!(matches!(again, Err(ServiceError::NotFound)));
         assert!(matches!(
             open_link(&db, LinkKind::Invite, &link.token, now).await,
@@ -1045,10 +1233,13 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
+        let setup = setup_for(&db, link.id, "lan@example.com", now).await;
         revoke_invite(&db, &a, link.id, now).await.unwrap();
         assert!(matches!(
-            accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now).await,
+            accept_invite(&db, &setup, "Lan", "lan", PW, PW, None, now).await,
             Err(ServiceError::NotFound)
         ));
         assert!(matches!(
@@ -1057,8 +1248,10 @@ mod tests {
         ));
         assert_eq!(audit(&db, "user.invite_revoked").await.len(), 1);
 
-        // Renewing revokes the old link and makes a new one, same name and role.
-        let first = invite(&db, &a, "Minh", Role::Admin, now).await.unwrap();
+        // Renewing revokes the old link and makes a new one, same email and role.
+        let first = invite(&db, &a, "minh@example.com", Role::Admin, now)
+            .await
+            .unwrap();
         let renewed = renew_invite(&db, &a, first.id, now + hours(1))
             .await
             .unwrap();
@@ -1073,8 +1266,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            (open.display_name.as_str(), open.role),
-            ("Minh", Role::Admin)
+            (open.email.as_deref(), open.role),
+            (Some("minh@example.com"), Role::Admin)
         );
         assert_eq!(audit(&db, "user.invite_renewed").await.len(), 1);
         let pending = list(&db, &a, now).await.unwrap().invites;
@@ -1088,7 +1281,9 @@ mod tests {
         let a = root(&db).await;
         let c = member(&db, "chi", "author").await;
         let now = jiff::Timestamp::now();
-        let inv = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let inv = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
         let reset = create_reset_link(&db, &a, c.id, now).await.unwrap();
         let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
             "SELECT token_hash, kind || expires_at || created_at, display_name FROM account_links",
@@ -1227,7 +1422,9 @@ mod tests {
         let b = member(&db, "binh", "admin").await;
         let c = member(&db, "chi", "author").await;
         let now = jiff::Timestamp::now();
-        let inv = invite(&db, &a, "Lan", Role::Admin, now).await.unwrap();
+        let inv = invite(&db, &a, "lan@example.com", Role::Admin, now)
+            .await
+            .unwrap();
         let reset = create_reset_link(&db, &a, c.id, now).await.unwrap();
         lock(&db, &b, a.id).await.unwrap();
         assert!(matches!(
@@ -1245,7 +1442,9 @@ mod tests {
 
         // Demoting an admin revokes their links too.
         unlock(&db, &b, a.id).await.unwrap();
-        let again = invite(&db, &a, "Minh", Role::Author, now).await.unwrap();
+        let again = invite(&db, &a, "minh@example.com", Role::Author, now)
+            .await
+            .unwrap();
         change_role(&db, &b, a.id, Role::Editor).await.unwrap();
         assert!(
             open_link(&db, LinkKind::Invite, &again.token, now)
@@ -1288,7 +1487,7 @@ mod tests {
         for role in ["editor", "author"] {
             let e = member(&db, role, role).await;
             assert!(matches!(
-                invite(&db, &e, "Lan", Role::Author, now).await,
+                invite(&db, &e, "lan@example.com", Role::Author, now).await,
                 Err(ServiceError::NotFound)
             ));
             assert!(matches!(
@@ -1312,7 +1511,9 @@ mod tests {
                 assert!(matches!(result, Err(ServiceError::NotFound)));
             }
         }
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
         let e = member(&db, "ed", "editor").await;
         assert!(matches!(
             renew_invite(&db, &e, link.id, now).await,
@@ -1330,13 +1531,20 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let revoked = invite(&db, &a, "Old", Role::Author, now).await.unwrap();
-        revoke_invite(&db, &a, revoked.id, now).await.unwrap();
-        let used = invite(&db, &a, "Used", Role::Author, now).await.unwrap();
-        accept_invite(&db, &used.token, "Used", "used", PW, PW, None, now)
+        let revoked = invite(&db, &a, "old@example.com", Role::Author, now)
             .await
             .unwrap();
-        invite(&db, &a, "Live", Role::Author, now).await.unwrap();
+        revoke_invite(&db, &a, revoked.id, now).await.unwrap();
+        let used = invite(&db, &a, "used@example.com", Role::Author, now)
+            .await
+            .unwrap();
+        let setup = setup_for(&db, used.id, "used@example.com", now).await;
+        accept_invite(&db, &setup, "Used", "used", PW, PW, None, now)
+            .await
+            .unwrap();
+        invite(&db, &a, "live@example.com", Role::Author, now)
+            .await
+            .unwrap();
         assert_eq!(purge_links(&db, now).await.unwrap(), 0);
         assert_eq!(purge_links(&db, now + hours(24 * 89)).await.unwrap(), 0);
         // 90 days on, the live invite is kept while it has not expired
@@ -1390,7 +1598,11 @@ mod tests {
         let (_dir, db) = test_db().await;
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
-        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let link = invite(&db, &a, "lan@example.com", Role::Author, now)
+            .await
+            .unwrap();
+        let c = member(&db, "chi", "author").await;
+        let reset = create_reset_link(&db, &a, c.id, now).await.unwrap();
         let base = "https://admin.example.com";
         let off = FakeMail::default();
         assert!(is_conflict(
@@ -1401,8 +1613,9 @@ mod tests {
             configured: true,
             ..FakeMail::default()
         };
+        // A reset link goes to the address typed, which must be one.
         assert!(matches!(
-            send_link_email(&db, &on, &a, &link.token, base, "not an address", now).await,
+            send_link_email(&db, &on, &a, &reset.token, base, "not an address", now).await,
             Err(ServiceError::InvalidInput("error.link_email"))
         ));
         assert!(matches!(
@@ -1414,7 +1627,8 @@ mod tests {
             send_link_email(&db, &on, &e, &link.token, base, "lan@example.com", now).await,
             Err(ServiceError::NotFound)
         ));
-        send_link_email(&db, &on, &a, &link.token, base, "lan@example.com", now)
+        // An invite goes to its own address, whatever is typed.
+        send_link_email(&db, &on, &a, &link.token, base, "other@example.com", now)
             .await
             .unwrap();
         let sent = on.sent.lock().unwrap().clone();
@@ -1425,6 +1639,25 @@ mod tests {
                 .1
                 .contains(&format!("{base}/admin/invite/{}", link.token))
         );
+        // An invite made before invites carried an email has nowhere to go.
+        let old_token = tokens::random_hex();
+        repo::account_links::insert(
+            &db.write,
+            "invite",
+            &tokens::sha256_hex(&old_token),
+            None,
+            Some("Old"),
+            Some("author"),
+            Some(a.id),
+            &timestamp(now + INVITE_TTL),
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            send_link_email(&db, &on, &a, &old_token, base, "lan@example.com", now).await,
+            Err(ServiceError::Conflict("invite_old"))
+        ));
         let rows = audit(&db, "user.invite_email_sent").await;
         assert_eq!(rows.len(), 1);
         let all: Vec<String> =

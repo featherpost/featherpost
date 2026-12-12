@@ -117,8 +117,9 @@ struct Empty {}
 
 #[derive(Deserialize)]
 struct InviteForm {
+    /// The invitee's Google address.
     #[serde(default)]
-    display_name: String,
+    email: String,
     #[serde(default)]
     role: String,
 }
@@ -220,7 +221,8 @@ async fn members_page_of(
         .map(|i| {
             context! {
                 id => i.id,
-                display_name => &i.display_name,
+                // An invite made before invites carried an email shows its name.
+                display_name => i.email.as_deref().unwrap_or(&i.display_name),
                 role_key => role_key(i.role),
                 created => local_datetime(locale, &site.timezone, &i.created_at),
                 expires => local_datetime(locale, &site.timezone, &i.expires_at),
@@ -348,7 +350,7 @@ async fn invite_dialog(
         .unwrap_or(Role::Author);
     let extra = context! {
         invite_form => context! {
-            display_name => form.map_or("", |f| f.display_name.as_str()),
+            email => form.map_or("", |f| f.email.as_str()),
             role => role.code(),
             error => error,
         },
@@ -388,7 +390,7 @@ async fn invite(
     match accounts::invite(
         &state.db,
         &current.user,
-        &form.display_name,
+        &form.email,
         role,
         Timestamp::now(),
     )
@@ -476,7 +478,9 @@ async fn link_dialog(
             kind => shown.kind.code(),
             url => Value::from_safe_string(url),
             token => shown.token,
-            display_name => open.display_name,
+            // An invite names its address (or, made before invites carried
+            // one, its name); a reset link the account.
+            display_name => open.email.unwrap_or(open.display_name),
             role_key => role_key(open.role),
             expires => local_datetime(locale, &site.timezone, &open.expires_at),
             email_on => state.senders.email_configured(),

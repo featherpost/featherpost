@@ -163,9 +163,8 @@
 {%- endif %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field">
-<label for="invite-name">{{ t("form.invitee_name") }}</label>
-<input id="invite-name" name="display_name" required maxlength="80" autocomplete="off" value="{{ invite_form.display_name }}" aria-describedby="invite-name-hint">
-<span class="hint" id="invite-name-hint">{{ t("members.display_name_hint") }}</span>
+<label for="invite-email">{{ t("form.invitee_email") }}</label>
+<input id="invite-email" name="email" type="email" required maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ invite_form.email }}">
 </div>
 <fieldset class="mode-choices">
 <legend>{{ t("members.col_role") }}</legend>
@@ -206,10 +205,12 @@
 {%- if new_link.email_error %}
 <p class="alert" role="alert">{{ t(new_link.email_error) }}</p>
 {%- endif %}
+{%- if new_link.kind == "reset" %}
 <div class="field">
 <label for="link-to">{{ t("members.email_to") }}</label>
 <input id="link-to" name="to" type="email" required autocomplete="off" value="{{ new_link.email_to }}">
 </div>
+{%- endif %}
 <button class="button" type="submit">{{ icon("send") }}{{ t("members.email_send") }}</button>
 </form>
 </details>

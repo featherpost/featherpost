@@ -113,7 +113,6 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/setup", "/admin/setup", Form("token=&username=second&display_name=Second&password=a+long+enough+password&password_confirm=a+long+enough+password&site_title=Blog"), [GONE, GONE, GONE, GONE]),
     row("GET", "/admin/assets/{*path}", "/admin/assets/admin.css", Nothing, [OK, OK, OK, OK]),
     row("GET", "/admin/invite/{token}", "/admin/invite/{token}", Nothing, [GONE, GONE, GONE, GONE]),
-    row("POST", "/admin/invite/{token}", "/admin/invite/{token}", Form(""), [GONE, GONE, GONE, GONE]),
     row("GET", "/admin/reset/{token}", "/admin/reset/{token}", Nothing, [GONE, GONE, GONE, GONE]),
     row("POST", "/admin/reset/{token}", "/admin/reset/{token}", Form(""), [GONE, GONE, GONE, GONE]),
     // Every signed-in user.
@@ -226,7 +225,7 @@ const TABLE: &[Row] = &[
     // Thành viên: administrators only.
     row("GET", "/admin/users", "/admin/users", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/users/invite", "/admin/users/invite", Nothing, [OK, GONE, GONE, SEE]),
-    row("POST", "/admin/users/invite", "/admin/users/invite", Form("display_name=Lan&role=author"), [OK, GONE, GONE, SEE]),
+    row("POST", "/admin/users/invite", "/admin/users/invite", Form("email=new%40gmail.com&role=author"), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/renew", "/admin/users/invites/{invite}/renew", Form(""), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/revoke", "/admin/users/invites/{invite2}/revoke", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/email", "/admin/users/invites/{invite3}/email", Form("token={invite3_token}&to=a%40example.com"), [OK, GONE, GONE, SEE]),
@@ -767,9 +766,9 @@ async fn fixtures(app: &TestApp, admin_cookie: &str) -> Fixtures {
         .unwrap();
     let now = jiff::Timestamp::now();
     let mut invites = Vec::new();
-    for name in ["Lan", "Minh", "Hoa"] {
+    for email in ["lan@gmail.com", "minh@gmail.com", "hoa@gmail.com"] {
         invites.push(
-            accounts::invite(&app.db, &admin, name, Role::Author, now)
+            accounts::invite(&app.db, &admin, email, Role::Author, now)
                 .await
                 .unwrap(),
         );

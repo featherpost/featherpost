@@ -17,6 +17,11 @@
 //! The Google Drive connect cookie is `{state}.{verifier}.{expires_at}.{mac}`
 //! under a fourth derived key: the OAuth state and PKCE verifier the
 //! callback needs, for [`OAUTH_TTL_SECS`].
+//!
+//! The invite setup cookie is `{payload}.{mac}`: `payload` the base64url
+//! JSON of an [`InviteSetup`] (invite row ID, Google `sub`, address, name,
+//! expiry) and `mac` under a fifth derived key, for
+//! [`INVITE_SETUP_TTL_SECS`].
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -42,6 +47,13 @@ const OAUTH_KEY_LABEL: &[u8] = b"featherpost drive oauth v1";
 
 /// How long a Drive connect may take, in seconds (10 minutes).
 pub const OAUTH_TTL_SECS: i64 = 600;
+
+/// Domain separation of the invite setup cookie from every other token.
+const INVITE_SETUP_KEY_LABEL: &[u8] = b"featherpost invite setup v1";
+
+/// How long the first-time setup after Google stays open, in seconds
+/// (10 minutes).
+pub const INVITE_SETUP_TTL_SECS: i64 = 600;
 
 /// The preview key for a `SESSION_SECRET`: HMAC-SHA256(secret, label).
 pub fn derive_key(secret: &[u8]) -> [u8; 32] {
@@ -210,6 +222,66 @@ pub fn verify_oauth(key: &[u8; 32], value: &str, now: i64) -> Option<(String, St
         return None;
     }
     Some((state.to_string(), verifier.to_string()))
+}
+
+/// An invite after Google confirmed the invited address: what the
+/// first-time setup page needs, kept in a signed cookie for
+/// [`INVITE_SETUP_TTL_SECS`] ([`sign_invite_setup`]). It
+/// names the invite by its row ID, never by its token. `Debug` hides the
+/// address and the name.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct InviteSetup {
+    pub link_id: i64,
+    /// The Google `sub` that will be linked to the new account.
+    pub subject: String,
+    /// The invite's address, lower-cased.
+    pub email: String,
+    /// The `name` claim, to prefill the display name.
+    pub name: Option<String>,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for InviteSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InviteSetup")
+            .field("link_id", &self.link_id)
+            .field("subject", &self.subject)
+            .field("email", &"…")
+            .field("name", &self.name.as_ref().map(|_| "…"))
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// The signed invite setup cookie value for `setup`, valid until its
+/// `expires_at`.
+pub fn sign_invite_setup(key: &[u8; 32], setup: &InviteSetup) -> String {
+    // Strings and numbers only: serializing cannot fail.
+    let json = serde_json::to_vec(setup).expect("an invite setup serializes to JSON");
+    let payload = URL_SAFE_NO_PAD.encode(json);
+    let mut mac = new_mac(&labelled_key(key, INVITE_SETUP_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The [`InviteSetup`] of a valid setup cookie: signed with the setup key
+/// derived from `key`, not expired at `now`, and not expiring more than
+/// [`INVITE_SETUP_TTL_SECS`] ahead.
+pub fn verify_invite_setup(key: &[u8; 32], value: &str, now: i64) -> Option<InviteSetup> {
+    let (payload, tag) = value.split_once('.')?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, INVITE_SETUP_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let setup: InviteSetup = serde_json::from_slice(&json).ok()?;
+    if now > setup.expires_at || setup.expires_at > now.saturating_add(INVITE_SETUP_TTL_SECS) {
+        return None;
+    }
+    Some(setup)
 }
 
 /// HMAC-SHA256(preview key, label): the key of one kind of token.

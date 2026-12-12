@@ -1,5 +1,6 @@
-//! The public link pages: `/admin/invite/{token}` (join with an invite) and
-//! `/admin/reset/{token}` (set a new password). No session needed.
+//! The public link pages: `/admin/invite/{token}` (an invite, accepted
+//! only with the Google account of its address) and `/admin/reset/{token}`
+//! (set a new password). No session needed.
 //!
 //! Every dead link (unknown, used, revoked, expired) gets the same page.
 //! The pages send no `Referer` (the token is in the address) and are never
@@ -15,7 +16,7 @@ use std::time::Instant;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use jiff::Timestamp;
 use minijinja::{Value, context};
@@ -29,7 +30,6 @@ use crate::security::rate_limit::ip_key;
 use crate::services::accounts::{self, LinkKind, OpenLink};
 use crate::services::{self, ServiceError};
 use crate::web::client_ip::client_ip;
-use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CsrfToken, PeerAddr};
 
 use super::users::{local_datetime, role_key};
@@ -37,7 +37,7 @@ use super::{Page, form_error_key, locale_for, render_page};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/admin/invite/{token}", get(show_invite).post(accept))
+        .route("/admin/invite/{token}", get(show_invite))
         .route("/admin/reset/{token}", get(show_reset).post(reset))
         // Not `no-referrer`: with that policy Chrome sends `Origin: null` on
         // the same-origin form POST and `require_same_origin` rightly refuses
@@ -50,18 +50,6 @@ pub(crate) fn routes() -> Router<AppState> {
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ))
-}
-
-#[derive(Deserialize)]
-struct AcceptForm {
-    #[serde(default)]
-    display_name: String,
-    #[serde(default)]
-    username: String,
-    #[serde(default)]
-    password: String,
-    #[serde(default)]
-    password_confirm: String,
 }
 
 #[derive(Deserialize)]
@@ -87,10 +75,9 @@ enum View<'a> {
     Dead,
     /// The IP is locked by the limiter for this many minutes.
     Locked(u64),
-    /// The form of a live link, with what was typed and the problem.
+    /// The page of a live link, with the form's problem.
     Form {
         link: &'a OpenLink,
-        typed: Option<&'a AcceptForm>,
         error: Option<&'static str>,
     },
     /// The reset worked.
@@ -111,7 +98,7 @@ async fn render(
         View::Dead => context! { dead => true },
         View::Locked(minutes) => context! { locked_minutes => minutes },
         View::Done => context! { done => true },
-        View::Form { link, typed, error } => context! {
+        View::Form { link, error } => context! {
             // A hex token, checked live by the service: safe in the address.
             action => Value::from_safe_string(format!("/admin/{}/{}", kind.code(), token)),
             site_title => &site.title,
@@ -120,8 +107,7 @@ async fn render(
             intro_key => intro_key(link.role),
             invited_by => link.invited_by.clone().unwrap_or_else(|| site.title.clone()),
             expires => local_datetime(locale, &site.timezone, &link.expires_at),
-            display_name => typed.map_or(link.display_name.as_str(), |f| f.display_name.as_str()),
-            username => typed.map(|f| f.username.as_str()),
+            email => &link.email,
             error => error,
         },
     };
@@ -165,7 +151,6 @@ async fn show(
             Ok(link) => {
                 let view = View::Form {
                     link: &link,
-                    typed: None,
                     error: None,
                 };
                 let html = render(state, headers, &csrf.value, kind, token, view).await?;
@@ -219,7 +204,6 @@ async fn answer(
     csrf: &CsrfToken,
     kind: LinkKind,
     token: &str,
-    typed: Option<&AcceptForm>,
     outcome: Outcome,
 ) -> Result<Response, AppError> {
     // A form problem shows the form again, if the link still works.
@@ -239,7 +223,6 @@ async fn answer(
             StatusCode::UNPROCESSABLE_ENTITY,
             View::Form {
                 link,
-                typed,
                 error: Some(key),
             },
         ),
@@ -247,55 +230,6 @@ async fn answer(
     };
     let html = render(state, headers, &csrf.value, kind, token, view).await?;
     Ok(csrf.attach((status, html).into_response()))
-}
-
-/// Accept an invite: the account is made and the browser signed in as it.
-async fn accept(
-    State(state): State<AppState>,
-    PeerAddr(peer): PeerAddr,
-    Path(token): Path<String>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<AcceptForm>,
-) -> Result<Response, AppError> {
-    let keys = limiter_key(peer, &headers);
-    let kind = LinkKind::Invite;
-    if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
-        let outcome = Outcome::Locked(minutes(remaining));
-        return answer(&state, &headers, &csrf, kind, &token, None, outcome).await;
-    }
-    let old = cookies::read(&headers, cookies::names(state.cfg.mode).session);
-    let result = accounts::accept_invite(
-        &state.db,
-        &token,
-        &form.display_name,
-        &form.username,
-        &form.password,
-        &form.password_confirm,
-        old.as_deref(),
-        Timestamp::now(),
-    )
-    .await;
-    let outcome = match result {
-        Ok(session) => {
-            tracing::info!(user_id = session.user_id, "invite accepted");
-            return Ok((
-                [(
-                    header::SET_COOKIE,
-                    cookies::session_cookie(state.cfg.mode, &session.token),
-                )],
-                Redirect::to("/admin"),
-            )
-                .into_response());
-        }
-        Err(ServiceError::NotFound) => Outcome::Dead,
-        Err(err) => match form_error_key(&err) {
-            Some(key) => Outcome::Invalid(key),
-            None => return Err(err.into()),
-        },
-    };
-    state.limiter.fail(&keys, Instant::now());
-    answer(&state, &headers, &csrf, kind, &token, Some(&form), outcome).await
 }
 
 /// Set a new password through a reset link; every session of the account
@@ -312,7 +246,7 @@ async fn reset(
     let kind = LinkKind::Reset;
     if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         let outcome = Outcome::Locked(minutes(remaining));
-        return answer(&state, &headers, &csrf, kind, &token, None, outcome).await;
+        return answer(&state, &headers, &csrf, kind, &token, outcome).await;
     }
     let result = accounts::reset_password(
         &state.db,
@@ -334,5 +268,5 @@ async fn reset(
         },
     };
     state.limiter.fail(&keys, Instant::now());
-    answer(&state, &headers, &csrf, kind, &token, None, outcome).await
+    answer(&state, &headers, &csrf, kind, &token, outcome).await
 }
