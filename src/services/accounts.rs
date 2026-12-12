@@ -113,6 +113,8 @@ pub struct Member {
     pub is_self: bool,
     /// The only active administrator: its role and lock cannot change.
     pub is_last_admin: bool,
+    /// The last seen address of the linked Google account, if any.
+    pub google_email: Option<String>,
 }
 
 /// An invite that is unused, unrevoked and not expired. The link itself is
@@ -856,6 +858,7 @@ pub async fn list(db: &Db, actor: &User, now: Timestamp) -> Result<Members, Serv
     let users = repo::users::list_all(&db.read).await?;
     let active_admin = |u: &User| Role::parse(&u.role) == Role::Admin && u.disabled_at.is_none();
     let admins = users.iter().filter(|u| active_admin(u)).count();
+    let mut google = repo::user_identities::emails_for_users(&db.read).await?;
     let people = users
         .iter()
         .map(|u| Member {
@@ -867,6 +870,7 @@ pub async fn list(db: &Db, actor: &User, now: Timestamp) -> Result<Members, Serv
             locked: u.disabled_at.is_some(),
             is_self: u.id == actor.id,
             is_last_admin: active_admin(u) && admins == 1,
+            google_email: google.remove(&u.id),
         })
         .collect();
     let invites = repo::account_links::pending_invites(&db.read, &db::timestamp(now))

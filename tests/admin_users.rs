@@ -14,6 +14,17 @@ const VI: (&str, &[u8]) = ("accept-language", b"vi");
 const DEAD: &str = "Lời mời không còn hiệu lực, hãy xin link mới";
 const NEW_PASSWORD: &str = "a long new passphrase here";
 
+/// The app with a Google client, so invites can be made (they are accepted
+/// only with Google); local mode on `localhost`, where Google works.
+async fn members_app(extra: &[(&str, &str)]) -> TestApp {
+    let mut vars = vec![
+        ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),
+        ("GOOGLE_CLIENT_SECRET", "client-secret-value"),
+    ];
+    vars.extend_from_slice(extra);
+    app_with(&vars).await
+}
+
 /// GET as `cookie` (may be empty) in Vietnamese.
 async fn get_as(app: &TestApp, path: &str, cookie: &str) -> Reply {
     let mut headers: Vec<(&str, &[u8])> = vec![VI];
@@ -82,7 +93,7 @@ async fn join(app: &TestApp, link_id: i64, email: &str, username: &str) {
 
 #[tokio::test]
 async fn admin_invites_and_person_joins() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let (status, shown_headers, page) = post_as(
         &app,
@@ -130,7 +141,7 @@ async fn admin_invites_and_person_joins() {
 
 #[tokio::test]
 async fn invite_form_errors_keep_the_typed_values() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let (status, _, body) = post_as(
         &app,
@@ -166,7 +177,7 @@ async fn invite_form_errors_keep_the_typed_values() {
 
 #[tokio::test]
 async fn dead_link_page_is_the_same() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     signed_in(&app).await;
     let actor = admin_user(&app).await;
     let now = jiff::Timestamp::now();
@@ -206,7 +217,7 @@ async fn dead_link_page_is_the_same() {
 
 #[tokio::test]
 async fn pending_invite_list_never_shows_link() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let (_, _, page) = post_as(
         &app,
@@ -230,7 +241,7 @@ async fn pending_invite_list_never_shows_link() {
 
 #[tokio::test]
 async fn renew_and_revoke_invites() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let actor = admin_user(&app).await;
     let link = accounts::invite(
@@ -277,7 +288,7 @@ async fn renew_and_revoke_invites() {
 
 #[tokio::test]
 async fn email_button_only_with_smtp() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let (_, _, page) = post_as(
         &app,
@@ -287,9 +298,9 @@ async fn email_button_only_with_smtp() {
     )
     .await;
     assert!(page.contains("/admin/invite/"), "{page}");
-    assert!(!page.contains("Gửi qua email"), "{page}");
+    assert!(!page.contains("Gửi tới"), "{page}");
 
-    let app = app_with(&[
+    let app = members_app(&[
         ("SMTP_URL", "smtps://mail.example.com"),
         ("SMTP_FROM", "blog@example.com"),
     ])
@@ -302,13 +313,15 @@ async fn email_button_only_with_smtp() {
         "email=lan%40gmail.com&role=author",
     )
     .await;
-    assert!(page.contains("Gửi qua email"), "{page}");
+    // The invite goes to its own address: one button, no address to type.
+    assert!(page.contains("Gửi tới lan@gmail.com"), "{page}");
+    assert!(!page.contains(r#"name="to""#), "{page}");
     assert!(page.contains("Chia sẻ…"), "{page}");
 }
 
 #[tokio::test]
 async fn editor_gets_404_on_users_pages() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     signed_in(&app).await;
     let admin = admin_user(&app).await;
     for role in ["editor", "author"] {
@@ -340,7 +353,7 @@ async fn editor_gets_404_on_users_pages() {
 
 #[tokio::test]
 async fn invite_page_rate_limited() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let path = format!("/admin/invite/{}", "cd".repeat(32));
     let reset = format!("/admin/reset/{}", "cd".repeat(32));
     let body = format!(
@@ -384,7 +397,7 @@ async fn failed_login(app: &TestApp, i: usize) -> StatusCode {
 
 #[tokio::test]
 async fn a_password_reset_keeps_earlier_sign_in_failures() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let _editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
@@ -412,7 +425,7 @@ async fn a_password_reset_keeps_earlier_sign_in_failures() {
 #[tokio::test]
 async fn a_reset_after_an_expired_lock_does_not_lock_sign_in() {
     use std::time::{Duration, Instant};
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let _editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
@@ -441,7 +454,7 @@ async fn a_reset_after_an_expired_lock_does_not_lock_sign_in() {
 
 #[tokio::test]
 async fn reset_link_sets_a_new_password() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     // Made first: setting up the administrator again ends its sessions.
     let editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
@@ -485,7 +498,7 @@ async fn reset_link_sets_a_new_password() {
 
 #[tokio::test]
 async fn role_lock_and_unlock_from_the_page() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     // Made first: setting up the administrator again ends its sessions.
     let editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
@@ -571,7 +584,7 @@ async fn role_lock_and_unlock_from_the_page() {
 
 #[tokio::test]
 async fn sheet_asks_once_more_before_locking() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let _editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
@@ -621,7 +634,7 @@ async fn sheet_asks_once_more_before_locking() {
 
 #[tokio::test]
 async fn sheet_shows_join_date_and_post_count() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let _editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
@@ -661,7 +674,7 @@ async fn sheet_shows_join_date_and_post_count() {
 
 #[tokio::test]
 async fn members_summary_counts_in_english() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let english = [
         ("accept-language", &b"en"[..]),
@@ -691,7 +704,7 @@ async fn members_summary_counts_in_english() {
 
 #[tokio::test]
 async fn own_account_cannot_be_changed_and_the_last_admin_is_marked() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let admin = signed_in(&app).await;
     let me = admin_user(&app).await;
     let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
@@ -728,7 +741,7 @@ async fn own_account_cannot_be_changed_and_the_last_admin_is_marked() {
 
 #[tokio::test]
 async fn members_entry_only_for_admins() {
-    let app = app_with(&[]).await;
+    let app = members_app(&[]).await;
     let editor = signed_in_as(&app, "editor").await;
     let admin = signed_in(&app).await;
     for path in ["/admin", "/admin/more"] {
@@ -741,7 +754,7 @@ async fn members_entry_only_for_admins() {
 
 #[tokio::test]
 async fn email_step_shows_the_link_again_unstored() {
-    let app = app_with(&[
+    let app = members_app(&[
         ("SMTP_URL", "smtps://mail.example.com"),
         ("SMTP_FROM", "blog@example.com"),
     ])
@@ -780,4 +793,168 @@ async fn email_step_shows_the_link_again_unstored() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn invite_dialog_asks_for_the_google_email() {
+    let app = members_app(&[]).await;
+    let admin = signed_in(&app).await;
+    let (status, _, page) = get_as(&app, "/admin/users/invite", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        page.contains(r#"<label for="invite-email">Email Google của người được mời</label>"#),
+        "{page}"
+    );
+    assert!(page.contains(r#"name="email" type="email""#), "{page}");
+    assert!(page.contains(">Tạo lời mời</button>"), "{page}");
+    // No name to type: the person picks it after Google.
+    assert!(!page.contains(r#"name="display_name""#), "{page}");
+}
+
+#[tokio::test]
+async fn linked_people_show_google_and_can_be_unlinked_by_others() {
+    let app = members_app(&[]).await;
+    signed_in_as(&app, "editor").await;
+    signed_in_as(&app, "author").await;
+    let admin = signed_in(&app).await;
+    let me = admin_user(&app).await;
+    let editor = user_named(&app, "editor@example.com").await;
+    let author = user_named(&app, "author@example.com").await;
+    for (user, email) in [(&editor, "minh.le@gmail.com"), (&me, "root@gmail.com")] {
+        repo::user_identities::insert(
+            &app.db.write,
+            user.id,
+            "google",
+            user.username.as_str(),
+            email,
+        )
+        .await
+        .unwrap();
+    }
+    let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
+    assert!(page.contains("minh.le@gmail.com"), "{page}");
+    assert!(page.contains("class=\"google-mark\""), "{page}");
+    // "Gỡ liên kết Google" for a linked person only, never for yourself.
+    let unlink = |id: i64| format!("action=\"/admin/users/{id}/google/unlink\"");
+    assert!(page.contains(&unlink(editor.id)), "{page}");
+    assert!(!page.contains(&unlink(author.id)), "{page}");
+    assert!(!page.contains(&unlink(me.id)), "{page}");
+    assert_eq!(
+        page.matches("Gỡ liên kết Google</button>").count(),
+        1,
+        "{page}"
+    );
+
+    // The person sheet (phones) names the address and offers the same.
+    let (_, _, sheet) = get_as(&app, &format!("/admin/users/{}", editor.id), &admin).await;
+    assert!(sheet.contains("minh.le@gmail.com"), "{sheet}");
+    assert!(sheet.contains(&unlink(editor.id)), "{sheet}");
+    let (_, _, sheet) = get_as(&app, &format!("/admin/users/{}", author.id), &admin).await;
+    assert!(!sheet.contains(&unlink(author.id)), "{sheet}");
+
+    // Your own link is unlinked in Settings: a message that says so.
+    let (status, headers, _) = post_as(&app, &unlink_path(me.id), &admin, "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["location"], "/admin/users?error=google_self");
+    let (_, _, page) = get_as(&app, &headers["location"], &admin).await;
+    assert!(
+        page.contains("Bạn gỡ liên kết Google của chính mình trong Cài đặt"),
+        "{page}"
+    );
+    assert!(!page.contains("Bạn không đổi được vai trò"), "{page}");
+}
+
+fn unlink_path(id: i64) -> String {
+    format!("/admin/users/{id}/google/unlink")
+}
+
+#[tokio::test]
+async fn without_google_nobody_can_be_invited() {
+    let app = app_with(&[]).await;
+    let admin = signed_in(&app).await;
+    let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
+    assert!(
+        page.contains("Cần cấu hình Google (GOOGLE_CLIENT_ID) để mời thành viên"),
+        "{page}"
+    );
+    assert!(page.contains(r#"type="button" disabled"#), "{page}");
+    assert!(!page.contains(r#"href="/admin/users/invite""#), "{page}");
+
+    let (status, _, page) = get_as(&app, "/admin/users/invite", &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!page.contains(r#"id="invite-email""#), "{page}");
+
+    // The form posted anyway: refused, nothing made.
+    let (status, _, page) = post_as(
+        &app,
+        "/admin/users/invite",
+        &admin,
+        "email=lan%40gmail.com&role=author",
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{page}");
+    assert!(
+        page.contains(r#"<p class="alert" role="alert">Cần cấu hình Google"#),
+        "{page}"
+    );
+    assert!(!page.contains("/admin/invite/"), "{page}");
+    let actor = admin_user(&app).await;
+    let members = accounts::list(&app.db, &actor, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    assert!(members.invites.is_empty());
+}
+
+#[tokio::test]
+async fn an_old_invite_can_only_be_revoked() {
+    let app = members_app(&[
+        ("SMTP_URL", "smtps://mail.example.com"),
+        ("SMTP_FROM", "blog@example.com"),
+    ])
+    .await;
+    let admin = signed_in(&app).await;
+    let actor = admin_user(&app).await;
+    let token = "ab".repeat(32);
+    let expires = featherpost::db::timestamp(jiff::Timestamp::now() + accounts::INVITE_TTL);
+    let id = repo::account_links::insert(
+        &app.db.write,
+        "invite",
+        &featherpost::security::tokens::sha256_hex(&token),
+        None,
+        Some("Old"),
+        Some("author"),
+        Some(actor.id),
+        &expires,
+        None,
+    )
+    .await
+    .unwrap();
+    let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
+    assert!(page.contains("lời mời cũ, chỉ huỷ được"), "{page}");
+    assert!(
+        !page.contains(&format!("/admin/users/invites/{id}/renew")),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("/admin/users/invites/{id}/revoke")),
+        "{page}"
+    );
+
+    // Renewing or emailing it anyway: a notice, not an error page.
+    for (path, body) in [
+        (format!("/admin/users/invites/{id}/renew"), String::new()),
+        (
+            format!("/admin/users/invites/{id}/email"),
+            format!("token={token}&to=a%40example.com"),
+        ),
+    ] {
+        let (status, headers, page) = post_as(&app, &path, &admin, &body).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{path}: {page}");
+        assert_eq!(
+            headers["location"], "/admin/users?error=invite_old",
+            "{path}"
+        );
+    }
+    let (_, _, page) = get_as(&app, "/admin/users?error=invite_old", &admin).await;
+    assert!(page.contains("Lời mời này đã cũ"), "{page}");
 }

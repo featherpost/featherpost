@@ -120,7 +120,7 @@ const TABLE: &[Row] = &[
     // callback count failures per IP: the callback's is the fifth, the last
     // one before the lock (no row after them checks it).
     row("GET", "/admin/auth/google", "/admin/auth/google", Nothing, [SEE, SEE, SEE, SEE]),
-    row("POST", "/admin/auth/google", "/admin/auth/google", Form("next=%2Fadmin"), [BAD, BAD, BAD, BAD]),
+    row("POST", "/admin/auth/google", "/admin/auth/google", Form("next=%2Fadmin"), [SEE, SEE, SEE, SEE]),
     row("GET", "/admin/auth/google/invite", "/admin/auth/google/invite", Nothing, [SEE, SEE, SEE, SEE]),
     row("POST", "/admin/auth/google/invite", "/admin/auth/google/invite", Form("retry=x"), [BAD, BAD, BAD, BAD]),
     row("POST", "/admin/invite/{token}/google", "/admin/invite/{token}/google", Form(""), [GONE, GONE, GONE, GONE]),
@@ -145,7 +145,7 @@ const TABLE: &[Row] = &[
     row("GET", "/admin/settings/preferences", "/admin/settings/preferences", Nothing, [SEE, SEE, SEE, SEE]),
     row("POST", "/admin/settings/preferences", "/admin/settings/preferences", Form("locale=en&color_mode=system"), [SEE, SEE, SEE, SEE]),
     row("GET", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Nothing, [SEE, SEE, SEE, SEE]),
-    row("POST", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Form(""), [BAD, BAD, BAD, SEE]),
+    row("POST", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Form(""), [SEE, SEE, SEE, SEE]),
     row("GET", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Nothing, [SEE, SEE, SEE, SEE]),
     row("POST", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Form(""), [SEE, SEE, SEE, SEE]),
     // Posts: the administrator's, so an author meets the ownership check.
@@ -835,7 +835,13 @@ async fn fixtures(app: &TestApp, admin_cookie: &str) -> Fixtures {
 
 /// Walk every row as `who`; every mismatch is listed in the failure.
 async fn walk(who: Who) {
-    let mut app = app_with(&[]).await;
+    // A Google client, so the invite rows can make invites (they are
+    // accepted only with Google).
+    let mut app = app_with(&[
+        ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),
+        ("GOOGLE_CLIENT_SECRET", "client-secret-value"),
+    ])
+    .await;
     // Email and Telegram "configured", without the network.
     app.state.senders = Arc::new(QuietSenders);
     app.router = featherpost::app::router(app.state.clone());

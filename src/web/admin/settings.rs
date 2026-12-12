@@ -839,7 +839,7 @@ async fn render(
     let google = if section == Section::Account {
         let identity = google_accounts::identity_of(&state.db, current.user.id).await?;
         context! {
-            available => super::google::available(state, headers),
+            unavailable => super::google::unavailable(state, headers),
             email => identity.map(|i| i.email),
             error => messages.google_error,
         }

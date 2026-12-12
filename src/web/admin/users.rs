@@ -90,12 +90,18 @@ const NOTICES: [(&str, &str); 6] = [
     ("google_unlinked", "members.done_google_unlinked"),
 ];
 
-/// Refusals, by the code in `?error=` (the service's conflict codes).
-const REFUSALS: [(&str, &str); 3] = [
+/// Refusals, by the code in `?error=` (the service's conflict codes, and
+/// `google_self` for unlinking your own Google account here).
+const REFUSALS: [(&str, &str); 5] = [
     ("self", "members.error_self"),
     ("last_admin", "members.error_last_admin"),
     ("locked", "members.error_locked"),
+    ("invite_old", "members.error_invite_old"),
+    ("google_self", "members.error_google_self"),
 ];
+
+/// Where the install guide explains the Google client (`GOOGLE_CLIENT_ID`).
+const GOOGLE_GUIDE_URL: &str = "https://github.com/featherpost/featherpost#backups";
 
 fn key_for(table: &[(&str, &'static str)], code: Option<&str>) -> Option<&'static str> {
     let code = code?;
@@ -182,6 +188,7 @@ fn person_value(locale: Locale, m: &Member, now: Timestamp) -> Value {
         // Nobody changes their own account here, nor the last admin's.
         can_change => !m.is_self && !m.is_last_admin,
         last_login => last_login,
+        google_email => &m.google_email,
     }
 }
 
@@ -225,6 +232,8 @@ async fn members_page_of(
                 id => i.id,
                 // An invite made before invites carried an email shows its name.
                 display_name => i.email.as_deref().unwrap_or(&i.display_name),
+                // Made before invites carried an email: it can only be revoked.
+                old => i.email.is_none(),
                 role_key => role_key(i.role),
                 created => local_datetime(locale, &site.timezone, &i.created_at),
                 expires => local_datetime(locale, &site.timezone, &i.expires_at),
@@ -248,6 +257,9 @@ async fn members_page_of(
             people => people,
             invites => invites,
             roles => roles,
+            // Invites are accepted only with Google: without it, none is made.
+            google_available => super::google::available(state, headers),
+            google_guide => GOOGLE_GUIDE_URL,
             ..extra
         },
     };
@@ -366,8 +378,25 @@ async fn invite_form(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    if !super::google::available(&state, &headers) {
+        return no_google(&state, &headers, &current, &csrf, StatusCode::OK).await;
+    }
     let html = invite_dialog(&state, &headers, &current, &csrf.value, None, None).await?;
     Ok(csrf.attach(html.into_response()))
+}
+
+/// The list with "Google must be set up to invite": an invite can only be
+/// accepted with Google, so none is made without it.
+async fn no_google(
+    state: &AppState,
+    headers: &HeaderMap,
+    current: &CurrentUser,
+    csrf: &CsrfToken,
+    status: StatusCode,
+) -> Result<Response, AppError> {
+    let extra = context! { error => "members.invite_needs_google" };
+    let html = members_page(state, headers, current, &csrf.value, "users.html", extra).await?;
+    Ok(csrf.attach((status, html).into_response()))
 }
 
 async fn invite(
@@ -377,6 +406,9 @@ async fn invite(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<InviteForm>,
 ) -> Result<Response, AppError> {
+    if !super::google::available(&state, &headers) {
+        return no_google(&state, &headers, &current, &csrf, StatusCode::CONFLICT).await;
+    }
     let Some(role) = chosen_role(&form.role) else {
         let html = invite_dialog(
             &state,
@@ -503,7 +535,10 @@ async fn renew(
     headers: HeaderMap,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    let link = accounts::renew_invite(&state.db, &current.user, id, Timestamp::now()).await?;
+    let link = match accounts::renew_invite(&state.db, &current.user, id, Timestamp::now()).await {
+        Ok(link) => link,
+        Err(err) => return refused(err),
+    };
     let shown = Shown {
         kind: LinkKind::Invite,
         token: &link.token,
@@ -607,6 +642,7 @@ async fn email_link(
             (Mail::Failed { key, to }, StatusCode::UNPROCESSABLE_ENTITY)
         }
         Err(ServiceError::Conflict("email_off")) => return Err(AppError::NotFound),
+        Err(err @ ServiceError::Conflict("invite_old")) => return refused(err),
         Err(err) => match form_error_key(&err) {
             Some(key) => (Mail::Failed { key, to }, StatusCode::UNPROCESSABLE_ENTITY),
             None => return Err(err.into()),
@@ -622,7 +658,8 @@ fn done(code: &str) -> Response {
 }
 
 /// A refused account action: the list with the reason (own account, last
-/// administrator, locked account); anything else is an error page.
+/// administrator, locked account, an invite too old to renew or email);
+/// anything else is an error page.
 fn refused(err: ServiceError) -> Result<Response, AppError> {
     match err {
         ServiceError::Conflict(code) if key_for(&REFUSALS, Some(code)).is_some() => {
@@ -713,6 +750,10 @@ async fn unlink_google(
         .await
     {
         Ok(()) => Ok(done("google_unlinked")),
+        // You unlink your own Google account in Settings, not here.
+        Err(ServiceError::Conflict("self")) => {
+            Ok(Redirect::to("/admin/users?error=google_self").into_response())
+        }
         Err(err) => refused(err),
     }
 }

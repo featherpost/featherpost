@@ -84,8 +84,25 @@ fn unix_now() -> i64 {
 /// Whether Google sign-in can be offered on this request's host: the
 /// client is configured and Google can come back to this host.
 pub(super) fn available(state: &AppState, headers: &HeaderMap) -> bool {
-    state.cfg.google.is_some()
-        && google::redirect_uri(&state.cfg, host(headers), SIGNIN_CALLBACK_PATH).is_some()
+    unavailable(state, headers).is_none()
+}
+
+/// Why Google sign-in cannot be offered on this request's host, as the
+/// screens explain it: `"config"` (no client, or no host to come back to)
+/// or `"https"` (`local` mode opened on a host that is not loopback);
+/// `None` when it can.
+pub(super) fn unavailable(state: &AppState, headers: &HeaderMap) -> Option<&'static str> {
+    if state.cfg.google.is_none() {
+        return Some("config");
+    }
+    if google::redirect_uri(&state.cfg, host(headers), SIGNIN_CALLBACK_PATH).is_some() {
+        return None;
+    }
+    Some(if state.cfg.mode == crate::config::DeployMode::Local {
+        "https"
+    } else {
+        "config"
+    })
 }
 
 /// Send the browser to Google for `purpose`, with the flow in its signed

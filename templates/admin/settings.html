@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon, sections_head, section_nav, section_list %}
+{% from "macros.html" import icon, google_mark, sections_head, section_nav, section_list %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.settings") }}{% endblock %}
 {% block content %}
 <div class="sections" data-index="{{ 'true' if index else 'false' }}">
@@ -53,24 +53,34 @@
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_password") }}</button></div>
 </form>
 </details>
-<div class="google-block">
-<h3>{{ t("settings.google") }}</h3>
-{% if google.error %}<p class="alert" role="alert">{{ t(google.error) }}</p>{% endif %}
+<div class="google-row">
+<span class="google-tile">{{ google_mark(20) }}</span>
+<span class="google-text">
+<strong>{{ t("settings.google") }}</strong>
 {%- if google.email %}
-<p>{{ t("settings.google_linked", email=google.email) }}</p>
+<span class="muted">{{ t("settings.google_linked", email=google.email) }} {{ t("settings.google_linked_hint") }}</span>
+{%- elif not google.unavailable %}
+<span class="muted">{{ t("settings.google_none") }} {{ t("settings.google_none_hint") }}</span>
+{%- elif not may_manage_users %}
+<span class="muted">{{ t("settings.google_unavailable") }}</span>
+{%- elif google.unavailable == "https" %}
+<span class="muted">{{ t("settings.google_https") }}</span>
+{%- else %}
+<span class="muted">{{ t("settings.google_setup_before") }} <code>GOOGLE_CLIENT_ID</code> {{ t("settings.google_setup_and") }} <code>GOOGLE_CLIENT_SECRET</code> {{ t("settings.google_setup_after") }}</span>
+{%- endif %}
+</span>
+{%- if google.email %}
 <form method="post" action="/admin/settings/account/google/unlink">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button" type="submit">{{ t("settings.google_unlink") }}</button>
 </form>
-{%- elif google.available %}
-<p class="muted">{{ t("settings.google_none") }}</p>
+{%- elif not google.unavailable %}
 <form method="post" action="/admin/settings/account/google/link">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="button" type="submit">{{ t("settings.google_link") }}</button>
+<button class="button button-google" type="submit">{{ google_mark(18) }}{{ t("settings.google_link") }}</button>
 </form>
-{%- else %}
-<p class="muted">{{ t("settings.google_unavailable") }}</p>
 {%- endif %}
+{% if google.error %}<p class="alert google-error" role="alert">{{ t(google.error) }}</p>{% endif %}
 </div>
 <div class="section-split section-buttons">
 <form method="post" action="/admin/settings/sessions">

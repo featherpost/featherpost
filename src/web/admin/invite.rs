@@ -148,21 +148,28 @@ async fn render(
             email => &link.email,
         }
     };
-    let google = super::google::available(state, headers);
+    let google_why = super::google::unavailable(state, headers);
+    let google = google_why.is_none();
     let extra = match view {
         View::Dead => context! { dead => true },
         View::Locked(minutes) => context! { locked_minutes => minutes },
         View::Done => context! { done => true },
-        View::Form { link, token, error } => context! {
-            // A hex token, checked live by the service: safe in the address.
-            action => Value::from_safe_string(format!("/admin/{}/{}", kind.code(), token)),
-            google_action => (kind == LinkKind::Invite)
-                .then(|| Value::from_safe_string(format!("/admin/invite/{token}/google"))),
-            google => google,
-            retry_button => false,
-            error => error,
-            google_email => None::<&str>,
-            ..link_context(link)
+        // A hex token, checked live by the service: safe in the address.
+        View::Form { link, token, error } => match kind {
+            LinkKind::Reset => context! {
+                action => Value::from_safe_string(format!("/admin/reset/{token}")),
+                error => error,
+                ..link_context(link)
+            },
+            LinkKind::Invite => context! {
+                google_action => Value::from_safe_string(format!("/admin/invite/{token}/google")),
+                google => google,
+                google_why => google_why,
+                retry_button => false,
+                error => error,
+                google_email => None::<&str>,
+                ..link_context(link)
+            },
         },
         View::AfterGoogle {
             link,
@@ -172,6 +179,7 @@ async fn render(
             google_action => Value::from_safe_string("/admin/auth/google/invite".to_string()),
             retry => retry,
             google => google,
+            google_why => google_why,
             retry_button => refusal.is_some(),
             error => refusal.as_ref().map(|r| r.key),
             google_email => refusal.as_ref().map(|r| r.google_email),

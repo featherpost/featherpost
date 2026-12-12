@@ -444,8 +444,19 @@ async fn an_invite_is_accepted_through_google_and_the_setup_form() {
     )
     .await;
     assert_eq!(page.0, 200);
-    assert!(page.2.contains("Tiếp tục với Google"), "{}", page.2);
-    assert!(page.2.contains("lan@gmail.com"), "{}", page.2);
+    assert!(
+        page.2.contains("Tiếp tục với Google</button>"),
+        "{}",
+        page.2
+    );
+    assert!(
+        page.2
+            .contains("Lời mời này dành cho <strong>lan@gmail.com</strong>"),
+        "{}",
+        page.2
+    );
+    assert!(page.2.contains("class=\"google-mark\""), "{}", page.2);
+    assert!(!page.2.contains("type=\"password\""), "{}", page.2);
 
     let flow = start_invite(&app, &token).await;
     assert!(!flow.location.contains(&token));
@@ -471,6 +482,21 @@ async fn an_invite_is_accepted_through_google_and_the_setup_form() {
     .await;
     assert_eq!(form.0, 200, "{}", form.2);
     assert!(form.2.contains("Chào Nguyễn Lan"), "{}", form.2);
+    assert!(form.2.contains("Đã xác nhận"), "{}", form.2);
+    for name in ["display_name", "username", "password", "password_confirm"] {
+        assert!(
+            form.2.contains(&format!("name=\"{name}\"")),
+            "{name}: {}",
+            form.2
+        );
+    }
+    assert!(form.2.contains(">Tạo tài khoản</button>"), "{}", form.2);
+    assert!(
+        form.2
+            .contains("Dùng khi không đăng nhập được bằng Google."),
+        "{}",
+        form.2
+    );
     assert!(form.2.contains("value=\"lan\""), "{}", form.2);
     assert!(form.2.contains("value=\"Nguyễn Lan\""), "{}", form.2);
 
@@ -524,11 +550,18 @@ async fn a_different_google_account_is_refused_with_a_way_to_switch() {
     let reply = callback(&app, &flow.state, &flow.cookie).await;
     assert_eq!(reply.0, 403, "{}", reply.2);
     assert!(
-        reply.2.contains("Lời mời này dành cho lan@gmail.com"),
+        reply.2.contains(
+            "Bạn đang đăng nhập Google bằng <strong>khac@gmail.com</strong>. \
+             Lời mời này dành cho <strong>lan@gmail.com</strong>."
+        ),
         "{}",
         reply.2
     );
-    assert!(reply.2.contains("khac@gmail.com"), "{}", reply.2);
+    assert!(
+        reply
+            .2
+            .contains("Google sẽ hỏi bạn muốn dùng tài khoản nào")
+    );
     assert!(
         reply.2.contains("Chọn tài khoản Google khác"),
         "{}",
@@ -703,7 +736,7 @@ async fn an_administrator_unlinks_someone_and_signs_them_out() {
         &format!("_csrf={CSRF}"),
     )
     .await;
-    assert_eq!(own.1["location"], "/admin/users?error=self");
+    assert_eq!(own.1["location"], "/admin/users?error=google_self");
 }
 
 #[tokio::test]
@@ -900,4 +933,94 @@ async fn a_locked_ip_cannot_start_an_invite_or_open_the_setup() {
     )
     .await;
     assert_eq!(resume.0, 429, "{}", resume.2);
+}
+
+/// The sign-in page as a browser opens it, in Vietnamese.
+async fn login_page(app: &TestApp, host: &str) -> Reply {
+    get_with(app, host, "/admin/login", &[("accept-language", b"vi")]).await
+}
+
+#[tokio::test]
+async fn the_sign_in_page_offers_google_only_when_it_works() {
+    let app = google_app().await;
+    let page = login_page(&app, ADMIN).await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(
+        page.2
+            .contains("<form method=\"post\" action=\"/admin/auth/google\">"),
+        "{}",
+        page.2
+    );
+    assert!(
+        page.2.contains("Đăng nhập với Google</button>"),
+        "{}",
+        page.2
+    );
+    assert!(page.2.contains("hoặc dùng mật khẩu"), "{}", page.2);
+    let google_form = page
+        .2
+        .split("action=\"/admin/auth/google\"")
+        .nth(1)
+        .unwrap();
+    let google_form = google_form.split("</form>").next().unwrap();
+    assert!(google_form.contains("name=\"_csrf\""), "{google_form}");
+
+    // No client: neither the button nor the divider.
+    let plain = split_app().await;
+    let page = login_page(&plain, ADMIN).await;
+    assert!(page.2.contains("action=\"/admin/login\""), "{}", page.2);
+    assert!(!page.2.contains("Đăng nhập với Google"), "{}", page.2);
+    assert!(!page.2.contains("hoặc dùng mật khẩu"), "{}", page.2);
+}
+
+/// The app in `local` mode with a Google client.
+async fn local_google_app() -> TestApp {
+    app_with(&[
+        ("GOOGLE_CLIENT_ID", CLIENT_ID),
+        ("GOOGLE_CLIENT_SECRET", "client-secret-value"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn the_invite_page_explains_when_google_is_not_available() {
+    // No client at all.
+    let plain = split_app().await;
+    let (_, token) = invite(&plain).await;
+    let page = get_with(
+        &plain,
+        ADMIN,
+        &format!("/admin/invite/{token}"),
+        &[("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(
+        page.2.contains("Blog này chưa dùng được đăng nhập Google"),
+        "{}",
+        page.2
+    );
+    assert!(!page.2.contains("Tiếp tục với Google"), "{}", page.2);
+
+    // Local mode opened on a host that is not loopback: Google needs https.
+    let local = local_google_app().await;
+    let (_, token) = invite(&local).await;
+    let path = format!("/admin/invite/{token}");
+    let page = get_with(
+        &local,
+        "blog.lan:3000",
+        &path,
+        &[("accept-language", b"vi")],
+    )
+    .await;
+    assert!(page.2.contains("Đăng nhập Google cần https"), "{}", page.2);
+    assert!(!page.2.contains("Tiếp tục với Google"), "{}", page.2);
+    let page = get_with(
+        &local,
+        "localhost:3000",
+        &path,
+        &[("accept-language", b"vi")],
+    )
+    .await;
+    assert!(page.2.contains("Tiếp tục với Google"), "{}", page.2);
 }
