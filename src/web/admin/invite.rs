@@ -36,9 +36,12 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/admin/invite/{token}", get(show_invite).post(accept))
         .route("/admin/reset/{token}", get(show_reset).post(reset))
+        // Not `no-referrer`: with that policy Chrome sends `Origin: null` on
+        // the same-origin form POST and `require_same_origin` rightly refuses
+        // it. `same-origin` still never sends the token to another site.
         .layer(SetResponseHeaderLayer::overriding(
             header::REFERRER_POLICY,
-            HeaderValue::from_static("no-referrer"),
+            HeaderValue::from_static("same-origin"),
         ))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,

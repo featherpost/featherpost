@@ -163,7 +163,7 @@
 {%- endif %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field">
-<label for="invite-name">{{ t("form.display_name") }}</label>
+<label for="invite-name">{{ t("form.invitee_name") }}</label>
 <input id="invite-name" name="display_name" required maxlength="80" autocomplete="off" value="{{ invite_form.display_name }}" aria-describedby="invite-name-hint">
 <span class="hint" id="invite-name-hint">{{ t("members.display_name_hint") }}</span>
 </div>

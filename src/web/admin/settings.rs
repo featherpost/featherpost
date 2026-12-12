@@ -787,6 +787,7 @@ async fn render(
             super::section_entry(s.id(), &super::text(locale, s.title_key()), summary)
         })
         .collect();
+    let may_manage_users = services::access::can(&current.user, Perm::UserManage);
     let page = super::Page {
         template: "settings.html",
         active: "settings",
@@ -796,6 +797,7 @@ async fn render(
             base => Value::from_safe_string("/admin/settings".to_string()),
             sections => sections,
             current => section.id(),
+            may_manage_users => may_manage_users,
             current_title => super::text(locale, section.title_key()),
             index => index,
             saved => messages.saved,

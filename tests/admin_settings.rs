@@ -1003,10 +1003,8 @@ async fn author_settings_has_account_and_appearance_only() {
             "{role}"
         );
         assert!(!body.contains("Google"), "{role}: {body}");
-        assert!(
-            body.contains("Tài khoản của riêng bạn. Thêm người viết ở mục Thành viên."),
-            "{body}"
-        );
+        assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
+        assert!(!body.contains("Thành viên."), "{role}: {body}");
     }
     // Administrators keep every section.
     let cookie = signed_in(&app).await;
@@ -1044,5 +1042,31 @@ async fn author_account_section_renders() {
         // Nothing from the admin-only sections reaches the page.
         assert!(!body.contains("featherpost restore"), "{role}");
         assert!(!body.contains("PUBLIC_HOST"), "{role}");
+    }
+}
+
+#[tokio::test]
+async fn account_description_mentions_members_only_for_admins() {
+    let app = app_with(&[]).await;
+    for (role, sees_members) in [("admin", true), ("editor", false), ("author", false)] {
+        let cookie = if role == "admin" {
+            signed_in(&app).await
+        } else {
+            signed_in_as(&app, role).await
+        };
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings/account",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{role}: {body}");
+        assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
+        assert_eq!(
+            body.contains("Thêm người viết ở mục Thành viên"),
+            sees_members,
+            "{role}"
+        );
     }
 }

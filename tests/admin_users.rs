@@ -89,7 +89,7 @@ async fn admin_invites_and_person_joins() {
     let (status, headers, form) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
     assert_eq!(status, StatusCode::OK, "{form}");
     assert!(form.contains(r#"value="Lan Anh""#), "{form}");
-    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["referrer-policy"], "same-origin");
     assert_eq!(headers["cache-control"], "no-store");
 
     let (status, headers, body) = post_as(
@@ -101,7 +101,7 @@ async fn admin_invites_and_person_joins() {
     .await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
     assert_eq!(headers["location"], "/admin");
-    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["referrer-policy"], "same-origin");
     let session = set_cookie(&headers, session_name(&app)).expect("session cookie");
     let cookie = format!("{session}; {}", csrf_only(&app));
     let (status, _, _) = get_as(&app, "/admin", &cookie).await;
@@ -204,7 +204,7 @@ async fn dead_link_page_is_the_same() {
     ] {
         let (status, headers, body) = get_as(&app, &format!("/admin/invite/{token}"), "").await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        assert_eq!(headers["referrer-policy"], "no-referrer");
+        assert_eq!(headers["referrer-policy"], "same-origin");
         assert_eq!(headers["cache-control"], "no-store");
         assert!(body.contains(DEAD), "{body}");
         assert!(!body.contains(token));
@@ -221,7 +221,7 @@ async fn dead_link_page_is_the_same() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(headers["cache-control"], "no-store");
-    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["referrer-policy"], "same-origin");
     assert_eq!(body, pages[0]);
 }
 
@@ -429,7 +429,7 @@ async fn reset_link_sets_a_new_password() {
 
     let (status, headers, form) = get_as(&app, &path, "").await;
     assert_eq!(status, StatusCode::OK, "{form}");
-    assert_eq!(headers["referrer-policy"], "no-referrer");
+    assert_eq!(headers["referrer-policy"], "same-origin");
     assert_eq!(headers["cache-control"], "no-store");
     let pw = NEW_PASSWORD.replace(' ', "+");
     let (status, _, done) = post_as(
