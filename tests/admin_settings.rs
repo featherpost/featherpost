@@ -970,3 +970,55 @@ async fn editor_cannot_post_admin_only_forms() {
         assert_eq!(status, 404, "{path}");
     }
 }
+
+/// The ids of the sections the Settings page lists (desktop menu).
+fn settings_sections(body: &str) -> Vec<String> {
+    let mut ids: Vec<String> = body
+        .split("href=\"/admin/settings/")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_string())
+        .collect();
+    ids.dedup();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+#[tokio::test]
+async fn author_settings_has_account_and_appearance_only() {
+    let app = app_with(&[]).await;
+    for role in ["author", "editor"] {
+        let cookie = signed_in_as(&app, role).await;
+        let (status, _, body) = get_with(
+            &app,
+            HOST,
+            "/admin/settings",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            settings_sections(&body),
+            ["account", "appearance"],
+            "{role}"
+        );
+        assert!(!body.contains("Google"), "{role}: {body}");
+        assert!(
+            body.contains("Tài khoản của riêng bạn. Thêm người viết ở mục Thành viên."),
+            "{body}"
+        );
+    }
+    // Administrators keep every section.
+    let cookie = signed_in(&app).await;
+    let (_, _, body) = get_with(
+        &app,
+        HOST,
+        "/admin/settings",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(
+        settings_sections(&body),
+        ["account", "alerts", "appearance", "backup", "system"]
+    );
+}

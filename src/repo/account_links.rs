@@ -162,6 +162,17 @@ pub async fn pending_invites(
         .await?)
 }
 
+/// How many invites are unused, unrevoked and not expired at `now`.
+pub async fn count_pending_invites(db: impl SqliteExecutor<'_>, now: &str) -> anyhow::Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM account_links WHERE kind = 'invite' \
+         AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?",
+    )
+    .bind(now)
+    .fetch_one(db)
+    .await?)
+}
+
 /// Delete used, revoked or expired links created before `cutoff`.
 pub async fn purge_older_than(db: impl SqliteExecutor<'_>, cutoff: &str) -> anyhow::Result<u64> {
     let done = sqlx::query(

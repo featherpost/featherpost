@@ -8,6 +8,8 @@ use axum::{Extension, Router};
 
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::security::permissions::Perm;
+use crate::services::{access, accounts};
 use crate::web::extract::{CsrfToken, CurrentUser};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -20,12 +22,18 @@ async fn show_more(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    // The "N chờ" beside Thành viên, for administrators.
+    let pending_invites = if access::can(&current.user, Perm::UserManage) {
+        accounts::pending_invite_count(&state.db, &current.user, jiff::Timestamp::now()).await?
+    } else {
+        0
+    };
     let page = super::Page {
         template: "more.html",
         active: "more",
         user: Some(&current),
         csrf: Some(&csrf.value),
-        extra: minijinja::Value::UNDEFINED,
+        extra: minijinja::context! { pending_invites => pending_invites },
     };
     let html = super::render_page(&state, &headers, page).await?;
     Ok(csrf.attach(html.into_response()))

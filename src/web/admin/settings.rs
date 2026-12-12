@@ -766,9 +766,14 @@ async fn render(
             .map(|(ok, text)| context! { ok => ok, text => text })
             .collect()
     });
+    // Only the sections the account may open.
     let sections: Vec<Value> = Section::ALL
         .iter()
         .zip(summaries)
+        .filter(|(s, _)| {
+            s.perm()
+                .is_none_or(|perm| services::access::can(&current.user, perm))
+        })
         .map(|(s, summary)| {
             super::section_entry(s.id(), &super::text(locale, s.title_key()), summary)
         })

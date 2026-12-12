@@ -17,7 +17,7 @@
 <div class="alert media-errors" role="alert">
 <ul>
 {%- for error in errors %}
-<li>{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</li>
+<li>{{ error }}{% if disk_full and can.storage %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</li>
 {%- endfor %}
 </ul>
 </div>

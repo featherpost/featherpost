@@ -635,11 +635,21 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
             json!({ "by": "scheduler" }),
         )
         .await?;
+        // To the post's author (administrators see it too); a locked
+        // author's goes to administrators only.
+        let for_user = match post.author_id {
+            Some(author_id) => repo::users::find_by_id(&mut *tx, author_id)
+                .await?
+                .filter(|author| author.disabled_at.is_none())
+                .map(|author| author.id),
+            None => None,
+        };
         notifications::raise(
             &mut tx,
             "post.scheduled_published",
             Severity::Info,
             &json!({ "id": id, "title": post.title }),
+            for_user,
             false,
             &Channels::default(),
         )

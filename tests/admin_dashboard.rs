@@ -212,3 +212,168 @@ async fn english_uses_the_dot_separator() {
     let (_, _, body) = get_signed_in(&app, HOST, "/admin", &[("accept-language", b"en")]).await;
     assert!(body.contains("32.8 / 40 GB"), "{body}");
 }
+
+// ---- Roles: navigation, More, dashboard ----
+
+/// The account `signed_in_as(app, role)` created.
+async fn member(app: &TestApp, role: &str) -> User {
+    repo::users::find_by_username(&app.db.read, &format!("{role}@example.com"))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+async fn page_as(app: &TestApp, path: &str, cookie: &str) -> String {
+    let (status, _, body) = get_with(
+        app,
+        HOST,
+        path,
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(status, 200, "{path}: {body}");
+    body
+}
+
+/// The hrefs of the desktop sidebar's items, in order.
+fn sidebar_links(body: &str) -> Vec<String> {
+    let start = body.find("<nav class=\"sidebar\"").expect("sidebar");
+    let nav = &body[start..];
+    let nav = &nav[..nav.find("</nav>").unwrap()];
+    nav.split("<a href=\"")
+        .skip(1)
+        .filter(|item| item.contains("class=\"nav-item\""))
+        .map(|item| item.split('"').next().unwrap().to_string())
+        .collect()
+}
+
+/// The hrefs of the phone More list.
+fn more_links(body: &str) -> Vec<String> {
+    body.split("<a class=\"list-item\" href=\"")
+        .skip(1)
+        .map(|item| item.split('"').next().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn author_sidebar_has_four_items() {
+    let app = app_with(&[]).await;
+    for role in ["author", "editor"] {
+        let cookie = signed_in_as(&app, role).await;
+        let body = page_as(&app, "/admin", &cookie).await;
+        assert_eq!(
+            sidebar_links(&body),
+            ["/admin", "/admin/posts", "/admin/media", "/admin/settings"],
+            "{role}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_sidebar_has_members_item() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = page_as(&app, "/admin", &cookie).await;
+    assert_eq!(
+        sidebar_links(&body),
+        [
+            "/admin",
+            "/admin/posts",
+            "/admin/media",
+            "/admin/blog",
+            "/admin/storage",
+            "/admin/users",
+            "/admin/settings",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn author_more_lists_only_settings_with_the_note() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 82).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let body = page_as(&app, "/admin/more", &cookie).await;
+    assert_eq!(more_links(&body), ["/admin/settings"]);
+    assert!(
+        body.contains("Blog, Lưu trữ và Thành viên do quản trị viên quản lý."),
+        "{body}"
+    );
+    assert!(body.contains("Tác giả"), "{body}");
+    assert!(nav_level(&body).is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn admin_more_counts_pending_invites() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = page_as(&app, "/admin/more", &cookie).await;
+    assert_eq!(
+        more_links(&body),
+        [
+            "/admin/blog",
+            "/admin/storage",
+            "/admin/users",
+            "/admin/settings"
+        ]
+    );
+    assert!(!body.contains("chờ</span>"), "{body}");
+    assert!(!body.contains("Blog, Lưu trữ và Thành viên do quản trị viên quản lý."));
+    let admin = author(&app).await;
+    featherpost::services::accounts::invite(
+        &app.db,
+        &admin,
+        "Lan",
+        featherpost::security::permissions::Role::Author,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    let body = page_as(&app, "/admin/more", &cookie).await;
+    assert!(body.contains("1 chờ</span>"), "{body}");
+}
+
+#[tokio::test]
+async fn author_dashboard_hides_storage_and_backup_cards() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 82).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let admin = author(&app).await;
+    let me = member(&app, "author").await;
+    for title in ["Của admin một", "Của admin hai"] {
+        let id = draft(&app, &admin, title).await;
+        posts::publish(&app.db, &admin, id).await.unwrap();
+    }
+    let gone = draft(&app, &admin, "Admin bỏ đi").await;
+    posts::trash(&app.db, &admin, gone).await.unwrap();
+    draft(&app, &me, "Nháp của tôi").await;
+
+    let body = page_as(&app, "/admin", &cookie).await;
+    assert!(!body.contains("stat-storage"), "{body}");
+    assert!(!body.contains("stat-backup"), "{body}");
+    assert!(!body.contains("storage-banner"), "{body}");
+    assert!(!body.contains("href=\"/admin/storage\""), "{body}");
+    assert!(nav_level(&body).is_none());
+    // Only the author's own posts: 0 published, 1 draft, 0 scheduled, 0 trash.
+    assert_eq!(stat_values(&body), ["0", "1", "0", "0"]);
+    assert!(body.contains("Nháp của tôi"));
+    assert!(!body.contains("Của admin một"));
+    assert_eq!(body.matches("class=\"recent-row\"").count(), 1);
+}
+
+#[tokio::test]
+async fn editor_dashboard_counts_everybody() {
+    let app = app_with(&[]).await;
+    measure_at(&app, 82).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let admin = author(&app).await;
+    let me = member(&app, "editor").await;
+    let id = draft(&app, &admin, "Của admin").await;
+    posts::publish(&app.db, &admin, id).await.unwrap();
+    draft(&app, &me, "Của biên tập").await;
+    let body = page_as(&app, "/admin", &cookie).await;
+    assert_eq!(stat_values(&body), ["1", "1", "0", "0"]);
+    assert!(body.contains("Của admin") && body.contains("Của biên tập"));
+    assert!(!body.contains("stat-storage"), "{body}");
+    assert!(!body.contains("stat-backup"), "{body}");
+}

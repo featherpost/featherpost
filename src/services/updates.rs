@@ -268,6 +268,7 @@ pub async fn check(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyhow::Res
             KIND,
             Severity::Info,
             &json!({ "version": version, "url": url }),
+            None,
             true,
             &channels,
         )

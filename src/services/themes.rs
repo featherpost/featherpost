@@ -396,6 +396,7 @@ async fn commit_install(
             "theme.installed",
             Severity::Info,
             &json!({ "name": name, "version": version }),
+            None,
             false,
             &Channels::default(),
         )

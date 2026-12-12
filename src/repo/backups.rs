@@ -787,7 +787,7 @@ mod tests {
         .execute(&db.write)
         .await
         .unwrap();
-        notifications::insert(&db.write, "x.y", "info", &serde_json::json!({}))
+        notifications::insert(&db.write, "x.y", "info", &serde_json::json!({}), None)
             .await
             .unwrap();
         assert_eq!(seq(&db).await, before);

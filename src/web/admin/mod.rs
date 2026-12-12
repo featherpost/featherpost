@@ -12,7 +12,7 @@ use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
 use crate::security::passwords::PasswordProblem;
 use crate::security::permissions::Perm;
-use crate::services::ServiceError;
+use crate::services::{ServiceError, access};
 use crate::web::extract::CurrentUser;
 use crate::web::middleware::{
     clear_page_cache, no_store, require_perm, require_same_origin, require_session,
@@ -143,9 +143,10 @@ pub(crate) async fn render_page(
     page: Page<'_>,
 ) -> Result<Html<String>, AppError> {
     let locale = locale_for(headers, page.user);
+    let can = |perm: Perm| page.user.is_some_and(|u| access::can(&u.user, perm));
     let unread = match page.user {
         // The bell is not worth failing the page for.
-        Some(_) => crate::services::notifications::unread_count(&state.db)
+        Some(u) => crate::services::notifications::unread_count(&state.db, &u.user)
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(%err, "cannot count unread notifications");
@@ -154,18 +155,30 @@ pub(crate) async fn render_page(
         None => 0,
     };
     // The disk share next to "Lưu trữ", from the cached reading (no disk
-    // access); shown from the warning level up.
+    // access); shown from the warning level up, to those who see Storage.
     let storage_nav = match page.user {
-        Some(_) => crate::services::storage::cached(&state.storage_parts())
-            .await
-            .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
-            .map(|snap| {
-                context! {
-                    percent => snap.disk.percent(),
-                    level => snap.level.code(),
-                }
-            }),
-        None => None,
+        Some(_) if can(Perm::StorageManage) => {
+            crate::services::storage::cached(&state.storage_parts())
+                .await
+                .filter(|snap| snap.level >= crate::services::storage::Level::Warning)
+                .map(|snap| {
+                    context! {
+                        percent => snap.disk.percent(),
+                        level => snap.level.code(),
+                    }
+                })
+        }
+        _ => None,
+    };
+    // What the navigation and the pages offer (every route checks again).
+    let can = context! {
+        blog => can(Perm::BlogManage),
+        storage => can(Perm::StorageManage),
+        users => can(Perm::UserManage),
+        settings_admin => can(Perm::SettingsManage),
+        html => can(Perm::HtmlPostUpload),
+        purge => can(Perm::PostPurge),
+        all_posts => can(Perm::PostEditAny),
     };
     let color_mode = page.user.map_or("system", |u| u.user.color_mode.as_str());
     let user = page.user.map(|u| {
@@ -180,8 +193,7 @@ pub(crate) async fn render_page(
             display_name => &u.user.display_name,
             username => &u.user.username,
             initial => initial,
-            // Navigation to administrator-only screens (Thành viên).
-            is_admin => crate::services::access::can(&u.user, Perm::UserManage),
+            role => access::role(&u.user).code(),
         }
     });
     let html = state.admin.render(
@@ -191,6 +203,7 @@ pub(crate) async fn render_page(
             color_mode => color_mode,
             active => page.active,
             user => user,
+            can => can,
             csrf => page.csrf,
             unread => unread,
             storage_nav => storage_nav,

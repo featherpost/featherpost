@@ -3,15 +3,23 @@
 {% block title %}{{ t("nav.more") }}{% endblock %}
 {% block content %}
 <h1>{{ t("nav.more") }}</h1>
-<a class="card account-card" href="{{ '/admin/settings/account'|safe }}"><span class="avatar avatar-large">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span>@{{ user.username }} · {{ t("more.account") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
-{#- Literal paths only: the hrefs below are printed with |safe. -#}
+<a class="card account-card" href="{{ '/admin/settings/account'|safe }}"><span class="avatar avatar-large">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span>@{{ user.username }}{% if user.role != "admin" %} · {{ t("role." ~ user.role) }}{% endif %} · {{ t("more.account") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
+{#- Literal paths only: the hrefs below are printed with |safe. The third
+    value says whether the account may open the item. -#}
+{%- set more_items = [
+  ["blog", "/admin/blog", can.blog],
+  ["storage", "/admin/storage", can.storage],
+  ["users", "/admin/users", can.users],
+  ["settings", "/admin/settings", true],
+] %}
 <nav class="list" aria-label="{{ t('nav.more_label') }}">
-{%- set more_items = [["blog", "/admin/blog"], ["storage", "/admin/storage"]] %}
-{%- if user.is_admin %}{% set more_items = more_items + [["users", "/admin/users"]] %}{% endif %}
-{%- for key, href in more_items + [["settings", "/admin/settings"]] %}
-<a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}{% if key == "storage" and storage_nav is defined and storage_nav %} <span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
+{%- for key, href, shown in more_items if shown %}
+<a class="list-item" href="{{ href|safe }}"><span class="list-icon">{{ icon(key, 20) }}</span><span class="list-text"><span class="list-label">{{ t("nav." ~ key) }}{% if key == "storage" and storage_nav is defined and storage_nav %} <span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}{% if key == "users" and pending_invites %} <span class="nav-level nav-count">{{ t("more.users_pending", n=pending_invites) }}</span>{% endif %}</span><span class="list-desc">{{ t("more." ~ key ~ "_desc" if can.settings_admin or key != "settings" else "more.settings_desc_own") }}</span></span><span class="chevron">{{ icon("chevron", 16) }}</span></a>
 {%- endfor %}
 </nav>
+{%- if not can.users %}
+<p class="muted more-note">{{ t("more.admin_note") }}</p>
+{%- endif %}
 <form method="post" action="/admin/logout">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="card logout-button" type="submit">{{ icon("logout", 20) }}{{ t("nav.logout") }}</button>

@@ -12,7 +12,10 @@ use sqlx::SqliteConnection;
 use crate::db::{self, Db};
 use crate::render::i18n::{self, Locale};
 use crate::repo;
-use crate::repo::notifications::{DueDelivery, Filter};
+use crate::repo::notifications::{DueDelivery, Filter, Reader};
+use crate::repo::users::User;
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::posts::Page;
 use crate::services::senders::{SEND_TIMEOUT, Senders};
 
@@ -147,17 +150,20 @@ pub async fn channels(db: &Db, senders: &dyn Senders) -> anyhow::Result<Channels
 }
 
 /// Record a notification inside the caller's transaction, so an event that
-/// is rolled back leaves none. When `external`, one delivery is queued per
-/// channel in `channels`; the caller wakes the sender after its commit.
+/// is rolled back leaves none. `for_user` addresses it to one account
+/// (administrators still see post notices); `None` is a system notice,
+/// shown to administrators only. When `external`, one delivery is queued
+/// per channel in `channels`; the caller wakes the sender after its commit.
 pub async fn raise(
     tx: &mut SqliteConnection,
     kind: &str,
     severity: Severity,
     params: &Value,
+    for_user: Option<i64>,
     external: bool,
     channels: &Channels,
 ) -> anyhow::Result<i64> {
-    let id = repo::notifications::insert(&mut *tx, kind, severity.code(), params).await?;
+    let id = repo::notifications::insert(&mut *tx, kind, severity.code(), params, for_user).await?;
     if external {
         for (on, channel) in [(channels.email, "email"), (channels.telegram, "telegram")] {
             if on {
@@ -368,13 +374,29 @@ pub const TEXT_KEYS: [&str; 15] = [
     "notif.unknown",
 ];
 
-/// One page of a tab, newest first. `page` starts at 1.
-pub async fn list(db: &Db, tab: Tab, page: u32) -> anyhow::Result<Page<NotificationView>> {
+/// Whose notifications `actor` sees: their own, and for administrators
+/// also system notices and every post notice.
+fn reader(actor: &User) -> Reader {
+    Reader {
+        user_id: actor.id,
+        admin: access::can(actor, Perm::SystemNotices),
+    }
+}
+
+/// One page of a tab of what `actor` sees, newest first. `page` starts at 1.
+pub async fn list(
+    db: &Db,
+    actor: &User,
+    tab: Tab,
+    page: u32,
+) -> anyhow::Result<Page<NotificationView>> {
     let page = page.max(1);
     let filter = tab.filter();
-    let total = repo::notifications::count(&db.read, filter).await?;
+    let reader = reader(actor);
+    let total = repo::notifications::count(&db.read, reader, filter).await?;
     let offset = i64::from(page - 1) * i64::from(PER_PAGE);
-    let rows = repo::notifications::list(&db.read, filter, i64::from(PER_PAGE), offset).await?;
+    let rows =
+        repo::notifications::list(&db.read, reader, filter, i64::from(PER_PAGE), offset).await?;
     Ok(Page {
         items: rows.into_iter().map(NotificationView::from).collect(),
         total,
@@ -383,21 +405,22 @@ pub async fn list(db: &Db, tab: Tab, page: u32) -> anyhow::Result<Page<Notificat
     })
 }
 
-/// How many notifications are unread.
-pub async fn unread_count(db: &Db) -> anyhow::Result<i64> {
-    repo::notifications::count(&db.read, Filter::Unread).await
+/// How many notifications `actor` sees are unread.
+pub async fn unread_count(db: &Db, actor: &User) -> anyhow::Result<i64> {
+    repo::notifications::count(&db.read, reader(actor), Filter::Unread).await
 }
 
-/// Mark one notification read; returns its link (`None` when it has none
-/// or does not exist).
-pub async fn mark_read(db: &Db, id: i64) -> anyhow::Result<Option<String>> {
-    let row = repo::notifications::mark_read(&db.write, id).await?;
+/// Mark one notification read; returns its link (`None` when it has none,
+/// does not exist or is not one `actor` sees, which is left unchanged).
+/// The read state is on the notification, shared by everyone who sees it.
+pub async fn mark_read(db: &Db, actor: &User, id: i64) -> anyhow::Result<Option<String>> {
+    let row = repo::notifications::mark_read(&db.write, reader(actor), id).await?;
     Ok(row.and_then(|row| NotificationView::from(row).link))
 }
 
-/// Mark every notification read; returns how many changed.
-pub async fn mark_all_read(db: &Db) -> anyhow::Result<u64> {
-    repo::notifications::mark_all_read(&db.write).await
+/// Mark every notification `actor` sees read; returns how many changed.
+pub async fn mark_all_read(db: &Db, actor: &User) -> anyhow::Result<u64> {
+    repo::notifications::mark_all_read(&db.write, reader(actor)).await
 }
 
 /// Delete notifications created before `cutoff`, with their deliveries.

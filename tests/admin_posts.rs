@@ -794,3 +794,125 @@ async fn editor_edits_and_purges_any_post() {
         Err(featherpost::services::ServiceError::NotFound)
     ));
 }
+
+#[tokio::test]
+async fn posts_list_shows_author_column_and_filter_for_editor() {
+    let app = app_with(&[]).await;
+    signed_in_as(&app, "author").await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let admin = author(&app).await;
+    let writer = member(&app, "author").await;
+    draft(&app, &admin, "Bài của quản trị").await;
+    draft(&app, &writer, "Bài của tác giả").await;
+    repo::users::set_disabled(&app.db.write, writer.id, true)
+        .await
+        .unwrap();
+
+    let body = list(&app, &cookie, "", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(body.contains("<h1>Bài viết</h1>"), "{body}");
+    assert!(body.contains(">Tác giả</th>"), "{body}");
+    assert!(
+        body.contains("<td class=\"cell-author\">Admin</td>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<td class=\"cell-author\">author</td>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<select id=\"author-filter\" name=\"author\""),
+        "{body}"
+    );
+    assert!(
+        body.contains("<option value=\"\" selected>Mọi tác giả</option>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<option value=\"mine\">Bài của tôi</option>"),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!("<option value=\"{}\">Admin</option>", admin.id)),
+        "{body}"
+    );
+    assert!(
+        body.contains(&format!(
+            "<option value=\"{}\">author (đã khoá)</option>",
+            writer.id
+        )),
+        "{body}"
+    );
+    // The filter is kept by the tabs, the search and the pager.
+    let body = list(&app, &cookie, "?author=mine", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(body.contains("<option value=\"mine\" selected>"), "{body}");
+    assert!(body.contains("?status=trash&amp;author=mine\""), "{body}");
+    assert!(
+        body.contains("<input type=\"hidden\" name=\"author\" value=\"mine\">"),
+        "{body}"
+    );
+    for i in 0..21 {
+        draft(&app, &admin, &format!("Thêm {i}")).await;
+    }
+    let body = list(
+        &app,
+        &cookie,
+        &format!("?author={}", admin.id),
+        &[("accept-language", b"vi")],
+    )
+    .await
+    .2;
+    assert!(
+        body.contains(&format!("?page=2&amp;author={}\"", admin.id)),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn author_list_titled_mine_without_html_tab() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let me = member(&app, "author").await;
+    let gone = draft(&app, &me, "Bài của tôi").await;
+    posts::trash(&app.db, &me, gone).await.unwrap();
+    draft(&app, &me, "Bài còn lại").await;
+    let body = list(&app, &cookie, "", &[("accept-language", b"vi")])
+        .await
+        .2;
+    assert!(body.contains("<h1>Bài viết của tôi</h1>"), "{body}");
+    assert!(!body.contains(">Tác giả</th>"), "{body}");
+    assert!(!body.contains("cell-author"), "{body}");
+    assert!(!body.contains("name=\"author\""), "{body}");
+    assert!(!body.contains("Bài HTML"), "{body}");
+    assert!(
+        body.contains(
+            "Xóa sẽ chuyển vào Thùng rác; chỉ Biên tập viên và Quản trị viên xóa vĩnh viễn được."
+        ),
+        "{body}"
+    );
+    // In the trash an author restores but cannot delete for ever.
+    let body = list(
+        &app,
+        &cookie,
+        "?status=trash",
+        &[("accept-language", b"vi")],
+    )
+    .await
+    .2;
+    assert!(
+        body.contains(&format!("/admin/posts/{gone}/restore")),
+        "{body}"
+    );
+    assert!(
+        !body.contains(&format!("/admin/posts/{gone}/purge")),
+        "{body}"
+    );
+    // The English twin.
+    let body = list(&app, &cookie, "", &[("accept-language", b"en")])
+        .await
+        .2;
+    assert!(body.contains("<h1>My posts</h1>"), "{body}");
+}

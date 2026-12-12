@@ -16,6 +16,7 @@ use crate::error::AppError;
 use crate::security::permissions::Perm;
 use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, AuthorFilter, PostListItem};
+use crate::services::{access, accounts};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 use crate::web::middleware::require_perm;
 use axum::middleware::from_fn;
@@ -146,6 +147,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
         updated_date => updated_date,
         view_url => view_url,
         html => item.kind == "html",
+        author_name => item.author_name,
         // Built from a number: nothing to escape (minijinja would escape `/`).
         edit_url => Value::from_safe_string(edit_url),
     }
@@ -178,8 +180,17 @@ async fn preview(
     )))
 }
 
-/// A list URL for a tab, search text and page.
-fn list_url(status: &str, q: &str, page: u32) -> String {
+/// The `author` query value of a filter (`None` for everybody's posts).
+fn author_value(author: AuthorFilter) -> Option<String> {
+    match author {
+        AuthorFilter::Any => None,
+        AuthorFilter::Mine => Some("mine".to_string()),
+        AuthorFilter::User(id) => Some(id.to_string()),
+    }
+}
+
+/// A list URL for a tab, search text, page and author filter.
+fn list_url(status: &str, q: &str, page: u32, author: AuthorFilter) -> String {
     let mut pairs: Vec<(&str, String)> = Vec::new();
     if status != "all" {
         pairs.push(("status", status.to_string()));
@@ -189,6 +200,9 @@ fn list_url(status: &str, q: &str, page: u32) -> String {
     }
     if page > 1 {
         pairs.push(("page", page.to_string()));
+    }
+    if let Some(value) = author_value(author) {
+        pairs.push(("author", value));
     }
     let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
     if query.is_empty() {
@@ -221,7 +235,13 @@ async fn list(
         .unwrap_or(1)
         .max(1);
 
-    let author = author_filter(query.author.as_deref());
+    // Those who see only their own posts have no filter to keep.
+    let all_posts = access::can(&current.user, Perm::PostEditAny);
+    let author = if all_posts {
+        author_filter(query.author.as_deref())
+    } else {
+        AuthorFilter::Any
+    };
     let fetch = |page_no| {
         let (db, actor, q) = (&state.db, &current.user, &q);
         async move {
@@ -254,11 +274,40 @@ async fn list(
         .map(|(name, key, _)| {
             context! {
                 key => *key,
-                href => list_url(name, "", 1),
+                href => list_url(name, "", 1, author),
                 current => *name == status,
             }
         })
         .collect();
+
+    // The author filter's choices: everybody, mine, then each person.
+    let authors: Option<Vec<Value>> = if all_posts {
+        let people = accounts::post_authors(&state.db, &current.user).await?;
+        let locale = super::locale_for(&headers, Some(&current));
+        let selected = author_value(author).unwrap_or_default();
+        let mut choices = vec![
+            (String::new(), super::text(locale, "posts.author_any")),
+            ("mine".to_string(), super::text(locale, "posts.author_mine")),
+        ];
+        choices.extend(people.into_iter().map(|p| {
+            let label = if p.locked {
+                super::text(locale, "posts.author_locked").replace("{name}", &p.display_name)
+            } else {
+                p.display_name
+            };
+            (p.id.to_string(), label)
+        }));
+        Some(
+            choices
+                .into_iter()
+                .map(|(value, label)| {
+                    context! { selected => value == selected, value => value, label => label }
+                })
+                .collect(),
+        )
+    } else {
+        None
+    };
 
     let notice = query.notice.as_deref().and_then(trash::notice_key);
     let undo_id = match (query.notice.as_deref(), query.post.as_deref()) {
@@ -278,11 +327,13 @@ async fn list(
             status_tabs => tabs,
             status => status,
             q => &q,
+            authors => authors,
+            author => author_value(author),
             first => first,
             last => last,
             total => total,
-            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1)),
-            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1)),
+            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1, author)),
+            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1, author)),
         },
     };
     super::render_page(&state, &headers, page).await

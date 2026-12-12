@@ -396,6 +396,7 @@ pub struct StatusCounts {
 pub async fn status_counts(
     db: impl SqliteExecutor<'_>,
     month_start_utc: &str,
+    author_id: Option<i64>,
 ) -> anyhow::Result<StatusCounts> {
     Ok(sqlx::query_as(
         "SELECT \
@@ -407,20 +408,27 @@ pub async fn status_counts(
          MIN(CASE WHEN deleted_at IS NULL AND status = 'scheduled' THEN published_at END) \
              AS next_scheduled_at, \
          COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash \
-         FROM posts",
+         FROM posts WHERE (?2 IS NULL OR author_id = ?2)",
     )
     .bind(month_start_utc)
+    .bind(author_id)
     .fetch_one(db)
     .await?)
 }
 
-/// The most recently updated live posts, newest first.
-pub async fn recent(db: impl SqliteExecutor<'_>, limit: i64) -> anyhow::Result<Vec<PostListRow>> {
+/// The most recently updated live posts, newest first, optionally only
+/// one author's.
+pub async fn recent(
+    db: impl SqliteExecutor<'_>,
+    author_id: Option<i64>,
+    limit: i64,
+) -> anyhow::Result<Vec<PostListRow>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {LIST_COLUMNS} FROM posts WHERE deleted_at IS NULL \
-         ORDER BY updated_at DESC, id DESC LIMIT ?1"
+         AND (?2 IS NULL OR author_id = ?2) ORDER BY updated_at DESC, id DESC LIMIT ?1"
     )))
     .bind(limit)
+    .bind(author_id)
     .fetch_all(db)
     .await?)
 }

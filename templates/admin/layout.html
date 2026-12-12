@@ -1,13 +1,17 @@
 {% from "macros.html" import logo, icon, bell %}
 {#- Literal paths only: these hrefs are printed with |safe (minijinja escapes "/").
-    Never mark user data safe. -#}
+    Never mark user data safe. The third value says whether the account
+    may open the item (`can`, from `render_page`). -#}
+{#- `can` comes from `render_page`; nothing is offered without it. -#}
+{%- set can = can if can is defined else {"blog": false, "storage": false, "users": false} -%}
 {%- set sidebar = [
-  ["dashboard", "/admin"],
-  ["posts", "/admin/posts"],
-  ["media", "/admin/media"],
-  ["blog", "/admin/blog"],
-  ["storage", "/admin/storage"],
-  ["settings", "/admin/settings"],
+  ["dashboard", "/admin", true],
+  ["posts", "/admin/posts", true],
+  ["media", "/admin/media", true],
+  ["blog", "/admin/blog", can.blog],
+  ["storage", "/admin/storage", can.storage],
+  ["users", "/admin/users", can.users],
+  ["settings", "/admin/settings", true],
 ] -%}
 {#- Unread notifications, read once per page by `render_page`. -#}
 {%- set unread_count = unread if unread is defined else 0 -%}
@@ -33,14 +37,11 @@
 <div class="shell">
 <nav class="sidebar" aria-label="{{ t('admin.label') }}">
 <div class="brand">{{ logo(26) }}<strong>Featherpost</strong>{{ bell(unread_count, bell_current) }}</div>
-{%- for key, href in sidebar %}
-{%- if key == "settings" and user is defined and user and user.is_admin %}
-<a href="{{ '/admin/users'|safe }}"{% if active == "users" %} aria-current="page"{% endif %} class="nav-item">{{ icon("users") }}<span>{{ t("nav.users") }}</span></a>
-{%- endif %}
+{%- for key, href, shown in sidebar if shown %}
 <a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="nav-item">{{ icon(key) }}<span>{{ t("nav." ~ key) }}</span>{% if key == "storage" and storage_nav is defined and storage_nav %}<span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</a>
 {%- endfor %}
 {%- if user is defined and user %}
-<a class="account" href="{{ '/admin/settings/account'|safe }}"><span class="avatar">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span class="account-handle" title="@{{ user.username }}">@{{ user.username }}</span></span></a>
+<a class="account" href="{{ '/admin/settings/account'|safe }}"><span class="avatar">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span class="account-handle" title="@{{ user.username }}">@{{ user.username }}{% if user.role != "admin" %} · {{ t("role." ~ user.role) }}{% endif %}</span></span></a>
 {%- endif %}
 </nav>
 <header class="topbar">{{ logo(24) }}<strong>Featherpost</strong>{{ bell(unread_count, bell_current) }}</header>

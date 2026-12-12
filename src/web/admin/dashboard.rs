@@ -11,6 +11,8 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n;
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::storage::{self, Level};
 use crate::services::{dashboard, settings};
 use crate::web::extract::CurrentUser;
@@ -40,17 +42,31 @@ async fn show_dashboard(
     // The only place the dashboard reads the clock.
     let now = jiff::Timestamp::now();
     let snapshot = storage::cached(&state.storage_parts()).await;
-    let overview = dashboard::overview(&state.db, &site.timezone, now, snapshot.as_ref()).await?;
+    let overview = dashboard::overview(
+        &state.db,
+        &current.user,
+        &site.timezone,
+        now,
+        snapshot.as_ref(),
+    )
+    .await?;
     let locale = super::locale_for(&headers, Some(&current));
     // The other tiles still show when the backup status cannot be read.
-    let backup = match dashboard::backup_tile(&state.backup_parts(), now).await {
-        Ok(tile) => Some(super::backup::tile_context(
+    // Only those who manage backups see the tile.
+    let backup_tile = if access::can(&current.user, Perm::BackupManage) {
+        Some(dashboard::backup_tile(&state.backup_parts(), now).await)
+    } else {
+        None
+    };
+    let backup = match backup_tile {
+        None => None,
+        Some(Ok(tile)) => Some(super::backup::tile_context(
             locale,
             &site.timezone,
             &tile,
             now,
         )),
-        Err(err) => {
+        Some(Err(err)) => {
             tracing::warn!(?err, "cannot read the backup status");
             None
         }

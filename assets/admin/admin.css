@@ -1100,6 +1100,26 @@ button.button { cursor: pointer; font-family: inherit; }
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
 }
+/* The author filter (who see every post) and the search, side by side. */
+.list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.author-filter { display: flex; gap: 8px; margin: 0; }
+.author-filter.is-auto button[type=submit] { display: none; }
+.author-filter select {
+  height: 40px;
+  max-width: 220px;
+  padding-left: 12px;
+  border: 1px solid var(--button-border);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
 .search input {
   width: 260px;
   max-width: 100%;
@@ -1140,11 +1160,13 @@ button.button { cursor: pointer; font-family: inherit; }
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.cell-author,
 .cell-tags,
 .cell-updated {
   color: var(--muted);
   font-size: 13px;
 }
+.cell-author { white-space: nowrap; }
 .cell-updated { white-space: nowrap; }
 .chip {
   display: inline-block;
@@ -1233,6 +1255,8 @@ button.button { cursor: pointer; font-family: inherit; }
 @media (max-width: 640px) {
   .tabs { width: 100%; }
   .search, .search input { width: 100%; }
+  .list-filters, .author-filter { width: 100%; }
+  .author-filter select { flex: 1; max-width: none; min-width: 0; height: 44px; }
   .post-table, .post-table tbody { display: block; }
   .post-table thead { display: none; }
   .post-table tr {
@@ -1245,6 +1269,7 @@ button.button { cursor: pointer; font-family: inherit; }
   .post-table td { padding: 0; border: 0; }
   .cell-tags { grid-column: 1 / -1; }
   .cell-tags:empty { display: none; }
+  .cell-author { grid-column: 1 / -1; }
   .cell-status { grid-row: 2; }
   .cell-updated { grid-row: 2; justify-self: end; }
   .cell-actions {
@@ -1719,6 +1744,10 @@ button.button { cursor: pointer; font-family: inherit; }
   font-weight: 600;
 }
 .list-label .nav-level { margin-left: 6px; }
+/* Pending invites beside "Thành viên" in the phone menu. */
+.nav-count { background: var(--chip-bg); color: var(--chip-text); }
+/* Why the phone menu has fewer entries for editors and authors. */
+.more-note { margin: 0; font-size: 13px; text-align: center; }
 .recent { padding: 18px 20px; }
 .recent-head {
   display: flex;

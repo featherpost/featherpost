@@ -525,6 +525,7 @@ pub async fn finish(
         "cleanup.finished",
         severity,
         &params,
+        None,
         false,
         &Channels::default(),
     )

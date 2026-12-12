@@ -13,7 +13,7 @@ use sqlx::SqliteExecutor;
 use crate::db::{self, Db};
 use crate::render::i18n::{self, Locale};
 use crate::repo::{self, account_links::AccountLink, users::User};
-use crate::security::permissions::Role;
+use crate::security::permissions::{Perm, Role};
 use crate::security::{passwords, tokens};
 use crate::services::auth::{NewSession, valid_text, valid_username};
 use crate::services::senders::{SEND_TIMEOUT, Senders, redact};
@@ -686,6 +686,42 @@ pub async fn list(db: &Db, actor: &User, now: Timestamp) -> Result<Members, Serv
         })
         .collect();
     Ok(Members { people, invites })
+}
+
+/// How many invites are pending at `now` (admins only), for the phone
+/// menu's badge.
+pub async fn pending_invite_count(
+    db: &Db,
+    actor: &User,
+    now: Timestamp,
+) -> Result<i64, ServiceError> {
+    access::require_admin(actor)?;
+    Ok(repo::account_links::count_pending_invites(&db.read, &db::timestamp(now)).await?)
+}
+
+/// The people a post list can be filtered by (for those who see every
+/// post): id, display name and whether the account is locked, by name.
+pub async fn post_authors(db: &Db, actor: &User) -> Result<Vec<PostAuthor>, ServiceError> {
+    access::require(actor, Perm::PostEditAny)?;
+    let mut people: Vec<PostAuthor> = repo::users::list_all(&db.read)
+        .await?
+        .into_iter()
+        .map(|u| PostAuthor {
+            id: u.id,
+            display_name: u.display_name,
+            locked: u.disabled_at.is_some(),
+        })
+        .collect();
+    people.sort_by_key(|p| p.display_name.to_lowercase());
+    Ok(people)
+}
+
+/// One choice of the post list's author filter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostAuthor {
+    pub id: i64,
+    pub display_name: String,
+    pub locked: bool,
 }
 
 /// Delete used, revoked or expired links made more than [`LINK_KEEP`]

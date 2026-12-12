@@ -123,13 +123,18 @@ async fn list(
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
     let (tab_name, tab) = tab_named(query.tab.as_deref());
-    let mut result = notifications::list(&state.db, tab, page_number(query.page.as_deref()))
-        .await
-        .map_err(ServiceError::from)?;
+    let mut result = notifications::list(
+        &state.db,
+        &current.user,
+        tab,
+        page_number(query.page.as_deref()),
+    )
+    .await
+    .map_err(ServiceError::from)?;
     let pages = result.pages();
     // Past the end (after marking read on the last page of Unread): the last page.
     if result.page > pages {
-        result = notifications::list(&state.db, tab, pages)
+        result = notifications::list(&state.db, &current.user, tab, pages)
             .await
             .map_err(ServiceError::from)?;
     }
@@ -186,10 +191,11 @@ impl BackTo {
 /// is about, or go back to the list when it links nowhere.
 async fn read_one(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
     CsrfForm(back): CsrfForm<BackTo>,
 ) -> Result<Redirect, AppError> {
-    let link = notifications::mark_read(&state.db, id)
+    let link = notifications::mark_read(&state.db, &current.user, id)
         .await
         .map_err(ServiceError::from)?;
     Ok(Redirect::to(&link.unwrap_or_else(|| back.url())))
@@ -198,9 +204,10 @@ async fn read_one(
 /// `POST /admin/notifications/read-all`: back to the same tab.
 async fn read_all(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     CsrfForm(back): CsrfForm<BackTo>,
 ) -> Result<Redirect, AppError> {
-    notifications::mark_all_read(&state.db)
+    notifications::mark_all_read(&state.db, &current.user)
         .await
         .map_err(ServiceError::from)?;
     let (tab, _) = tab_named(back.tab.as_deref());
