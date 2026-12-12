@@ -58,6 +58,7 @@ mod tests {
             locale: None,
             color_mode: "system".to_string(),
             disabled_at: None,
+            last_login_at: None,
         }
     }
 

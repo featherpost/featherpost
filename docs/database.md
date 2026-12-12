@@ -257,6 +257,24 @@ INSERT INTO content_version VALUES (1, 0);
 -- Every write to a content table bumps the counter. Not counted: sessions,
 -- audit_log, notifications, notification_deliveries, cleanup_runs, backup_*.
 -- Then one AFTER INSERT, UPDATE and DELETE trigger per content table bumps content_version.seq (see below).
+
+-- 0014_users_invites.sql: last sign-in, invite and reset links, per-person notices.
+ALTER TABLE users ADD COLUMN last_login_at TEXT;           -- set by sign_in
+CREATE TABLE account_links (
+    id           INTEGER PRIMARY KEY,
+    kind         TEXT NOT NULL CHECK (kind IN ('invite', 'reset')),
+    token_hash   TEXT NOT NULL UNIQUE,                     -- SHA-256 hex
+    user_id      INTEGER REFERENCES users(id) ON DELETE CASCADE, -- reset: the account; invite: set when used
+    display_name TEXT,                                     -- invite only
+    role         TEXT CHECK (role IN ('admin', 'editor', 'author')), -- invite only
+    created_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    expires_at   TEXT NOT NULL,
+    used_at      TEXT,
+    revoked_at   TEXT
+) STRICT;
+ALTER TABLE notifications ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+-- users_content_update is recreated as AFTER UPDATE OF every users column except last_login_at.
 ```
 
 `notifications` (0011) are shown in the admin; their text is rendered at view time from `kind` + `params` in the reader's language (emails and Telegram messages use the site language). `severity` is `info`, `warning` or `critical`. `notification_deliveries` is the outbox for email and Telegram: one row per channel, `pending` until `sent` or `failed`, retried at `next_try_at`; `last_error` never holds a password or a token. `cleanup_runs` records each run of a storage cleanup tool (`items` is the JSON array of the IDs or paths confirmed); the partial unique index `cleanup_runs_one_running` allows one `running` row app-wide. `media.recompressed_at` (0011) is set when the recompress tool rewrote the file.
@@ -275,7 +293,7 @@ Backups (0012 and 0013; [decisions](decisions.md) 79 to 93):
 - `backup_objects`: the remote objects this blog wrote and has not deleted (`snapshot`, `manifest`, `pack`), named relative to the backup root (`packs/<stamp>-<n>.zip.age`); `remote_id` is the Drive file id (NULL for S3). `chain` is `<destination>:<place>:<key_id>:<stamp the chain started>`, where `<place>` is the first 12 hex digits of a SHA-256 of where the backups go (the Drive folder id; the S3 endpoint, bucket and prefix). A new place starts a new chain, and the successful run that starts it forgets the rows of earlier places (the objects stay there, untouched), so the size, the count of backups kept and retention only see the current place. `unreadable = 1` marks a manifest whose content is unknown because it was made with another passphrase (retention keeps the packs it might need).
 - `backup_manifest_packs`: the packs each kept backup needs; retention deletes a pack only when no kept manifest references it.
 - `backup_files`: the files already sent in the current chain (`path` relative to `DATA_DIR`, `size`, `mtime_ns`, the pack that holds it). A file is sent again when its size or mtime differs; the table is emptied when the chain changes and rebuilt by `fpost restore`.
-- `content_version` holds one counter. Insert, update and delete triggers bump it on `users`, `posts`, `post_revisions`, `tags`, `post_tags`, `site_images`, `themes`, `html_page_versions`, `media`, `post_media` and `settings`, except the `settings` keys `storage_snapshot`, `alert_disk_*`, `update_*` and `backup_*`. `sessions`, `audit_log`, `notifications`, `notification_deliveries`, `cleanup_runs` and the `backup_*` tables are not counted. A scheduled backup is skipped when the counter equals `backup_last_seq` and the chain key is unchanged. The storage cleanup runner bumps it itself, because deleting orphan files changes no row. A new setting that the app rewrites on its own must be added to the exclusion list in a new migration.
+- `content_version` holds one counter. Insert, update and delete triggers bump it on `users`, `posts`, `post_revisions`, `tags`, `post_tags`, `site_images`, `themes`, `html_page_versions`, `media`, `post_media` and `settings`, except the `settings` keys `storage_snapshot`, `alert_disk_*`, `update_*` and `backup_*`. `sessions`, `audit_log`, `notifications`, `notification_deliveries`, `cleanup_runs` and the `backup_*` tables are not counted. Updates of `users` count only when a column other than `last_login_at` changes (0014 recreated `users_content_update` as `AFTER UPDATE OF ...`), so signing in does not trigger a backup. A scheduled backup is skipped when the counter equals `backup_last_seq` and the chain key is unchanged. The storage cleanup runner bumps it itself, because deleting orphan files changes no row. A new setting that the app rewrites on its own must be added to the exclusion list in a new migration.
 - Settings keys: `backup_destination` (`drive` or `s3`; empty means none chosen), `backup_every_hours` (1, 6, 12, 24; default 6), `backup_start` (`HH:MM` in the site time zone; default 03:00), `backup_keep` (7, 14, 30, 60, 90; default 14), and the state the app keeps: `backup_last_seq`, `backup_chain`, `backup_key_id`, `backup_last_success_at`, `backup_last_good_at` (success or skip), `backup_last_scheduled_at`, `backup_last_check_at`, `backup_last_check_ok`, `backup_stale_notified`, `backup_configured_at`, `backup_unset_notified`.
 - The Google Drive refresh token is not in the database: it is in `DATA_DIR/secrets/drive.json`.
 - The snapshot that is uploaded has `sessions` and `notification_deliveries` emptied (with `secure_delete` on), so a restored blog signs everyone out and holds no delivery errors.
@@ -299,7 +317,7 @@ settings · fonts · notifications · posts_fts (FTS5)
 
 | Table | Key columns | Notes |
 |-------|-------------|-------|
-| `users` (impl. in 0002) | see §4 | `password_hash` NULL = Google sign-in only |
+| `users` (impl. in 0002, 0014) | see §4; 0014 adds `last_login_at` (set at sign-in) | `password_hash` NULL = Google sign-in only |
 | `user_identities` | `user_id`, `provider`, `subject`, `email`, `last_login_at`; UNIQUE(`provider`,`subject`) | `subject` is the stable OIDC `sub` |
 | `sessions` (impl. in 0002) | see §4 | host-only cookie on the admin host |
 | `posts` (impl. in 0003) | `kind` (`text`/`html`), `slug` UNIQUE, `title`, `summary`, `status` (`draft`/`scheduled`/`published`), `published_at`, `author_id`, `cover_media_id`, `display_mode` (`embedded`/`fullscreen`), `current_revision_id`, `current_html_version_id`, `deleted_at` | partial index on `(status, published_at DESC) WHERE deleted_at IS NULL`. `id` is `AUTOINCREMENT` so a purged post's ID is never reused (audit rows name posts by ID). `slug` is NULL while a draft has no title. `cover_media_id` (v0.3) is added by 0010; `display_mode` (default `embedded`) and `current_html_version_id` (HTML posts, no foreign key, kept by services) by 0008. `current_revision_id` has no foreign key (circular); services keep it. `published_at`: now on first publish, the chosen time on schedule, kept on unpublish (a republish keeps the original date), NULL on unschedule, unchanged by edits |
@@ -311,7 +329,8 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
 | `themes` (impl. in 0007) | `name`, `version` (UNIQUE together), `size_bytes`, `file_count`, `sha256` (of the zip), `installed_at`, `installed_by` | one row per uploaded version, files under `DATA_DIR/themes/<name>/<version>/`; the built-in `default` theme has no row; rows are never edited, only deleted (not the active one) |
 | `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `font_heading`, `font_body` (a catalog family name; unset means the theme's own font), `font_scale` (`small` 0.9375, `large` 1.125; unset means `normal`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage_snapshot` (JSON, see §4), `alert_disk_level`, `alert_disk_sent_at` and `alert_disk_external` (the last disk level notified, when, and whether that notice went to email or Telegram: `"1"`/`"0"`), `alert_email_enabled`, `alert_email_to`, `alert_telegram_enabled`, `alert_telegram_chat`, `alert_telegram_thread` (where alerts go), `update_check`, `update_latest` (JSON `{version, url, checked_at, error}`), `backup_*` (destination, schedule, retention and the backup state, see §4), `auth.google.*` |
-| `notifications` (impl. in 0011) | see §4 | `notification_deliveries` holds the email/Telegram sends |
+| `notifications` (impl. in 0011, 0014) | see §4; 0014 adds `user_id` (NULL: for administrators; set: for that person, deleted with the account) | `notification_deliveries` holds the email/Telegram sends |
+| `account_links` (impl. in 0014) | `kind` (`invite`/`reset`), `token_hash` UNIQUE (SHA-256 hex, never the token), `user_id` (reset: the account; invite: set when used), `display_name` and `role` (invite only), `created_by`, `created_at`, `expires_at`, `used_at`, `revoked_at` | invite valid 48 hours, reset 1 hour; used, revoked or expired rows older than 90 days are deleted by the hourly maintenance job |
 | `cleanup_runs` (impl. in 0011) | see §4 | one `running` row at a time |
 | `audit_log` | `user_id`, `action`, `target`, `detail` (JSON) | every state-changing admin action |
 | `posts_fts` (impl. in 0003) | FTS5 over title, summary, body; `tokenize='unicode61 remove_diacritics 2'` | accent-insensitive search (Vietnamese included); `rowid` = `posts.id`; indexes every post, public search joins `posts` to filter. `đ`/`Đ` are folded to `d` before indexing and matching, because `remove_diacritics` does not fold them |

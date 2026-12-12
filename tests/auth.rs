@@ -966,3 +966,54 @@ async fn username_change_needs_password_and_a_free_name() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Wrong username or password."));
 }
+
+async fn content_seq(app: &TestApp) -> i64 {
+    sqlx::query_scalar("SELECT seq FROM content_version WHERE id = 1")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn sign_in_records_last_login() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let before = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(before.last_login_at.is_none());
+    featherpost::services::auth::sign_in(&app.db, USERNAME, PASSWORD, None)
+        .await
+        .unwrap();
+    let after = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(after.last_login_at.is_some());
+}
+
+#[tokio::test]
+async fn sign_in_does_not_bump_content_version() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let before = content_seq(&app).await;
+    featherpost::services::auth::sign_in(&app.db, USERNAME, PASSWORD, None)
+        .await
+        .unwrap();
+    assert_eq!(content_seq(&app).await, before);
+}
+
+#[tokio::test]
+async fn profile_change_bumps_content_version() {
+    let app = app_with(&[]).await;
+    with_admin(&app).await;
+    let session = featherpost::services::auth::sign_in(&app.db, USERNAME, PASSWORD, None)
+        .await
+        .unwrap();
+    let before = content_seq(&app).await;
+    featherpost::services::users::change_username(&app.db, session.user_id, PASSWORD, "renamed")
+        .await
+        .unwrap();
+    assert!(content_seq(&app).await > before);
+}

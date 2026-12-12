@@ -1606,6 +1606,7 @@ mod tests {
                     locale: None,
                     color_mode: "system".into(),
                     disabled_at: None,
+                    last_login_at: None,
                 };
                 create(
                     &parts,

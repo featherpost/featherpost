@@ -85,6 +85,7 @@ pub async fn sign_in(
     let now = crate::db::timestamp(jiff::Timestamp::now());
     repo::sessions::delete_expired(&mut *tx, &now).await?;
     repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
+    repo::users::set_last_login(&mut *tx, user_id, &now).await?;
     repo::audit::insert(
         &mut *tx,
         Some(user_id),
