@@ -35,7 +35,7 @@ pub struct AlertsInput<'a> {
 
 /// `local@domain`: one `@`, both sides non-empty, no spaces or characters
 /// that would make it more than one address.
-fn valid_email(address: &str) -> bool {
+pub(crate) fn valid_email(address: &str) -> bool {
     let Some((local, domain)) = address.split_once('@') else {
         return false;
     };

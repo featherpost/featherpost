@@ -64,6 +64,36 @@ pub async fn find_by_hash(
         .await?)
 }
 
+/// The link with this ID, whatever its state.
+pub async fn find_by_id(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+) -> anyhow::Result<Option<AccountLink>> {
+    let sql = format!("SELECT {COLUMNS} FROM account_links WHERE id = ?");
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(id)
+        .fetch_optional(db)
+        .await?)
+}
+
+/// Revoke at `now` every unused, unrevoked reset link for this account;
+/// returns the number of rows revoked.
+pub async fn revoke_resets_for(
+    db: impl SqliteExecutor<'_>,
+    user_id: i64,
+    now: &str,
+) -> anyhow::Result<u64> {
+    let done = sqlx::query(
+        "UPDATE account_links SET revoked_at = ? \
+         WHERE kind = 'reset' AND user_id = ? AND used_at IS NULL AND revoked_at IS NULL",
+    )
+    .bind(now)
+    .bind(user_id)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 /// Mark the link used at `now`, and record the account it created
 /// (`user_id`, for an invite). Returns whether a live row was updated, so a
 /// second use of the same link fails.

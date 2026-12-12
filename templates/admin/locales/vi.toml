@@ -855,6 +855,12 @@
 "backup.error.integrity" = "Bản sao bị hỏng hoặc không đọc được"
 "notif.out_subject" = "[{site}] {text}"
 "notif.out_open" = "Mở trong trang quản trị: {url}"
+"error.link_email" = "Nhập một địa chỉ email dạng ten@mien."
+"error.link_email_failed" = "Chưa gửi được email. Hãy copy link và gửi theo cách khác."
+"members.email_invite_subject" = "[{site}] {name} mời bạn viết bài"
+"members.email_invite_body" = "{name} mời bạn tham gia {site}.\n\nMở link sau để tự chọn tên đăng nhập và mật khẩu. Link chỉ dùng được một lần và hết hạn sau 48 giờ:\n{url}"
+"members.email_reset_subject" = "[{site}] Đặt lại mật khẩu"
+"members.email_reset_body" = "{name} đã tạo link đặt lại mật khẩu cho tài khoản của bạn trên {site}.\n\nMở link sau để đặt mật khẩu mới. Link chỉ dùng được một lần và hết hạn sau 1 giờ:\n{url}"
 
 # Storage page and cleanup tools
 "storage.measuring" = "Đang đo…"

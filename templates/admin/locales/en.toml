@@ -855,6 +855,12 @@
 "backup.error.integrity" = "The backup is damaged or unreadable"
 "notif.out_subject" = "[{site}] {text}"
 "notif.out_open" = "Open in the admin: {url}"
+"error.link_email" = "Enter one email address as name@domain."
+"error.link_email_failed" = "The email could not be sent. Copy the link and send it another way."
+"members.email_invite_subject" = "[{site}] {name} invites you to write"
+"members.email_invite_body" = "{name} invites you to join {site}.\n\nOpen this link to choose your username and password. It works once and expires in 48 hours:\n{url}"
+"members.email_reset_subject" = "[{site}] Reset your password"
+"members.email_reset_body" = "{name} made a password reset link for your account on {site}.\n\nOpen this link to set a new password. It works once and expires in 1 hour:\n{url}"
 
 # Storage page and cleanup tools
 "storage.measuring" = "Measuring…"

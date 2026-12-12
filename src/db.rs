@@ -101,6 +101,15 @@ async fn backup_before_migrations(pool: &SqlitePool, backup_dir: &Path) -> anyho
 }
 
 impl Db {
+    /// A write transaction that takes SQLite's write lock at once
+    /// (`BEGIN IMMEDIATE`), so a count read inside it cannot change before
+    /// the transaction commits.
+    pub async fn begin_immediate(
+        &self,
+    ) -> anyhow::Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        Ok(self.write.begin_with("BEGIN IMMEDIATE").await?)
+    }
+
     /// Cheap liveness check used by `/healthz`.
     pub async fn ping(&self) -> anyhow::Result<()> {
         sqlx::query_scalar::<_, i64>("SELECT 1")

@@ -496,7 +496,7 @@ async fn create_admin(database: &db::Db, username: &str, name: Option<&str>) -> 
         Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
         Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
         Err(ServiceError::OtherAdminExists(existing)) => bail!(
-            "an administrator already exists ({existing}); run create-admin with that username to reset its password"
+            "an account already exists ({existing}); invite more people from the admin's Thành viên (Members) screen, or run create-admin with an existing username to reset its password"
         ),
         Err(err) => return Err(err.into()),
     }
