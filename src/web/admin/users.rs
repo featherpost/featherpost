@@ -127,6 +127,17 @@ struct InviteForm {
 struct RoleForm {
     #[serde(default)]
     role: String,
+    /// `1` on the second submit, from the question; without it the role
+    /// is not saved and the person's sheet asks once more.
+    #[serde(default)]
+    confirm: String,
+}
+
+/// The question a person's sheet asks before an account action.
+enum Question {
+    None,
+    Lock,
+    Role(Role),
 }
 
 #[derive(Deserialize)]
@@ -266,8 +277,27 @@ async fn person(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
+    let question = match query.confirm.as_deref() {
+        Some("lock") => Question::Lock,
+        _ => Question::None,
+    };
+    let html = person_sheet(&state, &headers, &current, &csrf.value, id, question).await?;
+    Ok(csrf.attach(html.into_response()))
+}
+
+/// The sheet of person `id`, asking `question` when it applies to them
+/// (never for your own account, the last administrator, or a lock of a
+/// locked account); `None` for an unknown id.
+async fn person_sheet(
+    state: &AppState,
+    headers: &HeaderMap,
+    current: &CurrentUser,
+    csrf: &str,
+    id: i64,
+    question: Question,
+) -> Result<Html<String>, AppError> {
     let now = Timestamp::now();
-    let locale = locale_for(&headers, Some(&current));
+    let locale = locale_for(headers, Some(current));
     let members = accounts::list(&state.db, &current.user, now).await?;
     let member = members
         .people
@@ -276,27 +306,32 @@ async fn person(
         .ok_or(AppError::NotFound)?;
     let facts = accounts::person_facts(&state.db, &current.user, id).await?;
     let site = services::settings::site(&state.db).await?;
-    let confirm_lock = query.confirm.as_deref() == Some("lock")
-        && !member.locked
-        && !member.is_self
-        && !member.is_last_admin;
+    let changeable = !member.is_self && !member.is_last_admin;
+    let confirm_lock = matches!(question, Question::Lock) && changeable && !member.locked;
+    let confirm_role = match question {
+        Question::Role(role) if changeable && role != member.role => Some(context! {
+            code => role.code(),
+            name_key => role_key(role),
+        }),
+        _ => None,
+    };
     let extra = context! {
         person => person_value(locale, member, now),
         joined => local_date(locale, &site.timezone, &facts.joined_at),
         post_count => facts.post_count,
         confirm_lock => confirm_lock,
+        confirm_role => confirm_role,
     };
-    let html = members_page_of(
-        &state,
-        &headers,
-        &current,
-        &csrf.value,
+    members_page_of(
+        state,
+        headers,
+        current,
+        csrf,
         "users_person.html",
         &members,
         extra,
     )
-    .await?;
-    Ok(csrf.attach(html.into_response()))
+    .await
 }
 
 /// The invite dialog over the list, with what was typed and the problem.
@@ -591,13 +626,34 @@ fn refused(err: ServiceError) -> Result<Response, AppError> {
     }
 }
 
+/// Change someone's role in two submits: the first (from the sheet or the
+/// list) shows the person's sheet asking once more, naming the new role;
+/// the second (`confirm=1`, from that question) saves. When there is
+/// nothing to ask (your own account, the last administrator, the same
+/// role) the first submit goes straight to the service, which refuses or
+/// does nothing.
 async fn change_role(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
     CsrfForm(form): CsrfForm<RoleForm>,
 ) -> Result<Response, AppError> {
     let role = chosen_role(&form.role).ok_or(AppError::BadRequest)?;
+    if form.confirm != "1" {
+        let members = accounts::list(&state.db, &current.user, Timestamp::now()).await?;
+        let member = members
+            .people
+            .iter()
+            .find(|m| m.id == id)
+            .ok_or(AppError::NotFound)?;
+        if !member.is_self && !member.is_last_admin && member.role != role {
+            let question = Question::Role(role);
+            let html = person_sheet(&state, &headers, &current, &csrf.value, id, question).await?;
+            return Ok(csrf.attach(html.into_response()));
+        }
+    }
     match accounts::change_role(&state.db, &current.user, id, role).await {
         Ok(()) => Ok(done("role")),
         Err(err) => refused(err),

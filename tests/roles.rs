@@ -231,7 +231,7 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/users/invites/{id}/revoke", "/admin/users/invites/{invite2}/revoke", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/email", "/admin/users/invites/{invite3}/email", Form("token={invite3_token}&to=a%40example.com"), [OK, GONE, GONE, SEE]),
     row("GET", "/admin/users/{id}", "/admin/users/{user}", Nothing, [OK, GONE, GONE, SEE]),
-    row("POST", "/admin/users/{id}/role", "/admin/users/{user}/role", Form("role=editor"), [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/users/{id}/role", "/admin/users/{user}/role", Form("role=editor&confirm=1"), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/{id}/sessions", "/admin/users/{user}/sessions", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/{id}/reset-link/email", "/admin/users/{user}/reset-link/email", Form("token={reset_token}&to=a%40example.com"), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/{id}/reset-link", "/admin/users/{user}/reset-link", Form(""), [OK, GONE, GONE, SEE]),

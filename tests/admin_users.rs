@@ -556,13 +556,38 @@ async fn role_lock_and_unlock_from_the_page() {
     let admin = signed_in(&app).await;
     let target = user_named(&app, "editor@example.com").await;
 
-    let (status, headers, _) = post_as(
-        &app,
-        &format!("/admin/users/{}/role", target.id),
-        &admin,
-        "role=author",
-    )
-    .await;
+    // The first submit only asks, naming the new role.
+    let role_path = format!("/admin/users/{}/role", target.id);
+    let (status, _, ask) = post_as(&app, &role_path, &admin, "role=author").await;
+    assert_eq!(status, StatusCode::OK, "{ask}");
+    assert!(
+        ask.contains("Đổi vai trò của editor thành Tác giả?"),
+        "{ask}"
+    );
+    let confirm_form = format!(
+        r#"<form class="sheet-confirm-form" method="post" action="/admin/users/{}/role">"#,
+        target.id
+    );
+    assert!(ask.contains(&confirm_form), "{ask}");
+    assert!(
+        ask.contains(r#"<input type="hidden" name="role" value="author">"#),
+        "{ask}"
+    );
+    assert!(
+        ask.contains(r#"<input type="hidden" name="confirm" value="1">"#),
+        "{ask}"
+    );
+    assert!(
+        ask.contains(&format!(r#"href="/admin/users/{}">Huỷ</a>"#, target.id)),
+        "{ask}"
+    );
+    assert!(!ask.contains(r#"id="person-role""#), "{ask}");
+    assert_eq!(user_named(&app, "editor@example.com").await.role, "editor");
+    let (status, _, _) = get_as(&app, "/admin", &editor).await;
+    assert_eq!(status, StatusCode::OK, "asking signs nobody out");
+
+    // The second submit saves.
+    let (status, headers, _) = post_as(&app, &role_path, &admin, "role=author&confirm=1").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     let (_, _, page) = get_as(&app, &headers["location"], &admin).await;
     assert!(page.contains("Đã lưu vai trò"), "{page}");
@@ -604,7 +629,7 @@ async fn role_lock_and_unlock_from_the_page() {
     assert!(sheet.contains("Lưu vai trò"), "{sheet}");
     assert!(sheet.contains("Tạo link đặt lại mật khẩu"), "{sheet}");
     assert!(
-        sheet.contains("Đổi vai trò hoặc khoá sẽ đăng xuất"),
+        sheet.contains("Đổi vai trò hoặc khoá sẽ hỏi lại một lần, rồi đăng xuất"),
         "{sheet}"
     );
 }
@@ -748,9 +773,22 @@ async fn own_account_cannot_be_changed_and_the_last_admin_is_marked() {
     assert!(page.contains(r#"role="alert""#), "{page}");
     assert!(admin_user(&app).await.disabled_at.is_none());
 
+    // Your own role: no question to ask, refused asked or confirmed.
+    let own_role = format!("/admin/users/{}/role", me.id);
+    for body in ["role=editor", "role=editor&confirm=1"] {
+        let (status, headers, page) = post_as(&app, &own_role, &admin, body).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}: {page}");
+        assert_eq!(headers["location"], "/admin/users?error=self", "{body}");
+    }
+    assert_eq!(admin_user(&app).await.role, "admin");
+
     // An unknown person is the admin 404.
     let (status, _, _) = post_as(&app, "/admin/users/9999/lock", &admin, "").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    for body in ["role=editor", "role=editor&confirm=1"] {
+        let (status, _, _) = post_as(&app, "/admin/users/9999/role", &admin, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
 }
 
 #[tokio::test]

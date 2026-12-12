@@ -15,7 +15,7 @@
 <span class="member-meta">@{{ person.username }} · {{ t("members.joined", date=joined) }} · {{ t("members.post_count_one" if post_count == 1 else "members.post_count", n=post_count) }}</span>
 </span>
 </div>
-{%- if person.can_change and not confirm_lock %}
+{%- if person.can_change and not confirm_lock and not confirm_role %}
 <form id="person-role" method="post" action="/admin/users/{{ person.id }}/role">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="mode-choices">
@@ -28,7 +28,21 @@
 {%- else %}
 <p class="member-role"><strong>{{ t(person.role_key) }}</strong>{% if person.is_last_admin %}<span class="hint">{{ t("members.only_admin") }}</span>{% endif %}</p>
 {%- endif %}
-{%- if person.locked %}
+{%- if confirm_role %}
+<div class="sheet-confirm" role="group" aria-labelledby="role-question">
+<p id="role-question"><strong>{{ t("members.role_question", name=person.display_name, role=t(confirm_role.name_key)) }}</strong></p>
+<p class="hint">{{ t("members.role_question_text", name=person.display_name) }}</p>
+<div class="purge-actions">
+<a class="button" href="/admin/users/{{ person.id }}">{{ t("members.cancel") }}</a>
+<form class="sheet-confirm-form" method="post" action="/admin/users/{{ person.id }}/role">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="role" value="{{ confirm_role.code }}">
+<input type="hidden" name="confirm" value="1">
+<button class="button button-primary" type="submit">{{ t("members.change_role") }}</button>
+</form>
+</div>
+</div>
+{%- elif person.locked %}
 <form method="post" action="/admin/users/{{ person.id }}/unlock">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button button-block" type="submit">{{ t("members.unlock") }}</button>
@@ -57,11 +71,11 @@
 </form>
 <a class="list-item row-menu-item action-danger" href="/admin/users/{{ person.id }}?confirm=lock">{{ t("members.lock") }}</a>
 </div>
-<p class="hint">{{ t("members.menu_note", name=person.display_name) }}</p>
+<p class="hint">{{ t("members.sheet_note", name=person.display_name) }}</p>
 {%- endif %}
 <div class="dialog-actions">
 <a class="button" href="/admin/users">{{ t("members.close") }}</a>
-{%- if person.can_change and not confirm_lock %}
+{%- if person.can_change and not confirm_lock and not confirm_role %}
 <button class="button button-primary" type="submit" form="person-role">{{ t("members.save_role") }}</button>
 {%- endif %}
 </div>
