@@ -11,10 +11,11 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
 use crate::security::passwords::PasswordProblem;
+use crate::security::permissions::Perm;
 use crate::services::ServiceError;
 use crate::web::extract::CurrentUser;
 use crate::web::middleware::{
-    clear_page_cache, no_store, require_admin_layer, require_same_origin, require_session,
+    clear_page_cache, no_store, require_perm, require_same_origin, require_session,
 };
 
 mod assets;
@@ -43,18 +44,19 @@ pub(crate) use posts::public_base;
 /// handler set its own), in every mode.
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
 pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
-    // Administrators only; refused with the admin 404 page. Add a new
-    // admin-only router here.
-    let admin_only = Router::new()
-        .merge(settings::admin_routes())
-        .merge(backup::routes())
-        .merge(export::routes())
-        .merge(blog::routes())
-        .merge(themes::routes())
-        .merge(storage::routes())
-        .route_layer(from_fn(require_admin_layer));
+    // The routers only some roles reach, each behind its permission and
+    // refused with the admin 404 page. Mount a new one here; Task 7's users
+    // routes go here with `Perm::UserManage`.
+    let gated = Router::new()
+        .merge(gate(settings::admin_routes(), Perm::SettingsManage))
+        .merge(gate(settings::backup_routes(), Perm::BackupManage))
+        .merge(gate(backup::routes(), Perm::BackupManage))
+        .merge(gate(export::routes(), Perm::ExportDownload))
+        .merge(gate(blog::routes(), Perm::BlogManage))
+        .merge(gate(themes::routes(), Perm::BlogManage))
+        .merge(gate(storage::routes(), Perm::StorageManage));
     let protected = Router::new()
-        .merge(admin_only)
+        .merge(gated)
         .merge(dashboard::routes())
         .merge(more::routes())
         .merge(notifications::routes())
@@ -96,6 +98,11 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         // The admin policy (a handler's own, like the editor's, or the
         // default) with scripts limited to the admin assets path.
         .layer(from_fn_with_state(state.clone(), csp::apply))
+}
+
+/// `router` behind the permission check.
+fn gate(router: Router<AppState>, perm: Perm) -> Router<AppState> {
+    router.route_layer(from_fn(move |req, next| require_perm(perm, req, next)))
 }
 
 /// What one admin page needs to render.

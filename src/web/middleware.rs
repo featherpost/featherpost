@@ -7,7 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use crate::app::AppState;
-use crate::security::permissions::Role;
+use crate::security::permissions::Perm;
 use crate::services;
 use crate::web::cookies;
 use crate::web::extract::CurrentUser;
@@ -107,25 +107,21 @@ pub(crate) async fn require_session(
     Redirect::to(&format!("/admin/login?next={}", percent_encode(&target))).into_response()
 }
 
-/// Answer the admin 404 page unless the signed-in account holds `role`.
-/// Runs after [`require_session`] (it reads the [`CurrentUser`] that
-/// puts into the request) and before any extractor reads the body, so a
-/// refused upload never takes the upload slot.
-pub(crate) async fn require_role(role: Role, req: Request, next: Next) -> Response {
+/// Answer the admin 404 page unless the signed-in account holds `perm`
+/// (the same table as `services::access::can`). Runs after
+/// [`require_session`], which puts the [`CurrentUser`] into the request;
+/// without one it refuses. It runs before any extractor reads the body, so
+/// a refused upload never takes the upload slot.
+pub(crate) async fn require_perm(perm: Perm, req: Request, next: Next) -> Response {
     let allowed = req
         .extensions()
         .get::<CurrentUser>()
-        .is_some_and(|c| services::access::role(&c.user) == role);
+        .is_some_and(|c| services::access::can(&c.user, perm));
     if allowed {
         next.run(req).await
     } else {
         crate::error::AppError::NotFound.into_response()
     }
-}
-
-/// [`require_role`] for administrators, in the shape `from_fn` takes.
-pub(crate) async fn require_admin_layer(req: Request, next: Next) -> Response {
-    require_role(Role::Admin, req, next).await
 }
 
 /// Path and query of a same-origin `Referer`.

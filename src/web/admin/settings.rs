@@ -16,6 +16,7 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
+use crate::security::permissions::Perm;
 use crate::services::{self, ServiceError};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
@@ -42,8 +43,7 @@ pub(crate) fn routes() -> Router<AppState> {
         )
 }
 
-/// The sections only an administrator reaches; the caller puts the
-/// admin-only layer on them.
+/// Alerts and System; the caller gates them by `SettingsManage`.
 pub(crate) fn admin_routes() -> Router<AppState> {
     Router::new()
         // Its form posts to the section's own address.
@@ -52,8 +52,12 @@ pub(crate) fn admin_routes() -> Router<AppState> {
             "/admin/settings/alerts/test",
             get(to_alerts).post(send_test_alert),
         )
-        .route("/admin/settings/backup", get(show_backup).post(save_backup))
         .route("/admin/settings/system", get(show_system).post(save_system))
+}
+
+/// Settings › Backup, gated by `BackupManage` like the rest of the backup routes.
+pub(crate) fn backup_routes() -> Router<AppState> {
+    Router::new().route("/admin/settings/backup", get(show_backup).post(save_backup))
 }
 
 /// The sections, in menu order; the first one is shown on the index.
@@ -85,9 +89,13 @@ impl Section {
         }
     }
 
-    /// Whether only administrators open the section.
-    fn admin_only(self) -> bool {
-        !matches!(self, Section::Account | Section::Appearance)
+    /// What a user needs to open the section (`None`: every account).
+    fn perm(self) -> Option<Perm> {
+        match self {
+            Section::Account | Section::Appearance => None,
+            Section::Alerts | Section::System => Some(Perm::SettingsManage),
+            Section::Backup => Some(Perm::BackupManage),
+        }
     }
 
     fn from_id(id: &str) -> Option<Section> {
@@ -230,8 +238,8 @@ async fn show_section(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let section = Section::from_id(&id).ok_or(AppError::NotFound)?;
-    if section.admin_only() {
-        services::access::require_admin(&current.user)?;
+    if let Some(perm) = section.perm() {
+        services::access::require(&current.user, perm)?;
     }
     let messages = saved_messages(&query);
     render(

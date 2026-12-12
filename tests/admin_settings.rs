@@ -954,3 +954,19 @@ async fn editor_cannot_open_admin_only_pages() {
         }
     }
 }
+
+#[tokio::test]
+async fn editor_cannot_post_admin_only_forms() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let body = format!("_csrf={CSRF}");
+    for path in [
+        "/admin/settings/system",
+        "/admin/themes/paper@1.0.0/activate",
+        "/admin/storage/largest",
+        "/admin/settings/backup/drive/disconnect",
+    ] {
+        let (status, _, _) = post_form_from(&app, HOST, path, &cookie, &body, &[], None).await;
+        assert_eq!(status, 404, "{path}");
+    }
+}
