@@ -38,8 +38,9 @@ enum Command {
     Migrate,
     /// Exit 0 if the local server answers `GET /healthz` with 200 (for Docker HEALTHCHECK).
     Healthcheck,
-    /// Create the administrator, or reset its password. Reads the password
-    /// from the first line of stdin.
+    /// Create the first account (an administrator), or reset the password of
+    /// an existing account of any role. Reads the password from the first
+    /// line of stdin. More people join through invite links (Thành viên).
     CreateAdmin {
         /// Account name used to sign in: 3 to 64 letters, digits and `. _ - @`.
         #[arg(long)]
