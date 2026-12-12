@@ -17,6 +17,7 @@ use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, re
 
 mod assets;
 mod auth;
+mod backup;
 mod blog;
 pub(crate) mod dashboard;
 mod errors;
@@ -46,6 +47,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
+        .merge(backup::routes())
         .merge(blog::routes())
         .merge(themes::routes())
         .merge(storage::routes())

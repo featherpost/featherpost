@@ -307,6 +307,7 @@ pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<
 /// - `Refused { key }`: the tool cannot run now (the database is too big
 ///   to compact, or the disk has no room for it).
 /// - `Conflict("cleanup_running")`: another run is active.
+/// - `BackupRunning`: a backup run is going; cleanups wait their turn.
 pub async fn start(
     state: &impl CleanupSource,
     actor: &User,
@@ -334,15 +335,18 @@ pub async fn start(
     }
     let parts = state.cleanup_parts();
     let total = i64::try_from(keys.len()).unwrap_or(i64::MAX);
-    let id = repo::cleanup::insert_running(
-        &parts.db.write,
-        tool.code(),
-        &json!(keys),
-        total,
-        Some(actor.id),
-    )
-    .await?
-    .ok_or(ServiceError::Conflict(RUNNING_CODE))?;
+    // Backups and cleanups take turns (a pack may be reading a file a
+    // cleanup deletes); one transaction on the single write connection, so
+    // a backup cannot start between the check and the insert.
+    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    if repo::backups::running_run(&mut *tx).await?.is_some() {
+        return Err(ServiceError::BackupRunning);
+    }
+    let id =
+        repo::cleanup::insert_running(&mut *tx, tool.code(), &json!(keys), total, Some(actor.id))
+            .await?
+            .ok_or(ServiceError::Conflict(RUNNING_CODE))?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
     parts.wake.notify_one();
     Ok(id)
 }

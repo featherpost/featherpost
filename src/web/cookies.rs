@@ -84,13 +84,44 @@ pub(crate) fn clear_theme_preview_cookie(mode: DeployMode) -> HeaderValue {
     build(mode, THEME_PREVIEW, "", "SameSite=Lax; Max-Age=0")
 }
 
+/// The cookie holding the signed state of a Google Drive connect, from
+/// "Connect" to Google's redirect back (`SameSite=Lax`: that redirect is a
+/// top-level navigation from Google). Sent only to the Drive routes.
+pub(crate) const DRIVE_OAUTH: &str = "fp_drive_oauth";
+const DRIVE_OAUTH_PATH: &str = "/admin/settings/backup/drive";
+
+/// The Drive connect cookie holding `value`, kept for `max_age` seconds.
+pub(crate) fn drive_oauth_cookie(mode: DeployMode, value: &str, max_age: i64) -> HeaderValue {
+    build_at(
+        mode,
+        DRIVE_OAUTH,
+        value,
+        DRIVE_OAUTH_PATH,
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_drive_oauth_cookie(mode: DeployMode) -> HeaderValue {
+    build_at(
+        mode,
+        DRIVE_OAUTH,
+        "",
+        DRIVE_OAUTH_PATH,
+        "SameSite=Lax; Max-Age=0",
+    )
+}
+
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
+    build_at(mode, name, value, "/", extra)
+}
+
+fn build_at(mode: DeployMode, name: &str, value: &str, path: &str, extra: &str) -> HeaderValue {
     let secure = if mode == DeployMode::Local {
         ""
     } else {
         "; Secure"
     };
-    let cookie = format!("{name}={value}; Path=/; HttpOnly{secure}; {extra}");
+    let cookie = format!("{name}={value}; Path={path}; HttpOnly{secure}; {extra}");
     // Names, hex values, verified preview tokens and fixed attributes are
     // always valid header bytes.
     HeaderValue::from_str(&cookie).expect("cookie built from ASCII parts")

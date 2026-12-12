@@ -83,6 +83,12 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `SMTP_URL` | none | Mail server for alert emails: `smtps://user:pass@host:465` (TLS) or `smtp://user:pass@host:587` (STARTTLS, required). Percent-encode special characters in the user and password. An invalid value stops startup |
 | `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
 | `TELEGRAM_BOT_TOKEN` | none | Bot token for Telegram alerts (from @BotFather) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | OAuth client of the Google Drive backup destination; set both or neither |
+| `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with any of them missing it is off |
+| `BACKUP_S3_BUCKET` / `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | none | Bucket and credentials of the S3 destination |
+| `BACKUP_S3_REGION` | `us-east-1` | Signing region of the S3 destination (`auto` for Cloudflare R2) |
+| `BACKUP_S3_PREFIX` | `featherpost/` | Key prefix inside the bucket; a `/` is added at the end if missing |
+| `BACKUP_PASSPHRASE` | none | Encrypts backups; at least 12 characters. Keep a copy: without it a backup cannot be restored |
 
 ## CLI
 
@@ -94,6 +100,8 @@ fpost create-admin --username you [--name "Your name"]
                     # create the administrator, or reset its password and sign out
                     # its sessions; reads the password from stdin
 fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
+fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3]
+                    # restore the blog from a backup (see Backups); exit 0 done, 1 refused or failed
 ```
 
 In Docker: `docker compose exec featherpost fpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
@@ -101,6 +109,54 @@ In Docker: `docker compose exec featherpost fpost create-admin --username you`, 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
 `fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
+
+## Backups
+
+Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Cloudflare R2, Backblaze B2, Oracle Object Storage, AWS S3, MinIO). It does not keep copies on the same disk, which would not survive the failures a backup is for, and it needs no other program. Set it up in the admin under Settings › Backup.
+
+**What is backed up.** A consistent copy of the database and the files in `media/`, `pages/` and `themes/` of `DATA_DIR`. Sessions and the email and Telegram delivery records are removed from the database copy, so everyone is signed out after a restore. `tmp/`, `backups/` (the pre-migration copies) and `secrets/` (the Google token) are never included. Each run sends only files that are new or changed, so a quiet blog costs almost nothing; a scheduled run with no change since the last good one is skipped.
+
+**Choose a destination.** One is active at a time, chosen in Settings › Backup. Each shows only when it is set up:
+
+- **Google Drive.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (below), then click "Connect Google Drive" in Settings › Backup. Featherpost asks only for the `drive.file` permission, so it sees just the files it created, in a folder named "Featherpost backup".
+- **S3-compatible storage.** Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; `BACKUP_S3_REGION` (default `us-east-1`; Cloudflare R2 accepts `auto`) and `BACKUP_S3_PREFIX` (default `featherpost/`) are optional. Use a private bucket, with credentials that can only write to that prefix if your provider allows it.
+
+All the variables are in the [configuration table](#configuration); they are read at startup, so restart after changing them (`docker compose up -d`).
+
+**Google OAuth client.** Google Drive needs your own client, which takes about five minutes and costs nothing:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Drive API** for it.
+2. Configure the OAuth consent screen (user type External) with the account that owns the Drive.
+3. **Publish the app: set its status to "In production".** While it stays in "Testing", Google revokes the access after 7 days and backups start failing (the admin shows an alert).
+4. Create credentials: OAuth client ID, type **Web application**. Add the authorized redirect URIs `https://<your ADMIN_HOST>/admin/settings/backup/drive/callback` and `http://localhost` (the second one is used by `fpost restore` on a new machine).
+5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect in Settings › Backup. In `DEPLOY_MODE=local` connecting works only when the admin is opened on a loopback host (`localhost`, `127.0.0.1` or `[::1]`; Google itself accepts plain `http` redirects only to `localhost` and `127.0.0.1`); otherwise it needs an `https` `ADMIN_HOST`.
+
+The refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
+
+**Encryption.** Set `BACKUP_PASSPHRASE` (at least 12 characters; startup fails with a shorter one) and every backup is encrypted in the standard [age](https://age-encryption.org) format, so the `age` tool can open the files even without Featherpost. Without it backups are stored in plain form and Settings shows a warning. **Keep a copy of the passphrase somewhere other than this server: if it is lost, the encrypted backups cannot be opened.** Changing it (or switching encryption on or off) starts a new chain: the next run sends every file again, and the older backups still need the old passphrase until they age out.
+
+**Schedule and retention.** Settings › Backup sets how often to back up (every 1, 6, 12 or 24 hours; default 6), the start time in the blog's time zone (default 03:00) and how many backups to keep (7, 14, 30, 60 or 90; default 14). "Back up now" in Settings › Backup or on the Storage page runs one at once. Old backups are deleted only after a new one has succeeded. History for the last 90 days is under Storage › Backup history. A failed backup, a failed restore check and more than 24 hours without a good backup are shown in the admin and sent by email and Telegram if you set those up (Settings › Alerts).
+
+**Weekly restore check.** Once a week Featherpost downloads the newest backup's database, decrypts it, runs SQLite's `integrity_check` and confirms every file pack the backup needs is still at the destination. A failed check raises an alert (a check the network cut off is simply tried again after the next backup); you do not need to remember to test your backups.
+
+**Restore on a new machine.** Install Featherpost as usual with the same `.env` (the backup variables and, if used, `BACKUP_PASSPHRASE`), an empty data folder, and do not start the blog yet. Then:
+
+```bash
+docker compose run --rm -it featherpost fpost restore --list      # see the backups
+docker compose run --rm -it featherpost fpost restore --check      # optional: verify without restoring
+docker compose run --rm -it featherpost fpost restore             # restore the newest backup
+docker compose up -d
+```
+
+Without Docker, run `fpost restore` with the same environment. Details:
+
+- `--list` prints each backup's stamp, time, size and whether it is encrypted. `--snapshot STAMP` restores that one instead of the newest. `--check` downloads and verifies a backup (every pack's SHA-256 and the database) and writes nothing except its own temporary folder under `DATA_DIR/tmp`, removed afterwards (packs are hashed as they download and never stored). `--from drive` or `--from s3` chooses the source when both are set up (otherwise S3 if its variables are set, else Google Drive).
+- On a new machine Google Drive is not connected yet: the command prints an address. Open it in any browser, approve, and the browser ends on a page that does not load; copy that page's address from the address bar and paste it into the terminal. The `http://localhost` redirect URI from the client setup must be allowed.
+- If the backup is encrypted and `BACKUP_PASSPHRASE` is not set, the command asks for the passphrase (not shown as you type). Set the variable to the same passphrase before starting the blog, or the next backup starts a new, unencrypted chain.
+- It refuses to run when the data folder already holds a blog. With `--force` it first moves the database and the `media/`, `pages/` and `themes/` folders to `DATA_DIR/pre-restore-<stamp>/`; nothing is deleted.
+- **Stop the server first** (`docker compose stop featherpost`). Restore and server lock `DATA_DIR/restore.lock` against each other, so `fpost serve` will not start during a restore and `fpost restore` will not run beside a server.
+- Everything is downloaded and checked before anything is put in place, and the database is written last; if a download or a check fails, the data folder is as it was. Restored files keep their modification times, so the next backup continues the same chain instead of sending everything again.
+- Afterwards it prints how many posts and files came back. Start the blog with `fpost serve` (or `docker compose up -d`) and sign in; sessions are not part of a backup.
 
 ## Theme kit
 
@@ -124,7 +180,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
-- **v0.3**: images and fonts, storage alerts, backups (Litestream), export/import
+- **v0.3**: images and fonts, storage alerts, backups (Google Drive, S3), export/import
 - **v0.4**: Google sign-in, multiple authors and roles, importers (WordPress, Ghost, Hugo), community theme store
 
 ## Contributing

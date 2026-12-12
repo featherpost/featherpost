@@ -75,7 +75,7 @@ fn due(last: Option<jiff::Timestamp>, now: jiff::Timestamp, every: jiff::SignedD
 }
 
 /// One maintenance pass at `now`: purge sessions, sweep temporary folders
-/// older than an hour, expired import sessions and notifications older than
+/// older than an hour, expired import sessions, notifications and backup runs older than
 /// 90 days, and checkpoint every time, optimize daily, check
 /// integrity weekly. A failing step is logged and counted; the remaining
 /// steps still run.
@@ -113,6 +113,10 @@ pub async fn run(
             tracing::warn!(%err, "maintenance: purging old notifications failed");
             report.failures += 1;
         }
+    }
+    if let Err(err) = services::backup::purge_old_runs(db, now).await {
+        tracing::warn!(%err, "maintenance: purging old backup runs failed");
+        report.failures += 1;
     }
     match db.checkpoint().await {
         Ok(()) => report.checkpointed = true,
@@ -179,4 +183,44 @@ pub fn spawn(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn purges_backup_runs_older_than_90_days() {
+        let (dir, db) = crate::db::test_db().await;
+        let dirs = DataDirs {
+            pages: dir.path().join("pages"),
+            themes: dir.path().join("themes"),
+            media: dir.path().join("media"),
+            tmp: dir.path().join("tmp"),
+        };
+        let now = jiff::Timestamp::now();
+        for (age_days, status) in [(100, "failed"), (89, "failed"), (100, "running")] {
+            let at = crate::db::timestamp(now - jiff::SignedDuration::from_hours(24 * age_days));
+            sqlx::query(
+                "INSERT INTO backup_runs (kind, status, destination, started_at) \
+                 VALUES ('scheduled', ?, 's3', ?)",
+            )
+            .bind(status)
+            .bind(at)
+            .execute(&db.write)
+            .await
+            .unwrap();
+        }
+        let report = run(&db, &dirs, now, &mut Schedule::default()).await;
+        assert_eq!(report.failures, 0);
+        let left: Vec<(i64, String)> =
+            sqlx::query_as("SELECT id, status FROM backup_runs ORDER BY id")
+                .fetch_all(&db.read)
+                .await
+                .unwrap();
+        assert_eq!(
+            left,
+            vec![(2, "failed".to_string()), (3, "running".to_string())]
+        );
+    }
 }

@@ -4,6 +4,7 @@ use fp_theme::archive::ArchiveError;
 
 pub mod alerts;
 pub mod auth;
+pub mod backup;
 pub mod cleanup;
 pub mod dashboard;
 pub mod fonts;
@@ -66,6 +67,9 @@ pub enum ServiceError {
     /// `percent` is the used share shown in the message.
     #[error("disk full: {percent}%")]
     DiskFull { percent: u8 },
+    /// A backup is running: a cleanup cannot start now (they take turns).
+    #[error("a backup is running")]
+    BackupRunning,
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
 }

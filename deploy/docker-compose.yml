@@ -11,6 +11,16 @@ services:
     image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-latest}
     restart: unless-stopped
     env_file: .env
+    # Backups (set these in .env; see the README environment table):
+    #   GOOGLE_CLIENT_ID=...
+    #   GOOGLE_CLIENT_SECRET=...
+    #   BACKUP_S3_ENDPOINT=https://<account>.r2.cloudflarestorage.com
+    #   BACKUP_S3_BUCKET=my-blog-backups
+    #   BACKUP_S3_REGION=auto
+    #   BACKUP_S3_ACCESS_KEY=...
+    #   BACKUP_S3_SECRET_KEY=...
+    #   BACKUP_S3_PREFIX=featherpost/
+    #   BACKUP_PASSPHRASE=at-least-12-characters
     volumes:
       - ${DATA_PATH:-/srv/featherpost/data}:/data
     read_only: true

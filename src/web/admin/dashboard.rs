@@ -1,11 +1,12 @@
 //! Admin dashboard.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, Redirect};
 use axum::routing::get;
 use axum::{Extension, Router};
 use minijinja::context;
+use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
@@ -23,22 +24,39 @@ pub async fn redirect_to_admin() -> Redirect {
     Redirect::to("/admin")
 }
 
+/// `?notice=` after "Back up now" came back here.
+#[derive(Deserialize)]
+struct NoticeQuery {
+    notice: Option<String>,
+}
+
 async fn show_dashboard(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
+    Query(query): Query<NoticeQuery>,
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
     let site = settings::site(&state.db).await?;
     // The only place the dashboard reads the clock.
+    let now = jiff::Timestamp::now();
     let snapshot = storage::cached(&state.storage_parts()).await;
-    let overview = dashboard::overview(
-        &state.db,
-        &site.timezone,
-        jiff::Timestamp::now(),
-        snapshot.as_ref(),
-    )
-    .await?;
+    let overview = dashboard::overview(&state.db, &site.timezone, now, snapshot.as_ref()).await?;
     let locale = super::locale_for(&headers, Some(&current));
+    // The other tiles still show when the backup status cannot be read.
+    let backup = match dashboard::backup_tile(&state.backup_parts(), now).await {
+        Ok(tile) => Some(super::backup::tile_context(
+            locale,
+            &site.timezone,
+            &tile,
+            now,
+        )),
+        Err(err) => {
+            tracing::warn!(?err, "cannot read the backup status");
+            None
+        }
+    };
+    let backup_message = super::backup::message(locale, None, query.notice.as_deref())
+        .map(|(is_error, text)| context! { is_error => is_error, text => text });
     let storage = overview.storage.map(|tile| {
         context! {
             percent => tile.percent,
@@ -81,6 +99,8 @@ async fn show_dashboard(
             trash => overview.trash,
             recent => recent,
             storage => storage,
+            backup => backup,
+            backup_message => backup_message,
         },
     };
     super::render_page(&state, &headers, page).await

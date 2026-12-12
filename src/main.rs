@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::{Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
@@ -11,7 +11,12 @@ use tracing_subscriber::{EnvFilter, filter::FilterExt, filter::filter_fn};
 
 use featherpost::app::{self, AppState};
 use featherpost::config::Config;
+use featherpost::render::i18n::{Locale, format_bytes};
 use featherpost::security::passwords::PasswordProblem;
+use featherpost::services::backup::remote::Remote;
+use featherpost::services::backup::remote::drive::{self, Drive, DriveEndpoints};
+use featherpost::services::backup::restore::{self, RestoreOptions, RestoreReport};
+use featherpost::services::backup::{BackupError, Destination};
 use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
 use fp_theme::report::{Input, check_path, write_report};
@@ -47,6 +52,43 @@ enum Command {
         #[command(subcommand)]
         command: ThemeCommand,
     },
+    /// Restore the blog from a backup into this data folder (stop the
+    /// server first). Exits 0 when done, 1 when refused or failed, 2 on a
+    /// usage error.
+    Restore {
+        /// Print the backups (stamp, local time, size, encrypted) and exit.
+        /// Like `--check`, it writes nothing in the data folder except its
+        /// own temporary folder under `tmp/` (removed afterwards) and
+        /// `secrets/drive.json` when Google Drive has no saved connection
+        /// and the sign-in runs first.
+        #[arg(long, conflicts_with_all = ["snapshot", "check", "force"])]
+        list: bool,
+        /// The stamp of the backup to use, as `--list` prints it; the
+        /// newest by default.
+        #[arg(long, value_name = "STAMP")]
+        snapshot: Option<String>,
+        /// Download and verify the backup (every pack's SHA-256, hashed as
+        /// it streams; the database) without writing to the data folder,
+        /// except its own temporary folder under `tmp/` (removed afterwards)
+        /// and `secrets/drive.json` when the Google Drive sign-in runs first.
+        #[arg(long, conflicts_with = "force")]
+        check: bool,
+        /// Move the database and the media, pages and themes folders into
+        /// `pre-restore-<stamp>/` first, instead of refusing.
+        #[arg(long)]
+        force: bool,
+        /// Where the backups are, when both are set up (default: S3 when its
+        /// variables are set, else Google Drive).
+        #[arg(long, value_enum)]
+        from: Option<Source>,
+    },
+}
+
+/// `fpost restore --from`.
+#[derive(Clone, Copy, ValueEnum)]
+enum Source {
+    Drive,
+    S3,
 }
 
 #[derive(Subcommand)]
@@ -73,6 +115,23 @@ fn main() -> ExitCode {
     // any (or no) environment.
     if let Command::Theme { command } = command {
         return ExitCode::from(theme(command));
+    }
+    if let Command::Restore {
+        list,
+        snapshot,
+        check,
+        force,
+        from,
+    } = command
+    {
+        let opts = RestoreArgs {
+            list,
+            snapshot,
+            check,
+            force,
+            from,
+        };
+        return ExitCode::from(restore_command(opts));
     }
     match run(command) {
         Ok(()) => ExitCode::SUCCESS,
@@ -114,7 +173,15 @@ fn run(command: Command) -> anyhow::Result<()> {
         return healthcheck::run(cfg.bind_addr);
     }
 
-    init_tracing();
+    // While these run, `fpost restore` cannot take the data folder; while a
+    // restore runs, they do not start.
+    let _serve_lock = match command {
+        Command::Serve | Command::Migrate | Command::CreateAdmin { .. } => {
+            Some(restore::lock_for_serve(&cfg.data_dir)?)
+        }
+        _ => None,
+    };
+    init_tracing("info,tower_http=info,sqlx=warn");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(cfg.worker_threads)
         .enable_all()
@@ -136,9 +203,264 @@ fn run(command: Command) -> anyhow::Result<()> {
                 database.close().await;
                 result
             }
-            Command::Healthcheck | Command::Theme { .. } => unreachable!(),
+            Command::Healthcheck | Command::Theme { .. } | Command::Restore { .. } => {
+                unreachable!()
+            }
         }
     })
+}
+
+/// The `restore` subcommand's arguments.
+struct RestoreArgs {
+    list: bool,
+    snapshot: Option<String>,
+    check: bool,
+    force: bool,
+    from: Option<Source>,
+}
+
+/// Run `fpost restore`; returns the exit code (0 done, 1 refused or failed).
+fn restore_command(args: RestoreArgs) -> u8 {
+    let cfg = match Config::from_env() {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            return 1;
+        }
+    };
+    // Only warnings: the command prints its own progress.
+    init_tracing("warn");
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(cfg.worker_threads)
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("error: cannot start async runtime: {err}");
+            return 1;
+        }
+    };
+    match runtime.block_on(restore_run(&cfg, args)) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("error: {err}");
+            1
+        }
+    }
+}
+
+/// What a restore error says on the terminal.
+fn restore_message(err: &BackupError) -> String {
+    match err {
+        BackupError::Passphrase => {
+            "sai passphrase hoặc bản sao không phải của khóa này".to_string()
+        }
+        BackupError::PackMissing => {
+            "a pack the backup needs is missing at the destination".to_string()
+        }
+        BackupError::Io(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
+    let destination = match args.from {
+        Some(Source::S3) => Destination::S3,
+        Some(Source::Drive) => Destination::Drive,
+        None if cfg.backup.s3.is_some() => Destination::S3,
+        None => Destination::Drive,
+    };
+    // An existing blog is refused before any sign-in, download or prompt.
+    if !args.list && !args.check && !args.force {
+        restore::refuse_existing(cfg).map_err(|err| restore_message(&err))?;
+    }
+    let remote = open_restore_remote(cfg, destination)?;
+    let remote = remote.as_ref();
+
+    // The passphrase: the variable, else typed at a terminal when the
+    // backup is encrypted.
+    let env_passphrase = match &cfg.backup.passphrase {
+        Some(secret) => Some(
+            String::from_utf8(secret.expose().to_vec())
+                .map_err(|_| restore_message(&BackupError::Passphrase))?,
+        ),
+        None => None,
+    };
+    let typed = env_passphrase.is_none();
+    let passphrase = match env_passphrase {
+        Some(passphrase) => Some(passphrase),
+        None => {
+            let encrypted = match restore::chosen(remote, args.snapshot.as_deref()) {
+                Ok(entry) => entry.name.ends_with(".age"),
+                // `--list` shows an empty destination; the rest report it.
+                Err(_) if args.list => false,
+                Err(err) => return Err(restore_message(&err)),
+            };
+            if !encrypted {
+                None
+            } else if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                Some(
+                    rpassword::prompt_password("Backup passphrase: ")
+                        .map_err(|err| format!("cannot read the passphrase: {err}"))?,
+                )
+            } else if args.list {
+                None
+            } else {
+                return Err("the backup is encrypted: set BACKUP_PASSPHRASE, or run the command in a terminal to type it".into());
+            }
+        }
+    };
+
+    let opts = RestoreOptions {
+        list: args.list,
+        snapshot: args.snapshot,
+        check: args.check,
+        force: args.force,
+        destination,
+    };
+    if !opts.list && !opts.check {
+        println!(
+            "Restoring from {} into {}...",
+            destination_label(destination),
+            cfg.data_dir.display()
+        );
+    }
+    let report = restore::restore(cfg, remote, passphrase.as_deref(), &opts)
+        .await
+        .map_err(|err| restore_message(&err))?;
+    match report {
+        RestoreReport::Listed(backups) => {
+            if backups.is_empty() {
+                println!("No backups at {}.", destination_label(destination));
+            } else {
+                println!(
+                    "{:<18}{:<25}{:>10}  ENCRYPTED",
+                    "STAMP", "LOCAL TIME", "SIZE"
+                );
+            }
+            for b in backups {
+                let encrypted = match (b.encrypted, b.readable) {
+                    (false, _) => "no",
+                    (true, true) => "yes",
+                    (true, false) if passphrase.is_some() => "yes (another passphrase)",
+                    (true, false) => "yes",
+                };
+                println!(
+                    "{:<18}{:<25}{:>10}  {encrypted}",
+                    b.stamp,
+                    local_time(&b.stamp),
+                    format_bytes(Locale::En, b.size)
+                );
+            }
+        }
+        RestoreReport::Checked {
+            stamp,
+            posts,
+            files,
+        } => {
+            println!(
+                "Backup {stamp} ({}) passed the check: {posts} {}, {files} {}, every pack's SHA-256 verified.",
+                local_time(&stamp),
+                plural(posts, "post"),
+                plural(files as i64, "file")
+            );
+        }
+        RestoreReport::Restored {
+            stamp,
+            posts,
+            files,
+            bytes,
+            moved_to,
+        } => {
+            println!("Restored backup {stamp} ({}).", local_time(&stamp));
+            println!(
+                "{posts} {}, {files} {}, {}.",
+                plural(posts, "post"),
+                plural(files as i64, "file"),
+                format_bytes(Locale::En, bytes)
+            );
+            if let Some(dir) = moved_to {
+                println!("The previous data was moved to {}.", dir.display());
+            }
+            if typed && passphrase.is_some() {
+                println!(
+                    "Set BACKUP_PASSPHRASE to this passphrase before starting the blog, or the next backup starts a new, unencrypted chain."
+                );
+            }
+            println!("Khởi động blog bằng `fpost serve`");
+        }
+    }
+    Ok(())
+}
+
+fn plural(n: i64, word: &str) -> String {
+    if n == 1 {
+        word.to_string()
+    } else {
+        format!("{word}s")
+    }
+}
+
+fn destination_label(d: Destination) -> &'static str {
+    match d {
+        Destination::Drive => "Google Drive",
+        Destination::S3 => "S3",
+    }
+}
+
+/// A stamp in this machine's time zone (`2026-12-12 16:02 +07`).
+fn local_time(stamp: &str) -> String {
+    restore::stamp_time(stamp)
+        .map(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M %:z")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// The destination client for a restore. Drive without a saved connection
+/// starts the paste-back sign-in. Debug builds read the backups from the
+/// folder `FPOST_TEST_REMOTE_DIR` instead, for the tests.
+fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, String> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::var_os("FPOST_TEST_REMOTE_DIR") {
+        return Ok(Box::new(
+            featherpost::services::backup::remote::test_support::FsRemote::new(dir.into()),
+        ));
+    }
+    match d {
+        Destination::S3 => {
+            let s3 = cfg.backup.s3.as_ref().ok_or(
+                "S3 is not set up: set BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY",
+            )?;
+            Ok(Box::new(
+                featherpost::services::backup::remote::s3::S3::new(s3),
+            ))
+        }
+        Destination::Drive => {
+            let client = cfg.backup.google.clone().ok_or(
+                "no backup place is set up: set the BACKUP_S3_* variables, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google Drive",
+            )?;
+            let ep = DriveEndpoints::google();
+            let saved = drive::load_token(&cfg.secrets_dir()).map_err(|err| format!("{err:#}"))?;
+            let token = match saved {
+                Some(token) => token,
+                None => {
+                    let mut read_line = || {
+                        let mut line = String::new();
+                        std::io::stdin().read_line(&mut line)?;
+                        Ok(line)
+                    };
+                    let mut print = |line: &str| println!("{line}");
+                    restore::drive_paste_flow(cfg, &ep, &mut read_line, &mut print)
+                        .map_err(|err| restore_message(&err))?
+                }
+            };
+            Ok(Box::new(Drive::new(ep, client, token)))
+        }
+    }
 }
 
 async fn create_admin(database: &db::Db, username: &str, name: Option<&str>) -> anyhow::Result<()> {
@@ -225,6 +547,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         state.cleanup_wake.clone(),
         stop_rx.clone(),
     );
+    // Scheduled and manual backups, the weekly restore check, backup alerts.
+    let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
     let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
     let served = axum::serve(
@@ -282,8 +606,21 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     {
         tracing::warn!("media job did not stop within 5 s");
     }
+    // A backup or restore check in progress is not cut off by the stop
+    // signal; if it outlasts the wait, the process exits under it and the
+    // next start marks its row interrupted and empties its working folder.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), backup_job)
+        .await
+        .is_err()
+    {
+        tracing::warn!("backup job did not stop within 5 s");
+    }
     served?;
 
+    // A backup that outlasted the wait above still holds a connection:
+    // `close` may wait for it. That is acceptable: SQLite is crash-safe, and
+    // if the process is killed meanwhile the next start marks the run
+    // interrupted and empties its working folder.
     database.close().await;
     tracing::info!("shut down cleanly");
     Ok(())
@@ -313,9 +650,9 @@ async fn shutdown_signal() {
 }
 
 /// `LOG_FORMAT=json` for machine-readable logs (default in Docker), otherwise human-readable.
-fn init_tracing() {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,sqlx=warn"));
+/// `default` is the filter when `RUST_LOG` is not set.
+fn init_tracing(default: &str) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default));
     let json = std::env::var("LOG_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("json"));
     tracing_subscriber::registry()
         .with(log_layer(json, std::io::stdout).with_filter(log_filter(filter)))

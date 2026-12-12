@@ -1,7 +1,7 @@
 //! Application state and the host-aware router.
 
 use std::collections::HashSet;
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Context;
@@ -21,6 +21,8 @@ use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
+use crate::services::backup::remote::drive::DriveEndpoints;
+use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::html_posts::HtmlParts;
 use crate::services::notifications::{NotifyParts, NotifySource};
@@ -75,6 +77,15 @@ pub struct AppState {
     pub senders: Arc<dyn Senders>,
     /// Wakes the cleanup runner (`jobs::cleanup`) after a run was started.
     pub cleanup_wake: Arc<tokio::sync::Notify>,
+    /// Wakes the backup job ("Back up now", a settings change).
+    pub backup_wake: Arc<tokio::sync::Notify>,
+    /// Bytes sent by the backup run in progress.
+    pub backup_progress: Arc<AtomicU64>,
+    /// Set by "Back up now"; the backup job takes it.
+    pub backup_manual: Arc<AtomicBool>,
+    /// Google's endpoints for the Drive connection and client; tests put a
+    /// local server in their place.
+    pub drive_endpoints: Arc<DriveEndpoints>,
 }
 
 impl AppState {
@@ -108,6 +119,10 @@ impl AppState {
             notify_wake: Arc::new(tokio::sync::Notify::new()),
             senders: Arc::new(senders),
             cleanup_wake: Arc::new(tokio::sync::Notify::new()),
+            backup_wake: Arc::new(tokio::sync::Notify::new()),
+            backup_progress: Arc::new(AtomicU64::new(0)),
+            backup_manual: Arc::new(AtomicBool::new(false)),
+            drive_endpoints: Arc::new(DriveEndpoints::google()),
         })
     }
 }
@@ -152,6 +167,24 @@ impl AppState {
                 "cleanup runs left running were marked interrupted"
             );
         }
+        let interrupted = crate::repo::backups::interrupt_running(&state.db.write)
+            .await
+            .context("cannot close the interrupted backup runs")?;
+        if interrupted > 0 {
+            tracing::warn!(
+                interrupted,
+                "backup runs left running were marked interrupted"
+            );
+        }
+        // Working files of a run that was cut off.
+        match std::fs::remove_dir_all(state.cfg.backup_tmp_dir()) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => tracing::warn!(%err, "cannot remove the backup working folder"),
+        }
+        backup::sync_configured_at(&state.backup_parts(), jiff::Timestamp::now())
+            .await
+            .context("cannot record when backups were set up")?;
         let snapshot = storage::load(&state.db).await;
         *state
             .storage_snapshot
@@ -238,6 +271,19 @@ impl AppState {
         }
     }
 
+    /// The parts of the state the backup services work on.
+    pub fn backup_parts(&self) -> BackupParts<'_> {
+        BackupParts {
+            db: &self.db,
+            cfg: &self.cfg,
+            wake: &self.backup_wake,
+            progress: &self.backup_progress,
+            manual: &self.backup_manual,
+            drive: &self.drive_endpoints,
+            notify: self.notify_parts(),
+        }
+    }
+
     /// The parts of the state the notification sender works on.
     pub fn notify_parts(&self) -> NotifyParts<'_> {
         NotifyParts {
@@ -321,6 +367,12 @@ impl StorageSource for AppState {
 impl CleanupSource for AppState {
     fn cleanup_parts(&self) -> CleanupParts<'_> {
         AppState::cleanup_parts(self)
+    }
+}
+
+impl backup::BackupSource for AppState {
+    fn backup_parts(&self) -> BackupParts<'_> {
+        AppState::backup_parts(self)
     }
 }
 

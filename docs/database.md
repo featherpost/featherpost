@@ -158,7 +158,7 @@ ALTER TABLE posts ADD COLUMN cover_media_id INTEGER REFERENCES media(id) ON DELE
 -- Telegram deliveries, storage cleanup runs, and the recompression mark.
 CREATE TABLE notifications (
     id         INTEGER PRIMARY KEY,
-    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available
+    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available, backup.failed, backup.check_ok, backup.check_failed, backup.stale, backup.unconfigured
     severity   TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
     params     TEXT NOT NULL DEFAULT '{}',   -- JSON for the catalog strings and the link
     read_at    TEXT,
@@ -196,6 +196,67 @@ CREATE TABLE cleanup_runs (
 CREATE UNIQUE INDEX cleanup_runs_one_running ON cleanup_runs (status) WHERE status = 'running';
 
 ALTER TABLE media ADD COLUMN recompressed_at TEXT;
+
+-- 0012_backups.sql: backup runs, the remote objects this blog wrote, and the
+-- content change counter that lets a scheduled run skip when nothing changed.
+-- One row per backup attempt, kept 90 days (the hourly maintenance job).
+CREATE TABLE backup_runs (
+    id            INTEGER PRIMARY KEY,
+    kind          TEXT NOT NULL CHECK (kind IN ('scheduled', 'manual', 'restore_check')),
+    status        TEXT NOT NULL CHECK (status IN ('running', 'success', 'skipped', 'failed', 'interrupted')),
+    destination   TEXT NOT NULL,             -- drive | s3
+    stamp         TEXT,                       -- the backup's stamp (success, restore_check: the one checked)
+    db_bytes      INTEGER NOT NULL DEFAULT 0, -- snapshot size sent
+    files_new     INTEGER NOT NULL DEFAULT 0,
+    files_dropped INTEGER NOT NULL DEFAULT 0, -- changed or gone while read; sent next time
+    bytes_sent    INTEGER NOT NULL DEFAULT 0,
+    removed       INTEGER NOT NULL DEFAULT 0, -- backups deleted by retention
+    freed_bytes   INTEGER NOT NULL DEFAULT 0,
+    error         TEXT,                       -- stable code or text, no secrets
+    started_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    started_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    finished_at   TEXT
+) STRICT;
+CREATE UNIQUE INDEX backup_runs_one_running ON backup_runs (status) WHERE status = 'running';
+CREATE INDEX backup_runs_started ON backup_runs (started_at DESC, id DESC);
+
+-- Remote objects this blog wrote and has not deleted.
+CREATE TABLE backup_objects (
+    id          INTEGER PRIMARY KEY,
+    destination TEXT NOT NULL,
+    chain       TEXT NOT NULL,     -- destination + place + key_id + chain start stamp
+    kind        TEXT NOT NULL CHECK (kind IN ('snapshot', 'manifest', 'pack')),
+    name        TEXT NOT NULL,     -- relative name, e.g. packs/…-1.zip.age
+    remote_id   TEXT,              -- Drive file id; NULL for S3
+    stamp       TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    sha256      TEXT NOT NULL,
+    unreadable  INTEGER NOT NULL DEFAULT 0,  -- manifest whose content is unknown (other key), see retention
+    UNIQUE (destination, name)
+) STRICT;
+
+-- Packs each kept backup needs (manifest object → pack object).
+CREATE TABLE backup_manifest_packs (
+    manifest_id INTEGER NOT NULL REFERENCES backup_objects(id) ON DELETE CASCADE,
+    pack_id     INTEGER NOT NULL REFERENCES backup_objects(id),
+    PRIMARY KEY (manifest_id, pack_id)
+) STRICT;
+
+-- Files already sent in the current chain.
+CREATE TABLE backup_files (
+    path     TEXT PRIMARY KEY,     -- relative to DATA_DIR
+    size     INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    pack_id  INTEGER NOT NULL REFERENCES backup_objects(id)
+) STRICT;
+
+-- Content change counter for "skip when nothing changed".
+CREATE TABLE content_version (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL);
+INSERT INTO content_version VALUES (1, 0);
+
+-- Every write to a content table bumps the counter. Not counted: sessions,
+-- audit_log, notifications, notification_deliveries, cleanup_runs, backup_*.
+-- Then one AFTER INSERT, UPDATE and DELETE trigger per content table bumps content_version.seq (see below).
 ```
 
 `notifications` (0011) are shown in the admin; their text is rendered at view time from `kind` + `params` in the reader's language (emails and Telegram messages use the site language). `severity` is `info`, `warning` or `critical`. `notification_deliveries` is the outbox for email and Telegram: one row per channel, `pending` until `sent` or `failed`, retried at `next_try_at`; `last_error` never holds a password or a token. `cleanup_runs` records each run of a storage cleanup tool (`items` is the JSON array of the IDs or paths confirmed); the partial unique index `cleanup_runs_one_running` allows one `running` row app-wide. `media.recompressed_at` (0011) is set when the recompress tool rewrote the file.
@@ -207,6 +268,17 @@ HTML post version rows are never updated; a rollback only changes `posts.current
 `media` rows are inserted by an import's confirm and by an upload from the images library or the editor (`INSERT … ON CONFLICT(sha256) DO NOTHING`, so the same bytes again reuse the row and keep its first `original_name`). The library writes `alt` (trimmed, at most 300 characters) and deletes a row only when nothing uses it: no `post_media` row (any revision, trashed posts included) and no `posts.cover_media_id`; the original and its variant files go after the commit. There is no media trash and no `deleted_at` on `media` ([decision 68](decisions.md)). `sha256` is the hash of the **uploaded** bytes (the dedup key and the file name); the file on disk is the cleaned copy (metadata removed), and `size_bytes` its size. `width` and `height` are the displayed size: swapped for a JPEG whose Exif orientation is 5 to 8. New rows are stored with `clean = 1`; rows from before 0010 read `clean = 0`. The media job (`jobs::media_variants`, one task, woken after every store and at start-up) takes the oldest row with `variants IS NULL` or `clean = 0` and fewer than 3 `variant_attempts`, counts the attempt first (so a crash counts), cleans a `clean = 0` file in place (temporary file renamed over it; then `clean = 1` and the displayed size and new size are stored; a file that cannot be parsed is left as it is) and writes the WebP variants `aa/<sha256>-<w>.webp` (`w` in 640, 1280, 1920, only those below the displayed width). `variants` is then a JSON array `[{"w":640,"h":427,"bytes":31200}, …]` ascending by `w`, or `[]` with `variant_error` `animated`, `too_many_pixels`, `decode` or `small` (640 px wide or less). A row still unfinished after 3 attempts is closed: `variants` becomes `[]` if still NULL and `variant_error` `failed`, or `clean` when the file's metadata could not be removed (the file is then served as it was; its displayed size is still read and stored), but `failed` when the file was missing at the last attempt. Only originals (`aa/<sha256>.<ext>`) count as media URLs in post content; variant URLs are served but never referenced. `posts.cover_media_id` (0010) is the post's cover image (text posts; set from the editor's settings or the library's choose page): setting it also adds a `post_media` row, so a cover counts as a use, and a purge sets it to NULL before releasing the post's images (`ON DELETE RESTRICT`). `post_media` rows are added on every create, save, autosave and revision restore of a text post for each `/media/…` URL in its JSON (image `src` and link `href`; unknown paths are ignored) and never removed while the post exists. A purge deletes the post's `post_media` rows, then every `media` row that no other `post_media` row uses (`RESTRICT` keeps a used row from going by accident), all in the purge transaction; the files (original and variants) go after the commit, each only if no `media` row names its path again by then (checked and removed under the write connection). Imported text posts record `post_revisions.import_source` as `<upload name>:<entry file>`.
 
 Audit actions so far: `setup.completed`, `auth.login_succeeded`, `auth.login_failed` (detail `reason`: `unknown_user`, `wrong_password` or `disabled`), `auth.logout`, `account.password_changed`, `account.password_change_failed`, `account.sessions_revoked`, `account.preferences_changed`, `cli.admin_created`, `cli.password_reset`, `settings.logo` and `settings.icon` (detail `action`: `set` with name, size and dimensions, or `remove`). HTML posts (target `post:<id>`): `post.created` (`{kind: "html", version, sha256}`), `post.html_version_added` (`{version, sha256}`), `post.html_rolled_back` (`{version, previous}`), `post.display_mode_changed` (`{mode}`) and `post.meta_saved` (`{slug}`); `post.purged` also names the `kind` and counts `media_removed`. Imports (target `post:<id>`): `post.created` with `{kind: "text"|"html", import: {name, entry, sha256, images_stored, images_missing, images_external}}` (an HTML import keeps M8's `version` and `sha256` too); `images_stored` counts distinct files. Images (target `media:<id>`): `media.upload` (`{name, sha256, bytes, existing}`, `existing` when the same bytes were already stored), `media.alt` (`{alt}`) and `media.delete` (`{path, files_removed}`). A text post's cover change is `post.meta_saved` with `{cover_media_id}` (target `post:<id>`). Analysing, adding images and cancelling an import are not audited (nothing durable changes); import sessions live on disk, not in the database ([decision 51](decisions.md)). Details never hold passwords or tokens.
+
+Backups (0012; [decisions](decisions.md) 79 to 86):
+
+- `backup_runs`: one row per attempt, `kind` `scheduled`, `manual` or `restore_check`, kept 90 days by the hourly maintenance job. A single `running` row at a time (partial unique index); at start-up a `running` row becomes `interrupted`. `files_dropped` counts the files that changed or vanished while a run read them (sent by the next run; shown in the history details). `error` is a stable code (`drive_unauthorized`, `drive_quota`, `s3_denied`, `s3_not_found`, `network`, `disk_full`, `passphrase`, `pack_missing`, `integrity`, `remote`, ...) or short text with secrets removed.
+- `backup_objects`: the remote objects this blog wrote and has not deleted (`snapshot`, `manifest`, `pack`), named relative to the backup root (`packs/<stamp>-<n>.zip.age`); `remote_id` is the Drive file id (NULL for S3). `chain` is `<destination>:<place>:<key_id>:<stamp the chain started>`, where `<place>` is the first 12 hex digits of a SHA-256 of where the backups go (the Drive folder id; the S3 endpoint, bucket and prefix). A new place starts a new chain, and the successful run that starts it forgets the rows of earlier places (the objects stay there, untouched), so the size, the count of backups kept and retention only see the current place. `unreadable = 1` marks a manifest whose content is unknown because it was made with another passphrase (retention keeps the packs it might need).
+- `backup_manifest_packs`: the packs each kept backup needs; retention deletes a pack only when no kept manifest references it.
+- `backup_files`: the files already sent in the current chain (`path` relative to `DATA_DIR`, `size`, `mtime_ns`, the pack that holds it). A file is sent again when its size or mtime differs; the table is emptied when the chain changes and rebuilt by `fpost restore`.
+- `content_version` holds one counter. Insert, update and delete triggers bump it on `users`, `posts`, `post_revisions`, `tags`, `post_tags`, `site_images`, `themes`, `html_page_versions`, `media`, `post_media` and `settings`, except the `settings` keys `storage_snapshot`, `alert_disk_*`, `update_*` and `backup_*`. `sessions`, `audit_log`, `notifications`, `notification_deliveries`, `cleanup_runs` and the `backup_*` tables are not counted. A scheduled backup is skipped when the counter equals `backup_last_seq` and the chain key is unchanged. The storage cleanup runner bumps it itself, because deleting orphan files changes no row. A new setting that the app rewrites on its own must be added to the exclusion list in a new migration.
+- Settings keys: `backup_destination` (`drive` or `s3`; empty means none chosen), `backup_every_hours` (1, 6, 12, 24; default 6), `backup_start` (`HH:MM` in the site time zone; default 03:00), `backup_keep` (7, 14, 30, 60, 90; default 14), and the state the app keeps: `backup_last_seq`, `backup_chain`, `backup_key_id`, `backup_last_success_at`, `backup_last_good_at` (success or skip), `backup_last_scheduled_at`, `backup_last_check_at`, `backup_last_check_ok`, `backup_stale_notified`, `backup_configured_at`, `backup_unset_notified`.
+- The Google Drive refresh token is not in the database: it is in `DATA_DIR/secrets/drive.json`.
+- The snapshot that is uploaded has `sessions` and `notification_deliveries` emptied (with `secure_delete` on), so a restored blog signs everyone out and holds no delivery errors.
 
 `_sqlx_migrations` is managed by sqlx.
 
@@ -238,7 +310,7 @@ settings · fonts · notifications · posts_fts (FTS5)
 | `post_media` (impl. in 0009) | (`post_id`, `media_id`), index `(media_id, post_id)` | added on create, save, autosave and restore, never removed while the post exists; purge removes media no other post uses; the images library's "In use" filter and delete check read it; drives the storage cleanup tool's "unused images" (M13) |
 | `fonts` | `family` UNIQUE, `category`, `files` (JSON), `license`, `vietnamese`, `builtin` | font registry |
 | `themes` (impl. in 0007) | `name`, `version` (UNIQUE together), `size_bytes`, `file_count`, `sha256` (of the zip), `installed_at`, `installed_by` | one row per uploaded version, files under `DATA_DIR/themes/<name>/<version>/`; the built-in `default` theme has no row; rows are never edited, only deleted (not the active one) |
-| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `font_heading`, `font_body` (a catalog family name; unset means the theme's own font), `font_scale` (`small` 0.9375, `large` 1.125; unset means `normal`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage_snapshot` (JSON, see §4), `alert_disk_level`, `alert_disk_sent_at` and `alert_disk_external` (the last disk level notified, when, and whether that notice went to email or Telegram: `"1"`/`"0"`), `alert_email_enabled`, `alert_email_to`, `alert_telegram_enabled`, `alert_telegram_chat`, `alert_telegram_thread` (where alerts go), `update_check`, `update_latest` (JSON `{version, url, checked_at, error}`), `auth.google.*` |
+| `settings` (impl.) | key/value JSON | `site_title`, `site_description`, `site_language` (`en`/`vi`), `site_timezone` (IANA name, default `UTC`), `active_theme` (`default` or `name@version`; unset means `default`), `font_heading`, `font_body` (a catalog family name; unset means the theme's own font), `font_scale` (`small` 0.9375, `large` 1.125; unset means `normal`), `theme_options.<name>` (saved options of a theme name, shared by its versions), `storage_snapshot` (JSON, see §4), `alert_disk_level`, `alert_disk_sent_at` and `alert_disk_external` (the last disk level notified, when, and whether that notice went to email or Telegram: `"1"`/`"0"`), `alert_email_enabled`, `alert_email_to`, `alert_telegram_enabled`, `alert_telegram_chat`, `alert_telegram_thread` (where alerts go), `update_check`, `update_latest` (JSON `{version, url, checked_at, error}`), `backup_*` (destination, schedule, retention and the backup state, see §4), `auth.google.*` |
 | `notifications` (impl. in 0011) | see §4 | `notification_deliveries` holds the email/Telegram sends |
 | `cleanup_runs` (impl. in 0011) | see §4 | one `running` row at a time |
 | `audit_log` | `user_id`, `action`, `target`, `detail` (JSON) | every state-changing admin action |
@@ -246,7 +318,8 @@ settings · fonts · notifications · posts_fts (FTS5)
 
 ## 6. Backups and restore
 
-- Before migrations: automatic `VACUUM INTO` copy (implemented).
-- Continuous: Litestream replica to S3-compatible storage (planned, optional).
+- Before migrations: an automatic `VACUUM INTO` copy in `$DATA_DIR/backups/` (implemented).
+- Off-site: the app's own backup job sends a snapshot of the database (`VACUUM INTO`, gzip, optional age encryption) and the changed files to Google Drive or an S3-compatible bucket ([system design §8](system-design.md#8-storage-backup-and-alerts)). The tables are in §4 (0012).
+- Restore: `fpost restore` on the new machine, before `serve` ([API & CLI §7](api.md#7-cli)). It writes the database to `DATABASE_PATH` after `PRAGMA integrity_check` passes, then rebuilds `backup_objects`, `backup_manifest_packs`, `backup_files` and `backup_chain` from the remote listing and manifests. `sessions` is empty after a restore.
+- Restore check: every 7 days the job downloads the newest backup's snapshot, runs `PRAGMA integrity_check`, counts posts and confirms every pack the manifest names is at the destination; `fpost restore --check` does the same by hand and also verifies every pack's SHA-256.
 - Manual: `sqlite3 featherpost.db ".backup backup.db"`. Never copy the live `.db` file while the app is writing.
-- Restore check (planned): `fpost restore-check` downloads a replica, runs `PRAGMA integrity_check` and counts posts.

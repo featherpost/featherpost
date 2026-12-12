@@ -1,0 +1,66 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("settings.backup_history") }}{% endblock %}
+{% block content %}
+<a class="back-link backup-wide" href="/admin/storage">{{ icon("back", 16) }}{{ t("nav.storage") }}</a>
+<div class="page-head storage-head">
+<a class="storage-back history-back" href="/admin/storage" aria-label="{{ t('storage.back') }}">{{ icon("back", 22) }}</a>
+<h1>{{ t("settings.backup_history") }}</h1>
+</div>
+{%- if backup_message %}
+<p class="{{ 'alert' if backup_message.is_error else 'notice' }}" role="{{ 'alert' if backup_message.is_error else 'status' }}">{{ backup_message.text }}</p>
+{%- endif %}
+
+<section class="card history-summary"{% if history.running %} data-backup-running data-backup-url="/admin/backup/run"{% endif %}>
+<dl class="tool-stats">
+<div><dt>{{ t("settings.backup_destination") }}</dt><dd>{{ history.destination or t("settings.backup_summary_none") }}</dd></div>
+<div><dt><span class="backup-wide">{{ t("storage.history_used") }}</span><span class="backup-narrow">{{ t("storage.history_used_short") }}</span></dt><dd>{{ history.used }}</dd></div>
+<div><dt><span class="backup-wide">{{ t("storage.history_kept") }}</span><span class="backup-narrow">{{ t("storage.history_kept_short") }}</span></dt><dd>{{ history.kept }}</dd></div>
+<div><dt>{{ t("storage.history_next") }}</dt><dd>{{ history.next or "—" }}</dd></div>
+</dl>
+<form class="backup-card-actions" method="post" action="/admin/backup/run">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="return_to" value="/admin/storage/backups">
+<button class="button" type="submit" data-run-now{% if not history.can_run %} disabled{% endif %}>{{ icon("upload", 16) }}{{ t("settings.backup_run") }}</button>
+</form>
+</section>
+
+<section class="card history-card">
+{%- if history.rows %}
+<table class="history-table">
+<thead>
+<tr>
+<th scope="col">{{ t("storage.history_when") }}</th>
+<th scope="col">{{ t("storage.history_kind") }}</th>
+<th scope="col">{{ t("storage.history_result") }}</th>
+<th scope="col">{{ t("storage.history_details") }}</th>
+<th scope="col" class="cell-took">{{ t("storage.history_took") }}</th>
+</tr>
+</thead>
+<tbody>
+{%- for row in history.rows %}
+<tr class="history-row">
+<td class="cell-when"><time datetime="{{ row.at }}">{{ row.when }}</time></td>
+<td class="cell-kind">{{ row.kind }}</td>
+<td class="cell-result"><span class="chip{% if row.tone %} chip-{{ row.tone }}{% endif %}">{{ t(row.result) }}</span></td>
+<td class="cell-details"{% if row.running %} data-backup-sent data-template="{{ t('settings.backup_running') }}"{% endif %}>{{ row.details }}</td>
+<td class="cell-took">{{ row.took or "" }}</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- else %}
+<p class="muted">{{ t("storage.history_empty") }}</p>
+{%- endif %}
+{%- if history.prev_url or history.next_url %}
+<footer class="history-pager">
+<span class="pager">
+<span class="muted">{{ history.page }} / {{ history.pages }}</span>
+{%- if history.prev_url %}<a href="{{ history.prev_url }}" rel="prev">{{ t("posts.prev") }}</a>{% endif %}
+{%- if history.next_url %}<a href="{{ history.next_url }}" rel="next">{{ t("posts.next") }}</a>{% endif %}
+</span>
+</footer>
+{%- endif %}
+</section>
+<p class="hint history-footer">{{ t("storage.history_footer_before") }} <code>fpost restore</code> <span class="backup-wide">{{ t("storage.history_footer_after") }}</span><span class="backup-narrow">{{ t("storage.history_footer_after_short") }}</span></p>
+{% endblock %}

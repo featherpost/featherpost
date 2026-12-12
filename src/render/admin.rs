@@ -221,6 +221,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         "storage_tool.html",
         include_str!("../../templates/admin/storage_tool.html"),
     ),
+    (
+        "backups.html",
+        include_str!("../../templates/admin/backups.html"),
+    ),
 ];
 
 impl AdminTemplates {

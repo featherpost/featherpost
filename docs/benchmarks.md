@@ -8,7 +8,7 @@ Low resource use is Featherpost's main promise, so it is measured, not assumed. 
 |--------|--------|----------|
 | App RSS, idle, after startup | < 50 MB | 14 MiB (`dev`, Docker, empty blog; §4.1) |
 | App RSS under load (cached pages) | < 100 MB | not yet |
-| Full stack RSS (Docker, Caddy, app, Litestream) | < 550 MB | not yet |
+| Full stack RSS (Docker, Caddy, app) | < 550 MB | not yet |
 | Cached public page, 1 vCPU, through Caddy with TLS | ≥ 2,000 req/s, p99 < 50 ms | not yet |
 | Uncached post page render | < 5 ms p50 | not yet |
 | Startup to healthy (no pending migrations) | < 1 s | not yet |
