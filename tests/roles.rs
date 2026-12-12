@@ -102,6 +102,9 @@ const INVALID: u16 = 422;
 #[rustfmt::skip]
 const TABLE: &[Row] = &[
     // Public: sign-in, setup, assets, the link pages, the bare slash.
+    // `/` is the admin root redirect of split mode; the walk runs in local
+    // mode, where `/` is the public home page. The redirect itself is
+    // walked by `admin_root_redirects_for_every_role`.
     row("GET", "/", "/", Nothing, [OK, OK, OK, OK]),
     row("GET", "/admin/", "/admin/", Nothing, [PERM, PERM, PERM, PERM]),
     row("GET", "/admin/login", "/admin/login", Nothing, [SEE, SEE, SEE, OK]),
@@ -241,6 +244,10 @@ const TABLE: &[Row] = &[
 // ---------------------------------------------------------------------------
 // The registered routes, read from the router sources.
 
+/// Files that only put other routers together (`merge`, `nest`): they
+/// build a router but register no route themselves.
+const COMPOSE_ONLY: [&str; 2] = ["web/api/mod.rs", "web/api/v1/mod.rs"];
+
 /// Every `(METHOD, path)` the admin and API routers register, read from
 /// their sources (test modules left out). `ANY` for `any(...)`.
 fn registered_routes() -> BTreeSet<(String, String)> {
@@ -258,7 +265,29 @@ fn registered_routes() -> BTreeSet<(String, String)> {
         for file in mine {
             let text = std::fs::read_to_string(&file).unwrap();
             let text = without_tests_and_comments(&text);
-            for (path, methods) in route_calls(&text) {
+            let calls = route_calls(&text);
+            let name = file
+                .strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            // A route the reader cannot see would have no row and no check.
+            assert!(
+                !text.contains(".route_service("),
+                "{name}: `.route_service(` is not read by this test"
+            );
+            if COMPOSE_ONLY.contains(&name.as_str()) {
+                assert!(
+                    calls.is_empty(),
+                    "{name} registers routes now: add it back to the scan"
+                );
+            } else if text.contains("Router::new") {
+                assert!(
+                    !calls.is_empty(),
+                    "{name} builds a router but no route was read"
+                );
+            }
+            for (path, methods) in calls {
                 let path = resolve(&path, &all);
                 // `api/mod.rs` only nests `v1`; its paths are relative.
                 let full = if prefix.is_empty() || path.starts_with("/api/") {
@@ -287,9 +316,10 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// The source before its `#[cfg(test)]` module, without comment lines.
+/// The source before its `#[cfg(test)] mod` (a lone `#[cfg(test)]` on an
+/// item is kept), without comment lines.
 fn without_tests_and_comments(text: &str) -> String {
-    let text = text.split("#[cfg(test)]").next().unwrap();
+    let text = text.split("#[cfg(test)]\nmod ").next().unwrap();
     text.lines()
         .filter(|l| !l.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
@@ -467,8 +497,9 @@ async fn admin_user(app: &TestApp) -> User {
 }
 
 /// A real PNG whose pixels depend on `seed` (each upload a new image).
-fn png(seed: u8) -> Vec<u8> {
-    let img = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([x as u8, y as u8, seed]));
+fn png(seed: u16) -> Vec<u8> {
+    let [high, low] = seed.to_be_bytes();
+    let img = image::RgbImage::from_fn(8, 8, |x, y| image::Rgb([(x * 8 + y) as u8, high, low]));
     let mut out = Vec::new();
     image::codecs::png::PngEncoder::new(&mut out)
         .write_image(img.as_raw(), 8, 8, image::ExtendedColorType::Rgb8)
@@ -484,7 +515,7 @@ fn html_zip() -> Vec<u8> {
 }
 
 /// The file name and bytes of an upload; `seed` keeps images distinct.
-fn file(kind: File, seed: u8) -> (&'static str, Vec<u8>) {
+fn file(kind: File, seed: u16) -> (&'static str, Vec<u8>) {
     match kind {
         File::Png => ("cup.png", png(seed)),
         File::Markdown => ("post.md", b"# Imported\n\nBody.\n".to_vec()),
@@ -525,7 +556,7 @@ async fn call(
     url: &str,
     cookie: &str,
     send: Payload,
-    seed: u8,
+    seed: u16,
     fill: &dyn Fn(&str) -> String,
 ) -> (u16, String) {
     let method = match method {
@@ -691,7 +722,8 @@ async fn fixtures(app: &TestApp, admin_cookie: &str) -> Fixtures {
     let html = id_in(&loc, "/admin/posts/");
 
     let mut media = Vec::new();
-    for seed in [200, 201] {
+    // Above any row index, so no row uploads the same image.
+    for seed in [60_000, 60_001] {
         let (status, loc) = call(
             app,
             "POST",
@@ -814,8 +846,16 @@ async fn walk(who: Who) {
     for (i, row) in TABLE.iter().enumerate() {
         let url = fx.fill(row.url);
         let fill = |text: &str| fx.fill(text);
-        let (status, location) =
-            call(&app, row.method, &url, &cookie, row.send, i as u8, &fill).await;
+        let (status, location) = call(
+            &app,
+            row.method,
+            &url,
+            &cookie,
+            row.send,
+            u16::try_from(i).unwrap(),
+            &fill,
+        )
+        .await;
         let expected = row.expect[column];
         if status != expected {
             wrong.push(format!(
@@ -861,4 +901,24 @@ async fn author_walks_every_route() {
 #[tokio::test]
 async fn visitor_walks_every_route() {
     walk(Who::Anonymous).await;
+}
+
+/// In split mode `/` on the admin host sends everyone to the dashboard
+/// (which then asks a visitor to sign in): the route the `GET /` row names.
+#[tokio::test]
+async fn admin_root_redirects_for_every_role() {
+    let app = split_app().await;
+    let admin = signed_in(&app).await;
+    let editor = signed_in_as(&app, "editor").await;
+    let author = signed_in_as(&app, "author").await;
+    for cookie in [admin, editor, author, String::new()] {
+        let headers: Vec<(&str, &[u8])> = if cookie.is_empty() {
+            Vec::new()
+        } else {
+            vec![("cookie", cookie.as_bytes())]
+        };
+        let (status, headers, _) = get_with(&app, "admin.example.com", "/", &headers).await;
+        assert_eq!(status.as_u16(), SEE, "{cookie}");
+        assert_eq!(headers["location"], "/admin", "{cookie}");
+    }
 }

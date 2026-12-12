@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.3.0-rc.1 (alpha).** Bản phát hành thử của v0.3. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.3.0-rc.1 (alpha).** Bản phát hành thử của v0.3. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Phần đang làm cho v0.4 đã có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả) và link mời dùng một lần. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -15,6 +15,8 @@
 | Đổi theme trong admin | ✅ | ✅ | ❌ | ✅ |
 | Bài HTML tĩnh độc lập | phải xoay xở | phải xoay xở | ✅ | ✅ cô lập trên origin riêng |
 | Phần cứng | 1 GB+ RAM | 1 GB+ RAM | gì cũng được | **VPS nhỏ, Raspberry Pi** |
+
+Mục tiêu: tốn ít bộ nhớ, không cần database riêng, mặc định an toàn, không gửi dữ liệu thống kê về đâu cả, và dữ liệu của bạn luôn mang đi được.
 
 ## Chạy thử nhanh (trên máy cá nhân)
 
@@ -28,6 +30,7 @@ Hoặc chạy từ mã nguồn (Rust 1.100+):
 ```bash
 npm --prefix web ci && npm --prefix web run build   # bundle trình soạn thảo; cần Node 24
 cargo run
+# DATA_DIR mặc định là ./data, BIND_ADDR là 0.0.0.0:3000, DEPLOY_MODE là local
 ```
 
 Chỉ cần Node 24 để build bundle trình soạn thảo; không có Node thì `cargo run` vẫn chạy (bản giả được nhúng và `cargo` in cảnh báo), nhưng trình soạn thảo sẽ không tải được.
@@ -40,7 +43,19 @@ Khi chưa có tài khoản nào, Featherpost in ra log một link dùng một l�
 first-run setup: open /admin/setup?token=… on the admin host
 ```
 
-Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/admin/setup?token=…`) để tạo tài khoản quản trị và đặt tên site. Link hết hiệu lực khi đã có tài khoản. Muốn dùng dòng lệnh: `fpost create-admin --email you@example.com` rồi nhập mật khẩu; lệnh này cũng dùng để đặt lại mật khẩu khi quên.
+Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/admin/setup?token=…`) để tạo tài khoản quản trị và đặt tên site. Link hết hiệu lực khi đã có tài khoản. Muốn dùng dòng lệnh: `fpost create-admin --username you` rồi nhập mật khẩu; lệnh này cũng dùng để đặt lại mật khẩu khi quên (xem [CLI](#cli)).
+
+### Thêm người cùng viết
+
+Quản trị viên mời người khác ở mục **Thành viên** trong admin: nhập tên hiển thị, chọn vai trò, và nhận một link dùng một lần, còn hạn 48 giờ. Người được mời mở link, tự chọn tên đăng nhập và mật khẩu. Có ba vai trò:
+
+| Vai trò | Làm được gì |
+|---------|-------------|
+| Quản trị viên | mọi thứ, kể cả giao diện blog, Lưu trữ, sao lưu, Thành viên và Cài đặt |
+| Biên tập viên | sửa, đăng và xoá bài của mọi người (cả trong thùng rác), tải bài HTML lên, quản lý ảnh và tag |
+| Tác giả | viết, đăng và bỏ vào thùng rác bài của mình, nhập Markdown, tải ảnh lên và xoá ảnh của mình |
+
+Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá.
 
 ## Triển khai lên server
 
@@ -50,9 +65,11 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 |--------|--------|-------------|--------------|
 | `split` *(khuyến nghị)* | `blog.`, `admin.`, `pages.` | đầy đủ, 3 origin riêng | bạn quản lý được DNS của domain |
 | `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; tắt JS trong theme | bạn chỉ có 1 tên miền |
-| `local` | bất kỳ (HTTP) | không có, chỉ để thử | localhost hoặc mạng LAN |
+| `local` | bất kỳ (HTTP) | bài HTML chạy trong CSP sandbox như `single`; không có TLS, chỉ để thử | localhost hoặc mạng LAN |
 
 ```bash
+mkdir featherpost && cd featherpost
+# chép deploy/docker-compose.yml, deploy/Caddyfile.split (hoặc .single) và deploy/.env.example vào đây
 cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, SESSION_SECRET, ACME_EMAIL, DATA_PATH
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
@@ -63,7 +80,28 @@ docker compose logs featherpost | grep setup   # link /admin/setup?token=… dù
 
 Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml`.
 
-Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md). Lệnh mới `fpost theme check <thư mục|zip> [--json] [--strict]` chạy đúng các bước kiểm tra của admin khi tải theme lên (thoát với mã 0 nếu đạt, 1 nếu bị từ chối, 2 nếu sai cú pháp hoặc lỗi đọc file); lệnh này không cần cấu hình hay cơ sở dữ liệu nên chạy được cả trong image Docker.
+Danh sách đầy đủ các biến cấu hình (tiếng Anh): [Configuration](README.md#configuration).
+
+## CLI
+
+```
+fpost serve         # chạy server (mặc định)
+fpost migrate       # áp dụng migration cho database rồi thoát
+fpost healthcheck   # thoát với mã 0 nếu server trên máy đang chạy tốt (Docker dùng lệnh này)
+fpost create-admin --username you [--name "Tên của bạn"]
+                    # tạo tài khoản đầu tiên (quản trị viên), hoặc đặt lại mật khẩu của một
+                    # tài khoản có sẵn và đăng xuất mọi phiên của nó; mật khẩu đọc từ stdin.
+                    # Người khác vào blog bằng link mời (Thành viên)
+fpost theme check <thư-mục|zip> [--json] [--strict]   # kiểm tra như khi tải theme lên admin; mã 0 đạt, 1 bị từ chối, 2 sai cú pháp
+fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
+                    # khôi phục blog từ một bản sao lưu hoặc bản export; mã 0 xong, 1 bị từ chối hoặc lỗi
+```
+
+Trong Docker: `docker compose exec featherpost fpost create-admin --username you`, rồi gõ mật khẩu ở dòng `Password:` (không hiện ra màn hình). Trong script thì truyền mật khẩu qua pipe: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
+
+Trước khi áp dụng migration cho một database đã có, Featherpost lưu một bản sao vào `$DATA_DIR/backups/`.
+
+`fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
 
 ## Sao lưu và chuyển máy chủ
 
@@ -85,11 +123,18 @@ fpost-theme check <thư-mục|zip> [--json] [--strict]
 fpost-theme pack <thư-mục> [--out P] [--force]   # <name>-<version>.zip mà admin nhận
 ```
 
-Hướng dẫn chi tiết (tiếng Anh): [docs/theme-authoring.md](docs/theme-authoring.md).
+Quy trình, các trang xem trước và lỗi thường gặp (tiếng Anh): [docs/theme-authoring.md](docs/theme-authoring.md). Quy ước của theme: [docs/themes.md](docs/themes.md).
 
 ## Cấu trúc mã nguồn
 
-Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`, `templates/`, `assets/`, `themes/default/`, JavaScript của admin trong `web/`), còn `crates/` chứa thư viện theme `fp-theme` và bộ công cụ theme `fp-theme-kit` (kèm theme khởi đầu).
+Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`, `templates/`, `assets/`, `themes/default/`, JavaScript của admin trong `web/`), còn `crates/` chứa thư viện theme `fp-theme` và bộ công cụ theme `fp-theme-kit` (kèm theme khởi đầu). Tài liệu kỹ thuật nằm trong [docs/](docs/README.md).
+
+## Lộ trình
+
+- **v0.1**: trình cài đặt lần đầu, đăng nhập, soạn bài dạng rich text, blog công khai với theme mặc định, cả ba chế độ triển khai, admin tiếng Anh và tiếng Việt
+- **v0.2**: tải theme lên và xem trước, bài HTML tĩnh, nhập Markdown/HTML (file, thư mục hoặc zip, kèm báo cáo và ảnh), bộ công cụ làm theme
+- **v0.3**: ảnh và font, cảnh báo dung lượng, sao lưu (Google Drive, S3), tải bản export toàn bộ và `fpost restore --file`; khôi phục ngay trong admin sẽ có sau
+- **v0.4**: nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả) và link mời (đã xong), đăng nhập bằng Google, nhập từ WordPress, Ghost, Hugo, kho theme cộng đồng
 
 ## Đóng góp & giấy phép
 

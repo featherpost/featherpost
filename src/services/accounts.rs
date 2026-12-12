@@ -149,12 +149,14 @@ async fn live_link(
     token: &str,
     now: Timestamp,
 ) -> Result<Option<AccountLink>, ServiceError> {
+    // Found by the SHA-256 of the token (an exact match on a unique
+    // column): timing reveals at most something about the hash, never the
+    // token, so there is no second comparison to make here.
     let hash = tokens::sha256_hex(token);
     let Some(link) = repo::account_links::find_by_hash(conn, &hash).await? else {
         return Ok(None);
     };
-    let alive = tokens::constant_time_eq(&link.token_hash, &hash)
-        && kind.is_none_or(|k| link.kind == k.code())
+    let alive = kind.is_none_or(|k| link.kind == k.code())
         && link.used_at.is_none()
         && link.revoked_at.is_none()
         && link
