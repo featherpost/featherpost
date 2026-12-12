@@ -275,6 +275,9 @@ pub struct Progress {
     pub bytes_sent: u64,
     /// When the run started (stored timestamp); `None` before it starts.
     pub started_at: Option<String>,
+    /// The running run's kind (`scheduled`, `manual`, `export`...); `None`
+    /// when no run has started.
+    pub kind: Option<String>,
 }
 
 pub async fn progress(parts: &BackupParts<'_>) -> anyhow::Result<Progress> {
@@ -285,11 +288,13 @@ pub async fn progress(parts: &BackupParts<'_>) -> anyhow::Result<Progress> {
             running: true,
             bytes_sent: parts.progress.load(Ordering::Relaxed),
             started_at: Some(run.started_at),
+            kind: Some(run.kind),
         },
         None => Progress {
             running: asked,
             bytes_sent: 0,
             started_at: None,
+            kind: None,
         },
     })
 }

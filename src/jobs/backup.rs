@@ -130,7 +130,8 @@ async fn runs(
     if parts.manual.swap(false, Ordering::AcqRel) {
         let outcome = run(parts, remote, RunKind::Manual, None, now).await;
         if matches!(outcome, Err(BackupError::Busy)) {
-            // A cleanup holds the turn: asked again at the next look.
+            // A cleanup or an export holds the turn: asked again at the
+            // next look.
             parts.manual.store(true, Ordering::Release);
         }
         finished(parts, outcome).await?;
@@ -358,6 +359,43 @@ mod tests {
         // The next slot runs on time.
         e.tick(start, at("2026-12-12T09:00:00Z")).await;
         assert_eq!(e.runs("scheduled").await, 2);
+    }
+
+    #[tokio::test]
+    async fn slot_during_export_runs_once_the_turn_is_free() {
+        let e = env(S3_VARS, "UTC").await;
+        e.schedule(24, "03:00").await;
+        e.set(backup::LAST_SCHEDULED_AT_KEY, "2026-12-11T03:00:00.000Z")
+            .await;
+        let w = &e.state.db.write;
+        let export = repo::backups::insert_run(w, "export", "download", None)
+            .await
+            .unwrap()
+            .unwrap();
+        let slot = at("2026-12-12T03:00:00Z");
+        for minute in [0, 1, 2] {
+            e.tick(long_ago(), slot + SignedDuration::from_mins(minute))
+                .await;
+        }
+        // Refused while the export holds the turn, and not counted as tried.
+        assert_eq!(e.runs("scheduled").await, 0);
+        let last: Option<String> =
+            repo::settings::get(&e.state.db.read, backup::LAST_SCHEDULED_AT_KEY)
+                .await
+                .unwrap();
+        assert_eq!(last.as_deref(), Some("2026-12-11T03:00:00.000Z"));
+
+        let counts = repo::backups::RunCounts::default();
+        repo::backups::finish_run(w, export, "success", &counts, None, None)
+            .await
+            .unwrap();
+        e.tick(long_ago(), slot + SignedDuration::from_mins(3))
+            .await;
+        assert_eq!(e.runs("scheduled").await, 1);
+        // Once only: the slot is now attempted.
+        e.tick(long_ago(), slot + SignedDuration::from_mins(4))
+            .await;
+        assert_eq!(e.runs("scheduled").await, 1);
     }
 
     #[tokio::test]

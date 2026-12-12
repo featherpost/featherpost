@@ -74,6 +74,24 @@ pub fn format_bytes(locale: Locale, bytes: u64) -> String {
     }
 }
 
+/// A count with the locale's thousands separator: `3.204` (Vietnamese) or
+/// `3,204`.
+pub fn group_digits(locale: Locale, n: u64) -> String {
+    let sep = match locale {
+        Locale::Vi => '.',
+        Locale::En => ',',
+    };
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(sep);
+        }
+        out.push(d);
+    }
+    out
+}
+
 /// `used / total` in one unit for the dashboard tile (`32,8 / 40 GB`): GB
 /// with one decimal, a trailing `.0` dropped, else whole MB.
 pub fn format_bytes_pair(locale: Locale, used: u64, total: u64) -> String {
@@ -197,6 +215,16 @@ mod tests {
             super::format_bytes_pair(Locale::En, 300_000_000, 500_000_000),
             "300 / 500 MB"
         );
+    }
+
+    #[test]
+    fn group_digits_uses_the_locale_separator() {
+        assert_eq!(super::group_digits(Locale::Vi, 0), "0");
+        assert_eq!(super::group_digits(Locale::Vi, 999), "999");
+        assert_eq!(super::group_digits(Locale::Vi, 3204), "3.204");
+        assert_eq!(super::group_digits(Locale::Vi, 1_000_000), "1.000.000");
+        assert_eq!(super::group_digits(Locale::En, 1_234_567), "1,234,567");
+        assert_eq!(super::group_digits(Locale::En, 1000), "1,000");
     }
 
     #[test]

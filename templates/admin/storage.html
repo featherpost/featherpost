@@ -87,6 +87,7 @@
 <div class="tool-warning tone-danger" role="alert" data-backup-none>{{ icon("alert", 18) }}<p><strong>{{ t("storage.backup_none_title") }}</strong> {{ t("storage.backup_none_text") }}</p></div>
 <div class="backup-card-actions">
 <a class="button button-primary" href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a>
+<a class="button export-below" href="/admin/export" data-export>{{ icon("download", 16) }}{{ t("storage.backup_export") }}</a>
 <a href="{{ backup.guide }}" rel="noopener">{{ t("storage.backup_guide") }}</a>
 </div>
 <p class="hint">{{ t("storage.backup_local_note") }}</p>
@@ -95,7 +96,7 @@
 <p class="backup-wide">{{ backup.destination }} · {{ backup.schedule }} · {{ lock|safe }}</p>
 <p class="backup-narrow">{{ backup.destination }} · {{ t("storage.backup_every", n=backup.every) }} · {{ lock|safe }}</p>
 {%- if backup.running %}
-<p class="muted" role="status" data-backup-sent data-template="{{ t('settings.backup_running') }}">{{ t("settings.backup_running", size=backup.sent) }}</p>
+<p class="muted" role="status" data-backup-sent data-template="{{ t('settings.backup_running') }}" data-template-export="{{ t('storage.backup_exporting') }}">{% if backup.exporting %}{{ t("storage.backup_exporting", mb=backup.mb) }}{% else %}{{ t("settings.backup_running", size=backup.sent) }}{% endif %}</p>
 {%- else %}
 {%- set next = (" · " ~ t("settings.backup_next", time=backup.next)) if backup.next else "" %}
 <p class="muted backup-wide">{% if backup.last %}{{ t("storage.backup_last") }} <strong class="text-ok">{{ backup.last }}</strong> {{ t("storage.backup_sent", size=backup.last_size) }}{% else %}{{ t("settings.backup_none_yet") }}{% endif %}{{ next }}</p>
@@ -112,6 +113,7 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="return_to" value="/admin/storage">
 <button class="button" type="submit" data-run-now{% if backup.running %} disabled{% endif %}>{{ icon("upload", 16) }}{{ t("settings.backup_run") }}</button>
+<a class="button" href="/admin/export" data-export>{{ icon("download", 16) }}{{ t("storage.backup_export") }}</a>
 <span class="backup-card-links"><a href="/admin/storage/backups">{{ t("storage.backup_history") }}</a><a href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a></span>
 </form>
 {%- else %}

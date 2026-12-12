@@ -26,6 +26,8 @@ use crate::services::users::User;
 pub enum RunKind {
     Scheduled,
     Manual,
+    /// A full copy built for download; never sent to a destination.
+    Export,
 }
 
 impl RunKind {
@@ -33,6 +35,7 @@ impl RunKind {
         match self {
             Self::Scheduled => "scheduled",
             Self::Manual => "manual",
+            Self::Export => "export",
         }
     }
 }
@@ -90,13 +93,15 @@ pub async fn run(
         .await
         .map_err(internal)?
         .ok_or(BackupError::NotConfigured)?;
-    let run_id = take_turn(parts.db, kind.code(), destination, actor).await?;
+    let run_id = take_turn(parts.db, kind.code(), destination.code(), actor).await?;
     let work = parts.cfg.backup_tmp_dir();
     let mut guard = Unfinished {
         db: parts.db.clone(),
         run_id,
         work: work.clone(),
         armed: true,
+        status: "interrupted",
+        error: None,
     };
     parts.progress.store(0, Ordering::Relaxed);
 
@@ -179,14 +184,17 @@ impl<T> Future for CatchUnwind<'_, T> {
 }
 
 /// Armed while a run row is `running`. Dropped armed (the run future was
-/// cancelled, or ending the row failed), it marks the row `interrupted` and
-/// empties the working folder in the background, so the next backup or
-/// cleanup is not refused until a restart.
+/// cancelled, or ending the row failed), it ends the row with `status` and
+/// `error` (a backup: `interrupted`) and empties the working folder in the
+/// background, so the next backup or cleanup is not refused until a
+/// restart.
 pub(super) struct Unfinished {
     pub db: Db,
     pub run_id: i64,
     pub work: PathBuf,
     pub armed: bool,
+    pub status: &'static str,
+    pub error: Option<&'static str>,
 }
 
 impl Drop for Unfinished {
@@ -198,6 +206,7 @@ impl Drop for Unfinished {
             return;
         };
         let (db, run_id, work) = (self.db.clone(), self.run_id, self.work.clone());
+        let (status, error) = (self.status, self.error);
         handle.spawn(async move {
             if let Err(err) = tokio::task::spawn_blocking(move || remove_work(&work)).await {
                 tracing::warn!(%err, "cannot empty the backup working folder");
@@ -205,10 +214,10 @@ impl Drop for Unfinished {
             if let Err(err) = repo::backups::finish_run(
                 &db.write,
                 run_id,
-                "interrupted",
+                status,
                 &RunCounts::default(),
                 None,
-                None,
+                error,
             )
             .await
             {
@@ -235,7 +244,7 @@ pub(super) fn internal(err: impl std::fmt::Display) -> BackupError {
 pub(super) async fn take_turn(
     db: &Db,
     kind: &str,
-    destination: Destination,
+    destination: &str,
     actor: Option<&User>,
 ) -> Result<i64, BackupError> {
     let mut tx = db.write.begin().await.map_err(internal)?;
@@ -246,7 +255,7 @@ pub(super) async fn take_turn(
     {
         return Err(BackupError::Busy);
     }
-    let id = repo::backups::insert_run(&mut *tx, kind, destination.code(), actor.map(|u| u.id))
+    let id = repo::backups::insert_run(&mut *tx, kind, destination, actor.map(|u| u.id))
         .await
         .map_err(internal)?
         .ok_or(BackupError::Busy)?;
@@ -338,7 +347,7 @@ async fn upload(
 }
 
 /// `src` sealed (gzip if asked, age when a passphrase is set) into `dst`.
-async fn seal(
+pub(super) async fn seal(
     src: PathBuf,
     dst: PathBuf,
     gzip: bool,
@@ -355,28 +364,30 @@ async fn seal(
 /// One pack built from the head of `todo`: the files it holds, the files
 /// dropped (gone or changing while read), and the files left for the next
 /// pack.
-struct Built {
-    added: Vec<WalkedFile>,
-    dropped: usize,
-    rest: Vec<WalkedFile>,
+pub(super) struct Built {
+    pub added: Vec<WalkedFile>,
+    pub dropped: usize,
+    pub rest: Vec<WalkedFile>,
 }
 
-fn build_pack(
+/// Fills a pack up to `limit` bytes of files (the last file may pass it).
+pub(super) fn build_pack(
     data_dir: &Path,
     work: &Path,
     dst: &Path,
     mut todo: Vec<WalkedFile>,
+    limit: u64,
 ) -> Result<Built, BackupError> {
     let mut builder = PackBuilder::new(data_dir, work)?;
     let mut added = Vec::new();
     let mut dropped = 0;
     let mut taken = 0;
     for file in &todo {
-        if builder.size() >= PACK_LIMIT {
+        if builder.size() >= limit {
             break;
         }
         taken += 1;
-        if builder.add(&file.path)? {
+        if builder.add_walked(&file.path, file.size)? {
             added.push(file.clone());
         } else {
             dropped += 1;
@@ -410,14 +421,7 @@ async fn steps(
     let cfg = parts.cfg;
 
     // 1. Preconditions.
-    let passphrase = match &cfg.backup.passphrase {
-        Some(secret) => Some(
-            std::str::from_utf8(secret.expose())
-                .map_err(|_| BackupError::Passphrase)?
-                .to_string(),
-        ),
-        None => None,
-    };
+    let passphrase = passphrase(cfg)?;
     let encrypted = passphrase.is_some();
     let db_size = std::fs::metadata(&cfg.database_path)?.len();
     if free_bytes(&cfg.data_dir)? < db_size.saturating_add(DISK_MARGIN) {
@@ -512,7 +516,8 @@ async fn steps(
         n += 1;
         let zip = work.join(format!("pack-{n}.zip"));
         let (data_dir, work_dir, dst) = (cfg.data_dir.clone(), work.to_path_buf(), zip.clone());
-        let built = file_work(move || build_pack(&data_dir, &work_dir, &dst, todo)).await?;
+        let built =
+            file_work(move || build_pack(&data_dir, &work_dir, &dst, todo, PACK_LIMIT)).await?;
         todo = built.rest;
         if built.dropped > 0 {
             counts.files_dropped += i64::try_from(built.dropped).unwrap_or(i64::MAX);
@@ -630,6 +635,7 @@ async fn steps(
         snapshot,
         packs,
         files,
+        export: false,
     };
     let json = work.join(format!("{stamp}.json"));
     let body = serde_json::to_vec(&doc).map_err(internal)?;
@@ -722,8 +728,20 @@ async fn steps(
     Ok(Done::Success(stamp))
 }
 
+/// `BACKUP_PASSPHRASE` as text; `Err(Passphrase)` when it is not UTF-8.
+pub(super) fn passphrase(cfg: &crate::config::Config) -> Result<Option<String>, BackupError> {
+    match &cfg.backup.passphrase {
+        Some(secret) => Ok(Some(
+            std::str::from_utf8(secret.expose())
+                .map_err(|_| BackupError::Passphrase)?
+                .to_string(),
+        )),
+        None => Ok(None),
+    }
+}
+
 /// Free bytes on the data disk (a test may set them).
-fn free_bytes(data_dir: &Path) -> Result<u64, BackupError> {
+pub(super) fn free_bytes(data_dir: &Path) -> Result<u64, BackupError> {
     #[cfg(test)]
     if let Some(free) = tests::FAKE_FREE.with(std::cell::Cell::get) {
         return Ok(free);
@@ -1264,6 +1282,26 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn file_grown_after_the_walk_is_dropped() {
+        // Its pack entry would not match the size the manifest records, and
+        // a restore would refuse the pack.
+        let f = Fixture::new().await;
+        base_files(&f);
+        let grows = f.state.cfg.data_dir.join("media/ab/2.jpg");
+        AFTER_WALK.set(Some(Box::new(move || {
+            std::fs::write(grows, b"two two and more").unwrap()
+        })));
+        let stamp = success(&f.run(RunKind::Manual, 0).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((run.files_new, run.files_dropped), (3, 1));
+        let m = f.manifest(&stamp, None);
+        assert!(m.files.iter().all(|e| e.path != "media/ab/2.jpg"));
+    }
+
+    #[tokio::test]
     async fn failed_run_deletes_nothing() {
         let f = Fixture::new().await;
         base_files(&f);
@@ -1336,6 +1374,31 @@ pub(super) mod tests {
             success(&f.run(RunKind::Manual, 0).await),
             "20261212T090001Z"
         );
+    }
+
+    #[tokio::test]
+    async fn backup_busy_while_export_running() {
+        let f = Fixture::new().await;
+        repo::backups::insert_run(&f.state.db.write, RunKind::Export.code(), "download", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(RunKind::Export.code(), "export");
+        let err = run(
+            &f.state.backup_parts(),
+            &f.remote,
+            RunKind::Manual,
+            None,
+            Timestamp::now(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code(), "busy");
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM backup_runs")
+            .fetch_one(&f.state.db.read)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
     }
 
     #[tokio::test]

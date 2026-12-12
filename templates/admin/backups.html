@@ -43,7 +43,7 @@
 <td class="cell-when"><time datetime="{{ row.at }}">{{ row.when }}</time></td>
 <td class="cell-kind">{{ row.kind }}</td>
 <td class="cell-result"><span class="chip{% if row.tone %} chip-{{ row.tone }}{% endif %}">{{ t(row.result) }}</span></td>
-<td class="cell-details"{% if row.running %} data-backup-sent data-template="{{ t('settings.backup_running') }}"{% endif %}>{{ row.details }}</td>
+<td class="cell-details"{% if row.running %} data-backup-sent data-template="{{ t('settings.backup_running') }}" data-template-export="{{ t('storage.backup_exporting') }}"{% endif %}>{{ row.details }}</td>
 <td class="cell-took">{{ row.took or "" }}</td>
 </tr>
 {%- endfor %}

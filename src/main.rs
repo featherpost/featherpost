@@ -14,6 +14,7 @@ use featherpost::config::Config;
 use featherpost::render::i18n::{Locale, format_bytes};
 use featherpost::security::passwords::PasswordProblem;
 use featherpost::services::backup::remote::Remote;
+use featherpost::services::backup::remote::archive::ArchiveRemote;
 use featherpost::services::backup::remote::drive::{self, Drive, DriveEndpoints};
 use featherpost::services::backup::restore::{self, RestoreOptions, RestoreReport};
 use featherpost::services::backup::{BackupError, Destination};
@@ -81,6 +82,12 @@ enum Command {
         /// variables are set, else Google Drive).
         #[arg(long, value_enum)]
         from: Option<Source>,
+        /// Restore from a downloaded copy (`featherpost-<stamp>.zip`, from
+        /// the admin's Storage page) instead of a destination. It holds one
+        /// backup; the backup chain is reset afterwards, so the next backup
+        /// to Google Drive or S3 sends every file once.
+        #[arg(long, value_name = "PATH", conflicts_with_all = ["from", "list", "snapshot"])]
+        file: Option<PathBuf>,
     },
 }
 
@@ -122,6 +129,7 @@ fn main() -> ExitCode {
         check,
         force,
         from,
+        file,
     } = command
     {
         let opts = RestoreArgs {
@@ -130,6 +138,7 @@ fn main() -> ExitCode {
             check,
             force,
             from,
+            file,
         };
         return ExitCode::from(restore_command(opts));
     }
@@ -217,6 +226,7 @@ struct RestoreArgs {
     check: bool,
     force: bool,
     from: Option<Source>,
+    file: Option<PathBuf>,
 }
 
 /// Run `fpost restore`; returns the exit code (0 done, 1 refused or failed).
@@ -254,7 +264,7 @@ fn restore_command(args: RestoreArgs) -> u8 {
 fn restore_message(err: &BackupError) -> String {
     match err {
         BackupError::Passphrase => {
-            "sai passphrase hoặc bản sao không phải của khóa này".to_string()
+            "wrong passphrase, or the backup was not made with this key".to_string()
         }
         BackupError::PackMissing => {
             "a pack the backup needs is missing at the destination".to_string()
@@ -275,7 +285,10 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
     if !args.list && !args.check && !args.force {
         restore::refuse_existing(cfg).map_err(|err| restore_message(&err))?;
     }
-    let remote = open_restore_remote(cfg, destination)?;
+    let remote: Box<dyn Remote> = match &args.file {
+        Some(path) => Box::new(ArchiveRemote::open(path).map_err(|err| restore_message(&err))?),
+        None => open_restore_remote(cfg, destination)?,
+    };
     let remote = remote.as_ref();
 
     // The passphrase: the variable, else typed at a terminal when the
@@ -318,13 +331,14 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
         check: args.check,
         force: args.force,
         destination,
+        from_file: args.file.is_some(),
     };
     if !opts.list && !opts.check {
-        println!(
-            "Restoring from {} into {}...",
-            destination_label(destination),
-            cfg.data_dir.display()
-        );
+        let source = match &args.file {
+            Some(path) => path.display().to_string(),
+            None => destination_label(destination).to_string(),
+        };
+        println!("Restoring from {source} into {}...", cfg.data_dir.display());
     }
     let report = restore::restore(cfg, remote, passphrase.as_deref(), &opts)
         .await
@@ -388,7 +402,7 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
                     "Set BACKUP_PASSPHRASE to this passphrase before starting the blog, or the next backup starts a new, unencrypted chain."
                 );
             }
-            println!("Khởi động blog bằng `fpost serve`");
+            println!("Start the blog with `fpost serve`.");
         }
     }
     Ok(())

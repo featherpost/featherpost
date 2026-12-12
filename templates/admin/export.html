@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("export.title") }}{% endblock %}
+{% block content %}
+<div class="export-page">
+<a class="back-link backup-wide" href="/admin/storage">{{ icon("back", 16) }}{{ t("nav.storage") }}</a>
+<div class="page-head storage-head">
+<a class="storage-back history-back" href="/admin/storage" aria-label="{{ t('storage.back') }}">{{ icon("back", 22) }}</a>
+<h1>{{ t("export.title") }}</h1>
+</div>
+{%- if busy_notice %}
+<p class="alert" role="alert">{{ t("export.busy") }}</p>
+{%- endif %}
+{%- if error %}
+<p class="alert" role="alert">{{ t(error) }}</p>
+{%- endif %}
+
+<section class="card export-card">
+<p>{{ t("export.intro") }}</p>
+<dl class="tool-stats export-stats">
+<div><dt>{{ t("export.size_label") }}</dt><dd>{{ t("export.size", size=size) }}</dd></div>
+<div><dt>{{ t("export.contains_label") }}</dt><dd>{{ t("export.contains", n=files) }}</dd></div>
+</dl>
+<p class="export-file">{{ t("export.file_name") }} <code>{{ file_name }}</code></p>
+{%- if encrypted %}
+<div class="tool-warning tone-ok" role="note" data-export-encryption>{{ icon("check", 18) }}<p><strong>{{ t("export.encrypted_title") }}</strong> {{ t("export.encrypted_before") }}<code>BACKUP_PASSPHRASE</code>{{ t("export.encrypted_after") }}</p></div>
+{%- else %}
+<div class="tool-warning" role="note" data-export-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("export.unencrypted_title") }}</strong> {{ t("export.unencrypted_before") }} <code>BACKUP_PASSPHRASE</code> {{ t("export.unencrypted_after") }}</p></div>
+{%- endif %}
+</section>
+
+<form class="card export-card export-form" method="post" action="/admin/export">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- if password_error %}
+<p class="alert" role="alert">{% if locked_minutes %}{{ t(password_error, minutes=locked_minutes) }}{% else %}{{ t(password_error) }}{% endif %}</p>
+{%- endif %}
+<div class="field">
+<label for="current_password">{{ t("settings.current_password") }}</label>
+<input id="current_password" name="current_password" type="password" autocomplete="current-password" required aria-describedby="export-password-hint">
+<span class="hint" id="export-password-hint">{{ t("export.password_hint") }}</span>
+</div>
+<div class="export-actions">
+<button class="button button-primary" type="submit" data-export-submit{% if busy %} disabled{% endif %}>{{ icon("download", 16) }}{{ t("export.download") }}</button>
+<a class="button" href="/admin/storage">{{ t("export.cancel") }}</a>
+</div>
+</form>
+
+<p class="hint export-footer">{{ t("export.footer_before") }} <code>fpost restore --file &lt;{{ t("export.footer_file") }}&gt;</code> {{ t("export.footer_after") }}</p>
+</div>
+{% endblock %}

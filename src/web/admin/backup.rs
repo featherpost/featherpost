@@ -194,7 +194,7 @@ async fn run_now(
     Ok(Redirect::to(&format!("{back}?notice={}", asked.code())).into_response())
 }
 
-/// `GET /admin/backup/run`: `{running, bytes_sent, started_at}`.
+/// `GET /admin/backup/run`: `{running, bytes_sent, started_at, kind}`.
 async fn progress(State(state): State<AppState>) -> Result<Response, AppError> {
     let progress = connect::progress(&state.backup_parts())
         .await
@@ -471,6 +471,8 @@ pub(super) async fn card_context(state: &AppState, locale: Locale) -> anyhow::Re
         check => check,
         running => progress.running,
         sent => i18n::format_bytes(locale, progress.bytes_sent),
+        exporting => progress.kind.as_deref() == Some("export"),
+        mb => export_mb(progress.bytes_sent),
     })
 }
 
@@ -489,6 +491,16 @@ fn took(locale: Locale, secs: i64) -> String {
         .replace("{m}", &(minutes % 60).to_string())
 }
 
+/// Megabytes as the page's poller counts them (rounded, like its size text).
+fn export_mb(bytes: u64) -> u64 {
+    (bytes + 500_000) / 1_000_000
+}
+
+/// A stored count with the locale's digit grouping (`3.204`).
+fn count(locale: Locale, n: i64) -> String {
+    i18n::group_digits(locale, n.max(0) as u64)
+}
+
 /// One history row for the template.
 fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: u64) -> Value {
     let run = &entry.run;
@@ -499,6 +511,7 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
         }
         ("manual", None) => super::text(locale, "storage.history_kind_manual"),
         ("restore_check", _) => super::text(locale, "storage.history_kind_check"),
+        ("export", _) => super::text(locale, "storage.history_kind_export"),
         _ => super::text(locale, "storage.history_kind_scheduled"),
     };
     let (tone, result) = match (run.status.as_str(), check) {
@@ -514,13 +527,38 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
         .as_deref()
         .map(|s| backup::alerts::stamp_text(s, tz))
         .unwrap_or_default();
+    let export = run.kind == "export";
     let details = match (run.status.as_str(), check) {
+        ("running", _) if export => super::text(locale, "storage.backup_exporting")
+            .replace("{mb}", &export_mb(sent).to_string()),
         ("running", _) => super::text(locale, "settings.backup_running")
             .replace("{size}", &i18n::format_bytes(locale, sent)),
         ("success", true) => {
             super::text(locale, "storage.history_checked").replace("{stamp}", &stamp)
         }
         ("interrupted", _) => super::text(locale, "storage.history_interrupted"),
+        ("success", false) if export => {
+            let mut text = super::text(locale, "storage.history_export_files")
+                .replace(
+                    "{size}",
+                    &i18n::format_bytes(locale, run.bytes_sent.max(0) as u64),
+                )
+                .replace("{n}", &count(locale, run.files_new));
+            // A dropped file is not sent later: the copy simply lacks it.
+            if run.files_dropped > 0 {
+                text.push_str(". ");
+                text.push_str(
+                    &super::text(locale, "storage.history_export_dropped")
+                        .replace("{n}", &count(locale, run.files_dropped)),
+                );
+            }
+            text
+        }
+        ("failed", false)
+            if export && run.error.as_deref() == Some(backup::BackupError::Cancelled.code()) =>
+        {
+            super::text(locale, "storage.history_cancelled")
+        }
         (_, true) => super::text(locale, "storage.history_check_error")
             .replace("{stamp}", &stamp)
             .replace("{reason}", &reason(locale, run.error.as_deref())),
@@ -533,11 +571,11 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
             };
             let mut text = super::text(locale, key)
                 .replace("{size}", &size)
-                .replace("{n}", &run.files_new.to_string());
+                .replace("{n}", &count(locale, run.files_new));
             if run.removed > 0 {
                 text.push_str(
                     &super::text(locale, "storage.history_removed")
-                        .replace("{n}", &run.removed.to_string())
+                        .replace("{n}", &count(locale, run.removed))
                         .replace(
                             "{size}",
                             &i18n::format_bytes(locale, run.freed_bytes.max(0) as u64),
@@ -548,7 +586,7 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
                 text.push_str(if text.ends_with('.') { " " } else { ". " });
                 text.push_str(
                     &super::text(locale, "storage.history_dropped")
-                        .replace("{n}", &run.files_dropped.to_string()),
+                        .replace("{n}", &count(locale, run.files_dropped)),
                 );
             }
             text

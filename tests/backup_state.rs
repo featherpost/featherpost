@@ -33,3 +33,86 @@ async fn a_restart_interrupts_a_running_backup_and_clears_its_working_folder() {
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn migration_0013_keeps_runs_and_accepts_export() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let dir = tempfile::tempdir().unwrap();
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(dir.path().join("fp.db"))
+                .create_if_missing(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    featherpost::db::MIGRATOR.run_to(12, &pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO backup_runs (id, kind, status, destination, stamp, db_bytes, files_new, \
+         files_dropped, bytes_sent, removed, freed_bytes, error, started_at, finished_at) \
+         VALUES (7, 'manual', 'success', 's3', '20261212T090000Z', 11, 2, 3, 44, 5, 66, NULL, \
+         '2026-12-12T09:00:00.000Z', '2026-12-12T09:01:00.000Z')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    featherpost::db::MIGRATOR.run(&pool).await.unwrap();
+
+    let row: (
+        i64,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        String,
+    ) = sqlx::query_as(
+        "SELECT id, kind, status, destination, stamp, db_bytes, files_new, files_dropped, \
+             bytes_sent, removed, freed_bytes, finished_at FROM backup_runs",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        row,
+        (
+            7,
+            "manual".into(),
+            "success".into(),
+            "s3".into(),
+            "20261212T090000Z".into(),
+            11,
+            2,
+            3,
+            44,
+            5,
+            66,
+            "2026-12-12T09:01:00.000Z".into()
+        )
+    );
+
+    sqlx::query(
+        "INSERT INTO backup_runs (kind, status, destination) VALUES ('export', 'running', 'download')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for kind in ["manual", "export", "scheduled", "restore_check"] {
+        let second = sqlx::query(
+            "INSERT INTO backup_runs (kind, status, destination) VALUES (?, 'running', 's3')",
+        )
+        .bind(kind)
+        .execute(&pool)
+        .await;
+        assert!(second.is_err(), "a second running {kind} row must fail");
+    }
+}

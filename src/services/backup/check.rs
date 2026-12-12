@@ -51,13 +51,15 @@ pub async fn check(
         .await
         .map_err(internal)?;
     let newest = manifests.last().ok_or(BackupError::NotConfigured)?.clone();
-    let run_id = take_turn(db, "restore_check", destination, None).await?;
+    let run_id = take_turn(db, "restore_check", destination.code(), None).await?;
     let work = parts.cfg.backup_tmp_dir().join("check");
     let mut guard = Unfinished {
         db: db.clone(),
         run_id,
         work: work.clone(),
         armed: true,
+        status: "interrupted",
+        error: None,
     };
 
     let result = CatchUnwind(Box::pin(steps(

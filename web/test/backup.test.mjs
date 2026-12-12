@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backupNextPoll, formatBytes, reloadUrl, retryAfterFailure, runTimes, runTimesText, usableAnswer } from "../src/backup.js";
+import { backupNextPoll, formatBytes, reloadUrl, retryAfterFailure, runTimes, runTimesText, runningText, usableAnswer } from "../src/backup.js";
 
 test("every 6 h from 03:00", () => {
   assert.deepEqual(runTimes("6", "03:00"), ["03:00", "09:00", "15:00", "21:00"]);
@@ -66,4 +66,12 @@ test("a redirected or non-JSON answer (signed out) stops the poller", () => {
   assert.equal(usableAnswer({ ...json, redirected: true }), false);
   assert.equal(usableAnswer({ ...json, ok: false }), false);
   assert.equal(usableAnswer({ ...json, headers: { get: () => "text/html; charset=utf-8" } }), false);
+});
+
+test("the running line names an export in megabytes", () => {
+  const backup = "Đang sao lưu… ({size} đã gửi)";
+  const exporting = "Đang tải bản export… ({mb} MB)";
+  assert.equal(runningText(backup, exporting, { kind: "export", bytes_sent: 4_400_000 }, "vi"), "Đang tải bản export… (4 MB)");
+  assert.equal(runningText(backup, exporting, { kind: "manual", bytes_sent: 4_000_000 }, "vi"), "Đang sao lưu… (4 MB đã gửi)");
+  assert.equal(runningText(backup, null, { kind: "export", bytes_sent: 4_000_000 }, "vi"), "Đang sao lưu… (4 MB đã gửi)");
 });

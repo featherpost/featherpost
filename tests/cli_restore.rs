@@ -8,9 +8,11 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use common::*;
+use featherpost::services::backup::export::{self, OwnedBackupParts};
 use featherpost::services::backup::remote::test_support::FsRemote;
 use featherpost::services::backup::restore::lock_for_restore;
 use featherpost::services::backup::run::{RunKind, RunOutcome, run};
+use http_body_util::BodyExt;
 
 const S3: &[(&str, &str)] = &[
     ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
@@ -103,7 +105,7 @@ async fn restore_lists_checks_restores_and_refuses() {
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(stdout.contains(&stamp), "{stdout}");
     assert!(
-        stdout.contains("Khởi động blog bằng `fpost serve`"),
+        stdout.contains("Start the blog with `fpost serve`."),
         "{stdout}"
     );
     assert_eq!(std::fs::read(data.join("media/ab/1.jpg")).unwrap(), b"jpeg");
@@ -152,7 +154,7 @@ async fn restore_of_an_encrypted_backup_needs_the_passphrase() {
     let (_, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr.contains("sai passphrase hoặc bản sao không phải của khóa này"),
+        stderr.contains("wrong passphrase, or the backup was not made with this key"),
         "{stderr}"
     );
     assert!(!stderr.contains("not the right one"));
@@ -227,4 +229,350 @@ fn refuses_while_locked(args: &[&str]) {
     assert!(stderr.contains("fpost restore"), "{args:?}: {stderr}");
     // Nothing was created: the server stopped before opening the database.
     assert!(!data.join("featherpost.db").exists());
+}
+
+/// A blog with two posts and two files, backed up once (so it has a chain
+/// and sent files), then exported into `file`. Returns the app (its data
+/// folder holds the originals) and the export's stamp.
+async fn exported(file: &Path, passphrase: Option<&str>) -> (TestApp, String) {
+    let mut vars = S3.to_vec();
+    if let Some(pass) = passphrase {
+        vars.push(("BACKUP_PASSPHRASE", pass));
+    }
+    let app = app_with(&vars).await;
+    for title in ["hello", "again"] {
+        sqlx::query("INSERT INTO posts (title) VALUES (?)")
+            .bind(title)
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+    }
+    for (path, body) in [
+        ("media/ab/1.jpg", &b"jpeg"[..]),
+        ("pages/1/v1/index.html", b"<p>page</p>"),
+    ] {
+        let path = data_dir(&app).join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+    }
+    let remote = FsRemote::new(data_dir(&app).join("remote-bk"));
+    let outcome = run(
+        &app.state.backup_parts(),
+        &remote,
+        RunKind::Manual,
+        None,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+    // The remote folder is not part of the blog.
+    std::fs::remove_dir_all(data_dir(&app).join("remote-bk")).unwrap();
+
+    signed_in(&app).await;
+    let admin = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = export::begin(&app.state.backup_parts(), &admin)
+        .await
+        .unwrap();
+    let stamp = job.stamp.clone();
+    let parts = OwnedBackupParts {
+        db: app.db.clone(),
+        cfg: app.state.cfg.clone(),
+        progress: app.state.backup_progress.clone(),
+    };
+    let (tx, body) = export::channel();
+    let (outcome, bytes) = tokio::join!(export::run(parts, job, tx, export::STALL_LIMIT), async {
+        body.collect().await.unwrap().to_bytes()
+    });
+    assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+    std::fs::write(file, &bytes).unwrap();
+    (app, stamp)
+}
+
+async fn scalar(db: &Path, sql: &str) -> i64 {
+    use sqlx::Connection as _;
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(db)
+        .read_only(true);
+    let mut conn = sqlx::SqliteConnection::connect_with(&options)
+        .await
+        .unwrap();
+    let n = sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_string()))
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    n
+}
+
+fn mtime(path: &Path) -> std::time::SystemTime {
+    std::fs::metadata(path).unwrap().modified().unwrap()
+}
+
+#[tokio::test]
+async fn restore_from_export_file_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("featherpost-copy.zip");
+    let (app, stamp) = exported(&file, None).await;
+    let src = data_dir(&app);
+    let src_db = src.join("featherpost.db");
+    assert_eq!(
+        scalar(&src_db, "SELECT COUNT(*) FROM backup_files").await,
+        2,
+        "the source blog has sent files"
+    );
+    assert_eq!(
+        scalar(
+            &src_db,
+            "SELECT COUNT(*) FROM settings WHERE key = 'backup_chain'"
+        )
+        .await,
+        1
+    );
+
+    let data = dir.path().join("b");
+    let file_arg = file.to_string_lossy().into_owned();
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &file_arg],
+        &[],
+    );
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains(&format!("Restoring from {file_arg} into ")),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&stamp), "{stdout}");
+    assert!(stdout.contains("2 posts, 2 files"), "{stdout}");
+
+    let db = data.join("featherpost.db");
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM posts").await, 2);
+    for path in ["media/ab/1.jpg", "pages/1/v1/index.html"] {
+        assert_eq!(
+            std::fs::read(data.join(path)).unwrap(),
+            std::fs::read(src.join(path)).unwrap(),
+            "{path}"
+        );
+        assert_eq!(mtime(&data.join(path)), mtime(&src.join(path)), "{path}");
+    }
+    // The export that made the file was `running` in its snapshot: it ends
+    // as a success with its stamp, not left to be marked interrupted.
+    let settled = format!(
+        "SELECT COUNT(*) FROM backup_runs WHERE kind = 'export' \
+         AND status = 'success' AND stamp = '{stamp}' AND finished_at IS NOT NULL"
+    );
+    assert_eq!(scalar(&db, &settled).await, 1);
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT COUNT(*) FROM backup_runs WHERE status IN ('running', 'interrupted')"
+        )
+        .await,
+        0
+    );
+    // The chain is forgotten: the next backup starts a new one.
+    assert_eq!(scalar(&db, "SELECT COUNT(*) FROM backup_files").await, 0);
+    assert_eq!(
+        scalar(
+            &db,
+            "SELECT COUNT(*) FROM settings WHERE key = 'backup_chain'"
+        )
+        .await,
+        0
+    );
+
+    // The file sits in the data folder (as in Docker): a second restore
+    // is still refused for the blog, not for the file.
+    let inside = data.join("featherpost-copy.zip");
+    std::fs::copy(&file, &inside).unwrap();
+    let inside_arg = inside.to_string_lossy().into_owned();
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &inside_arg],
+        &[],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("--force"), "{stderr}");
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &inside_arg, "--force"],
+        &[],
+    );
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stdout.contains("pre-restore-"), "{stdout}");
+    assert!(inside.exists(), "the file stays where it was");
+}
+
+#[tokio::test]
+async fn restore_into_a_fresh_folder_with_the_file_inside() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("b");
+    std::fs::create_dir_all(&data).unwrap();
+    let file = data.join("featherpost-copy.zip");
+    let (_app, _) = exported(&file, None).await;
+    let arg = file.to_string_lossy().into_owned();
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg],
+        &[],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(data.join("featherpost.db").exists());
+}
+
+#[tokio::test]
+async fn check_from_file_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("copy.zip");
+    let (_app, stamp) = exported(&file, None).await;
+    let data = dir.path().join("b");
+    let arg = file.to_string_lossy().into_owned();
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg, "--check"],
+        &[],
+    );
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stdout.contains(&stamp) && stdout.contains("2 posts"),
+        "{stdout}"
+    );
+    assert!(!data.exists(), "--check wrote in the data folder");
+}
+
+#[tokio::test]
+async fn truncated_file_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("copy.zip");
+    let (_app, _) = exported(&file, None).await;
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+    let data = dir.path().join("b");
+    let arg = file.to_string_lossy().into_owned();
+    for extra in [&[][..], &["--check"]] {
+        let mut args = vec!["restore", "--file", &arg];
+        args.extend_from_slice(extra);
+        let out = fpost(&data, &dir.path().join("none"), &args, &[]);
+        let (_, stderr) = text(&out);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert!(
+            stderr.contains("không phải bản export của Featherpost"),
+            "{stderr}"
+        );
+        assert!(!data.exists(), "{args:?} touched the data folder");
+    }
+}
+
+#[tokio::test]
+async fn tampered_pack_fails_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("copy.zip");
+    let (_app, stamp) = exported(&file, None).await;
+    let pack = format!("packs/{stamp}-1.zip");
+    let at = {
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let entry = zip.by_name(&pack).unwrap();
+        entry.data_start().unwrap() + entry.size() / 2
+    };
+    let mut bytes = std::fs::read(&file).unwrap();
+    bytes[at as usize] ^= 0xff;
+    std::fs::write(&file, &bytes).unwrap();
+
+    let data = dir.path().join("b");
+    let arg = file.to_string_lossy().into_owned();
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg, "--check"],
+        &[],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr.contains(&pack) && stderr.contains("SHA-256"),
+        "{stderr}"
+    );
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg],
+        &[],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("SHA-256"), "{stderr}");
+    assert!(!data.join("featherpost.db").exists());
+    assert!(!data.join("media").exists());
+}
+
+#[test]
+fn file_conflicts_with_from_list_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["restore", "--file", "x.zip", "--from", "s3"][..],
+        &["restore", "--file", "x.zip", "--list"],
+        &[
+            "restore",
+            "--file",
+            "x.zip",
+            "--snapshot",
+            "20261212T090200Z",
+        ],
+    ] {
+        let out = fpost(&dir.path().join("b"), &dir.path().join("r"), args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        // Refused by clap's conflict rule, not by some other usage error.
+        let (_, stderr) = text(&out);
+        assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
+    }
+}
+
+#[tokio::test]
+async fn encrypted_file_needs_passphrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("copy.zip");
+    let (_app, _) = exported(&file, Some(PASS)).await;
+    let data = dir.path().join("b");
+    let arg = file.to_string_lossy().into_owned();
+
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg],
+        &[],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr.contains("the backup is encrypted: set BACKUP_PASSPHRASE"),
+        "{stderr}"
+    );
+    assert!(!data.join("featherpost.db").exists());
+
+    let out = fpost(
+        &data,
+        &dir.path().join("none"),
+        &["restore", "--file", &arg],
+        &[("BACKUP_PASSPHRASE", PASS)],
+    );
+    let (_, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(!stderr.contains(PASS));
+    assert_eq!(
+        scalar(&data.join("featherpost.db"), "SELECT COUNT(*) FROM posts").await,
+        2
+    );
 }

@@ -21,6 +21,7 @@ use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
+use crate::services::backup::export::OwnedBackupParts;
 use crate::services::backup::remote::drive::DriveEndpoints;
 use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
@@ -176,11 +177,15 @@ impl AppState {
                 "backup runs left running were marked interrupted"
             );
         }
-        // Working files of a run that was cut off.
-        match std::fs::remove_dir_all(state.cfg.backup_tmp_dir()) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => tracing::warn!(%err, "cannot remove the backup working folder"),
+        // Working files of a run or an export that was cut off.
+        for dir in [state.cfg.backup_tmp_dir(), state.cfg.export_tmp_dir()] {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    tracing::warn!(%err, dir = %dir.display(), "cannot remove a backup working folder")
+                }
+            }
         }
         backup::sync_configured_at(&state.backup_parts(), jiff::Timestamp::now())
             .await
@@ -281,6 +286,15 @@ impl AppState {
             manual: &self.backup_manual,
             drive: &self.drive_endpoints,
             notify: self.notify_parts(),
+        }
+    }
+
+    /// The backup parts an export task owns.
+    pub fn owned_backup_parts(&self) -> OwnedBackupParts {
+        OwnedBackupParts {
+            db: self.db.clone(),
+            cfg: self.cfg.clone(),
+            progress: self.backup_progress.clone(),
         }
     }
 
