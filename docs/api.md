@@ -134,6 +134,12 @@ All under `/admin`. Require a session unless noted.
 | `/admin/storage` (impl.) | GET | Disk level, usage bar by part, the seven tools and the current or last run |
 | `/admin/storage/{tool}` (impl.) | GET, POST | `tool` is `largest`, `unused-images`, `trash`, `revisions`, `recompress`, `orphans` or `vacuum`. GET shows the preview; POST starts a run on the ticked items (repeated `item` fields) and redirects to the Storage page; `409` when a run is already in progress |
 | `/admin/storage/run` (impl.) | GET | The run the page shows, as JSON (`null` when none); the page polls it |
+| `/admin/settings/backup` (impl.) | GET, POST | Settings › Backup: destination (Google Drive or S3, each shown only when set up), schedule (every 1, 6, 12 or 24 hours, start time), how many backups to keep (7, 14, 30, 60, 90), the encryption status (the passphrase itself is never shown) |
+| `/admin/settings/backup/drive/connect` (impl.) | POST | Starts Google's OAuth flow (`drive.file`, offline access, PKCE, a signed 10-minute state cookie) and redirects to Google. Needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`; in `local` mode only on `localhost` or `127.0.0.1` |
+| `/admin/settings/backup/drive/callback` (impl.) | GET | Google's return: checks the state and the admin session, exchanges the code, finds or creates the "Featherpost backup" folder, writes `DATA_DIR/secrets/drive.json` and redirects to Settings › Backup |
+| `/admin/settings/backup/drive/disconnect` (impl.) | POST | Revokes the token at Google (a failure is ignored), deletes `drive.json`; backups already on Drive stay |
+| `/admin/backup/run` (impl.) | GET, POST | POST: back up now (a run in progress is refused, not queued). GET: `{running, bytes_sent, started_at}` as JSON, which the Storage page's progress line polls |
+| `/admin/storage/backups` (impl.) | GET | Backup history, the runs of the last 90 days, paged (`?page=`) |
 | `/admin/notifications` (impl.), `/admin/notifications/{id}/read`, `/admin/notifications/read-all` | GET, POST | Notification centre (30 per page); POST marks one (then opens what it is about) or all as read |
 | `/admin/settings/alerts` (impl.), `/admin/settings/alerts/test` | GET, POST | Alert channels and recipients; test send |
 | `/admin/settings/system` (impl.) | GET, POST | Version and the optional daily update check |
@@ -219,7 +225,10 @@ fpost healthcheck                   exit 0 if GET /healthz on BIND_ADDR returns 
 fpost create-admin --username U [--name N]
                                     create the administrator, or reset its password  (impl.)
                                     and end its sessions; password on stdin
-fpost restore-check                 verify the latest backup                         (planned)
+fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3]
+                                    restore the blog from a backup into DATA_DIR     (impl.)
+                                    (stop the server first); exit 0 done, 1 refused
+                                    or failed, 2 usage
 fpost theme check <dir|zip> [--json] [--strict]
                                     the admin upload's checks on a theme folder or   (impl.)
                                     zip; exit 0 pass, 1 refused, 2 usage
@@ -233,6 +242,19 @@ Its output is the same as `fpost-theme check`'s. Creating, previewing and packin
 theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 `check`, `pack`): see the [theme authoring guide](theme-authoring.md) and
 [themes §11](themes.md#11-tools).
+
+`fpost restore` reads the same environment as `serve` (`DATA_DIR`, `DATABASE_PATH`, `GOOGLE_*`, `BACKUP_*`) and needs no running server; it must not run while one does (see below).
+
+- The destination is S3 when the `BACKUP_S3_*` variables are set, otherwise Google Drive; `--from drive` or `--from s3` chooses when both are set.
+- `--list` prints each backup's stamp, local time, size and whether it is encrypted, then exits (it cannot be combined with the other flags).
+- `--snapshot STAMP` restores that backup instead of the newest (stamps are those `--list` prints, for example `20261212T090200Z`).
+- `--check` downloads and verifies the backup (every pack's SHA-256, `PRAGMA integrity_check`, the post count) and writes nothing to the data folder; exit 0 or 1. It cannot be combined with `--force`.
+- Without `--force` the command refuses when a database file or a non-empty `media/`, `pages/` or `themes/` folder exists (before any download or prompt). With `--force` it moves those to `DATA_DIR/pre-restore-<stamp>/` and deletes nothing.
+- Every pack is downloaded, hashed and staged under `tmp/restore/` first; entry names must be relative, without `..`, under `media/`, `pages/` or `themes/`, else the pack is refused. Only then is anything moved into place, the database last, and files get their original modification times back. A failure before that leaves the data folder as it was.
+- The passphrase comes from `BACKUP_PASSPHRASE`. When the backup is encrypted and the variable is unset, the command asks for it at a terminal (not echoed) and stops with a message when there is none. A wrong one ends with "sai passphrase hoặc bản sao không phải của khóa này" and nothing is written.
+- Google Drive without `DATA_DIR/secrets/drive.json` (a new machine): the command prints an authorize URL (redirect `http://localhost`); open it, approve, copy the address of the page that fails to load and paste it back. The result is saved in `secrets/drive.json` (this also happens for `--list` and `--check`; nothing else is written for them). The Google client must list `http://localhost` as a redirect URI.
+- At the end it prints the backup used, the number of posts and files, the size and "Khởi động blog bằng `fpost serve`".
+- **Locking.** `fpost restore` takes an exclusive lock on `DATA_DIR/restore.lock` without waiting; `serve`, `migrate` and `create-admin` hold it shared while they run. Each refuses to start while the other holds it, so stop the container first. In Docker: `docker compose run --rm -it featherpost fpost restore`.
 
 ## 8. Configuration
 
@@ -250,6 +272,12 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | signing key, at least 32 bytes; required in `split` and `single` (`openssl rand -hex 32`). The `_FILE` form reads it from a file and wins when both are set |
 | `SMTP_URL` | none | alert email server: `smtps://user:pass@host[:465]` (TLS from the start) or `smtp://user:pass@host[:587]` (STARTTLS, required; never plain text). User and password percent-encoded. A value that does not parse, or that has a password without a user, stops startup; the error names the variable, never the value |
 | `SMTP_FROM` | none | sender of alert emails (`a@b` or `Name <a@b>`); checked at startup like `SMTP_URL`. Email alerts can be switched on only when both are set |
-| `TELEGRAM_BOT_TOKEN` | none | bot token for Telegram alerts. Secrets (`SMTP_URL`'s password, the token) never appear in logs, pages, the audit log or stored delivery errors |
+| `TELEGRAM_BOT_TOKEN` | none | bot token for Telegram alerts. Secrets (`SMTP_URL`'s password, the token, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) never appear in logs, pages, the audit log or stored delivery errors |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | the owner's own Google OAuth client for the Drive backup destination; set both or neither (one alone stops startup, naming the variable) |
+| `BACKUP_S3_ENDPOINT` | none | S3-compatible endpoint, `https://…` (`http://` only to `localhost`, `127.0.0.1` or `[::1]`; no user name or password in the URL). The S3 destination needs the endpoint, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with one missing it is off |
+| `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | none | bucket and credentials of the S3 destination |
+| `BACKUP_S3_REGION` | `us-east-1` | signing region (R2 accepts `auto`; B2 and Oracle need their own) |
+| `BACKUP_S3_PREFIX` | `featherpost/` | key prefix in the bucket; a trailing `/` is added when missing |
+| `BACKUP_PASSPHRASE` | none | encrypts backups (age, scrypt); at least 12 characters or startup fails. Used as given, never shown or logged |
 
-Alert recipients are set in admin Settings › Alerts. Planned: `GOOGLE_CLIENT_ID/SECRET`, backup storage adapter (`BACKUP_*`), upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`, Litestream variables.
+Alert recipients are set in admin Settings › Alerts. Planned: upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`.
