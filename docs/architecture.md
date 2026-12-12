@@ -25,8 +25,10 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users, sessions, audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
+├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
+│                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
+│                      accounts (Members: invite links 48 h, reset links 1 h, accept, reset, role change, lock and unlock, sign out everywhere, link email, last-admin rule, 90-day link purge),
 │                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
 │                      themes (install through `fp_theme::check::check_zip`, list, activate, delete, options, preview, startup load, catalog keys for the library's error codes; takes `ThemeParts`, not `AppState`),
 │                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
@@ -38,7 +40,8 @@ src/
 │                      library (the images library: list, filters, upload, alt text, delete when unused; takes `LibraryParts`),
 │                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
 │                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`
-├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens)
+├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
+│                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)
 ├── render/
 │   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
@@ -50,7 +53,7 @@ src/
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 │   └── xml.rs         escaping XML writer for the feed and sitemap
 │                      (the theme engine, public dates and the safe zip reader moved to the `fp-theme` library in M10)
-├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; media_variants.rs: the media job (cleans v0.2 files, makes WebP variants, one image at a time); maintenance.rs: hourly sessions purge, orphaned `.tmp-*` sweep, WAL checkpoint, daily optimize, weekly integrity check
+├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; media_variants.rs: the media job (cleans v0.2 files, makes WebP variants, one image at a time); maintenance.rs: hourly sessions purge, dead account links older than 90 days, orphaned `.tmp-*` sweep, WAL checkpoint, daily optimize, weekly integrity check
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
@@ -61,16 +64,18 @@ src/
     ├── fonts.rs       GET /fonts/fonts.css (`?v=<hash>`) and /fonts/{file} (+ `OFL-<id>.txt`): on both hosts, no session, immutable cache with the version parameter, ETag and 304, `nosniff`
     ├── files.rs       FileBody: streams a regular file with its length (pages and media)
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
-    ├── middleware.rs  same-origin check, session requirement, no-store
+    ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, page rendering), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
+    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
                        posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
                        themes.rs (list, upload, activate, preview, delete, options, screenshot),
                        import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
-                       media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick)
+                       media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick),
+                       users.rs (Members: list, person sheet, invite, renew, revoke, role, lock, unlock, sign out, reset link, send by email),
+                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages)
 (planned)
 ├── repo/, services/   notifications
 ├── storage/           atomic file writes, disk usage
@@ -78,7 +83,7 @@ src/
 ├── notify/            email (lettre), webhooks
 └── jobs/              storage monitor, notify, update check, cleanup runner (with the scheduler, maintenance and media variants)
 migrations/            numbered SQL migrations, embedded at compile time
-tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules
+tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules, roles.rs (every admin and API route as each role; fails when a route has no row)
 themes/default/        the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
@@ -111,6 +116,7 @@ crates/
 
 ```
 HTTP → tower middleware (trace, security headers, admin: same-origin, session, no-store, [body limit])
+     → route layer on admin-only routers: require_perm(perm) (admin 404 page, before the body is read)
      → extractors (CsrfForm checks `_csrf` against the CSRF cookie)
      → handlers (web::public / web::admin): parse input, call a service, render
      → services: rules, transactions, permission checks, audit
@@ -119,7 +125,8 @@ HTTP → tower middleware (trace, security headers, admin: same-origin, session,
 
 Rules:
 - Handlers never run SQL directly: they call `services/`, which call `repo/`.
-- Permission checks live in services, not only in handlers.
+- Permission checks live in services, not only in handlers. Every service that reads or changes something a role restricts takes the acting user (`actor: &User`): it loads the object, answers `NotFound` when the actor may not see it, then calls `services::access` with the `Perm` of the action (own or any), which also answers `NotFound`. Lists are filtered in SQL for authors. CLI commands and jobs act as the system and call internal functions.
+- **Two layers for admin-only screens** (impl., [decision 96](decisions.md)): `web::admin::routes` mounts the Blog, themes, Storage, backup, export, admin Settings and Members routers through `gate(router, perm)`, a `route_layer` running `web::middleware::require_perm` after the session check; the HTML post upload routes carry the same layer with `HtmlPostUpload`. It refuses with the admin 404 page before any extractor reads the body, so a refused upload never takes the upload slot. It reads the same table as the services (`security::permissions::allows`), so it only refuses earlier: removing it leaves the app as safe. A new admin-only router is mounted in that `gated` list; `tests/roles.rs` fails until the new route has a row for each role.
 - Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`. Images are decoded only by the media job, one at a time (`jobs::media_variants`).
 - **One heavy upload at a time, app-wide** (impl.): `services::staging::upload_permit()` is a semaphore of one shared by theme uploads, HTML posts and versions, import uploads, adding images to an import, import confirm and image uploads (library and editor). The upload extractors (`CsrfUpload`, `CsrfUploadToFile`) take the permit before reading the body (the CSRF field included); handlers pass it into the service, which moves it into its `spawn_blocking` closure (confirm: into its own spawned task) and gets it back with the result, so it is released only when the work ends, also when the client goes away. Cancel of an import waits for the permit itself.
 - **One piece of image work at a time, app-wide** (impl.): `staging::IMAGE_WORK` is a second semaphore of one. Storing an image (library and editor uploads, each image of an import confirm, a re-copy after a purge: read into memory, metadata removed, written) takes it on its blocking thread, waiting up to 30 s (`image_work_permit_blocking`); the media job takes it (`image_work_permit`) around the cleaning of a v0.2 file and around the decode, resize and encode. So no upload is stored while a variant decode runs, and the other way round: the later one waits. An upload takes the heavy upload slot first and this one inside it; the media job never takes the upload slot and holds this one only around blocking work, never across a database call, so there is no cycle. The semaphore serves the media job's queued wait before an upload's next try, and an import takes it per image, so the job gets a turn between the images of a long import.
@@ -143,7 +150,7 @@ Public pages, tags and feeds go through the page cache (a hit skips the database
 
 A post page that shows an HTML post carries its own CSP (frame source and listener hash), which the page cache stores with the page so a cache hit sends the same policy.
 
-Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'` and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup and assets need a session; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
+Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'; script-src <admin origin>/admin/assets/` (the editor's own policy gets the same `script-src`; `web::admin::csp`) and `Cache-Control: no-store` (except versioned assets), in every deploy mode. Admin pages other than sign-in, setup, assets and the invite and reset link pages need a session, and the session lookup reads the account's role from `users` on every request; non-GET admin requests need a same-origin `Origin`/`Referer` and a CSRF token. All responses carry `X-Content-Type-Options: nosniff` and a referrer policy.
 
 ## 5. State
 
@@ -199,7 +206,7 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 | update check (impl., `jobs::update_check`) | first run 60 s after start, then checks every 600 s whether 24 h have passed | only when `update_check` is on: read the latest GitHub release, raise one `update.available` notice per version |
 | cleanup runner (impl., `jobs::cleanup`) | 60 s, and woken when a run starts | run the confirmed items of a storage tool one by one, one run at a time; at start a leftover `running` row becomes `interrupted` |
 | media job (impl., `jobs::media_variants`) | after every store (`Notify`) and at start-up | one row at a time, oldest first, among `variants IS NULL` or `clean = 0` with fewer than 3 attempts: count the attempt, clean a v0.2 file in place, make the WebP variants on a blocking thread (the only image decoder: a 40 MP cap and a pixels budget, 180 MiB by default, `MEDIA_DECODE_BUDGET_MIB`), store the variants JSON or the skip reason, clear the page cache; a row out of attempts is closed with `variant_error` `failed` (or `clean`); stops on graceful shutdown, a cut-off row is retried at the next start |
-| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown |
+| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, delete used, revoked or expired invite and reset links older than 90 days, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`; weekly: `PRAGMA integrity_check` (a bad result logs an error). A failing step is logged and the others still run; stops on graceful shutdown |
 
 ## 8. Errors and logging
 

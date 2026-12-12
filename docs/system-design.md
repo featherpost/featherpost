@@ -21,7 +21,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 
 **Phase 1 scope (until v0.3).** Content comes only from the admin editor, uploaded Markdown and uploaded HTML. Other formats (PDF, DOC/DOCX, spreadsheets, video files) are rejected with a clear message. Video is embed-only (YouTube, Vimeo). Attachments are planned after v1.
 
-**Phase 1 product choices.** One administrator in v0.1 (roles in v0.4). Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Default upload limits: image 20 MB, zip 100 MB, 2,000 files per zip (editable in Settings).
+**Phase 1 product choices.** One administrator in v0.1; from v0.4 several accounts with three roles, administrator, editor and author, who join through invite links (impl.; [decisions](decisions.md) 94 to 98). Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Default upload limits: image 20 MB, zip 100 MB, 2,000 files per zip (editable in Settings).
 
 ### Non-functional targets
 
@@ -73,6 +73,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
 | Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names; one heavy upload at a time, and no image is stored or checked by an import analysis while the media job decodes one; imports never fetch a URL; stored images served with `nosniff` and a sandbox CSP |
 | Accounts | argon2id passwords, optional Google sign-in (OIDC + PKCE) restricted to pre-approved users, login rate limiting, audit log |
+| Roles (impl.) | Administrator, editor, author; every service checks the acting user's permission and ownership, admin-only routers also refuse in a route layer before the body is read; refusals are `404`; admin pages load scripts only from `/admin/assets/`, so HTML post files on the same origin cannot run there; one-time invite (48 h) and reset (1 h) links stored as hashes ([security §4.4](security.md#44-authorization)) |
 | Container | Distroless image, non-root user, read-only root filesystem, memory limit; only `/data` is writable |
 
 ## 6. Content model

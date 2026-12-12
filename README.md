@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.3.0-rc.1 (alpha).** A release candidate for v0.3. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.3.0-rc.1 (alpha).** A release candidate for v0.3. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. Work toward v0.4 has added several accounts with three roles (administrator, editor, author) and one-time invite links. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -44,6 +44,18 @@ first-run setup: open /admin/setup?token=… on the admin host
 ```
 
 Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally) to create the administrator and name the site. The link stops working once the account exists. Prefer the command line? Run `fpost create-admin --username you` and type the password (see [CLI](#cli)).
+
+### More people
+
+An administrator invites people from **Members** (Thành viên) in the admin: a display name and a role give a one-time link, valid 48 hours, that the person opens to pick a username and password. Three roles:
+
+| Role | Can |
+|------|-----|
+| Administrator | everything, including the blog's look, storage, backups, Members and Settings |
+| Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images and tags |
+| Author | write, publish and trash their own posts, import Markdown, upload images and delete their own |
+
+The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked.
 
 ## Deploying on a server
 
@@ -97,8 +109,9 @@ fpost serve         # run the server (default)
 fpost migrate       # apply database migrations and exit
 fpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
 fpost create-admin --username you [--name "Your name"]
-                    # create the administrator, or reset its password and sign out
-                    # its sessions; reads the password from stdin
+                    # create the first account (an administrator), or reset the password
+                    # of an existing account and sign out its sessions; reads the
+                    # password from stdin. More people join through invite links (Members)
 fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
 fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
                     # restore the blog from a backup or a downloaded copy (see Backups); exit 0 done, 1 refused or failed
@@ -203,7 +216,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
 - **v0.3**: images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file`; restoring from the admin comes later
-- **v0.4**: Google sign-in, multiple authors and roles, importers (WordPress, Ghost, Hugo), community theme store
+- **v0.4**: several accounts with three roles (administrator, editor, author) and invite links (done), Google sign-in, importers (WordPress, Ghost, Hugo), community theme store
 
 ## Contributing
 
