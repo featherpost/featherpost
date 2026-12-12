@@ -1,6 +1,8 @@
 //! Settings › Alerts: where disk alerts and new-version notices go outside
 //! the admin (email, Telegram), and "Send test alert".
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -89,6 +91,7 @@ pub async fn save_alerts(
     actor: &User,
     input: &AlertsInput<'_>,
 ) -> Result<(), ServiceError> {
+    access::require(actor, Perm::SettingsManage)?;
     let email_to = parse_emails(input.email_to)?;
     if input.email_enabled && email_to.is_empty() {
         return Err(ServiceError::InvalidInput("error.alert_email"));
@@ -161,6 +164,7 @@ pub async fn send_test(
     limiter: &RateLimiter,
     actor: &User,
 ) -> Result<Vec<(Channel, Result<(), String>)>, ServiceError> {
+    access::require(actor, Perm::SettingsManage)?;
     if limiter
         .once_per(TEST_KEY, TEST_EVERY, Instant::now())
         .is_err()

@@ -191,7 +191,7 @@ async fn a_wide_jpeg_is_scaled_to_2560_keeping_its_hash_path_and_variants() {
     let (id, path) = store(&app, &original, "jpg", "image/jpeg", (4000, 3000)).await;
     let before = row(&app, id).await;
 
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert_eq!(preview.items.len(), 1);
@@ -257,7 +257,7 @@ async fn a_wide_jpeg_is_scaled_to_2560_keeping_its_hash_path_and_variants() {
     assert_eq!(runs, 1);
 
     // Done once: not offered again.
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert!(preview.items.is_empty());
@@ -302,7 +302,7 @@ async fn a_narrow_heavy_png_keeps_its_size_and_is_kept_when_not_smaller() {
     assert!(rough.len() as u64 > 2 * MIB);
     let (rough_id, rough_path) = store(&app, &rough, "png", "image/png", (1200, 1000)).await;
 
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert_eq!(preview.items.len(), 2);
@@ -367,7 +367,7 @@ async fn animated_images_are_not_listed_and_a_forged_one_is_skipped() {
     }
     let (gif_id, _) = store(&app, &gif, "gif", "image/gif", (3000, 10)).await;
 
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert!(preview.items.is_empty(), "{:?}", preview.items);
@@ -387,7 +387,7 @@ async fn an_image_over_the_decode_budget_is_listed_untickable_and_a_forged_post_
     let flat = jpeg_of(&picture(4000, 3000, 1, 4), 80);
     let (id, path) = store(&app, &flat, "jpg", "image/jpeg", (4000, 3000)).await;
 
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert_eq!(preview.items.len(), 1);
@@ -510,7 +510,7 @@ async fn a_restart_mid_run_leaves_each_file_whole_and_matching_its_row() {
         assert!(temp_files(file.parent().unwrap()).is_empty());
     }
     // The next preview offers the image not done yet.
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     let keys: Vec<&str> = preview.items.iter().map(|i| i.key.as_str()).collect();
@@ -559,7 +559,7 @@ async fn an_image_recompressed_before_is_skipped_when_posted_again() {
     let once = std::fs::read(&file).unwrap();
     let row_once = row(&app, id).await;
     assert!(
-        cleanup::preview(&app.state, Tool::Recompress)
+        cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
             .await
             .unwrap()
             .items
@@ -583,7 +583,7 @@ async fn an_image_the_media_job_has_not_cleaned_is_left_alone() {
         .execute(&app.db.write)
         .await
         .unwrap();
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert!(preview.items.is_empty());
@@ -631,7 +631,7 @@ async fn a_row_left_stale_after_the_rename_is_corrected_to_its_file() {
     assert!(row_b.5.is_some(), "marked recompressed");
 
     // The next preview: not listed, its row set to the file.
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert!(preview.items.is_empty(), "{:?}", preview.items);
@@ -732,7 +732,7 @@ async fn a_webp_with_a_colour_profile_cannot_be_ticked_and_is_skipped() {
     );
     let (id, path) = store(&app, &original, "webp", "image/webp", (2700, 60)).await;
 
-    let preview = cleanup::preview(&app.state, Tool::Recompress)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Recompress)
         .await
         .unwrap();
     assert_eq!(preview.items.len(), 1);

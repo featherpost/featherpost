@@ -14,6 +14,8 @@ pub mod retention;
 pub mod run;
 pub mod schedule;
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use jiff::Timestamp;
@@ -66,6 +68,9 @@ pub enum BackupError {
     /// `PRAGMA integrity_check` (or a hash) did not pass.
     #[error("integrity check failed: {0}")]
     Integrity(String),
+    /// The acting user may not do this; shown as the admin 404 page.
+    #[error("not found")]
+    NotFound,
 }
 
 impl BackupError {
@@ -85,6 +90,7 @@ impl BackupError {
             Self::Remote(_) => "remote",
             Self::Io(_) => "io",
             Self::Integrity(_) => "integrity",
+            Self::NotFound => "not_found",
         }
     }
 
@@ -96,7 +102,7 @@ impl BackupError {
 
 /// Every code [`BackupError::code`] returns; each has a
 /// `backup.error.<code>` catalog text.
-pub const ERROR_CODES: [&str; 14] = [
+pub const ERROR_CODES: [&str; 15] = [
     "disk_full",
     "passphrase",
     "network",
@@ -111,6 +117,7 @@ pub const ERROR_CODES: [&str; 14] = [
     "remote",
     "io",
     "integrity",
+    "not_found",
 ];
 
 impl From<std::io::Error> for BackupError {
@@ -462,7 +469,12 @@ pub struct HistoryRun {
 
 /// One page (from 1) of the backup history, newest first, and the number
 /// of runs in all.
-pub async fn history(db: &Db, page: u32) -> anyhow::Result<(Vec<HistoryRun>, i64)> {
+pub async fn history(
+    db: &Db,
+    actor: &User,
+    page: u32,
+) -> Result<(Vec<HistoryRun>, i64), ServiceError> {
+    access::require(actor, Perm::BackupManage)?;
     let (runs, total) = repo::backups::runs_page(db, page, HISTORY_PER_PAGE).await?;
     let mut names: std::collections::HashMap<i64, Option<String>> =
         std::collections::HashMap::new();
@@ -491,6 +503,7 @@ pub async fn save_settings(
     actor: &User,
     input: &SettingsInput<'_>,
 ) -> Result<SaveOutcome, ServiceError> {
+    access::require(actor, Perm::BackupManage)?;
     let usable = usable(parts);
     let destination = match input.destination.trim() {
         "" => None,
@@ -742,6 +755,7 @@ mod tests {
             BackupError::Remote(String::new()),
             BackupError::Io(String::new()),
             BackupError::Integrity(String::new()),
+            BackupError::NotFound,
         ];
         let codes: Vec<&str> = all.iter().map(BackupError::code).collect();
         assert_eq!(codes, ERROR_CODES);

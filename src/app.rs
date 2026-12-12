@@ -481,7 +481,8 @@ pub fn router(state: AppState) -> Router {
 
 /// The span of one request, as tower-http's default (`request`, at debug
 /// level, with method, URI and version), but with the token of an invite
-/// or reset link left out: `RUST_LOG=debug` must not write working links.
+/// or reset link or of the setup page left out: `RUST_LOG=debug` must not
+/// write working links.
 fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
     tracing::debug_span!(
         "request",
@@ -492,13 +493,17 @@ fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
 }
 
 /// `uri` as logged: the last segment of `/admin/invite/…` and
-/// `/admin/reset/…` (the token) and their query become `…`.
+/// `/admin/reset/…` (the token) and their query become `…`; the query of
+/// `/admin/setup` (its `token`) is dropped.
 fn logged_uri(uri: &axum::http::Uri) -> String {
     let path = uri.path();
     for prefix in ["/admin/invite/", "/admin/reset/"] {
         if path.starts_with(prefix) {
             return format!("{prefix}…");
         }
+    }
+    if path == "/admin/setup" {
+        return path.to_string();
     }
     uri.to_string()
 }
@@ -605,5 +610,10 @@ mod trace_tests {
             logged_uri(&"/admin/invite".parse().unwrap()),
             "/admin/invite"
         );
+        assert_eq!(
+            logged_uri(&"/admin/setup?token=abc".parse().unwrap()),
+            "/admin/setup"
+        );
+        assert_eq!(logged_uri(&"/admin/setup".parse().unwrap()), "/admin/setup");
     }
 }

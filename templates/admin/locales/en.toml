@@ -855,6 +855,7 @@
 "backup.error.remote" = "The backup place returned an error"
 "backup.error.io" = "File read or write error"
 "backup.error.integrity" = "The backup is damaged or unreadable"
+"backup.error.not_found" = "Not found"
 "notif.out_subject" = "[{site}] {text}"
 "notif.out_open" = "Open in the admin: {url}"
 "error.link_email" = "Enter one email address as name@domain."

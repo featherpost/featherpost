@@ -855,6 +855,7 @@
 "backup.error.remote" = "Nơi sao lưu báo lỗi"
 "backup.error.io" = "Lỗi đọc hoặc ghi tệp"
 "backup.error.integrity" = "Bản sao bị hỏng hoặc không đọc được"
+"backup.error.not_found" = "Không tìm thấy"
 "notif.out_subject" = "[{site}] {text}"
 "notif.out_open" = "Mở trong trang quản trị: {url}"
 "error.link_email" = "Nhập một địa chỉ email dạng ten@mien."

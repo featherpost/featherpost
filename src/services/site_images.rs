@@ -4,6 +4,8 @@
 //! never by name or by the type the browser sent, and stored as uploaded:
 //! no decoding, resizing or cropping. SVG is refused (it can carry scripts).
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -175,6 +177,7 @@ pub async fn save(
     original_name: &str,
     bytes: &[u8],
 ) -> Result<SiteImage, ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let checked = check(kind, bytes)?;
     let name = file_name(original_name);
     let hash: String = Sha256::digest(bytes)
@@ -224,6 +227,7 @@ pub async fn save(
 
 /// Remove the `kind` image; recorded in the audit log when there was one.
 pub async fn remove(db: &Db, actor: &User, kind: ImageKind) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     if repo::site_images::delete(&mut *tx, kind.as_str()).await? {
         repo::audit::insert(

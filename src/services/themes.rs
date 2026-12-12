@@ -7,6 +7,8 @@
 //! `name@version`); `theme_options.<name>` holds the saved options of a
 //! theme name, shared by all its versions.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -313,6 +315,7 @@ pub async fn install(
     zip: &[u8],
     permit: SemaphorePermit<'static>,
 ) -> Result<InstalledTheme, ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let zip = Bytes::copy_from_slice(zip);
     let (checked, permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
@@ -468,6 +471,7 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
 /// Unknown keys are `NotFound`; a version that no longer loads is refused
 /// with the reason.
 pub async fn activate(parts: &ThemeParts<'_>, actor: &User, key: &str) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let parsed = parse_key(key).ok_or(ServiceError::NotFound)?;
     let theme = match parsed {
         Key::Builtin => parts.builtin.clone(),
@@ -523,6 +527,7 @@ pub async fn activate(parts: &ThemeParts<'_>, actor: &User, key: &str) -> Result
 /// Delete an uploaded version that is not active: its row, its files, and
 /// the saved options of its name when no version of that name remains.
 pub async fn delete(parts: &ThemeParts<'_>, actor: &User, key: &str) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let (name, version) = match parse_key(key).ok_or(ServiceError::NotFound)? {
         Key::Builtin => return Err(refused("error.theme_builtin", None)),
         Key::Uploaded { name, version } => (name, version),
@@ -569,6 +574,7 @@ pub async fn save_options(
     actor: &User,
     form: &[(String, String)],
 ) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let theme = parts.active();
     let values = theme
         .validate_options(form)

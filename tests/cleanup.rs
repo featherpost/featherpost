@@ -144,7 +144,7 @@ async fn unused_images_are_only_old_images_no_post_uses() {
         .await
         .unwrap();
 
-    let preview = cleanup::preview(&app.state, Tool::UnusedImages)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::UnusedImages)
         .await
         .unwrap();
     assert_eq!(keys(&preview), [old.to_string().as_str()]);
@@ -207,7 +207,7 @@ async fn an_image_used_after_the_preview_is_skipped_and_kept() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;
     let (id, path) = image(&app, 6, 30).await;
-    let preview = cleanup::preview(&app.state, Tool::UnusedImages)
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::UnusedImages)
         .await
         .unwrap();
     assert_eq!(keys(&preview), [id.to_string().as_str()]);
@@ -259,7 +259,9 @@ async fn the_trash_preview_ticks_posts_trashed_over_30_days_ago() {
     let app = app_with(&[]).await;
     let old = trashed(&app, "Old", 31).await;
     let recent = trashed(&app, "Recent", 3).await;
-    let preview = cleanup::preview(&app.state, Tool::Trash).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Trash)
+        .await
+        .unwrap();
     let find = |id: i64| {
         preview
             .items
@@ -312,7 +314,9 @@ async fn the_trash_size_counts_images_only_that_post_uses_covers_included() {
     .await;
     posts::trash(&app.db, &user, post).await.unwrap();
 
-    let preview = cleanup::preview(&app.state, Tool::Trash).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Trash)
+        .await
+        .unwrap();
     assert_eq!(preview.items.len(), 1);
     assert_eq!(preview.items[0].bytes, 2400);
     assert_eq!(
@@ -459,7 +463,9 @@ async fn orphans_are_old_unnamed_files_and_folders() {
     age(&pages.join(format!("{post}/v2")), 2 * HOUR);
     age(&pages.join(post.to_string()), 2 * HOUR);
 
-    let preview = cleanup::preview(&app.state, Tool::Orphans).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Orphans)
+        .await
+        .unwrap();
     let mut listed = keys(&preview);
     listed.sort_unstable();
     let stray = format!("pages/{post}/v2");
@@ -617,7 +623,9 @@ async fn orphans_never_follow_links() {
     age(&outside.join("f.png"), 2 * HOUR);
     std::fs::create_dir_all(media_dir(&app)).unwrap();
     std::os::unix::fs::symlink(&outside, media_dir(&app).join("ef")).unwrap();
-    let preview = cleanup::preview(&app.state, Tool::Orphans).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Orphans)
+        .await
+        .unwrap();
     assert!(preview.items.is_empty(), "{:?}", keys(&preview));
     let outcome = cleanup::run_one(&app.state, Tool::Orphans, "media/ef/f.png", Some(user.id))
         .await
@@ -723,7 +731,9 @@ async fn old_revisions_keep_the_ten_newest_the_current_and_the_autosave() {
     )
     .await;
 
-    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Revisions)
+        .await
+        .unwrap();
     assert_eq!(keys(&preview), [post.to_string().as_str()]);
     let item = &preview.items[0];
     assert_eq!(item.label, "Long history");
@@ -769,7 +779,7 @@ async fn old_revisions_keep_the_ten_newest_the_current_and_the_autosave() {
         .await
         .unwrap();
     assert_eq!(refs, [cover]);
-    let unused = cleanup::preview(&app.state, Tool::UnusedImages)
+    let unused = cleanup::preview(&app.state, &admin_reader(), Tool::UnusedImages)
         .await
         .unwrap();
     assert_eq!(keys(&unused), [only_old.to_string().as_str()]);
@@ -787,7 +797,9 @@ async fn old_revisions_keep_the_ten_newest_the_current_and_the_autosave() {
         .await,
         1
     );
-    let again = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    let again = cleanup::preview(&app.state, &admin_reader(), Tool::Revisions)
+        .await
+        .unwrap();
     assert!(again.items.is_empty());
     assert_eq!(
         cleanup::estimate(&app.state, Tool::Revisions)
@@ -809,7 +821,9 @@ async fn a_post_with_nothing_left_to_prune_is_skipped() {
     for n in 2..=12 {
         revision(&app, trashed_post, &format!("Rev {n}"), EMPTY_DOC).await;
     }
-    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Revisions)
+        .await
+        .unwrap();
     assert_eq!(preview.items.len(), 2);
     let run_id = cleanup::start(
         &app.state,
@@ -892,7 +906,9 @@ async fn old_html_versions_go_with_their_folders_and_the_live_page_stays() {
     )
     .await;
 
-    let preview = cleanup::preview(&app.state, Tool::Revisions).await.unwrap();
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Revisions)
+        .await
+        .unwrap();
     assert_eq!(keys(&preview), [id.to_string().as_str()]);
     let item = &preview.items[0];
     assert_eq!(item.note.as_deref(), Some("storage.versions_note"));

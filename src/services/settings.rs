@@ -1,5 +1,7 @@
 //! Site settings.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
@@ -78,6 +80,7 @@ pub async fn site(db: &Db) -> Result<Site, ServiceError> {
 
 /// Validate and store the site settings; recorded in the audit log.
 pub async fn save_site(db: &Db, actor: &User, input: &SiteInput<'_>) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let title = input.title.trim();
     // Browsers submit a newline as CRLF, which counts 2 against `maxlength`;
     // store and count it as one character.

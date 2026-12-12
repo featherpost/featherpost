@@ -1,5 +1,7 @@
 //! The blog's font choice: stored settings and their validation.
 
+use crate::security::permissions::Perm;
+use crate::services::access;
 use std::collections::HashMap;
 
 use serde_json::json;
@@ -36,6 +38,7 @@ pub async fn choice(db: &Db) -> Result<FontChoice, ServiceError> {
 
 /// Validate and store the font choice; recorded in the audit log.
 pub async fn save(db: &Db, actor: &User, input: &FontsInput<'_>) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
     let pick = |name: &str| -> Result<Option<&'static fonts::Family>, ServiceError> {
         if name.is_empty() {
             return Ok(None);
