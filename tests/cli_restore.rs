@@ -105,7 +105,7 @@ async fn restore_lists_checks_restores_and_refuses() {
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(stdout.contains(&stamp), "{stdout}");
     assert!(
-        stdout.contains("Khởi động blog bằng `fpost serve`"),
+        stdout.contains("Start the blog with `fpost serve`."),
         "{stdout}"
     );
     assert_eq!(std::fs::read(data.join("media/ab/1.jpg")).unwrap(), b"jpeg");
@@ -154,7 +154,7 @@ async fn restore_of_an_encrypted_backup_needs_the_passphrase() {
     let (_, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr.contains("sai passphrase hoặc bản sao không phải của khóa này"),
+        stderr.contains("wrong passphrase, or the backup was not made with this key"),
         "{stderr}"
     );
     assert!(!stderr.contains("not the right one"));

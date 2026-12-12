@@ -264,7 +264,7 @@ fn restore_command(args: RestoreArgs) -> u8 {
 fn restore_message(err: &BackupError) -> String {
     match err {
         BackupError::Passphrase => {
-            "sai passphrase hoặc bản sao không phải của khóa này".to_string()
+            "wrong passphrase, or the backup was not made with this key".to_string()
         }
         BackupError::PackMissing => {
             "a pack the backup needs is missing at the destination".to_string()
@@ -402,7 +402,7 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
                     "Set BACKUP_PASSPHRASE to this passphrase before starting the blog, or the next backup starts a new, unencrypted chain."
                 );
             }
-            println!("Khởi động blog bằng `fpost serve`");
+            println!("Start the blog with `fpost serve`.");
         }
     }
     Ok(())
