@@ -3,10 +3,12 @@
 //!
 //! Every dead link (unknown, used, revoked, expired) gets the same page.
 //! The pages send no `Referer` (the token is in the address) and are never
-//! stored. They share the sign-in rate limiter, per client IP: a GET is
-//! refused while the IP is locked, and every POST counts as a failure until
-//! it succeeds. A POST that works only takes back its own count: it never
-//! wipes the failed sign-ins of the IP.
+//! stored. They share the sign-in rate limiter, per client IP: any request
+//! is refused while the IP is locked, and a POST that fails counts as a
+//! failure. A POST that works counts nothing and wipes nothing: the failed
+//! sign-ins of the IP stay. (Counting only after the result lets parallel
+//! POSTs through the check together; that does not matter here, a link
+//! token is 256 random bits.)
 
 use std::time::Instant;
 
@@ -258,7 +260,7 @@ async fn accept(
 ) -> Result<Response, AppError> {
     let keys = limiter_key(peer, &headers);
     let kind = LinkKind::Invite;
-    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
+    if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         let outcome = Outcome::Locked(minutes(remaining));
         return answer(&state, &headers, &csrf, kind, &token, None, outcome).await;
     }
@@ -276,7 +278,6 @@ async fn accept(
     .await;
     let outcome = match result {
         Ok(session) => {
-            state.limiter.withdraw(&keys);
             tracing::info!(user_id = session.user_id, "invite accepted");
             return Ok((
                 [(
@@ -293,6 +294,7 @@ async fn accept(
             None => return Err(err.into()),
         },
     };
+    state.limiter.fail(&keys, Instant::now());
     answer(&state, &headers, &csrf, kind, &token, Some(&form), outcome).await
 }
 
@@ -308,7 +310,7 @@ async fn reset(
 ) -> Result<Response, AppError> {
     let keys = limiter_key(peer, &headers);
     let kind = LinkKind::Reset;
-    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
+    if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         let outcome = Outcome::Locked(minutes(remaining));
         return answer(&state, &headers, &csrf, kind, &token, None, outcome).await;
     }
@@ -322,7 +324,6 @@ async fn reset(
     .await;
     let outcome = match result {
         Ok(()) => {
-            state.limiter.withdraw(&keys);
             let html = render(&state, &headers, &csrf.value, kind, &token, View::Done).await?;
             return Ok(csrf.attach(html.into_response()));
         }
@@ -332,5 +333,6 @@ async fn reset(
             None => return Err(err.into()),
         },
     };
+    state.limiter.fail(&keys, Instant::now());
     answer(&state, &headers, &csrf, kind, &token, None, outcome).await
 }

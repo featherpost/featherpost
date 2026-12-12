@@ -15,7 +15,7 @@
 <span class="member-meta">@{{ person.username }} · {{ t("members.joined", date=joined) }} · {{ t("members.post_count_one" if post_count == 1 else "members.post_count", n=post_count) }}</span>
 </span>
 </div>
-{%- if person.can_change %}
+{%- if person.can_change and not confirm_lock %}
 <form id="person-role" method="post" action="/admin/users/{{ person.id }}/role">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="mode-choices">

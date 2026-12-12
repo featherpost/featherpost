@@ -35,8 +35,7 @@ impl RateLimiter {
 
     /// Start a sign-in attempt: `Err(remaining)` when any key is locked;
     /// otherwise the attempt is counted as a failure right away, so parallel
-    /// attempts cannot all pass the check. [`RateLimiter::succeed`] clears it
-    /// with every earlier failure; [`RateLimiter::withdraw`] takes back only it.
+    /// attempts cannot all pass the check. [`RateLimiter::succeed`] clears it.
     pub fn attempt(&self, keys: &[String], now: Instant) -> Result<(), Duration> {
         let mut entries = self.lock();
         if let Some(remaining) = locked_for(&entries, keys, now) {
@@ -69,28 +68,6 @@ impl RateLimiter {
     #[cfg(test)]
     fn len(&self) -> usize {
         self.lock().len()
-    }
-
-    /// Take back the failure that [`RateLimiter::attempt`] counted for an
-    /// attempt that then worked, keeping every earlier failure. For actions
-    /// that share the sign-in keys without being a sign-in (an invite or a
-    /// reset link): working there must not wipe failed sign-ins.
-    pub fn withdraw(&self, keys: &[String]) {
-        let mut entries = self.lock();
-        for key in keys {
-            let Some(entry) = entries.get_mut(key) else {
-                continue;
-            };
-            entry.failures = entry.failures.saturating_sub(1);
-            if entry.failures <= FREE_FAILURES {
-                // The attempt passed while unlocked, so any lock now was set
-                // by a counted failure that no longer reaches the threshold.
-                entry.locked_until = None;
-            }
-            if entry.failures == 0 {
-                entries.remove(key);
-            }
-        }
     }
 
     /// Forget the failures of every key after a successful sign-in.
@@ -308,32 +285,5 @@ mod tests {
         assert!(limiter.attempt(&keys, now).is_err());
         limiter.succeed(&keys);
         assert!(limiter.attempt(&keys, now).is_ok());
-    }
-
-    #[test]
-    fn withdraw_takes_back_one_attempt_only() {
-        let limiter = RateLimiter::default();
-        let keys = vec!["ip:x".to_string()];
-        let now = Instant::now();
-        fail_n(&limiter, &keys, 3, now);
-        assert!(limiter.attempt(&keys, now).is_ok());
-        limiter.withdraw(&keys);
-        // The three earlier failures still count: two more lock.
-        fail_n(&limiter, &keys, 1, now);
-        assert!(limiter.check(&keys, now).is_ok());
-        fail_n(&limiter, &keys, 1, now);
-        assert!(limiter.check(&keys, now).is_err());
-    }
-
-    #[test]
-    fn withdraw_lifts_a_lock_the_attempt_itself_set() {
-        let limiter = RateLimiter::default();
-        let keys = vec!["ip:x".to_string()];
-        let now = Instant::now();
-        fail_n(&limiter, &keys, 4, now);
-        assert!(limiter.attempt(&keys, now).is_ok());
-        assert!(limiter.check(&keys, now).is_err());
-        limiter.withdraw(&keys);
-        assert!(limiter.check(&keys, now).is_ok());
     }
 }
