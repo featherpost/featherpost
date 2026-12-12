@@ -18,7 +18,7 @@ use crate::security::{passwords, preview, tokens};
 use crate::services::auth::{self, NewSession, Tx, USERNAME_MAX, valid_text, valid_username};
 use crate::services::google::IdClaims;
 use crate::services::senders::{SEND_TIMEOUT, Senders, redact};
-use crate::services::{ServiceError, access};
+use crate::services::{ServiceError, access, google_accounts};
 
 /// What the first-time setup after Google needs, defined beside its signed
 /// cookie.
@@ -451,8 +451,22 @@ fn same_email(a: &str, b: &str) -> bool {
 /// `Conflict("invite_old")`) equal to the verified address in `claims`
 /// (else `Conflict("google_wrong_account")`), and the Google account must
 /// not be linked to an account yet (else `Conflict("google_taken")`).
-/// Writes nothing.
+/// Writes nothing but the audit row of a conflict (`auth.login_failed`,
+/// `{method: google, purpose: invite, reason}`, no user, no email).
 pub async fn check_invite_google(
+    db: &Db,
+    link_id: i64,
+    claims: &IdClaims,
+    now: Timestamp,
+) -> Result<InviteSetup, ServiceError> {
+    let result = invite_google_setup(db, link_id, claims, now).await;
+    if let Err(ServiceError::Conflict(code)) = &result {
+        google_accounts::audit_refusal(&db.write, None, "invite", code).await?;
+    }
+    result
+}
+
+async fn invite_google_setup(
     db: &Db,
     link_id: i64,
     claims: &IdClaims,

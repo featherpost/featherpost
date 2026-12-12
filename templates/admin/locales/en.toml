@@ -1167,7 +1167,6 @@
 "invite.intro_editor" = "{name} invites you as an Editor: you edit and publish everyone's posts, and manage tags and images."
 "invite.intro_author" = "{name} invites you to write as an Author: you write, publish and edit your own posts."
 "invite.display_name_hint" = "Taken from Google. Shown under the title of your posts."
-"invite.submit" = "Create account and sign in"
 "invite.expires" = "This link works once and expires {expires}."
 "invite.expires_google" = "The link works once and expires {expires}. Without this Google account, nobody else can use it."
 "invite.dead" = "This invite no longer works, ask for a new link"

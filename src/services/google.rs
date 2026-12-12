@@ -166,8 +166,9 @@ pub fn signin_authorize_url(
 }
 
 /// Trade the callback's `code` for an ID token and check it (blocking).
-/// A network failure is `Transport`; any non-2xx answer, or an unreadable
-/// one, is `Rejected`.
+/// A network failure, or an answer whose body cannot be read, is
+/// `Transport`; a non-2xx answer, a body that is not JSON or an ID token
+/// that fails its checks is `Rejected`.
 pub fn exchange_for_claims(
     ep: &GoogleEndpoints,
     client: &GoogleClient,

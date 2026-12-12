@@ -1167,7 +1167,6 @@
 "invite.intro_editor" = "{name} mời bạn với vai trò Biên tập viên: bạn sửa và đăng bài của mọi người, quản lý tag và ảnh."
 "invite.intro_author" = "{name} mời bạn viết bài với vai trò Tác giả: bạn viết, đăng và sửa bài của mình."
 "invite.display_name_hint" = "Lấy từ Google. Hiện dưới tên bài viết của bạn."
-"invite.submit" = "Tạo tài khoản và đăng nhập"
 "invite.expires" = "Link này dùng được 1 lần, hết hạn {expires}."
 "invite.expires_google" = "Link dùng được 1 lần, hết hạn {expires}. Người khác có link cũng không dùng được nếu không có tài khoản Google này."
 "invite.dead" = "Lời mời không còn hiệu lực, hãy xin link mới"

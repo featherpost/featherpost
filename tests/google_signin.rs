@@ -149,6 +149,39 @@ async fn callback(app: &TestApp, state: &str, cookie: &str) -> Reply {
     .await
 }
 
+/// A refusal the limiter counts: a fresh sign-in flow whose callback has a
+/// good cookie and `state` but an error from Google other than Cancel.
+async fn counted_refusal(app: &TestApp) {
+    let flow = start_sign_in(app, "/admin").await;
+    let reply = get_with(
+        app,
+        ADMIN,
+        &format!(
+            "/admin/auth/google/callback?error=server_error&state={}",
+            flow.state
+        ),
+        &[("cookie", flow.cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 400, "{}", reply.2);
+}
+
+/// The `auth.login_failed` details written so far.
+async fn failed_details(app: &TestApp) -> Vec<(Option<i64>, serde_json::Value)> {
+    let rows: Vec<(Option<i64>, String)> = sqlx::query_as(
+        "SELECT user_id, detail FROM audit_log WHERE action = 'auth.login_failed' ORDER BY id",
+    )
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
+    rows.into_iter()
+        .map(|(user, detail)| {
+            assert!(!detail.contains('@'), "{detail}");
+            (user, serde_json::from_str(&detail).unwrap())
+        })
+        .collect()
+}
+
 async fn account(app: &TestApp, name: &str, role: &str) -> User {
     let hash = featherpost::security::passwords::hash(PASSWORD.to_string())
         .await
@@ -295,7 +328,7 @@ async fn callback_signs_in_a_linked_account() {
 }
 
 #[tokio::test]
-async fn bad_callbacks_fail_and_lock_the_ip() {
+async fn bad_callbacks_fail_and_counted_refusals_lock_the_ip() {
     let mut app = google_app().await;
     let lan = account(&app, "lan", "author").await;
     link_google(&app, &lan, "sub-lan", "lan@gmail.com").await;
@@ -322,16 +355,98 @@ async fn bad_callbacks_fail_and_lock_the_ip() {
         assert!(cleared(&reply.1, "fp_google_flow"));
     }
     assert_eq!(session_count(&app, lan.id).await, 1);
-    for _ in refusals.len()..LOCKING_FAILURES {
-        assert_eq!(callback(&app, "x", "").await.0, 400);
-    }
-    // Locked: refused before Google is asked, even with a good flow.
+    // Only the replay counted (its cookie and state were good): four more
+    // refusals after a verified flow lock the IP.
     let fresh = start_sign_in(&app, "/admin").await;
+    for _ in 1..LOCKING_FAILURES {
+        counted_refusal(&app).await;
+    }
+    // Locked: refused before Google is asked, even with a flow started
+    // before the lock.
     let seen = google_answers(&mut app, &fresh, "sub-lan", "lan@gmail.com");
     let locked = callback(&app, &fresh.state, &fresh.cookie).await;
     assert_eq!(locked.0, 429, "{}", locked.2);
     assert!(seen.lock().unwrap().is_empty());
     assert_eq!(session_count(&app, lan.id).await, 1);
+}
+
+#[tokio::test]
+async fn callbacks_without_a_verified_flow_never_lock_the_ip() {
+    let app = google_app().await;
+    let lan = account(&app, "lan", "author").await;
+    let flow = start_sign_in(&app, "/admin").await;
+    // What any site can send a visitor's browser to: no flow cookie, or a
+    // state that is not the cookie's.
+    for _ in 0..LOCKING_FAILURES * 3 {
+        let none = callback(&app, &flow.state, "").await;
+        assert_eq!(none.0, 400, "{}", none.2);
+        let forged = callback(&app, "forged-state", &flow.cookie).await;
+        assert_eq!(forged.0, 400, "{}", forged.2);
+    }
+    // Google sign-in and the password form still work.
+    let start = post(
+        &app,
+        "/admin/auth/google",
+        &csrf_cookie(&app),
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    assert_eq!(start.0, 303, "{}", start.2);
+    let body = format!(
+        "_csrf={CSRF}&username=lan&password={}",
+        urlencoding(PASSWORD)
+    );
+    let login = post(&app, "/admin/login", &csrf_cookie(&app), &body).await;
+    assert_eq!(login.0, 303, "{}", login.2);
+    assert_eq!(session_count(&app, lan.id).await, 1);
+}
+
+#[tokio::test]
+async fn a_locked_ip_cannot_start_any_google_flow() {
+    let app = google_app().await;
+    let (_, token) = invite(&app).await;
+    let lan = account(&app, "lan", "author").await;
+    let session = session_of(&app, &lan).await;
+    // The retry value of a refused invite attempt, made while not locked.
+    let link_id: i64 = sqlx::query_scalar("SELECT id FROM account_links WHERE kind = 'invite'")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    let retry = featherpost::security::preview::sign_invite_retry(
+        &app.state.preview_key,
+        link_id,
+        jiff::Timestamp::now().as_second() + 600,
+    );
+    for _ in 0..LOCKING_FAILURES {
+        counted_refusal(&app).await;
+    }
+    let body = format!("_csrf={CSRF}");
+    for (path, cookie, body) in [
+        (
+            "/admin/auth/google".to_string(),
+            csrf_cookie(&app),
+            body.clone(),
+        ),
+        (
+            "/admin/auth/google/invite".to_string(),
+            csrf_cookie(&app),
+            format!("{body}&retry={}", urlencoding(&retry)),
+        ),
+        (
+            format!("/admin/invite/{token}/google"),
+            csrf_cookie(&app),
+            body.clone(),
+        ),
+        (
+            "/admin/settings/account/google/link".to_string(),
+            session.clone(),
+            body.clone(),
+        ),
+    ] {
+        let reply = post(&app, &path, &cookie, &body).await;
+        assert_eq!(reply.0, 429, "{path}: {}", reply.2);
+        assert!(set_cookie(&reply.1, "fp_google_flow").is_none(), "{path}");
+    }
 }
 
 #[tokio::test]
@@ -569,6 +684,13 @@ async fn a_different_google_account_is_refused_with_a_way_to_switch() {
     );
     assert!(set_cookie(&reply.1, "fp_invite_setup").is_none());
     assert!(!reply.2.contains(&token));
+    assert_eq!(
+        failed_details(&app).await,
+        [(
+            None,
+            json!({"method": "google", "purpose": "invite", "reason": "google_wrong_account"})
+        )]
+    );
 
     // The switch button starts a new flow with Google's account chooser.
     let retry = reply
@@ -650,6 +772,13 @@ async fn settings_links_and_unlinks_google() {
         reply.1["location"],
         "/admin/settings/account?error=google_already_linked"
     );
+    assert_eq!(
+        failed_details(&app).await,
+        [(
+            Some(lan.id),
+            json!({"method": "google", "purpose": "link", "reason": "google_already_linked"})
+        )]
+    );
 
     let reply = post(
         &app,
@@ -671,6 +800,42 @@ async fn settings_links_and_unlinks_google() {
     );
     // The own session stays.
     assert_eq!(session_count(&app, lan.id).await, 1);
+}
+
+#[tokio::test]
+async fn linking_a_google_account_of_someone_else_is_refused_and_audited() {
+    let mut app = google_app().await;
+    let lan = account(&app, "lan", "author").await;
+    let minh = account(&app, "minh", "author").await;
+    link_google(&app, &minh, "sub-minh", "minh@gmail.com").await;
+    let cookie = session_of(&app, &lan).await;
+    let flow = start(
+        &app,
+        "/admin/settings/account/google/link",
+        &cookie,
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    google_answers(&mut app, &flow, "sub-minh", "minh@gmail.com");
+    let reply = callback(&app, &flow.state, &format!("{cookie}; {}", flow.cookie)).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/settings/account?error=google_taken"
+    );
+    assert!(
+        identities::find_for_user(&app.db.read, lan.id, "google")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        failed_details(&app).await,
+        [(
+            Some(lan.id),
+            json!({"method": "google", "purpose": "link", "reason": "google_taken"})
+        )]
+    );
 }
 
 #[tokio::test]
@@ -762,7 +927,7 @@ async fn every_post_route_needs_the_csrf_token() {
 
 #[tokio::test]
 async fn an_old_invite_without_an_address_starts_nothing() {
-    let app = google_app().await;
+    let mut app = google_app().await;
     let admin = account(&app, "root", "admin").await;
     let token = "ab".repeat(32);
     let expires = featherpost::db::timestamp(jiff::Timestamp::now() + accounts::INVITE_TTL);
@@ -802,6 +967,30 @@ async fn an_old_invite_without_an_address_starts_nothing() {
     assert_eq!(reply.0, 422, "{}", reply.2);
     assert!(reply.2.contains("Lời mời này đã cũ"), "{}", reply.2);
     assert!(set_cookie(&reply.1, "fp_google_flow").is_none());
+
+    // A flow that reaches Google anyway (a retry value) is refused after.
+    let link_id: i64 = sqlx::query_scalar("SELECT id FROM account_links WHERE kind = 'invite'")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    let retry = featherpost::security::preview::sign_invite_retry(
+        &app.state.preview_key,
+        link_id,
+        jiff::Timestamp::now().as_second() + 600,
+    );
+    let body = format!("_csrf={CSRF}&retry={}", urlencoding(&retry));
+    let flow = start(&app, "/admin/auth/google/invite", &csrf_cookie(&app), &body).await;
+    google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
+    let reply = callback(&app, &flow.state, &flow.cookie).await;
+    assert_eq!(reply.0, 403, "{}", reply.2);
+    assert!(reply.2.contains("Lời mời này đã cũ"), "{}", reply.2);
+    assert_eq!(
+        failed_details(&app).await,
+        [(
+            None,
+            json!({"method": "google", "purpose": "invite", "reason": "invite_old"})
+        )]
+    );
 }
 
 /// Google confirmed lan@gmail.com for a fresh invite: the setup cookie
@@ -862,6 +1051,13 @@ async fn an_invite_for_a_google_account_linked_elsewhere_is_refused() {
     assert!(set_cookie(&reply.1, "fp_invite_setup").is_none());
     // Nothing created: the admin and Minh only; the invite is still live.
     assert_eq!(users::count(&app.db.read).await.unwrap(), 2);
+    assert_eq!(
+        failed_details(&app).await,
+        [(
+            None,
+            json!({"method": "google", "purpose": "invite", "reason": "google_taken"})
+        )]
+    );
     let page = get(&app, ADMIN, &format!("/admin/invite/{token}")).await;
     assert_eq!(page.0, 200);
 }
@@ -873,9 +1069,12 @@ async fn a_tampered_or_expired_setup_cookie_is_a_dead_link() {
     let (setup, _) = confirmed_setup(&mut app).await;
     let (name, value) = setup.split_once('=').unwrap();
     let (payload, tag) = value.split_once('.').unwrap();
+    // A character in the middle of the MAC: the last base64 character may
+    // carry only padding bits.
     let mut flipped = tag.to_string();
-    let last = if flipped.ends_with('A') { "B" } else { "A" };
-    flipped.replace_range(flipped.len() - 1.., last);
+    let mid = flipped.len() / 2;
+    let other = if &flipped[mid..=mid] == "A" { "B" } else { "A" };
+    flipped.replace_range(mid..=mid, other);
     let tampered = format!("{name}={payload}.{flipped}");
     let link_id: i64 = sqlx::query_scalar("SELECT id FROM account_links WHERE kind = 'invite'")
         .fetch_one(&app.db.read)
@@ -912,10 +1111,13 @@ async fn a_tampered_or_expired_setup_cookie_is_a_dead_link() {
 #[tokio::test]
 async fn a_locked_ip_cannot_start_an_invite_or_open_the_setup() {
     let mut app = google_app().await;
-    let (setup, token) = confirmed_setup(&mut app).await;
-    for _ in 0..LOCKING_FAILURES {
-        assert_eq!(callback(&app, "x", "").await.0, 400);
+    for _ in 1..LOCKING_FAILURES {
+        counted_refusal(&app).await;
     }
+    // Google confirming an invite wipes none of the IP's failures: one
+    // more locks it.
+    let (setup, token) = confirmed_setup(&mut app).await;
+    counted_refusal(&app).await;
     let start = post(
         &app,
         &format!("/admin/invite/{token}/google"),

@@ -123,20 +123,7 @@ Before applying migrations to an existing database, Featherpost writes a backup 
 
 `fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
 
-## Backups
-
-Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Cloudflare R2, Backblaze B2, Oracle Object Storage, AWS S3, MinIO). It does not keep copies on the same disk, which would not survive the failures a backup is for, and it needs no other program. Set it up in the admin under Settings › Backup.
-
-**What is backed up.** A consistent copy of the database and the files in `media/`, `pages/` and `themes/` of `DATA_DIR`. Sessions and the email and Telegram delivery records are removed from the database copy, so everyone is signed out after a restore. `tmp/`, `backups/` (the pre-migration copies) and `secrets/` (the Google token) are never included. Each run sends only files that are new or changed, so a quiet blog costs almost nothing; a scheduled run with no change since the last good one is skipped.
-
-**Choose a destination.** One is active at a time, chosen in Settings › Backup. Each shows only when it is set up:
-
-- **Google Drive.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (below), then click "Connect Google Drive" in Settings › Backup. Featherpost asks only for the `drive.file` permission, so it sees just the files it created, in a folder named "Featherpost backup".
-- **S3-compatible storage.** Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; `BACKUP_S3_REGION` (default `us-east-1`; Cloudflare R2 accepts `auto`) and `BACKUP_S3_PREFIX` (default `featherpost/`) are optional. Use a private bucket, with credentials that can only write to that prefix if your provider allows it.
-
-All the variables are in the [configuration table](#configuration); they are read at startup, so restart after changing them (`docker compose up -d`).
-
-### Google sign-in and Drive
+## Google sign-in and Drive
 
 **Google OAuth client.** Google sign-in (and with it, inviting people) and the Google Drive destination use the same client, which you create yourself in about five minutes at no cost. One client serves both; you only need the Drive API enabled if you use Drive:
 
@@ -146,7 +133,20 @@ All the variables are in the [configuration table](#configuration); they are rea
 4. Create credentials: OAuth client ID, type **Web application**. Add the authorized redirect URIs `https://<your ADMIN_HOST>/admin/auth/google/callback` (sign-in and invites), `https://<your ADMIN_HOST>/admin/settings/backup/drive/callback` (Drive) and `http://localhost` (used by `fpost restore` on a new machine). In `single` mode `<your ADMIN_HOST>` is the one public host.
 5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect Drive in Settings › Backup if you use it. In `DEPLOY_MODE=local` Google sign-in and connecting Drive work only when the admin is opened on a loopback host (`localhost`, `127.0.0.1` or `[::1]`; Google itself accepts plain `http` redirects only to `localhost` and `127.0.0.1`); otherwise it needs an `https` `ADMIN_HOST`.
 
-The refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
+The Drive refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
+
+## Backups
+
+Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Cloudflare R2, Backblaze B2, Oracle Object Storage, AWS S3, MinIO). It does not keep copies on the same disk, which would not survive the failures a backup is for, and it needs no other program. Set it up in the admin under Settings › Backup.
+
+**What is backed up.** A consistent copy of the database and the files in `media/`, `pages/` and `themes/` of `DATA_DIR`. Sessions and the email and Telegram delivery records are removed from the database copy, so everyone is signed out after a restore. `tmp/`, `backups/` (the pre-migration copies) and `secrets/` (the Google token) are never included. Each run sends only files that are new or changed, so a quiet blog costs almost nothing; a scheduled run with no change since the last good one is skipped.
+
+**Choose a destination.** One is active at a time, chosen in Settings › Backup. Each shows only when it is set up:
+
+- **Google Drive.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` ([Google sign-in and Drive](#google-sign-in-and-drive)), then click "Connect Google Drive" in Settings › Backup. Featherpost asks only for the `drive.file` permission, so it sees just the files it created, in a folder named "Featherpost backup".
+- **S3-compatible storage.** Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; `BACKUP_S3_REGION` (default `us-east-1`; Cloudflare R2 accepts `auto`) and `BACKUP_S3_PREFIX` (default `featherpost/`) are optional. Use a private bucket, with credentials that can only write to that prefix if your provider allows it.
+
+All the variables are in the [configuration table](#configuration); they are read at startup, so restart after changing them (`docker compose up -d`).
 
 **Encryption.** Set `BACKUP_PASSPHRASE` (at least 12 characters; startup fails with a shorter one) and every backup is encrypted in the standard [age](https://age-encryption.org) format, so the `age` tool can open the files even without Featherpost. Without it backups are stored in plain form and Settings shows a warning. **Keep a copy of the passphrase somewhere other than this server: if it is lost, the encrypted backups cannot be opened.** Changing it (or switching encryption on or off) starts a new chain: the next run sends every file again, and the older backups still need the old passphrase until they age out.
 

@@ -66,9 +66,25 @@ async fn refuse(
     Err(ServiceError::Conflict(code))
 }
 
+/// Audit a Google flow that was refused after Google answered, for
+/// `purpose` (`"invite"` or `"link"`) with the conflict `reason`: action
+/// `auth.login_failed`, the signed-in account's id when there is one, never
+/// an email.
+pub async fn audit_refusal(
+    conn: impl sqlx::SqliteExecutor<'_>,
+    user_id: Option<i64>,
+    purpose: &str,
+    reason: &str,
+) -> Result<(), ServiceError> {
+    let detail = json!({ "method": "google", "purpose": purpose, "reason": reason });
+    repo::audit::insert(conn, user_id, "auth.login_failed", None, &detail).await?;
+    Ok(())
+}
+
 /// Link the Google account in `claims` to `actor`'s account.
 /// `Conflict("google_taken")` when it belongs to another account,
-/// `Conflict("google_already_linked")` when `actor` has one already.
+/// `Conflict("google_already_linked")` when `actor` has one already; both
+/// are audited.
 pub async fn link(
     db: &Db,
     actor: &User,
@@ -76,18 +92,17 @@ pub async fn link(
     _now: Timestamp,
 ) -> Result<(), ServiceError> {
     let mut tx = db.begin_immediate().await?;
-    if let Some(other) = identities::find_by_subject(&mut *tx, PROVIDER, &claims.sub).await? {
-        return Err(ServiceError::Conflict(if other.user_id == actor.id {
-            "google_already_linked"
-        } else {
-            "google_taken"
-        }));
-    }
-    if identities::find_for_user(&mut *tx, actor.id, PROVIDER)
-        .await?
-        .is_some()
-    {
-        return Err(ServiceError::Conflict("google_already_linked"));
+    let refusal = match identities::find_by_subject(&mut *tx, PROVIDER, &claims.sub).await? {
+        Some(other) if other.user_id == actor.id => Some("google_already_linked"),
+        Some(_) => Some("google_taken"),
+        None => identities::find_for_user(&mut *tx, actor.id, PROVIDER)
+            .await?
+            .map(|_| "google_already_linked"),
+    };
+    if let Some(code) = refusal {
+        audit_refusal(&mut *tx, Some(actor.id), "link", code).await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        return Err(ServiceError::Conflict(code));
     }
     identities::insert(&mut *tx, actor.id, PROVIDER, &claims.sub, &claims.email).await?;
     repo::audit::insert(

@@ -4,10 +4,13 @@
 //!
 //! A flow lives in a signed cookie scoped to `/admin/auth/google`
 //! ([`crate::security::preview::GoogleFlow`]): its purpose, the `state`,
-//! the nonce and the PKCE verifier; never an invite token. The callback
-//! counts toward the sign-in rate limiter per client IP: every refusal is a
-//! failure, a success clears them, and a locked IP is refused before Google
-//! is asked anything. The code, the ID token and the verifier are never
+//! the nonce and the PKCE verifier; never an invite token. Every start and
+//! the callback check the sign-in rate limiter per client IP: a locked IP
+//! is refused before Google is asked anything. The callback counts a
+//! refusal as a failure only once the flow cookie verified and its `state`
+//! matched, so a link on another site (which has no flow cookie) cannot
+//! lock anyone out; a sign-in or a link clears the failures, Google
+//! confirming an invite wipes nothing. The code, the ID token and the verifier are never
 //! logged or shown.
 
 use std::time::Instant;
@@ -105,6 +108,33 @@ pub(super) fn unavailable(state: &AppState, headers: &HeaderMap) -> Option<&'sta
     })
 }
 
+/// [`start_flow`], unless the client's IP is locked by the sign-in rate
+/// limiter: then the "too many attempts" page (`429`).
+pub(super) async fn start_unless_locked(
+    state: &AppState,
+    peer: Option<std::net::SocketAddr>,
+    headers: &HeaderMap,
+    purpose: FlowPurpose,
+    select_account: bool,
+) -> Result<Response, AppError> {
+    let keys = [ip_key(client_ip(peer, headers))];
+    if state.limiter.check(&keys, Instant::now()).is_err() {
+        return locked_page(state, headers).await;
+    }
+    start_flow(state, headers, purpose, select_account).await
+}
+
+/// The page of a locked IP (`429`).
+async fn locked_page(state: &AppState, headers: &HeaderMap) -> Result<Response, AppError> {
+    failure_page(
+        state,
+        headers,
+        StatusCode::TOO_MANY_REQUESTS,
+        "google.locked",
+    )
+    .await
+}
+
 /// Send the browser to Google for `purpose`, with the flow in its signed
 /// cookie for 10 minutes. Without a usable client: the generic error page.
 pub(super) async fn start_flow(
@@ -179,11 +209,12 @@ struct SignInForm {
 /// `POST /admin/auth/google`: the sign-in page's Google button.
 async fn start_sign_in(
     State(state): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<SignInForm>,
 ) -> Result<Response, AppError> {
     let next = super::auth::safe_next(Some(&form.next)).to_string();
-    start_flow(&state, &headers, FlowPurpose::SignIn { next }, false).await
+    start_unless_locked(&state, peer, &headers, FlowPurpose::SignIn { next }, false).await
 }
 
 #[derive(Deserialize)]
@@ -197,11 +228,15 @@ struct RetryForm {
 /// invite named by the signed `retry` value, with Google's account chooser.
 async fn restart_invite(
     State(state): State<AppState>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<RetryForm>,
 ) -> Result<Response, AppError> {
     match preview::verify_invite_retry(&state.preview_key, &form.retry, unix_now()) {
-        Some(link_id) => start_flow(&state, &headers, FlowPurpose::Invite { link_id }, true).await,
+        Some(link_id) => {
+            let purpose = FlowPurpose::Invite { link_id };
+            start_unless_locked(&state, peer, &headers, purpose, true).await
+        }
         None => {
             failure_page(
                 &state,
@@ -237,9 +272,15 @@ struct Callback<'a> {
 }
 
 impl Callback<'_> {
-    /// A refusal: counted for the IP, then the generic page (status 400).
+    /// A refusal after the flow verified: counted for the IP, then the
+    /// generic page (status 400).
     async fn refuse(&self) -> Result<Response, AppError> {
         self.fail();
+        self.generic_page().await
+    }
+
+    /// The generic page (status 400), counting nothing.
+    async fn generic_page(&self) -> Result<Response, AppError> {
         failure_page(
             self.state,
             self.headers,
@@ -260,7 +301,10 @@ impl Callback<'_> {
 
 /// `GET /admin/auth/google/callback`: Google's redirect back. The flow
 /// cookie must verify and its `state` match; the code is then traded for
-/// the ID token and the flow's purpose decides the rest.
+/// the ID token and the flow's purpose decides the rest. A missing, forged
+/// or expired cookie and a `state` that is not the cookie's get the
+/// generic page without counting: any site can send a browser here, and a
+/// count would let it lock the visitor's IP out of every sign-in.
 async fn callback(
     State(state): State<AppState>,
     PeerAddr(peer): PeerAddr,
@@ -275,8 +319,7 @@ async fn callback(
         keys: [ip_key(client_ip(peer, &headers))],
     };
     if state.limiter.check(&cb.keys, Instant::now()).is_err() {
-        let status = StatusCode::TOO_MANY_REQUESTS;
-        return failure_page(&state, &headers, status, "google.locked").await;
+        return locked_page(&state, &headers).await;
     }
     let flow = cookies::read(&headers, cookies::GOOGLE_FLOW)
         .and_then(|value| preview::verify_google_flow(&state.preview_key, &value, unix_now()))
@@ -287,7 +330,7 @@ async fn callback(
                 .is_some_and(|got| constant_time_eq(&flow.state, got))
         });
     let Some(flow) = flow else {
-        return cb.refuse().await;
+        return cb.generic_page().await;
     };
     match (query.error.as_deref(), query.code) {
         (Some("access_denied"), _) => return cancelled(&cb, &flow.purpose).await,
@@ -390,13 +433,13 @@ async fn sign_in(cb: &Callback<'_>, claims: &IdClaims, next: &str) -> Result<Res
 }
 
 /// Step 1 of accepting an invite: the Google address is the invite's and
-/// the Google account is free. Then the setup cookie and the setup form;
-/// else the invite page with the reason.
+/// the Google account is free. Then the setup cookie and the setup form
+/// (wiping no failures, as the invite pages do); else the invite page with
+/// the reason.
 async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Response, AppError> {
     let state = cb.state;
     match accounts::check_invite_google(&state.db, link_id, claims, Timestamp::now()).await {
         Ok(setup) => {
-            cb.succeed();
             let value = preview::sign_invite_setup(&state.preview_key, &setup);
             let mut res = Redirect::to("/admin/invite/resume").into_response();
             res.headers_mut().append(

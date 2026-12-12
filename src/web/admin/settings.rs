@@ -19,7 +19,7 @@ use crate::render::i18n::Locale;
 use crate::security::permissions::Perm;
 use crate::security::preview::FlowPurpose;
 use crate::services::{self, ServiceError, google_accounts};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams, PeerAddr};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -672,13 +672,14 @@ async fn revoke_sessions(
 async fn link_google(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
+    PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
     let purpose = FlowPurpose::Link {
         user_id: current.user.id,
     };
-    super::google::start_flow(&state, &headers, purpose, false).await
+    super::google::start_unless_locked(&state, peer, &headers, purpose, false).await
 }
 
 /// `POST …/account/google/unlink`: remove this account's Google link; its
