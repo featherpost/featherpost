@@ -161,7 +161,7 @@ Without Docker, run `fpost restore` with the same environment. Details:
 
 ## Download a full copy
 
-To keep a copy yourself, or to move the blog without a Google Drive or S3 destination, open Storage (Lưu trữ) in the admin and click "Tải bản export (.zip)" on the Backup card. That is the only way into the page; there is no link in Settings. The page asks for your current password, then streams `featherpost-<stamp>.zip`: the same content as a backup (see "What is backed up"), written as one zip that `fpost restore --file` reads.
+To keep a copy yourself, or to move the blog without a Google Drive or S3 destination, open Storage (Lưu trữ in Vietnamese) in the admin and click "Download export (.zip)" ("Tải bản export (.zip)" in Vietnamese) on the Backup card. That is the only way into the page; there is no link in Settings. The page asks for your current password, then streams `featherpost-<stamp>.zip`: the same content as a backup (see "What is backed up"), written as one zip that `fpost restore --file` reads.
 
 - The file is encrypted only when `BACKUP_PASSPHRASE` is set. Otherwise it holds everything, password hashes and alert emails included, so store it like a password.
 - A download is not a backup: it does not change the backup chain, and the Storage history lists it as an export. Each download is written to the audit log as `backup.export`.
@@ -170,7 +170,7 @@ To keep a copy yourself, or to move the blog without a Google Drive or S3 destin
 ## Move the blog to another server
 
 1. On the old server, download a full copy (above) and keep the `.zip`.
-2. On the new server, install Featherpost with the same `.env` (and `BACKUP_PASSPHRASE` if the copy is encrypted), an empty data folder, and do not start the blog. Put the file in the data folder (the `data` volume in Docker; it appears as `/data` inside the container).
+2. On the new server, install Featherpost with the same `.env` (and `BACKUP_PASSPHRASE` if the copy is encrypted), an empty data folder, and do not start the blog. Put the file in the data folder (in Docker, the host folder `DATA_PATH`, default `/srv/featherpost/data`, which the container sees as `/data`).
 3. Restore from it, then start:
 
 ```bash
