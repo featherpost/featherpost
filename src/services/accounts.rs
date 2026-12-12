@@ -186,6 +186,7 @@ async fn insert_link(
         invite.map(|(_, role)| role.code()),
         Some(actor.id),
         &expires_at,
+        None,
     )
     .await?;
     Ok(NewLink {
