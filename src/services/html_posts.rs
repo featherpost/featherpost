@@ -16,6 +16,8 @@ use tokio::sync::SemaphorePermit;
 use crate::db::Db;
 use crate::repo;
 use crate::repo::html_pages::{NewVersion, VersionRow};
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::posts::{self, MAX_TITLE_CHARS, Post};
 use crate::services::search::fold_d;
 use crate::services::users::User;
@@ -840,6 +842,8 @@ async fn create_from(
     import: Option<serde_json::Value>,
     permit: SemaphorePermit<'static>,
 ) -> Result<(i64, SemaphorePermit<'static>), ServiceError> {
+    // Refused before anything is unpacked.
+    access::require(actor, Perm::HtmlPostUpload)?;
     let (staged, permit) = stage(&parts.pages_dir, upload_name, source, entry, permit).await?;
     let result = create_staged(parts, actor, upload_name, &staged, import).await;
     if result.is_err() {
@@ -863,7 +867,7 @@ async fn create_staged(
     let id = repo::posts::insert_html(&mut *tx, actor.id).await?;
     let slug = posts::derive_slug(&mut tx, &title, id).await?;
     repo::posts::set_meta(&mut *tx, id, &title, "", slug.as_deref()).await?;
-    let post = editable_html_post(&mut tx, id).await?;
+    let post = editable_html_post(&mut tx, actor, id).await?;
     index(&mut tx, &post, &staged.text).await?;
     let (version, _) = add_staged(&mut tx, &parts.pages_dir, actor, id, staged).await?;
     // From here a failure leaves no post, so its whole folder goes.
@@ -895,7 +899,8 @@ pub async fn add_version(
 ) -> Result<(), ServiceError> {
     // Checked first so a refused post costs no unpacking; checked again
     // inside the transaction.
-    editable(repo::posts::find(&parts.db.read, post_id).await?)?;
+    access::require(actor, Perm::HtmlPostUpload)?;
+    editable(actor, repo::posts::find(&parts.db.read, post_id).await?)?;
     let (staged, _permit) = stage(
         &parts.pages_dir,
         upload_name,
@@ -920,7 +925,8 @@ async fn add_version_staged(
     staged: &Staged,
 ) -> Result<(), ServiceError> {
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_html_post(&mut tx, post_id).await?;
+    access::require(actor, Perm::HtmlPostUpload)?;
+    let post = editable_html_post(&mut tx, actor, post_id).await?;
     index(&mut tx, &post, &staged.text).await?;
     let (version, target) = add_staged(&mut tx, &parts.pages_dir, actor, post_id, staged).await?;
     let audit = posts::audit(
@@ -947,6 +953,8 @@ pub async fn rollback(
     post_id: i64,
     version: i64,
 ) -> Result<(), ServiceError> {
+    // A post `actor` may not edit is refused before its files are read.
+    editable(actor, repo::posts::find(&parts.db.read, post_id).await?)?;
     let row = repo::html_pages::find(&parts.db.read, post_id, version)
         .await?
         .ok_or(ServiceError::NotFound)?;
@@ -959,7 +967,7 @@ pub async fn rollback(
         .map_err(internal)?;
 
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_html_post(&mut tx, post_id).await?;
+    let post = editable_html_post(&mut tx, actor, post_id).await?;
     let row = repo::html_pages::find(&mut *tx, post_id, version)
         .await?
         .ok_or(ServiceError::NotFound)?;
@@ -988,12 +996,18 @@ pub async fn rollback(
 }
 
 /// Every version of an HTML post, newest first. `NotFound` for a text
-/// post or a missing one; a trashed post still lists its versions.
-pub async fn versions(db: &Db, post_id: i64) -> Result<Vec<HtmlVersion>, ServiceError> {
+/// post, a missing one or one `actor` may not see; a trashed post still
+/// lists its versions.
+pub async fn versions(
+    db: &Db,
+    actor: &User,
+    post_id: i64,
+) -> Result<Vec<HtmlVersion>, ServiceError> {
     let post = repo::posts::find(&db.read, post_id)
         .await?
         .filter(|p| p.kind == "html")
         .ok_or(ServiceError::NotFound)?;
+    posts::check_visible(actor, &post)?;
     Ok(repo::html_pages::list(&db.read, post_id)
         .await?
         .into_iter()
@@ -1002,7 +1016,8 @@ pub async fn versions(db: &Db, post_id: i64) -> Result<Vec<HtmlVersion>, Service
 }
 
 /// Version `version` of HTML post `post_id`, whatever the post's status
-/// (for signed previews). `None` when either does not exist.
+/// (for signed previews: the signed link is the permission, so no user is
+/// checked). `None` when either does not exist.
 pub async fn find_version(
     db: &Db,
     post_id: i64,
@@ -1047,7 +1062,7 @@ pub async fn set_display_mode(
     mode: DisplayMode,
 ) -> Result<(), ServiceError> {
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_html_post(&mut tx, post_id).await?;
+    let post = editable_html_post(&mut tx, actor, post_id).await?;
     if post.display_mode == mode.as_str() {
         return Ok(());
     }
@@ -1089,7 +1104,7 @@ pub async fn save_meta(
     meta: &HtmlMeta<'_>,
 ) -> Result<(), ServiceError> {
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_html_post(&mut tx, post_id).await?;
+    let post = editable_html_post(&mut tx, actor, post_id).await?;
     let checked = posts::check_meta(
         &mut tx,
         &post,
@@ -1143,12 +1158,13 @@ pub struct HtmlPost {
 }
 
 /// An HTML post with its tags and versions, in the trash or not.
-/// `NotFound` for a text post or a missing one.
-pub async fn get(db: &Db, post_id: i64) -> Result<HtmlPost, ServiceError> {
+/// `NotFound` for a text post, a missing one or one `actor` may not see.
+pub async fn get(db: &Db, actor: &User, post_id: i64) -> Result<HtmlPost, ServiceError> {
     let post = repo::posts::find(&db.read, post_id)
         .await?
         .filter(|p| p.kind == "html")
         .ok_or(ServiceError::NotFound)?;
+    posts::check_visible(actor, &post)?;
     let tags = repo::tags::for_post(&db.read, post_id).await?;
     let versions = repo::html_pages::list(&db.read, post_id)
         .await?
@@ -1162,12 +1178,14 @@ pub async fn get(db: &Db, post_id: i64) -> Result<HtmlPost, ServiceError> {
     })
 }
 
-/// `post` if it is an HTML post not in the trash: `NotFound` for a text
-/// post or a missing one, `Conflict("in_trash")` for a trashed one.
-fn editable(post: Option<Post>) -> Result<Post, ServiceError> {
+/// `post` if it is an HTML post `actor` may edit, not in the trash:
+/// `NotFound` for a text post, a missing one or one `actor` may not edit,
+/// `Conflict("in_trash")` for a trashed one.
+fn editable(actor: &User, post: Option<Post>) -> Result<Post, ServiceError> {
     let post = post
         .filter(|p| p.kind == "html")
         .ok_or(ServiceError::NotFound)?;
+    posts::check(actor, &post, Perm::PostEditOwn, Perm::PostEditAny)?;
     if post.deleted_at.is_some() {
         return Err(ServiceError::Conflict("in_trash"));
     }
@@ -1175,8 +1193,12 @@ fn editable(post: Option<Post>) -> Result<Post, ServiceError> {
 }
 
 /// The HTML post `id` if it is not in the trash, see [`editable`].
-async fn editable_html_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
-    editable(repo::posts::find(&mut *tx, id).await?)
+async fn editable_html_post(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    id: i64,
+) -> Result<Post, ServiceError> {
+    editable(actor, repo::posts::find(&mut *tx, id).await?)
 }
 
 /// Remove the files of a purged HTML post (after its rows are gone), off

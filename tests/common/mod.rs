@@ -475,3 +475,19 @@ pub fn zip_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
 pub fn theme_zip(name: &str, version: &str) -> Vec<u8> {
     zip_of(&theme_files(name, version))
 }
+
+/// An administrator that exists only in memory, for reading anything back
+/// through the services (never written as an author or audit user).
+pub fn admin_reader() -> services::users::User {
+    services::users::User {
+        id: 0,
+        username: "reader".to_string(),
+        display_name: "Reader".to_string(),
+        password_hash: None,
+        role: "admin".to_string(),
+        locale: None,
+        color_mode: "system".to_string(),
+        disabled_at: None,
+        last_login_at: None,
+    }
+}

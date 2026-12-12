@@ -258,7 +258,7 @@ async fn previewed(state: &AppState, token: &str, path: &str) -> Result<Response
     let now = jiff::Timestamp::now().as_second();
     let token =
         preview::verify_page(&state.preview_key, token, now).ok_or(ServiceError::NotFound)?;
-    services::posts::check_previewable(&state.db, token.post_id).await?;
+    services::posts::check_preview_link(&state.db, token.post_id).await?;
     let found = html_posts::find_version(&state.db, token.post_id, token.version)
         .await?
         .ok_or(ServiceError::NotFound)?;

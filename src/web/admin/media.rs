@@ -400,9 +400,11 @@ async fn render_delete(
     id: i64,
     status: StatusCode,
 ) -> Result<Response, AppError> {
+    // An image the user may not delete has no delete page either.
     let row = library::get(&state.db, id)
         .await
         .map_err(AppError::Internal)?
+        .filter(|row| library::may_manage(&current.user, row.uploaded_by))
         .ok_or(AppError::NotFound)?;
     let (used_by, more) = used_by(state, id).await?;
     let page = super::Page {
@@ -559,7 +561,7 @@ async fn render(
 
     // Choosing a cover: the post must exist and not be in the trash.
     let pick = match spot.pick {
-        Some(id) => match posts::get(&state.db, id).await {
+        Some(id) => match posts::get(&state.db, &current.user, id).await {
             Ok(post) if post.deleted_at.is_none() => Some(post),
             Ok(_) | Err(ServiceError::NotFound) => None,
             Err(err) => return Err(err.into()),

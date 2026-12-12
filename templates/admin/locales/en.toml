@@ -545,6 +545,7 @@
 
 # Import (service messages; the screens add their own)
 "import.missing_placeholder" = "Missing image: {path}"
+"import.html_not_allowed" = "Authors cannot import HTML posts yet"
 "import.warn_several_entries" = "The upload has several possible entry files: check that the right one is chosen."
 "import.warn_invalid_utf8" = "The file is not valid UTF-8 text; unreadable characters were replaced with �."
 "import.warn_title_cut" = "The title was cut to 200 characters."

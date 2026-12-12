@@ -158,7 +158,7 @@ async fn a_save_with_a_cover_stores_it_as_a_use_of_the_image() {
     assert_eq!(audits(&app, "post.meta_saved").await.len(), 1);
 
     // Restoring an old revision keeps the cover.
-    let first = posts::revisions(&app.db, id)
+    let first = posts::revisions(&app.db, &admin_reader(), id)
         .await
         .unwrap()
         .last()
@@ -177,7 +177,10 @@ async fn an_unknown_cover_is_refused_and_nothing_is_saved() {
     let id = posts::create_with(&app.db, &user, &draft("Plain", EMPTY_DOC, None))
         .await
         .unwrap();
-    let before = posts::revisions(&app.db, id).await.unwrap().len();
+    let before = posts::revisions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap()
+        .len();
     let err = posts::save(&app.db, &user, id, &draft("Plain", EMPTY_DOC, Some(9999)))
         .await
         .unwrap_err();
@@ -185,7 +188,13 @@ async fn an_unknown_cover_is_refused_and_nothing_is_saved() {
         matches!(err, ServiceError::InvalidInput("error.post_cover")),
         "{err:?}"
     );
-    assert_eq!(posts::revisions(&app.db, id).await.unwrap().len(), before);
+    assert_eq!(
+        posts::revisions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        before
+    );
     assert_eq!(cover_of(&app, id).await, None);
     let err = posts::set_cover(&app.db, &user, id, Some(9999))
         .await

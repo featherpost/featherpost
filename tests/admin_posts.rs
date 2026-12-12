@@ -199,7 +199,7 @@ async fn trash_and_restore_from_list() {
         format!("/admin/posts?notice=trashed&post={id}")
     );
     assert!(
-        posts::get_for_edit(&app.db, id)
+        posts::get_for_edit(&app.db, &admin_reader(), id)
             .await
             .unwrap()
             .post
@@ -241,7 +241,7 @@ async fn trash_and_restore_from_list() {
         "/admin/posts?status=trash&notice=restored"
     );
     assert!(
-        posts::get_for_edit(&app.db, id)
+        posts::get_for_edit(&app.db, &admin_reader(), id)
             .await
             .unwrap()
             .post
@@ -323,14 +323,22 @@ async fn purge_needs_confirmation_page_then_post() {
     assert!(vi.2.contains("Không thể hoàn tác."));
 
     // Still there after the GET.
-    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+    assert!(
+        posts::get_for_edit(&app.db, &admin_reader(), id)
+            .await
+            .is_ok()
+    );
     let reply = act(&app, &cookie, &path, &[]).await;
     assert_eq!(reply.0, 303, "{}", reply.2);
     assert_eq!(
         reply.1["location"],
         "/admin/posts?status=trash&notice=purged"
     );
-    assert!(posts::get_for_edit(&app.db, id).await.is_err());
+    assert!(
+        posts::get_for_edit(&app.db, &admin_reader(), id)
+            .await
+            .is_err()
+    );
     let body = list(&app, &cookie, "?status=trash&notice=purged", &[])
         .await
         .2;
@@ -350,7 +358,11 @@ async fn purge_live_post_is_404_on_get_and_redirects_on_post() {
     let reply = act(&app, &cookie, &path, &[]).await;
     assert_eq!(reply.0, 303);
     assert_eq!(reply.1["location"], "/admin/posts?notice=not_in_trash");
-    assert!(posts::get_for_edit(&app.db, id).await.is_ok());
+    assert!(
+        posts::get_for_edit(&app.db, &admin_reader(), id)
+            .await
+            .is_ok()
+    );
 
     // Restoring a live post and trashing a trashed one conflict the same way.
     let reply = act(&app, &cookie, &format!("/admin/posts/{id}/restore"), &[]).await;
@@ -398,7 +410,7 @@ async fn trash_actions_need_csrf() {
         assert_eq!(reply.0, 403, "{action}");
     }
     assert!(
-        posts::get_for_edit(&app.db, id)
+        posts::get_for_edit(&app.db, &admin_reader(), id)
             .await
             .unwrap()
             .post
@@ -491,9 +503,16 @@ async fn list_shows_each_tag_even_with_a_comma_in_its_name() {
         cover_media_id: None,
     };
     posts::save(&app.db, &user, id, &d).await.unwrap();
-    let page = posts::list_admin(&app.db, posts::AdminFilter::All, 1, 20)
-        .await
-        .unwrap();
+    let page = posts::list_admin(
+        &app.db,
+        &admin_reader(),
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        20,
+    )
+    .await
+    .unwrap();
     let names: Vec<_> = page.items[0].tags.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["Go", "Rust, the language"]);
     let body = list(&app, &cookie, "", &[]).await.2;
@@ -532,4 +551,246 @@ async fn row_actions_are_icons_with_labels() {
         );
     }
     assert!(body.matches(r#"class="icon-action"#).count() >= 3);
+}
+
+/// The account `signed_in_as(app, role)` created.
+async fn member(app: &TestApp, role: &str) -> User {
+    repo::users::find_by_username(&app.db.read, &format!("{role}@example.com"))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// POST a form with the CSRF field as `cookie`.
+async fn post_as(app: &TestApp, cookie: &str, path: &str, fields: &str) -> Reply {
+    let body = if fields.is_empty() {
+        format!("_csrf={CSRF}")
+    } else {
+        format!("_csrf={CSRF}&{fields}")
+    };
+    post_form_from(app, HOST, path, cookie, &body, &[], None).await
+}
+
+#[tokio::test]
+async fn author_sees_only_own_posts() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let admin = author(&app).await;
+    let me = member(&app, "author").await;
+    draft(&app, &admin, "Zebracorn của quản trị").await;
+    let trashed = draft(&app, &admin, "Zebracorn bỏ đi").await;
+    posts::trash(&app.db, &admin, trashed).await.unwrap();
+    draft(&app, &me, "Zebracorn của tôi").await;
+
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(body.contains("Zebracorn của tôi"), "{body}");
+    assert!(!body.contains("Zebracorn của quản trị"), "{body}");
+    // Another author's filter is ignored: still only mine.
+    let body = list(&app, &cookie, &format!("?author={}", admin.id), &[])
+        .await
+        .2;
+    assert!(body.contains("Zebracorn của tôi"), "{body}");
+    assert!(!body.contains("Zebracorn của quản trị"), "{body}");
+    // Search and the trash are filtered too.
+    let body = list(&app, &cookie, "?q=zebracorn", &[]).await.2;
+    assert!(body.contains("Zebracorn của tôi"), "{body}");
+    assert!(!body.contains("Zebracorn của quản trị"), "{body}");
+    let body = list(&app, &cookie, "?status=trash", &[]).await.2;
+    assert!(!body.contains("Zebracorn bỏ đi"), "{body}");
+
+    // The service forces `Mine` for an author.
+    let page = posts::list_admin(
+        &app.db,
+        &me,
+        posts::AdminFilter::All,
+        posts::AuthorFilter::Any,
+        1,
+        50,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].author_name, "author");
+}
+
+#[tokio::test]
+async fn editor_filters_the_list_by_author() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let admin = author(&app).await;
+    let me = member(&app, "editor").await;
+    draft(&app, &admin, "Bài của quản trị").await;
+    draft(&app, &me, "Bài của biên tập").await;
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(body.contains("Bài của quản trị") && body.contains("Bài của biên tập"));
+    let body = list(&app, &cookie, "?author=mine", &[]).await.2;
+    assert!(body.contains("Bài của biên tập") && !body.contains("Bài của quản trị"));
+    let body = list(&app, &cookie, &format!("?author={}", admin.id), &[])
+        .await
+        .2;
+    assert!(body.contains("Bài của quản trị") && !body.contains("Bài của biên tập"));
+}
+
+#[tokio::test]
+async fn author_cannot_open_or_change_others_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let admin = author(&app).await;
+    let id = draft(&app, &admin, "Không phải của bạn").await;
+    let gone = draft(&app, &admin, "Trong thùng rác").await;
+    posts::trash(&app.db, &admin, gone).await.unwrap();
+
+    for path in [
+        format!("/admin/posts/{id}/edit"),
+        format!("/admin/posts/{id}/revisions"),
+        format!("/admin/posts/{gone}/purge"),
+    ] {
+        let reply = get_with(&app, HOST, &path, &[("cookie", cookie.as_bytes())]).await;
+        assert_eq!(reply.0, 404, "GET {path}");
+    }
+    for (path, fields) in [
+        (format!("/admin/posts/{id}"), "title=Mine&action=save"),
+        (format!("/admin/posts/{id}"), "title=Mine&action=publish"),
+        (format!("/admin/posts/{id}/trash"), ""),
+        (format!("/admin/posts/{id}/preview"), ""),
+        (format!("/admin/posts/{id}/cover"), "media_id="),
+        (format!("/admin/posts/{gone}/restore"), ""),
+        (format!("/admin/posts/{gone}/purge"), ""),
+    ] {
+        let reply = post_as(&app, &cookie, &path, fields).await;
+        assert_eq!(reply.0, 404, "POST {path} {fields}: {}", reply.2);
+    }
+    let post = posts::get(&app.db, &admin, id).await.unwrap();
+    assert_eq!(post.title, "Không phải của bạn");
+    assert_eq!(post.status, "draft");
+    assert!(post.deleted_at.is_none());
+    assert!(
+        posts::get(&app.db, &admin, gone)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    // The JSON autosave refuses it as well.
+    let reply = api_post(
+        &app,
+        HOST,
+        &format!("/api/v1/posts/{id}/autosave"),
+        &cookie,
+        r#"{"title":"x","content_json":{"type":"doc","content":[]}}"#,
+    )
+    .await;
+    assert_eq!(reply.0, 404, "{}", reply.2);
+}
+
+#[tokio::test]
+async fn author_edits_and_publishes_own_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let me = member(&app, "author").await;
+    let id = draft(&app, &me, "Bài của tôi").await;
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{id}/edit"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    let reply = post_as(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}"),
+        "title=B%C3%A0i+m%E1%BB%9Bi&action=publish",
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let post = posts::get(&app.db, &me, id).await.unwrap();
+    assert_eq!(post.status, "published");
+    assert_eq!(post.title, "Bài mới");
+}
+
+#[tokio::test]
+async fn author_restores_own_post_but_cannot_purge() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let me = member(&app, "author").await;
+    let id = draft(&app, &me, "Bài sẽ xoá").await;
+    let reply = post_as(&app, &cookie, &format!("/admin/posts/{id}/trash"), "").await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let body = list(&app, &cookie, "?status=trash", &[]).await.2;
+    assert!(body.contains("Bài sẽ xoá"), "{body}");
+    let reply = post_as(&app, &cookie, &format!("/admin/posts/{id}/restore"), "").await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert!(
+        posts::get(&app.db, &me, id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+
+    posts::trash(&app.db, &me, id).await.unwrap();
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{id}/purge"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 404);
+    let reply = post_as(&app, &cookie, &format!("/admin/posts/{id}/purge"), "").await;
+    assert_eq!(reply.0, 404, "{}", reply.2);
+    assert!(
+        posts::get(&app.db, &me, id)
+            .await
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn editor_edits_and_purges_any_post() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "editor").await;
+    let admin = author(&app).await;
+    let editor = member(&app, "editor").await;
+    let id = draft(&app, &admin, "Bài của quản trị").await;
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{id}/edit"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    let reply = post_as(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}"),
+        "title=S%E1%BB%ADa&action=publish",
+    )
+    .await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        posts::get(&app.db, &editor, id).await.unwrap().status,
+        "published"
+    );
+    let reply = post_as(&app, &cookie, &format!("/admin/posts/{id}/trash"), "").await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("/admin/posts/{id}/purge"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 200, "{}", reply.2);
+    let reply = post_as(&app, &cookie, &format!("/admin/posts/{id}/purge"), "").await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert!(matches!(
+        posts::get(&app.db, &admin, id).await,
+        Err(featherpost::services::ServiceError::NotFound)
+    ));
 }

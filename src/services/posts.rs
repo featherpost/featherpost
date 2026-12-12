@@ -10,7 +10,9 @@ use crate::db::{self, Db};
 use crate::render::doc::{self, Heading, Rendered};
 use crate::repo;
 use crate::repo::revisions::NewRevision;
+use crate::security::permissions::Perm;
 use crate::services::ServiceError;
+use crate::services::access;
 use crate::services::html_posts::{self, HtmlView};
 use crate::services::media;
 use crate::services::notifications::{self, Channels, Severity};
@@ -56,6 +58,7 @@ pub struct Editable {
 
 /// Create an empty draft; returns its ID.
 pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
+    access::require(actor, Perm::PostCreate)?;
     let rendered = render(doc::empty_doc())?;
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
@@ -75,6 +78,7 @@ pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
 /// draft is not valid nothing is stored, so a failed first save leaves no
 /// empty post behind.
 pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64, ServiceError> {
+    access::require(actor, Perm::PostCreate)?;
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let id = repo::posts::insert(&mut *tx, actor.id).await?;
     let post = repo::posts::find(&mut *tx, id)
@@ -173,7 +177,7 @@ pub(crate) async fn create_imported(
 /// `NotFound`: its content is its uploaded versions.
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_text_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, actor, id).await?;
     save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
@@ -194,7 +198,7 @@ pub async fn autosave(
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    editable_text_post(&mut tx, id).await?;
+    editable_text_post(&mut tx, actor, id).await?;
     let (_, saved_at) = repo::revisions::upsert_autosave(
         &mut *tx,
         &new_revision(id, title, content_json, &rendered, &fonts, &outline, actor),
@@ -205,12 +209,14 @@ pub async fn autosave(
     Ok(saved_at)
 }
 
-/// A rich-text post for the editor; an HTML post is `NotFound`.
-pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
+/// A rich-text post for the editor; an HTML post is `NotFound`, and so is
+/// a post `actor` may not edit.
+pub async fn get_for_edit(db: &Db, actor: &User, id: i64) -> Result<Editable, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.kind != "html")
         .ok_or(ServiceError::NotFound)?;
+    check(actor, &post, EDIT.0, EDIT.1)?;
     let revision_id = post
         .current_revision_id
         .ok_or_else(|| anyhow::anyhow!("post {id} has no current revision"))?;
@@ -229,11 +235,14 @@ pub async fn get_for_edit(db: &Db, id: i64) -> Result<Editable, ServiceError> {
 }
 
 /// Any post, text or HTML, in the trash or not (for admin pages that only
-/// need its row, such as the delete-forever confirmation).
-pub async fn get(db: &Db, id: i64) -> Result<Post, ServiceError> {
-    repo::posts::find(&db.read, id)
+/// need its row, such as the delete-forever confirmation). `NotFound` when
+/// `actor` may not see it (an author and someone else's post).
+pub async fn get(db: &Db, actor: &User, id: i64) -> Result<Post, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
         .await?
-        .ok_or(ServiceError::NotFound)
+        .ok_or(ServiceError::NotFound)?;
+    check_visible(actor, &post)?;
+    Ok(post)
 }
 
 /// What a preview link shows.
@@ -259,7 +268,9 @@ pub struct PreviewPost {
 /// The newest text of a post for its preview: the autosave if there is one,
 /// else the current revision, whatever the status. A trashed post is
 /// `NotFound`. A post without a publish date shows `now` as its date. An
-/// HTML post shows its current version, whatever the status.
+/// HTML post shows its current version, whatever the status. No user is
+/// checked: the caller holds a preview link, signed only for a user who
+/// passed [`check_previewable`].
 pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPost, ServiceError> {
     let post = repo::posts::find(&db.read, id)
         .await?
@@ -322,9 +333,21 @@ async fn current_html_version(
         .ok_or_else(|| anyhow::anyhow!("HTML version {version_id} missing"))?)
 }
 
-/// `Ok` when a preview link may be made for the post: it exists and is
-/// not in the trash. Reads only the post row, not its text.
-pub async fn check_previewable(db: &Db, id: i64) -> Result<(), ServiceError> {
+/// `Ok` when `actor` may make a preview link for the post: it exists, is
+/// not in the trash, and `actor` may edit it. Reads only the post row, not
+/// its text.
+pub async fn check_previewable(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    let post = repo::posts::find(&db.read, id)
+        .await?
+        .filter(|post| post.deleted_at.is_none())
+        .ok_or(ServiceError::NotFound)?;
+    check(actor, &post, EDIT.0, EDIT.1)
+}
+
+/// `Ok` while a signed preview link of the post may be served: it exists
+/// and is not in the trash. The link itself is the permission (signed
+/// after [`check_previewable`]).
+pub async fn check_preview_link(db: &Db, id: i64) -> Result<(), ServiceError> {
     repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
@@ -332,16 +355,32 @@ pub async fn check_previewable(db: &Db, id: i64) -> Result<(), ServiceError> {
         .ok_or(ServiceError::NotFound)
 }
 
-/// The post's revisions, newest first.
-pub async fn revisions(db: &Db, id: i64) -> Result<Vec<RevisionSummary>, ServiceError> {
-    repo::posts::find(&db.read, id)
+/// The post's revisions, newest first; `NotFound` for a post `actor` may
+/// not edit.
+pub async fn revisions(
+    db: &Db,
+    actor: &User,
+    id: i64,
+) -> Result<Vec<RevisionSummary>, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
         .await?
         .ok_or(ServiceError::NotFound)?;
+    check(actor, &post, EDIT.0, EDIT.1)?;
     Ok(repo::revisions::list(&db.read, id).await?)
 }
 
-/// One revision of a post; `NotFound` when it belongs to another post.
-pub async fn revision(db: &Db, id: i64, revision_id: i64) -> Result<Revision, ServiceError> {
+/// One revision of a post; `NotFound` when it belongs to another post or
+/// `actor` may not edit the post.
+pub async fn revision(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    revision_id: i64,
+) -> Result<Revision, ServiceError> {
+    let post = repo::posts::find(&db.read, id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    check(actor, &post, EDIT.0, EDIT.1)?;
     repo::revisions::find(&db.read, revision_id)
         .await?
         .filter(|rev| rev.post_id == id)
@@ -358,7 +397,7 @@ pub async fn restore_revision(
     revision_id: i64,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_text_post(&mut tx, id).await?;
+    let post = editable_text_post(&mut tx, actor, id).await?;
     let old = repo::revisions::find(&mut *tx, revision_id)
         .await?
         .filter(|rev| rev.post_id == id)
@@ -390,7 +429,7 @@ pub async fn restore_revision(
 /// Publish now. Needs a title; derives a slug if there is none.
 pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
     if !matches!(post.status.as_str(), "draft" | "scheduled") {
         return Err(ServiceError::Conflict("wrong_status"));
     }
@@ -416,7 +455,7 @@ pub async fn schedule(
     now: jiff::Timestamp,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
     if !matches!(post.status.as_str(), "draft" | "scheduled") {
         return Err(ServiceError::Conflict("wrong_status"));
     }
@@ -456,7 +495,7 @@ async fn back_to_draft(
     action: &str,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
     if post.status != from {
         return Err(ServiceError::Conflict("wrong_status"));
     }
@@ -476,7 +515,7 @@ async fn back_to_draft(
 /// Move to the trash. The post keeps its status.
 pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    editable_post(&mut tx, id).await?;
+    editable_post(&mut tx, actor, id, (Perm::PostTrashOwn, Perm::PostTrashAny)).await?;
     let now = db::timestamp(jiff::Timestamp::now());
     repo::posts::set_deleted(&mut *tx, id, Some(&now)).await?;
     audit(&mut tx, Some(actor.id), "post.trashed", id, json!({})).await?;
@@ -488,7 +527,13 @@ pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
 /// never published by surprise.
 pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = trashed_post(&mut tx, id).await?;
+    let post = trashed_post(
+        &mut tx,
+        Some(actor),
+        id,
+        (Perm::PostRestoreOwn, Perm::PostRestoreAny),
+    )
+    .await?;
     if post.status == "scheduled" {
         repo::posts::set_status(&mut *tx, id, "draft", None).await?;
     }
@@ -505,7 +550,8 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 /// as its cover) are deleted too, their files in `media_dir`
 /// (`DATA_DIR/media`) after the commit, unless a media row names the file
 /// again by then (an import stored the same bytes). Audited as
-/// `post.purged` by `actor`.
+/// `post.purged` by `actor`, who needs [`Perm::PostPurge`] (else
+/// `NotFound`, as for a post they may not see).
 pub async fn purge(
     db: &Db,
     pages_dir: &Path,
@@ -513,11 +559,12 @@ pub async fn purge(
     actor: &User,
     id: i64,
 ) -> Result<(), ServiceError> {
-    purge_as(db, pages_dir, media_dir, Some(actor.id), id).await
+    purge_checked(db, pages_dir, media_dir, Some(actor), Some(actor.id), id).await
 }
 
-/// [`purge`] on behalf of user `actor` (`None`: no user, e.g. a cleanup
-/// run whose starter was deleted).
+/// [`purge`] for the system (cleanup runs): no role is checked, the audit
+/// row names user `actor` (`None`: no user, e.g. a run whose starter was
+/// deleted).
 pub async fn purge_as(
     db: &Db,
     pages_dir: &Path,
@@ -525,8 +572,20 @@ pub async fn purge_as(
     actor: Option<i64>,
     id: i64,
 ) -> Result<(), ServiceError> {
+    purge_checked(db, pages_dir, media_dir, None, actor, id).await
+}
+
+/// The purge itself; `user`, when given, is checked inside the transaction.
+async fn purge_checked(
+    db: &Db,
+    pages_dir: &Path,
+    media_dir: &Path,
+    user: Option<&User>,
+    actor: Option<i64>,
+    id: i64,
+) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = trashed_post(&mut tx, id).await?;
+    let post = trashed_post(&mut tx, user, id, (Perm::PostPurge, Perm::PostPurge)).await?;
     repo::posts::unindex(&mut *tx, id).await?;
     // The cover is one of the post's references: let it go with them
     // (recorded first, for a cover set without one).
@@ -607,11 +666,20 @@ async fn ensure_slug(tx: &mut SqliteConnection, post: &Post) -> Result<(), Servi
     Ok(())
 }
 
-/// The post, if it exists and is in the trash.
-async fn trashed_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+/// The post, if it exists and is in the trash. With `actor`, a post they
+/// may not see, or may not act on with `perms` (own, any), is `NotFound`.
+async fn trashed_post(
+    tx: &mut SqliteConnection,
+    actor: Option<&User>,
+    id: i64,
+    (own, any): (Perm, Perm),
+) -> Result<Post, ServiceError> {
     let post = repo::posts::find(&mut *tx, id)
         .await?
         .ok_or(ServiceError::NotFound)?;
+    if let Some(actor) = actor {
+        check(actor, &post, own, any)?;
+    }
     if post.deleted_at.is_none() {
         return Err(ServiceError::Conflict("not_in_trash"));
     }
@@ -650,6 +718,32 @@ pub enum AdminFilter {
     Scheduled,
     Published,
     Trash,
+}
+
+/// Whose posts the admin list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorFilter {
+    /// Everybody's.
+    Any,
+    /// The acting user's.
+    Mine,
+    /// One user's.
+    User(i64),
+}
+
+impl AuthorFilter {
+    /// The author to filter on for `actor`: someone who may not edit
+    /// anybody's posts only ever sees their own.
+    fn author_id(self, actor: &User) -> Option<i64> {
+        if !access::can(actor, Perm::PostEditAny) {
+            return Some(actor.id);
+        }
+        match self {
+            AuthorFilter::Any => None,
+            AuthorFilter::Mine => Some(actor.id),
+            AuthorFilter::User(id) => Some(id),
+        }
+    }
 }
 
 /// A published post, ready for the theme.
@@ -691,12 +785,17 @@ fn paging(page: u32, per_page: u32) -> (u32, u32, i64, i64) {
     (page, per_page, i64::from(per_page), offset)
 }
 
+/// One page of the admin list for `actor`: `filter` chooses the tab,
+/// `author` whose posts (an author always gets only their own).
 pub async fn list_admin(
     db: &Db,
+    actor: &User,
     filter: AdminFilter,
+    author: AuthorFilter,
     page: u32,
     per_page: u32,
 ) -> Result<Page<PostListItem>, ServiceError> {
+    let author_id = author.author_id(actor);
     let (page, per_page, limit, offset) = paging(page, per_page);
     let (status, trashed) = match filter {
         AdminFilter::All => (None, false),
@@ -705,7 +804,8 @@ pub async fn list_admin(
         AdminFilter::Published => (Some("published"), false),
         AdminFilter::Trash => (None, true),
     };
-    let (items, total) = repo::posts::list_admin(&db.read, status, trashed, limit, offset).await?;
+    let (items, total) =
+        repo::posts::list_admin(&db.read, status, trashed, author_id, limit, offset).await?;
     Ok(Page {
         items,
         total,
@@ -1000,7 +1100,7 @@ pub async fn search_published(
             per_page,
         });
     };
-    let (ids, total) = repo::posts::search(&db.read, &fts, true, true, limit, offset).await?;
+    let (ids, total) = repo::posts::search(&db.read, &fts, true, true, None, limit, offset).await?;
     let items = repo::posts::list_by_ids(&db.read, &ids).await?;
     Ok(Page {
         items,
@@ -1010,14 +1110,18 @@ pub async fn search_published(
     })
 }
 
-/// Search the admin's posts by title, summary and text, ignoring accents.
-/// Drafts and scheduled posts are included, the trash is not.
+/// Search the posts `actor` may see by title, summary and text, ignoring
+/// accents, among those of `author` (an author always searches only their
+/// own). Drafts and scheduled posts are included, the trash is not.
 pub async fn search_admin(
     db: &Db,
+    actor: &User,
     query: &str,
+    author: AuthorFilter,
     page: u32,
     per_page: u32,
 ) -> Result<Page<PostListItem>, ServiceError> {
+    let author_id = author.author_id(actor);
     let (page, per_page, limit, offset) = paging(page, per_page);
     let Some(fts) = fts_query(query) else {
         return Ok(Page {
@@ -1027,7 +1131,8 @@ pub async fn search_admin(
             per_page,
         });
     };
-    let (ids, total) = repo::posts::search(&db.read, &fts, false, true, limit, offset).await?;
+    let (ids, total) =
+        repo::posts::search(&db.read, &fts, false, true, author_id, limit, offset).await?;
     let items = repo::posts::list_by_ids(&db.read, &ids).await?;
     Ok(Page {
         items,
@@ -1139,7 +1244,7 @@ pub async fn set_cover(
     cover: Option<i64>,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    let post = editable_post(&mut tx, id).await?;
+    let post = editable_post(&mut tx, actor, id, EDIT).await?;
     check_cover(&mut tx, cover).await?;
     write_cover(&mut tx, actor, &post, cover).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -1336,22 +1441,51 @@ fn fonts_json(rendered: &Rendered) -> String {
     serde_json::to_string(&rendered.fonts).unwrap_or_else(|_| "[]".to_string())
 }
 
-/// The post, if it exists and is not in the trash.
-async fn editable_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
+/// Editing a post: own, any.
+const EDIT: (Perm, Perm) = (Perm::PostEditOwn, Perm::PostEditAny);
+/// Publishing, scheduling, unscheduling, unpublishing: own, any.
+const PUBLISH: (Perm, Perm) = (Perm::PostPublishOwn, Perm::PostPublishAny);
+
+/// `NotFound` unless `actor` may see `post`: their own, or anybody's for a
+/// role that edits anybody's posts.
+pub(crate) fn check_visible(actor: &User, post: &Post) -> Result<(), ServiceError> {
+    access::require_post(actor, post.author_id, Perm::PostEditOwn, Perm::PostEditAny)
+}
+
+/// `actor` may see `post` and act on it: `own` when it is theirs, else
+/// `any`. Every refusal is `NotFound`.
+pub(crate) fn check(actor: &User, post: &Post, own: Perm, any: Perm) -> Result<(), ServiceError> {
+    check_visible(actor, post)?;
+    access::require_post(actor, post.author_id, own, any)
+}
+
+/// The post, if it exists, `actor` may act on it with `perms` (own, any;
+/// else `NotFound`) and it is not in the trash (else `Conflict("in_trash")`).
+async fn editable_post(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    id: i64,
+    (own, any): (Perm, Perm),
+) -> Result<Post, ServiceError> {
     let post = repo::posts::find(&mut *tx, id)
         .await?
         .ok_or(ServiceError::NotFound)?;
+    check(actor, &post, own, any)?;
     if post.deleted_at.is_some() {
         return Err(ServiceError::Conflict("in_trash"));
     }
     Ok(post)
 }
 
-/// The post, if it is a rich-text post not in the trash: an HTML post is
-/// `NotFound` (it has no revisions to edit), a trashed one
+/// The post, if it is a rich-text post `actor` may edit, not in the trash:
+/// an HTML post is `NotFound` (it has no revisions to edit), a trashed one
 /// `Conflict("in_trash")`.
-async fn editable_text_post(tx: &mut SqliteConnection, id: i64) -> Result<Post, ServiceError> {
-    let post = editable_post(tx, id).await?;
+async fn editable_text_post(
+    tx: &mut SqliteConnection,
+    actor: &User,
+    id: i64,
+) -> Result<Post, ServiceError> {
+    let post = editable_post(tx, actor, id, EDIT).await?;
     if post.kind == "html" {
         return Err(ServiceError::NotFound);
     }

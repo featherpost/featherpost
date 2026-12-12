@@ -82,7 +82,10 @@ async fn preview_shows_unsaved_autosave() {
     posts::autosave(&app.db, &user, id, "Tiêu đề <mới>", &doc("unsaved words"))
         .await
         .unwrap();
-    let before = posts::revisions(&app.db, id).await.unwrap().len();
+    let before = posts::revisions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap()
+        .len();
 
     let reply = ask_preview(&app, HOST, &cookie, id).await;
     assert_eq!(reply.0, 303, "{}", reply.2);
@@ -106,10 +109,18 @@ async fn preview_shows_unsaved_autosave() {
     );
 
     // Asking for a preview saves nothing.
-    let ed = posts::get_for_edit(&app.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&app.db, &admin_reader(), id)
+        .await
+        .unwrap();
     assert_eq!(ed.revision.title, "Bài đã lưu");
     assert!(ed.autosave.is_some());
-    assert_eq!(posts::revisions(&app.db, id).await.unwrap().len(), before);
+    assert_eq!(
+        posts::revisions(&app.db, &admin_reader(), id)
+            .await
+            .unwrap()
+            .len(),
+        before
+    );
 }
 
 #[tokio::test]

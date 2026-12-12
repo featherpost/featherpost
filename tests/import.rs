@@ -232,7 +232,9 @@ fn media_files(env: &Env) -> Vec<String> {
 }
 
 async fn content(env: &Env, post_id: i64) -> Value {
-    let edit = posts::get_for_edit(&env.db, post_id).await.unwrap();
+    let edit = posts::get_for_edit(&env.db, &env.user, post_id)
+        .await
+        .unwrap();
     serde_json::from_str(&edit.revision.content_json).unwrap()
 }
 
@@ -314,7 +316,9 @@ async fn a_single_markdown_file_becomes_a_text_draft() {
 
     let created = confirm(&env, &id, Locale::En).await.unwrap();
     assert_eq!(created.kind, Kind::Markdown);
-    let edit = posts::get_for_edit(&env.db, created.post_id).await.unwrap();
+    let edit = posts::get_for_edit(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(edit.post.status, "draft");
     assert_eq!(edit.post.kind, "text");
     assert_eq!(edit.post.title, "Hello: world");
@@ -376,7 +380,9 @@ async fn a_future_or_unreadable_date_is_ignored_with_a_warning() {
         ["import.warn_date_future"]
     );
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.published_at, None);
     assert_eq!(post.slug.as_deref(), Some("later"));
 
@@ -390,7 +396,9 @@ async fn a_future_or_unreadable_date_is_ignored_with_a_warning() {
     let md = "+++\ntitle = \"Toml\"\ndate = 2020-01-02T03:04:05Z\n+++\nText\n";
     let id = upload(&env, "toml.md", md.as_bytes()).await.unwrap();
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(
         post.published_at.as_deref(),
         Some("2020-01-02T03:04:05.000Z")
@@ -412,7 +420,9 @@ async fn front_matter_slug_that_is_taken_or_invalid_falls_back() {
         ["import.warn_slug_taken"]
     );
     let created = confirm(&env, &second, Locale::En).await.unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.slug.as_deref(), Some("two"));
 
     let third = upload(
@@ -442,7 +452,9 @@ async fn the_title_falls_back_to_the_file_name_and_is_cut() {
     assert_eq!(report.title.as_ref().unwrap().chars().count(), 200);
     assert_eq!(report.warnings, ["import.warn_title_cut"]);
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.title.chars().count(), 200);
 }
 
@@ -731,7 +743,9 @@ async fn several_markdown_files_pick_an_entry_that_can_be_changed() {
         "{err:?}"
     );
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.title, "Z");
 }
 
@@ -773,7 +787,9 @@ async fn an_html_bundle_becomes_an_html_post() {
 
     let created = confirm(&env, &id, Locale::En).await.unwrap();
     assert_eq!(created.kind, Kind::Html);
-    let post = html_posts::get(&env.db, created.post_id).await.unwrap();
+    let post = html_posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.post.kind, "html");
     assert_eq!(post.post.status, "draft");
     assert_eq!(post.post.title, "Page");
@@ -833,7 +849,9 @@ async fn an_html_bundle_with_two_root_pages_needs_an_entry_choice() {
     assert_eq!(r.entry, "b.html");
     assert_eq!(r.title.as_deref(), Some("B"));
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = html_posts::get(&env.db, created.post_id).await.unwrap();
+    let post = html_posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.versions[0].entry, "b.html");
     assert_eq!(post.post.title, "B");
 }
@@ -848,7 +866,9 @@ async fn a_single_html_file_is_an_html_post() {
     assert_eq!(r.kind, Kind::Html);
     assert_eq!(r.entry, "index.html");
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let post = html_posts::get(&env.db, created.post_id).await.unwrap();
+    let post = html_posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.post.title, "Solo");
 }
 
@@ -1307,7 +1327,9 @@ async fn long_tags_are_cut_with_a_warning_and_the_date_survives_publishing() {
     let id = upload(&env, "old.md", md.as_bytes()).await.unwrap();
     assert_eq!(report(&env, &id).await.warnings, ["import.warn_tag_cut"]);
     let created = confirm(&env, &id, Locale::En).await.unwrap();
-    let edit = posts::get_for_edit(&env.db, created.post_id).await.unwrap();
+    let edit = posts::get_for_edit(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     let mut tags: Vec<usize> = edit.tags.iter().map(|t| t.name.chars().count()).collect();
     tags.sort();
     assert_eq!(tags, [5, 50]);
@@ -1316,7 +1338,9 @@ async fn long_tags_are_cut_with_a_warning_and_the_date_survives_publishing() {
     posts::publish(&env.db, &env.user, created.post_id)
         .await
         .unwrap();
-    let post = posts::get(&env.db, created.post_id).await.unwrap();
+    let post = posts::get(&env.db, &env.user, created.post_id)
+        .await
+        .unwrap();
     assert_eq!(post.status, "published");
     assert_eq!(post.published_at, before);
 }

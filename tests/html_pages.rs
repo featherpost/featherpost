@@ -258,7 +258,13 @@ async fn a_scheduled_post_is_not_public_until_it_is_published() {
         let now = jiff::Timestamp::now();
         let at = now + jiff::SignedDuration::from_hours(1);
         posts::schedule(&app.db, &user, id, at, now).await.unwrap();
-        assert_eq!(posts::get(&app.db, id).await.unwrap().status, "scheduled");
+        assert_eq!(
+            posts::get(&app.db, &admin_reader(), id)
+                .await
+                .unwrap()
+                .status,
+            "scheduled"
+        );
         let path = format!("{base}/{id}/v1/index.html");
         assert_not_found(&get(&app, host, &path).await, csp, "scheduled");
         assert_not_found(

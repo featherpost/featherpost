@@ -14,7 +14,7 @@ use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::security::preview;
-use crate::services::posts::{self, AdminFilter, PostListItem};
+use crate::services::posts::{self, AdminFilter, AuthorFilter, PostListItem};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 
 mod editor;
@@ -70,6 +70,22 @@ struct ListQuery {
     notice: Option<String>,
     /// The post the notice is about (for the Undo form); numeric or ignored.
     post: Option<String>,
+    /// `mine` or a user ID; anything else shows everybody's posts (an
+    /// author only ever sees their own).
+    author: Option<String>,
+}
+
+/// The `author` query value as a filter.
+fn author_filter(value: Option<&str>) -> AuthorFilter {
+    match value.map(str::trim) {
+        Some("mine") => AuthorFilter::Mine,
+        Some(id) => id
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map_or(AuthorFilter::Any, AuthorFilter::User),
+        None => AuthorFilter::Any,
+    }
 }
 
 /// The tabs, in display order: query value, catalog key, filter.
@@ -137,11 +153,12 @@ pub(crate) fn public_base(state: &AppState) -> String {
 /// browser to the public host. Saves nothing; the form carries only `_csrf`.
 async fn preview(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
     // Unknown and trashed posts get no link.
-    posts::check_previewable(&state.db, id).await?;
+    posts::check_previewable(&state.db, &current.user, id).await?;
     let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
     let token = preview::sign(&state.preview_key, id, expires_at);
     Ok(Redirect::to(&format!(
@@ -193,13 +210,14 @@ async fn list(
         .unwrap_or(1)
         .max(1);
 
+    let author = author_filter(query.author.as_deref());
     let fetch = |page_no| {
-        let (db, q) = (&state.db, &q);
+        let (db, actor, q) = (&state.db, &current.user, &q);
         async move {
             if q.is_empty() {
-                posts::list_admin(db, filter, page_no, PER_PAGE).await
+                posts::list_admin(db, actor, filter, author, page_no, PER_PAGE).await
             } else {
-                posts::search_admin(db, q, page_no, PER_PAGE).await
+                posts::search_admin(db, actor, q, author, page_no, PER_PAGE).await
             }
         }
     };

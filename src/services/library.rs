@@ -21,6 +21,8 @@ use tokio::sync::{Notify, SemaphorePermit};
 use crate::db::Db;
 use crate::repo;
 use crate::repo::media::{LibraryRow, Usage};
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::image_clean::CleanError;
 use crate::services::images::file_name;
 use crate::services::media::{self, Checked, IMAGE_MAX, ImageProblem};
@@ -97,6 +99,8 @@ pub struct MediaRow {
     pub variant_error: Option<String>,
     pub clean: bool,
     pub used: bool,
+    /// Who uploaded it first, if known.
+    pub uploaded_by: Option<i64>,
 }
 
 impl From<LibraryRow> for MediaRow {
@@ -129,6 +133,7 @@ impl From<LibraryRow> for MediaRow {
             variant_error: row.variant_error,
             clean: row.clean,
             used: row.used,
+            uploaded_by: row.uploaded_by,
         }
     }
 }
@@ -260,14 +265,44 @@ pub async fn used_by(db: &Db, id: i64, limit: i64) -> anyhow::Result<(Vec<PostRe
     Ok((posts, total))
 }
 
+/// Whether `actor` may change or delete the image `uploaded_by` uploaded:
+/// their own ([`Perm::MediaDeleteOwn`]) or anybody's
+/// ([`Perm::MediaDeleteAny`]).
+pub fn may_manage(actor: &User, uploaded_by: Option<i64>) -> bool {
+    access::can(
+        actor,
+        if uploaded_by == Some(actor.id) {
+            Perm::MediaDeleteOwn
+        } else {
+            Perm::MediaDeleteAny
+        },
+    )
+}
+
+/// The image row `id` inside `tx`, if `actor` may manage it (see
+/// [`may_manage`]); `NotFound` otherwise, as for a missing image.
+async fn managed_row(
+    tx: &mut sqlx::SqliteConnection,
+    actor: &User,
+    id: i64,
+) -> Result<LibraryRow, LibraryError> {
+    repo::media::library_row(&mut *tx, id)
+        .await?
+        .filter(|row| may_manage(actor, row.uploaded_by))
+        .ok_or(LibraryError::NotFound)
+}
+
 /// Set the alt text of image `id` (trimmed, at most [`ALT_MAX`]
-/// characters, empty allowed); audited as `media.alt`.
+/// characters, empty allowed); audited as `media.alt`. The alt text shows
+/// wherever the image is used, so it follows the delete rule: an image
+/// `actor` may not delete is `NotFound`.
 pub async fn set_alt(db: &Db, actor: &User, id: i64, alt: &str) -> Result<(), LibraryError> {
     let alt = alt.trim();
     if alt.chars().count() > ALT_MAX {
         return Err(LibraryError::AltTooLong);
     }
     let mut tx = db.write.begin().await?;
+    managed_row(&mut tx, actor, id).await?;
     if !repo::media::set_alt(&mut *tx, id, alt).await? {
         return Err(LibraryError::NotFound);
     }
@@ -286,12 +321,12 @@ pub async fn set_alt(db: &Db, actor: &User, id: i64, alt: &str) -> Result<(), Li
 /// Delete image `id` when no post uses it: the use is checked again inside
 /// the write transaction, the row and the audit entry (`media.delete`)
 /// are committed, then the original and its variants are removed (unless
-/// the same bytes were uploaded again in the meantime).
+/// the same bytes were uploaded again in the meantime). `actor` needs
+/// [`Perm::MediaDeleteOwn`] for an image they uploaded, else
+/// [`Perm::MediaDeleteAny`]; a refusal is `NotFound`.
 pub async fn delete(db: &Db, media_dir: &Path, actor: &User, id: i64) -> Result<(), LibraryError> {
     let mut tx = db.write.begin().await?;
-    if repo::media::library_row(&mut *tx, id).await?.is_none() {
-        return Err(LibraryError::NotFound);
-    }
+    managed_row(&mut tx, actor, id).await?;
     let path = repo::media::delete_unused(&mut *tx, id, None)
         .await?
         .ok_or(LibraryError::InUse)?;
@@ -330,6 +365,9 @@ pub async fn upload(
     permit: &Arc<SemaphorePermit<'static>>,
     file: UploadFile,
 ) -> Result<MediaRow, LibraryError> {
+    if !access::can(actor, Perm::MediaUpload) {
+        return Err(LibraryError::NotFound);
+    }
     let name = file_name(&file.name);
     let (checked, stored) = {
         let (permit, media_dir) = (Arc::clone(permit), parts.media_dir.clone());

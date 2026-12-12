@@ -545,6 +545,7 @@
 
 # Import (service messages; the screens add their own)
 "import.missing_placeholder" = "Thiếu ảnh: {path}"
+"import.html_not_allowed" = "Tác giả chưa được nhập bài HTML"
 "import.warn_several_entries" = "Có nhiều file có thể là file chính: hãy kiểm tra đã chọn đúng file chưa."
 "import.warn_invalid_utf8" = "File không phải văn bản UTF-8 hợp lệ; các ký tự không đọc được đã được thay bằng �."
 "import.warn_title_cut" = "Tiêu đề đã được cắt còn 200 ký tự."

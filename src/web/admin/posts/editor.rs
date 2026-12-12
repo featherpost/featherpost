@@ -204,11 +204,11 @@ pub(crate) async fn edit(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     // An HTML post has no rich text: its own page edits it.
-    if posts::get(&state.db, id).await?.kind == "html" {
+    if posts::get(&state.db, &current.user, id).await?.kind == "html" {
         return Ok(Redirect::to(&format!("/admin/posts/{id}/html")).into_response());
     }
-    let editable = posts::get_for_edit(&state.db, id).await?;
-    let revisions = posts::revisions(&state.db, id).await?;
+    let editable = posts::get_for_edit(&state.db, &current.user, id).await?;
+    let revisions = posts::revisions(&state.db, &current.user, id).await?;
     let mut view = View::stored(&editable, revisions);
     view.saved = query.saved.as_deref().and_then(saved_key);
     view.notice = query.notice.as_deref().and_then(notice_key);
@@ -312,7 +312,7 @@ pub(crate) async fn set_cover(
         Ok(()) => {
             // An HTML post has its own page; the editor would redirect
             // there and drop the notice.
-            let page = if posts::get(&state.db, id).await?.kind == "html" {
+            let page = if posts::get(&state.db, &current.user, id).await?.kind == "html" {
                 "html"
             } else {
                 "edit"
@@ -413,7 +413,7 @@ async fn act(
     action: Action,
     at: Option<jiff::Timestamp>,
 ) -> Result<Response, AppError> {
-    let editable = posts::get_for_edit(&ctx.state.db, id).await?;
+    let editable = posts::get_for_edit(&ctx.state.db, &ctx.current.user, id).await?;
     let tags = form_tags(form);
     let draft = form_draft(
         form,
@@ -493,8 +493,8 @@ async fn rerender(
     form: &PostForm,
     errors: FieldErrors,
 ) -> Result<Response, AppError> {
-    let editable = posts::get_for_edit(&ctx.state.db, id).await?;
-    let revisions = posts::revisions(&ctx.state.db, id).await?;
+    let editable = posts::get_for_edit(&ctx.state.db, &ctx.current.user, id).await?;
+    let revisions = posts::revisions(&ctx.state.db, &ctx.current.user, id).await?;
     let mut view = View::stored(&editable, revisions).with_input(form);
     view.errors = errors;
     render(

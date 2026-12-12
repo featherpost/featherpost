@@ -70,12 +70,12 @@ async fn create_makes_empty_draft() {
         (p.status.as_str(), p.title.as_str(), p.slug),
         ("draft", "", None)
     );
-    assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 1);
-    let ed = posts::get_for_edit(&e.db, id).await.unwrap();
+    assert_eq!(posts::revisions(&e.db, &e.user, id).await.unwrap().len(), 1);
+    let ed = posts::get_for_edit(&e.db, &e.user, id).await.unwrap();
     assert_eq!(Some(ed.revision.id), ed.post.current_revision_id);
     assert!(ed.autosave.is_none());
     assert!(matches!(
-        posts::get_for_edit(&e.db, id + 1).await,
+        posts::get_for_edit(&e.db, &e.user, id + 1).await,
         Err(ServiceError::NotFound)
     ));
 }
@@ -84,12 +84,12 @@ async fn create_makes_empty_draft() {
 async fn save_sets_slug_from_title_and_renders() {
     let e = env().await;
     let id = saved(&e, "Đường về nhà", "Xin chào").await;
-    let ed = posts::get_for_edit(&e.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&e.db, &e.user, id).await.unwrap();
     assert_eq!(ed.post.slug.as_deref(), Some("duong-ve-nha"));
     assert_eq!(ed.post.title, "Đường về nhà");
     assert_eq!(ed.revision.body_html, "<p>Xin chào</p>");
     assert_eq!(ed.revision.body_text, "Xin chào");
-    assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 2);
+    assert_eq!(posts::revisions(&e.db, &e.user, id).await.unwrap().len(), 2);
     // A later title change keeps the slug.
     posts::save(&e.db, &e.user, id, &draft("Khác", &doc_with("x"), &[]))
         .await
@@ -187,7 +187,7 @@ async fn invalid_inputs() {
     let big = doc_with(&"a".repeat(2 * 1024 * 1024 + 1024));
     check(draft("t", &big, &[]), "error.post_content_too_large").await;
     // Nothing above was stored.
-    assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 1);
+    assert_eq!(posts::revisions(&e.db, &e.user, id).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -203,7 +203,7 @@ async fn tags_are_deduplicated_by_slug() {
     )
     .await
     .unwrap();
-    let tags = posts::get_for_edit(&e.db, id).await.unwrap().tags;
+    let tags = posts::get_for_edit(&e.db, &e.user, id).await.unwrap().tags;
     let names: Vec<_> = tags
         .iter()
         .map(|t| (t.slug.as_str(), t.name.as_str()))
@@ -215,11 +215,11 @@ async fn tags_are_deduplicated_by_slug() {
 async fn save_indexes_for_search() {
     let e = env().await;
     let id = saved(&e, "Đường về nhà", "Sao lưu dữ liệu").await;
-    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""duong"*"#, false, false, None, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
-    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""du"*"#, false, false, None, 10, 0)
         .await
         .unwrap();
     assert_eq!(ids, [id]);
@@ -241,7 +241,7 @@ async fn autosave_keeps_current_revision() {
     let p = post(&e, id).await;
     assert_eq!(p.current_revision_id, before);
     assert_eq!(p.title, "T");
-    let ed = posts::get_for_edit(&e.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&e.db, &e.user, id).await.unwrap();
     let auto = ed.autosave.expect("autosave shown");
     assert_eq!(
         (auto.title.as_str(), auto.body_text.as_str()),
@@ -255,7 +255,7 @@ async fn autosave_keeps_current_revision() {
         .await
         .unwrap();
     assert!(
-        posts::get_for_edit(&e.db, id)
+        posts::get_for_edit(&e.db, &e.user, id)
             .await
             .unwrap()
             .autosave
@@ -275,7 +275,7 @@ async fn restore_revision_creates_new_revision() {
     posts::restore_revision(&e.db, &e.user, id, first)
         .await
         .unwrap();
-    let ed = posts::get_for_edit(&e.db, id).await.unwrap();
+    let ed = posts::get_for_edit(&e.db, &e.user, id).await.unwrap();
     assert_eq!(
         (ed.revision.title.as_str(), ed.revision.body_text.as_str()),
         ("A", "alpha")
@@ -284,7 +284,7 @@ async fn restore_revision_creates_new_revision() {
     assert_eq!(ed.post.summary, "sum");
     assert_eq!(ed.tags.len(), 1);
     assert_ne!(ed.revision.id, first);
-    assert_eq!(posts::revisions(&e.db, id).await.unwrap().len(), 4);
+    assert_eq!(posts::revisions(&e.db, &e.user, id).await.unwrap().len(), 4);
     let audited: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_log WHERE action = 'post.revision_restored'",
     )
@@ -595,7 +595,7 @@ async fn purge_requires_trash_and_removes_everything() {
             .unwrap();
     assert_eq!(revisions, 0);
     assert!(
-        repo::posts::search(&e.db.read, r#""purge"*"#, false, false, 10, 0)
+        repo::posts::search(&e.db.read, r#""purge"*"#, false, false, None, 10, 0)
             .await
             .unwrap()
             .0
@@ -639,7 +639,7 @@ async fn autosave_does_not_change_published_content() {
         .unwrap()
         .unwrap();
     assert_eq!(current.body_text, "published text");
-    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, false, 10, 0)
+    let (ids, _) = repo::posts::search(&e.db.read, r#""progress"*"#, true, false, None, 10, 0)
         .await
         .unwrap();
     assert!(ids.is_empty());
@@ -932,13 +932,14 @@ async fn admin_filters() {
     let trashed = saved(&e, "Trashed", "x").await;
     posts::trash(&e.db, &e.user, trashed).await.unwrap();
     let ids = async |f: AdminFilter| {
-        let mut ids: Vec<i64> = posts::list_admin(&e.db, f, 1, 50)
-            .await
-            .unwrap()
-            .items
-            .iter()
-            .map(|p| p.id)
-            .collect();
+        let mut ids: Vec<i64> =
+            posts::list_admin(&e.db, &e.user, f, posts::AuthorFilter::Any, 1, 50)
+                .await
+                .unwrap()
+                .items
+                .iter()
+                .map(|p| p.id)
+                .collect();
         ids.sort();
         ids
     };
@@ -947,9 +948,16 @@ async fn admin_filters() {
     assert_eq!(ids(AdminFilter::Scheduled).await, [scheduled]);
     assert_eq!(ids(AdminFilter::Published).await, [live]);
     assert_eq!(ids(AdminFilter::Trash).await, [trashed]);
-    let trash = posts::list_admin(&e.db, AdminFilter::Trash, 1, 50)
-        .await
-        .unwrap();
+    let trash = posts::list_admin(
+        &e.db,
+        &e.user,
+        AdminFilter::Trash,
+        posts::AuthorFilter::Any,
+        1,
+        50,
+    )
+    .await
+    .unwrap();
     assert!(trash.items[0].deleted_at.is_some());
 }
 
@@ -982,14 +990,14 @@ async fn republishing_keeps_the_original_date() {
 async fn preview_check_needs_a_live_post() {
     let e = env().await;
     let id = saved(&e, "T", "x").await;
-    posts::check_previewable(&e.db, id).await.unwrap();
+    posts::check_previewable(&e.db, &e.user, id).await.unwrap();
     posts::trash(&e.db, &e.user, id).await.unwrap();
     assert!(matches!(
-        posts::check_previewable(&e.db, id).await,
+        posts::check_previewable(&e.db, &e.user, id).await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        posts::check_previewable(&e.db, 999_999).await,
+        posts::check_previewable(&e.db, &e.user, 999_999).await,
         Err(ServiceError::NotFound)
     ));
 }

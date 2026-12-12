@@ -1316,7 +1316,10 @@ async fn restore_purge_and_revision_restore_clear_the_cache() {
     let cookie = signed_in(&app).await;
     let user = author(&app).await;
     let id = published(&app, "First title", 1, &[]).await;
-    let first = posts::revisions(&app.db, id).await.unwrap()[0].id;
+    let first = posts::revisions(&app.db, &admin_reader(), id)
+        .await
+        .unwrap()[0]
+        .id;
 
     // Revision restore: a new title is live, then the first one comes back.
     let content = doc(serde_json::json!([paragraph("Body text")]));
