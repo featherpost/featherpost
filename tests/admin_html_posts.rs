@@ -971,9 +971,15 @@ async fn html_post_script_not_allowed_on_admin() {
         .collect();
     assert!(!sources.is_empty());
     for source in sources {
-        let allowed = source
-            .strip_prefix(&origin)
-            .is_some_and(|prefix| path.starts_with(prefix) && prefix.ends_with('/'));
+        let allowed = match source {
+            "'self'" | "*" | "https:" | "http:" => true,
+            _ => match source.strip_prefix(&origin) {
+                // A host-only source covers every path of the origin.
+                Some("") => true,
+                Some(prefix) => prefix.ends_with('/') && path.starts_with(prefix),
+                None => false,
+            },
+        };
         assert!(!allowed, "{source} allows {path}");
     }
 }

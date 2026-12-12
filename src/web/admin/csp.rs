@@ -20,6 +20,7 @@ const ASSETS_PATH: &str = "/admin/assets/";
 /// `base` plus a `script-src` limited to the admin assets path of `origin`
 /// (`https://admin.example.com`). `base` must not carry a `script-src`.
 pub(crate) fn policy(base: &str, origin: &str) -> String {
+    debug_assert!(!base.contains("script-src"), "base has its own script-src");
     let base = base.trim_end().trim_end_matches(';');
     format!("{base}; script-src {origin}{ASSETS_PATH}")
 }
@@ -66,10 +67,15 @@ pub(crate) async fn apply(State(state): State<AppState>, req: Request, next: Nex
             format!("{base}; script-src 'none'")
         }
     };
-    if let Ok(value) = HeaderValue::from_str(&value) {
-        res.headers_mut()
-            .insert(header::CONTENT_SECURITY_POLICY, value);
-    }
+    // A value that is not a valid header must never leave the page without
+    // the restriction.
+    let value = HeaderValue::from_str(&value).unwrap_or_else(|_| {
+        HeaderValue::from_static(
+            "default-src 'self'; frame-ancestors 'none'; base-uri 'self'; script-src 'none'",
+        )
+    });
+    res.headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, value);
     res
 }
 

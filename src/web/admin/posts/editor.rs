@@ -25,8 +25,9 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data:; frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /// The editor policy without its `script-src` (the admin layer adds it), also
-/// used by the revision preview, which shows the same content. In split mode the preview form's redirect lands on the
-/// public host, which `form-action` must allow.
+/// used by the revision preview, which shows the same content. In split mode
+/// the preview form's redirect lands on the public host, which `form-action`
+/// must allow.
 pub(super) fn editor_csp(state: &AppState) -> HeaderValue {
     let base = super::public_base(state);
     if base.is_empty() {
