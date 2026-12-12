@@ -34,7 +34,7 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [package]
 name = "featherpost"
-version = "0.2.0-rc.1"
+version = "0.3.0-rc.1"
 edition.workspace = true
 rust-version.workspace = true
 description = "A lightweight, self-hosted blog engine: one container, SQLite, themes, and static HTML posts."

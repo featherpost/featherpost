@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.1.0 (alpha).** Bản phát hành đầu tiên: trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định (tiếng Anh và tiếng Việt), tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, cùng đóng gói Docker với ba chế độ triển khai. Tải theme lên, bộ công cụ làm theme, bài HTML tĩnh và nhập Markdown hoặc HTML (một file, một thư mục hoặc file zip, có báo cáo trước khi tạo bản nháp; ảnh được lưu lại và hiện đúng chỗ trong bài) đã có trên nhánh `main` cho v0.2. v0.3 đã bắt đầu với ảnh: thư viện ảnh (tải lên, mô tả ảnh, xem ảnh được dùng ở bài nào), chèn ảnh trong trình soạn bài (chọn, dán hoặc kéo thả) và ảnh bìa cho bài, xóa vị trí GPS và thông tin máy ảnh khỏi mọi ảnh được lưu, và tạo các cỡ WebP nhỏ hơn cho điện thoại. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.3.0-rc.1 (alpha).** Bản phát hành thử của v0.3. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -75,7 +75,7 @@ Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](R
 
 ## Bộ công cụ theme
 
-Muốn tự làm theme? Bộ công cụ theme `fpost-theme` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (từ v0.3 sẽ có bản dựng sẵn):
+Muốn tự làm theme? Bộ công cụ theme `fpost-theme` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (bản dựng sẵn sẽ có sau):
 
 ```
 cargo install --locked --path crates/fp-theme-kit

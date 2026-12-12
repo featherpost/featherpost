@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.1.0 (alpha).** The first release: editor, admin dashboard, public blog with a default theme (English and Vietnamese), tags, search, RSS, sitemap, scheduled publishing and previews, and Docker packaging in three deployment modes. Uploading themes, a theme kit for theme authors, static HTML posts and importing Markdown or HTML (a file, a folder or a zip, with a report before the draft is created; images are stored and shown where they appear) are on `main` for v0.2. Work on v0.3 has started with images: an images library (upload, alt text, where each image is used), images in the editor (pick, paste or drop) and as a post's cover, the GPS location and camera data removed from every stored image, and smaller WebP sizes served to phones. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.3.0-rc.1 (alpha).** A release candidate for v0.3. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -182,7 +182,7 @@ Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` 
 
 ## Theme kit
 
-Making a theme? The theme kit, `fpost-theme`, starts one from a commented starter theme, previews it with sample posts while you edit, runs the admin's own checks and packs the zip to upload. It is a separate binary, installed from a checkout (prebuilt binaries come in v0.3):
+Making a theme? The theme kit, `fpost-theme`, starts one from a commented starter theme, previews it with sample posts while you edit, runs the admin's own checks and packs the zip to upload. It is a separate binary, installed from a checkout (prebuilt binaries are planned):
 
 ```
 cargo install --locked --path crates/fp-theme-kit
@@ -202,7 +202,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
-- **v0.3**: images and fonts, storage alerts, backups (Google Drive, S3), export/import
+- **v0.3**: images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file`; restoring from the admin comes later
 - **v0.4**: Google sign-in, multiple authors and roles, importers (WordPress, Ghost, Hugo), community theme store
 
 ## Contributing

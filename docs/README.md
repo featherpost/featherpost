@@ -19,7 +19,7 @@ Engineering documentation for Featherpost. Start with the system design, then re
 
 ## Status
 
-Alpha. The work through M15 (server, admin, editor, public blog, dashboard, maintenance, themes, HTML posts, import, theme kit, images, fonts, storage alerts, backups, full-copy download and restore) is implemented; the current version is **0.2.0-rc.1**. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
+Alpha. The work through M15 (server, admin, editor, public blog, dashboard, maintenance, themes, HTML posts, import, theme kit, images, fonts, storage alerts, backups, full-copy download and restore) is implemented; the current version is **0.3.0-rc.1**. Sections marked **(planned)** describe the agreed design for later milestones; they become **(implemented)** when the code lands.
 
 ## Keeping docs current
 
