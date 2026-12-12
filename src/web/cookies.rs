@@ -139,7 +139,9 @@ pub(crate) fn clear_google_flow_cookie(mode: DeployMode) -> HeaderValue {
 }
 
 /// The cookie holding a signed invite setup (after Google confirmed the
-/// invited address), sent only to the invite pages.
+/// invited address), sent only to the invite pages. `SameSite=Lax`: it is
+/// set on a redirect chain that began at Google, and a browser withholds a
+/// `Strict` cookie on the navigation that ends it.
 pub(crate) const INVITE_SETUP: &str = "fp_invite_setup";
 const INVITE_SETUP_PATH: &str = "/admin/invite/";
 
@@ -150,7 +152,7 @@ pub(crate) fn invite_setup_cookie(mode: DeployMode, value: &str, max_age: i64) -
         INVITE_SETUP,
         value,
         INVITE_SETUP_PATH,
-        &format!("SameSite=Strict; Max-Age={}", max_age.max(0)),
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
     )
 }
 
@@ -160,7 +162,7 @@ pub(crate) fn clear_invite_setup_cookie(mode: DeployMode) -> HeaderValue {
         INVITE_SETUP,
         "",
         INVITE_SETUP_PATH,
-        "SameSite=Strict; Max-Age=0",
+        "SameSite=Lax; Max-Age=0",
     )
 }
 
@@ -212,7 +214,7 @@ mod tests {
         let setup = invite_setup_cookie(DeployMode::Local, "v.t", 600);
         assert_eq!(
             setup.to_str().unwrap(),
-            "fp_invite_setup=v.t; Path=/admin/invite/; HttpOnly; SameSite=Strict; Max-Age=600"
+            "fp_invite_setup=v.t; Path=/admin/invite/; HttpOnly; SameSite=Lax; Max-Age=600"
         );
         assert!(
             clear_google_flow_cookie(DeployMode::Local)
@@ -224,7 +226,7 @@ mod tests {
             clear_invite_setup_cookie(DeployMode::Local)
                 .to_str()
                 .unwrap()
-                .contains("Path=/admin/invite/; HttpOnly; SameSite=Strict; Max-Age=0")
+                .contains("Path=/admin/invite/; HttpOnly; SameSite=Lax; Max-Age=0")
         );
     }
 

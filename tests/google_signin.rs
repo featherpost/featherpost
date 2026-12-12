@@ -316,6 +316,7 @@ async fn bad_callbacks_fail_and_lock_the_ip() {
     ];
     for reply in &refusals {
         assert_eq!(reply.0, 400, "{}", reply.2);
+        assert_eq!(reply.1["cache-control"], "no-store");
         assert!(reply.2.contains(GENERIC), "{}", reply.2);
         assert!(set_cookie(&reply.1, session_name(&app)).is_none());
         assert!(cleared(&reply.1, "fp_google_flow"));
@@ -381,6 +382,7 @@ async fn an_unlinked_google_account_is_told_so() {
     google_answers(&mut app, &flow, "sub-ban", "ban@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
     assert!(reply.2.contains("chưa được liên kết"), "{}", reply.2);
+    assert_eq!(reply.1["cache-control"], "no-store");
     assert!(reply.2.contains("ban@gmail.com"), "{}", reply.2);
     assert!(set_cookie(&reply.1, session_name(&app)).is_none());
     // The login form is there to try again.
@@ -453,12 +455,7 @@ async fn an_invite_is_accepted_through_google_and_the_setup_form() {
     assert_eq!(reply.0, 303, "{}", reply.2);
     assert_eq!(reply.1["location"], "/admin/invite/resume");
     let setup = set_cookie(&reply.1, "fp_invite_setup").expect("the setup cookie");
-    for attr in [
-        "Path=/admin/invite/;",
-        "HttpOnly",
-        "Secure",
-        "SameSite=Strict",
-    ] {
+    for attr in ["Path=/admin/invite/;", "HttpOnly", "Secure", "SameSite=Lax"] {
         assert!(setup.contains(attr), "{setup}");
     }
     let setup = setup.split(';').next().unwrap().to_string();
@@ -772,4 +769,135 @@ async fn an_old_invite_without_an_address_starts_nothing() {
     assert_eq!(reply.0, 422, "{}", reply.2);
     assert!(reply.2.contains("Lời mời này đã cũ"), "{}", reply.2);
     assert!(set_cookie(&reply.1, "fp_google_flow").is_none());
+}
+
+/// Google confirmed lan@gmail.com for a fresh invite: the setup cookie
+/// (`name=value`) and the invite token.
+async fn confirmed_setup(app: &mut TestApp) -> (String, String) {
+    let (_, token) = invite(app).await;
+    let flow = start_invite(app, &token).await;
+    google_answers(app, &flow, "sub-lan", "lan@gmail.com");
+    let reply = callback(app, &flow.state, &flow.cookie).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let setup = set_cookie(&reply.1, "fp_invite_setup")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    (setup, token)
+}
+
+#[tokio::test]
+async fn setup_form_mistakes_do_not_lock_the_ip() {
+    let mut app = google_app().await;
+    let (setup, _) = confirmed_setup(&mut app).await;
+    let cookie = format!("{setup}; {}", csrf_cookie(&app));
+    let body =
+        format!("_csrf={CSRF}&display_name=Lan&username=lan&password=short&password_confirm=short");
+    for _ in 0..LOCKING_FAILURES + 2 {
+        let reply = post(&app, "/admin/invite/resume", &cookie, &body).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
+    }
+    let form = get_with(
+        &app,
+        ADMIN,
+        "/admin/invite/resume",
+        &[("cookie", setup.as_bytes())],
+    )
+    .await;
+    assert_eq!(form.0, 200, "{}", form.2);
+}
+
+#[tokio::test]
+async fn an_invite_for_a_google_account_linked_elsewhere_is_refused() {
+    let mut app = google_app().await;
+    let (_, token) = invite(&app).await;
+    let minh = account(&app, "minh", "author").await;
+    link_google(&app, &minh, "sub-lan", "lan@gmail.com").await;
+    let flow = start_invite(&app, &token).await;
+    google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
+    let reply = callback(&app, &flow.state, &flow.cookie).await;
+    assert_eq!(reply.0, 403, "{}", reply.2);
+    assert!(
+        reply
+            .2
+            .contains("Tài khoản Google này đã dùng cho một tài khoản khác trên blog"),
+        "{}",
+        reply.2
+    );
+    assert!(set_cookie(&reply.1, "fp_invite_setup").is_none());
+    // Nothing created: the admin and Minh only; the invite is still live.
+    assert_eq!(users::count(&app.db.read).await.unwrap(), 2);
+    let page = get(&app, ADMIN, &format!("/admin/invite/{token}")).await;
+    assert_eq!(page.0, 200);
+}
+
+#[tokio::test]
+async fn a_tampered_or_expired_setup_cookie_is_a_dead_link() {
+    use featherpost::security::preview::{self, InviteSetup};
+    let mut app = google_app().await;
+    let (setup, _) = confirmed_setup(&mut app).await;
+    let (name, value) = setup.split_once('=').unwrap();
+    let (payload, tag) = value.split_once('.').unwrap();
+    let mut flipped = tag.to_string();
+    let last = if flipped.ends_with('A') { "B" } else { "A" };
+    flipped.replace_range(flipped.len() - 1.., last);
+    let tampered = format!("{name}={payload}.{flipped}");
+    let link_id: i64 = sqlx::query_scalar("SELECT id FROM account_links WHERE kind = 'invite'")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    let expired = InviteSetup {
+        link_id,
+        subject: "sub-lan".into(),
+        email: "lan@gmail.com".into(),
+        name: None,
+        expires_at: jiff::Timestamp::now().as_second() - 1,
+    };
+    let expired = format!(
+        "fp_invite_setup={}",
+        preview::sign_invite_setup(&app.state.preview_key, &expired)
+    );
+    for cookie in [tampered, expired] {
+        let reply = get_with(
+            &app,
+            ADMIN,
+            "/admin/invite/resume",
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        assert_eq!(reply.0, 404, "{}", reply.2);
+        assert!(
+            reply.2.contains("Lời mời không còn hiệu lực"),
+            "{}",
+            reply.2
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_locked_ip_cannot_start_an_invite_or_open_the_setup() {
+    let mut app = google_app().await;
+    let (setup, token) = confirmed_setup(&mut app).await;
+    for _ in 0..LOCKING_FAILURES {
+        assert_eq!(callback(&app, "x", "").await.0, 400);
+    }
+    let start = post(
+        &app,
+        &format!("/admin/invite/{token}/google"),
+        &csrf_cookie(&app),
+        &format!("_csrf={CSRF}"),
+    )
+    .await;
+    assert_eq!(start.0, 429, "{}", start.2);
+    assert!(set_cookie(&start.1, "fp_google_flow").is_none());
+    let resume = get_with(
+        &app,
+        ADMIN,
+        "/admin/invite/resume",
+        &[("cookie", setup.as_bytes())],
+    )
+    .await;
+    assert_eq!(resume.0, 429, "{}", resume.2);
 }

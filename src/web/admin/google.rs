@@ -62,6 +62,11 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
             header::REFERRER_POLICY,
             HeaderValue::from_static("same-origin"),
         ))
+        // Its pages may name a Google address or carry a retry value.
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
 }
 
 async fn to_login() -> Redirect {
@@ -388,13 +393,15 @@ async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Re
             super::invite::after_google(state, cb.headers, cb.csrf, link_id, None).await
         }
         Err(ServiceError::Conflict(code)) => {
+            let key = match code {
+                "google_wrong_account" => "invite.wrong_account",
+                "google_taken" => "invite.google_taken",
+                "invite_old" => "invite.old",
+                _ => return cb.refuse().await,
+            };
             cb.fail();
             let refusal = super::invite::Refusal {
-                key: match code {
-                    "google_wrong_account" => "invite.wrong_account",
-                    "google_taken" => "invite.google_taken",
-                    _ => "invite.old",
-                },
+                key,
                 google_email: &claims.email,
             };
             super::invite::after_google(state, cb.headers, cb.csrf, link_id, Some(refusal)).await

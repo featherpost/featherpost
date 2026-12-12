@@ -503,7 +503,8 @@ async fn show_setup(
 
 /// `POST /admin/invite/resume`: create the account, link Google, use up the
 /// invite and sign in (one transaction); then the dashboard. A form problem
-/// shows the form again and keeps the cookie; a failure counts for the IP.
+/// shows the form again and keeps the cookie; only a missing or invalid
+/// setup, or a dead invite, counts for the IP.
 async fn finish_setup(
     State(state): State<AppState>,
     PeerAddr(peer): PeerAddr,
@@ -551,7 +552,8 @@ async fn finish_setup(
         Err(ServiceError::Conflict("google_taken")) => "invite.google_taken",
         Err(err) => form_error_key(&err).ok_or(err)?,
     };
-    state.limiter.fail(&keys, Instant::now());
+    // A typo by someone Google already vouched for is not a guess: it does
+    // not count for the IP.
     let link = match accounts::open_invite_by_id(&state.db, setup.link_id, now).await {
         Ok(link) => link,
         Err(ServiceError::NotFound) => return setup_dead_end(&state, &headers, &csrf, None).await,
