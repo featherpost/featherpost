@@ -953,6 +953,7 @@
 "storage.history_dropped" = "{n} tệp thay đổi khi đang đọc, để lần sau."
 "storage.history_no_change" = "Không có thay đổi kể từ bản trước"
 "storage.history_export_files" = "{size} · {n} tệp"
+"storage.history_export_dropped" = "{n} tệp thay đổi khi đang đọc, không có trong bản này."
 "storage.history_cancelled" = "Đã hủy"
 "storage.backup_exporting" = "Đang tải bản export… ({mb} MB)"
 "storage.history_interrupted" = "Bị dừng giữa chừng (máy tắt hoặc khởi động lại)."

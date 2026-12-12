@@ -15,7 +15,7 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::render::i18n::{self, Locale};
+use crate::render::i18n;
 use crate::services;
 use crate::services::ServiceError;
 use crate::services::backup::{BackupError, connect, export, manifest};
@@ -169,7 +169,7 @@ async fn render(
         extra: context! {
             tab_active => "more",
             size => i18n::format_bytes(locale, estimate.bytes),
-            files => group_digits(locale, estimate.files),
+            files => i18n::group_digits(locale, estimate.files),
             // The name a copy made now would have.
             file_name => export::file_name(&manifest::stamp(jiff::Timestamp::now())),
             encrypted => state.cfg.backup.passphrase.is_some(),
@@ -184,34 +184,4 @@ async fn render(
     let mut res = csrf.attach(html.into_response());
     *res.status_mut() = status;
     Ok(res)
-}
-
-/// `3.204` (Vietnamese) or `3,204`.
-fn group_digits(locale: Locale, n: u64) -> String {
-    let sep = match locale {
-        Locale::Vi => '.',
-        Locale::En => ',',
-    };
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, d) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(sep);
-        }
-        out.push(d);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn digits_are_grouped_by_locale() {
-        assert_eq!(group_digits(Locale::Vi, 0), "0");
-        assert_eq!(group_digits(Locale::Vi, 999), "999");
-        assert_eq!(group_digits(Locale::Vi, 3204), "3.204");
-        assert_eq!(group_digits(Locale::En, 1_234_567), "1,234,567");
-    }
 }

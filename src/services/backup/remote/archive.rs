@@ -4,9 +4,12 @@
 //!
 //! The zip's central directory is read once, by [`ArchiveRemote::open`];
 //! each `get` opens the file again, so the remote holds no open reader and
-//! stays `Send + Sync`. A stored entry is copied as it is, without the zip
-//! reader's CRC check: the restore compares every object with the
-//! manifest's size and SHA-256, and that error names what is damaged.
+//! stays `Send + Sync`. An export writes every entry stored (uncompressed),
+//! so a compressed entry is refused before anything is read: inflating it
+//! could write far more than the file holds. A stored entry is copied as it
+//! is, without the zip reader's CRC check: the restore compares every
+//! object with the manifest's size and SHA-256, and that error names what
+//! is damaged.
 
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -30,8 +33,8 @@ pub struct ArchiveRemote {
 
 impl ArchiveRemote {
     /// Read the zip's entry list. A file that is not a zip (a truncated
-    /// download has no central directory), or a zip without a manifest, is
-    /// refused with [`NOT_AN_EXPORT`].
+    /// download has no central directory), a zip without a manifest, or one
+    /// with a compressed entry, is refused with [`NOT_AN_EXPORT`].
     pub fn open(path: &Path) -> Result<Self, BackupError> {
         let file = File::open(path)
             .map_err(|err| BackupError::Io(format!("cannot open {}: {err}", path.display())))?;
@@ -47,8 +50,12 @@ impl ArchiveRemote {
             if data.is_dir() {
                 continue;
             }
+            let name = data.name().map_err(|_| not_an_export())?.into_owned();
+            if data.compression() != CompressionMethod::Stored {
+                return Err(compressed(&name));
+            }
             entries.push(RemoteEntry {
-                name: data.name().map_err(|_| not_an_export())?.into_owned(),
+                name,
                 size: data.size(),
                 id: None,
             });
@@ -71,17 +78,18 @@ impl ArchiveRemote {
         let file = File::open(&self.path)?;
         let mut zip = ZipArchive::new(file).map_err(|_| not_an_export())?;
         let index = zip.index_for_name(name).ok_or(BackupError::PackMissing)?;
-        let stored = zip
+        // Checked by `open` too; the file is opened again here.
+        if zip
             .by_index_data(index)
             .map_err(|_| not_an_export())?
             .compression()
-            == CompressionMethod::Stored;
-        let entry = if stored {
-            zip.by_index_raw(index)
-        } else {
-            zip.by_index(index)
-        };
-        let mut entry = entry.map_err(|err| damaged(name, &err.to_string()))?;
+            != CompressionMethod::Stored
+        {
+            return Err(compressed(name));
+        }
+        let mut entry = zip
+            .by_index_raw(index)
+            .map_err(|err| damaged(name, &err.to_string()))?;
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = match entry.read(&mut buf) {
@@ -100,6 +108,12 @@ impl ArchiveRemote {
 
 fn not_an_export() -> BackupError {
     BackupError::Integrity(NOT_AN_EXPORT.into())
+}
+
+fn compressed(name: &str) -> BackupError {
+    BackupError::Integrity(format!(
+        "{NOT_AN_EXPORT}: {name} is compressed, but a copy stores every entry uncompressed"
+    ))
 }
 
 fn damaged(name: &str, why: &str) -> BackupError {
@@ -171,10 +185,18 @@ mod tests {
     use super::*;
 
     fn zip_file(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
+        let stored: Vec<_> = entries
+            .iter()
+            .map(|(name, body)| (*name, *body, CompressionMethod::Stored))
+            .collect();
+        zip_file_with(dir, &stored)
+    }
+
+    fn zip_file_with(dir: &Path, entries: &[(&str, &[u8], CompressionMethod)]) -> PathBuf {
         let path = dir.join("copy.zip");
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-        for (name, body) in entries {
+        for (name, body, method) in entries {
+            let options = SimpleFileOptions::default().compression_method(*method);
             zip.start_file(*name, options).unwrap();
             zip.write_all(body).unwrap();
         }
@@ -253,5 +275,27 @@ mod tests {
         let path = zip_file(dir.path(), &[("packs/a.zip", b"0123456789")]);
         let err = ArchiveRemote::open(&path).err().unwrap();
         assert!(err.to_string().contains(NOT_AN_EXPORT), "{err}");
+    }
+
+    #[test]
+    fn compressed_entry_refused_before_reading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = zip_file_with(
+            dir.path(),
+            &[
+                (
+                    "manifests/x.json.gz",
+                    b"manifest",
+                    CompressionMethod::Stored,
+                ),
+                ("packs/a.zip", &[0u8; 4096], CompressionMethod::Deflated),
+            ],
+        );
+        let err = ArchiveRemote::open(&path).err().unwrap();
+        assert_eq!(err.code(), "integrity");
+        let text = err.to_string();
+        assert!(text.contains(NOT_AN_EXPORT), "{text}");
+        assert!(text.contains("packs/a.zip"), "{text}");
+        assert!(text.contains("compressed"), "{text}");
     }
 }

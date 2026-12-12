@@ -534,6 +534,9 @@ fn file_conflicts_with_from_list_snapshot() {
     ] {
         let out = fpost(&dir.path().join("b"), &dir.path().join("r"), args, &[]);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
+        // Refused by clap's conflict rule, not by some other usage error.
+        let (_, stderr) = text(&out);
+        assert!(stderr.contains("cannot be used with"), "{args:?}: {stderr}");
     }
 }
 

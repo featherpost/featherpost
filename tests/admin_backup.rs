@@ -1390,6 +1390,37 @@ async fn history_shows_export_rows() {
         None,
     )
     .await;
+    // A copy that missed files says so, and large counts are grouped.
+    add_run(
+        &app,
+        "export",
+        "success",
+        "2026-12-10T10:00:00Z",
+        30,
+        featherpost::repo::backups::RunCounts {
+            files_dropped: 2,
+            ..counts(0, 3204, 1_200_000_000, 0, 0)
+        },
+        None,
+        None,
+        None,
+    )
+    .await;
+    add_run(
+        &app,
+        "scheduled",
+        "success",
+        "2026-12-10T11:00:00Z",
+        30,
+        featherpost::repo::backups::RunCounts {
+            files_dropped: 1_500,
+            ..counts(1, 3204, 3_200_000, 0, 0)
+        },
+        Some("s"),
+        None,
+        None,
+    )
+    .await;
     add_run(
         &app,
         "export",
@@ -1404,7 +1435,19 @@ async fn history_shows_export_rows() {
     .await;
     let html = page(&app, "localhost", "/admin/storage/backups").await;
     assert!(html.contains("Tải về máy"), "{html}");
-    assert!(html.contains("3 MB · 12 tệp"), "{html}");
+    assert!(html.contains("3 MB · 12 tệp</td>"), "{html}");
+    assert!(
+        html.contains(
+            "1,2 GB · 3.204 tệp. 2 tệp thay đổi khi đang đọc, không có trong bản này.</td>"
+        ),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "3 MB · database, 3.204 tệp mới. 1.500 tệp thay đổi khi đang đọc, để lần sau."
+        ),
+        "{html}"
+    );
     assert!(html.contains("Đã hủy"), "{html}");
     assert!(!html.contains("Bấm tay"), "{html}");
 }

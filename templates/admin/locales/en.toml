@@ -953,6 +953,7 @@
 "storage.history_dropped" = "{n} files changed while being read, left for the next backup."
 "storage.history_no_change" = "No change since the previous backup"
 "storage.history_export_files" = "{size} · {n} files"
+"storage.history_export_dropped" = "{n} files changed while being read and are not in this copy."
 "storage.history_cancelled" = "Cancelled"
 "storage.backup_exporting" = "Exporting… ({mb} MB)"
 "storage.history_interrupted" = "Stopped part way (the server stopped or restarted)."
