@@ -48,7 +48,11 @@ pub struct RestoreOptions {
     pub check: bool,
     pub force: bool,
     /// Where the backups are (`--from`, or S3 when configured, else Drive).
+    /// Not used when `from_file`.
     pub destination: Destination,
+    /// The backup is a downloaded copy (`--file`), not at a destination:
+    /// after the restore the backup chain is forgotten instead of rebuilt.
+    pub from_file: bool,
 }
 
 /// One backup at the destination, as `--list` prints it.
@@ -807,6 +811,25 @@ async fn restore_into(
                 "the database was restored but cannot be opened: {err:#}"
             ))
         })?;
+    if opts.from_file {
+        let forgotten = forget_after_file(&db).await;
+        db.close().await;
+        if let Err(err) = forgotten {
+            tracing::warn!(error = %format!("{err:#}"), "cannot forget the backup chain");
+            return Err(BackupError::Io(format!(
+                "the blog was restored from {}, but its backup chain could not be reset ({err:#}); \
+                 the next backup may not send every file",
+                m.stamp
+            )));
+        }
+        return Ok(RestoreReport::Restored {
+            stamp: m.stamp,
+            posts,
+            files: usize::try_from(files).unwrap_or(usize::MAX),
+            bytes,
+            moved_to,
+        });
+    }
     let rebuilt = rebuild_state(&db, remote, opts.destination, passphrase, &m).await;
     if let Err(err) = &rebuilt {
         // Without the records, the next backup must not trust the old ones:
@@ -830,6 +853,18 @@ async fn restore_into(
         bytes,
         moved_to,
     })
+}
+
+/// After a restore from a downloaded copy (spec "`fpost restore --file`"):
+/// the file is not a destination, so nothing is rebuilt from it. The sent
+/// files and the chain are forgotten: the next backup to Drive or S3 starts
+/// a new chain and sends every file once. The other backup tables are kept.
+async fn forget_after_file(db: &Db) -> anyhow::Result<()> {
+    let mut tx = db.write.begin().await?;
+    repo::backups::clear_sent_files(&mut *tx).await?;
+    repo::settings::delete(&mut *tx, CHAIN_KEY).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// After a failed rebuild: forget the destination's objects (retention
@@ -1200,6 +1235,7 @@ mod tests {
             check: false,
             force: false,
             destination: Destination::S3,
+            from_file: false,
         }
     }
 

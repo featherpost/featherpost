@@ -1,6 +1,7 @@
 //! Backup destinations: one blocking trait the runner, the check and the
 //! restore call (on `spawn_blocking`), and the retry rule they share.
 
+pub mod archive;
 pub mod drive;
 pub mod s3;
 pub mod sigv4;
