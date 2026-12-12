@@ -807,24 +807,28 @@ async fn callback_reports_access_denied() {
     );
 }
 
-/// The next run as the card and the tile say it: `15:00` later today,
-/// `ngày mai 03:00` tomorrow.
-async fn next_run_text(app: &TestApp) -> String {
-    let now = jiff::Timestamp::now();
-    let status = featherpost::services::backup::status(&app.state.backup_parts(), now, None)
+/// Set the site time zone to a fixed offset where it is now about noon,
+/// so "today", the last success and the next run (every 6 hours from
+/// 03:00: 15:00) never cross midnight or a slot while a test runs.
+async fn pin_midday(app: &TestApp) {
+    let hour = i64::from(
+        jiff::tz::TimeZone::UTC
+            .to_datetime(jiff::Timestamp::now())
+            .hour(),
+    );
+    let offset = 12 - hour;
+    let zone = match offset {
+        0 => "Etc/GMT".to_string(),
+        o if o > 0 => format!("Etc/GMT-{o}"),
+        o => format!("Etc/GMT+{}", -o),
+    };
+    featherpost::repo::settings::set(&app.db.write, "site_timezone", &zone)
         .await
         .unwrap();
-    let tz = featherpost::services::settings::site(&app.db)
+    let site = featherpost::services::settings::site(&app.db)
         .await
-        .unwrap()
-        .timezone;
-    let next = tz.to_datetime(status.next_run_at.expect("a next run"));
-    let time = next.strftime("%H:%M").to_string();
-    if next.date() == tz.to_datetime(now).date() {
-        time
-    } else {
-        format!("ngày mai {time}")
-    }
+        .unwrap();
+    assert_eq!(site.timezone_name, zone, "a known zone");
 }
 
 /// `HH:MM` of `at` in the site time zone.
@@ -896,6 +900,7 @@ fn counts(
 async fn storage_card_with_destination() {
     let app = app_with(S3).await;
     let _ = signed_in(&app).await;
+    pin_midday(&app).await;
     let now = jiff::Timestamp::now();
     let started = featherpost::db::timestamp(now - jiff::SignedDuration::from_secs(20));
     add_run(
@@ -933,7 +938,7 @@ async fn storage_card_with_destination() {
     assert!(html.contains("Kho S3 · mỗi 6 giờ · "), "{html}");
     // Last success, its size, the next run.
     let last = local_hhmm(&app, now - jiff::SignedDuration::from_secs(2)).await;
-    let next = next_run_text(&app).await;
+    let next = "15:00";
     assert!(
         html.contains(&format!(
             "Lần cuối thành công: <strong class=\"text-ok\">{last}</strong> (gửi 3 MB) · lần tới {next}"
@@ -1170,6 +1175,7 @@ async fn history_lists_runs_newest_first_paged_50() {
 #[tokio::test]
 async fn history_summary() {
     let app = app_with(S3).await;
+    pin_midday(&app).await;
     add_manifests(&app, "s3", 3).await;
     sqlx::query(
         "INSERT INTO backup_objects (destination, chain, kind, name, stamp, size, sha256) \
@@ -1185,8 +1191,7 @@ async fn history_summary() {
     assert!(html.contains("<dd>Kho S3</dd>"), "{html}");
     assert!(html.contains("<dd>2,0 GB</dd>"), "{html}");
     assert!(html.contains("<dd>3</dd>"), "{html}");
-    let next = next_run_text(&app).await;
-    assert!(html.contains(&format!("<dd>{next}</dd>")), "{html}");
+    assert!(html.contains("<dd>15:00</dd>"), "{html}");
     assert!(html.contains("Đang chiếm trên kho"));
     assert!(html.contains("Bản database đang giữ"));
     assert!(
@@ -1200,6 +1205,7 @@ async fn history_summary() {
 async fn dashboard_tile_states() {
     // Connected Drive, a success, the next run.
     let app = app_with(GOOGLE).await;
+    pin_midday(&app).await;
     connect_drive(&app);
     let now = jiff::Timestamp::now();
     let started = featherpost::db::timestamp(now - jiff::SignedDuration::from_secs(20));
@@ -1217,7 +1223,7 @@ async fn dashboard_tile_states() {
     .await;
     let html = page(&app, "localhost", "/admin").await;
     let last = local_hhmm(&app, now - jiff::SignedDuration::from_secs(2)).await;
-    let next = next_run_text(&app).await;
+    let next = "15:00";
     assert!(html.contains("Backup gần nhất"), "{html}");
     assert!(
         html.contains(&format!("<span class=\"stat-value\">{last}</span>")),
@@ -1311,4 +1317,49 @@ async fn run_now_returns_to_the_page_it_came_from() {
     assert!(html.contains("Vừa bấm sao lưu"), "{html}");
     let html = page(&app, "localhost", "/admin?notice=too_soon").await;
     assert!(html.contains("Vừa bấm sao lưu"), "{html}");
+}
+
+#[tokio::test]
+async fn history_page_numbers_are_lenient() {
+    let app = app_with(S3).await;
+    for i in 0..55 {
+        let started = format!("2026-11-{:02}T{:02}:00:00Z", 1 + i / 4, (i % 4) * 6);
+        add_run(
+            &app,
+            "scheduled",
+            "skipped",
+            &started,
+            0,
+            counts(0, 0, 0, 0, 0),
+            None,
+            None,
+            None,
+        )
+        .await;
+    }
+    // A stray page shows page 1.
+    for page_param in ["abc", "-1", "0", ""] {
+        let html = page(
+            &app,
+            "localhost",
+            &format!("/admin/storage/backups?page={page_param}"),
+        )
+        .await;
+        assert_eq!(
+            html.matches("class=\"history-row\"").count(),
+            50,
+            "{page_param}"
+        );
+    }
+    // Past the end: the last page, with its rows.
+    let html = page(&app, "localhost", "/admin/storage/backups?page=9").await;
+    assert_eq!(html.matches("class=\"history-row\"").count(), 5, "{html}");
+    assert!(!html.contains("Chưa có lần sao lưu nào."));
+    assert!(
+        html.contains("href=\"/admin/storage/backups?page=1\""),
+        "{html}"
+    );
+    // The Storage page ignores a page number.
+    let html = page(&app, "localhost", "/admin/storage?page=x").await;
+    assert!(html.contains("Lịch sử"), "{html}");
 }

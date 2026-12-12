@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backupNextPoll, formatBytes, runTimes, runTimesText } from "../src/backup.js";
+import { backupNextPoll, formatBytes, reloadUrl, retryAfterFailure, runTimes, runTimesText, usableAnswer } from "../src/backup.js";
 
 test("every 6 h from 03:00", () => {
   assert.deepEqual(runTimes("6", "03:00"), ["03:00", "09:00", "15:00", "21:00"]);
@@ -40,4 +40,30 @@ test("polls every 3 s while running, then stops", () => {
   assert.equal(backupNextPoll({ running: true, bytes_sent: 1 }), 3000);
   assert.equal(backupNextPoll({ running: false, bytes_sent: 0 }), null);
   assert.equal(backupNextPoll(null), null);
+});
+
+test("the end-of-run reload drops the one-time messages", () => {
+  assert.equal(
+    reloadUrl("https://a.example/admin/storage?notice=started"),
+    "https://a.example/admin/storage",
+  );
+  assert.equal(
+    reloadUrl("https://a.example/admin/storage/backups?page=2&notice=busy&error=x#top"),
+    "https://a.example/admin/storage/backups?page=2#top",
+  );
+  assert.equal(reloadUrl("https://a.example/admin"), "https://a.example/admin");
+});
+
+test("gives up after 5 failed looks in a row", () => {
+  assert.equal(retryAfterFailure(1), 10000);
+  assert.equal(retryAfterFailure(4), 10000);
+  assert.equal(retryAfterFailure(5), null);
+});
+
+test("a redirected or non-JSON answer (signed out) stops the poller", () => {
+  const json = { ok: true, redirected: false, headers: { get: () => "application/json" } };
+  assert.equal(usableAnswer(json), true);
+  assert.equal(usableAnswer({ ...json, redirected: true }), false);
+  assert.equal(usableAnswer({ ...json, ok: false }), false);
+  assert.equal(usableAnswer({ ...json, headers: { get: () => "text/html; charset=utf-8" } }), false);
 });

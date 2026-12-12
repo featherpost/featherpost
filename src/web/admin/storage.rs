@@ -107,11 +107,17 @@ fn run_context(run: &RunView) -> Value {
     }
 }
 
-/// `?notice=` after "Back up now" came back here; `?page=` of the history.
+/// `?notice=` after "Back up now" came back here.
 #[derive(Deserialize)]
-struct PageQuery {
+struct NoticeQuery {
     notice: Option<String>,
-    page: Option<u32>,
+}
+
+/// History's `?notice=` and `?page=` (a stray page shows page 1).
+#[derive(Deserialize)]
+struct HistoryQuery {
+    notice: Option<String>,
+    page: Option<String>,
 }
 
 /// The "Back up now" answer for the template.
@@ -125,7 +131,7 @@ fn notice_context(locale: i18n::Locale, notice: Option<&str>) -> Value {
 async fn show(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<NoticeQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
@@ -192,14 +198,18 @@ async fn show(
 async fn backups(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    Query(query): Query<PageQuery>,
+    Query(query): Query<HistoryQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
-    let history = super::backup::history_context(&state, locale, query.page.unwrap_or(1))
-        .await
-        .map_err(AppError::Internal)?;
+    let history = super::backup::history_context(
+        &state,
+        locale,
+        super::notifications::page_number(query.page.as_deref()),
+    )
+    .await
+    .map_err(AppError::Internal)?;
     let page = Page {
         template: "backups.html",
         active: "storage",

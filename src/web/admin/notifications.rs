@@ -56,7 +56,7 @@ fn list_url(tab: &str, page: u32) -> String {
 }
 
 /// The page number in a query: a stray value shows page 1.
-fn page_number(value: Option<&str>) -> u32 {
+pub(super) fn page_number(value: Option<&str>) -> u32 {
     value
         .and_then(|p| p.parse::<u32>().ok())
         .unwrap_or(1)

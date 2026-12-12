@@ -75,6 +75,28 @@ export function backupNextPoll(progress) {
   return progress && progress.running ? 3000 : null;
 }
 
+/** The page to load once the run has ended: the same one without the
+ * one-time `notice` and `error` messages ("Backup started" again). */
+export function reloadUrl(href) {
+  var url = new URL(href);
+  url.searchParams.delete("notice");
+  url.searchParams.delete("error");
+  return url.toString();
+}
+
+/** Milliseconds before the next look after `failures` failed looks in a
+ * row, or null to give up (the page still shows its own line). */
+export function retryAfterFailure(failures) {
+  return failures >= 5 ? null : 10000;
+}
+
+/** Whether `res` is the progress JSON: not a redirect to sign-in or an
+ * error page. */
+export function usableAnswer(res) {
+  var type = (res.headers && res.headers.get("content-type")) || "";
+  return Boolean(res.ok) && !res.redirected && type.indexOf("application/json") === 0;
+}
+
 /** Wire the poller on `doc` when the page shows a running backup. */
 export function initBackupProgress(doc) {
   var box = doc.querySelector("[data-backup-running]");
@@ -82,27 +104,32 @@ export function initBackupProgress(doc) {
   var url = box.getAttribute("data-backup-url");
   var lines = doc.querySelectorAll("[data-backup-sent]");
   var lang = doc.documentElement.lang;
+  var failures = 0;
 
   function poll() {
     fetch(url, { credentials: "same-origin", headers: { accept: "application/json" } })
       .then(function (res) {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.json();
-      })
-      .then(function (progress) {
-        if (backupNextPoll(progress) === null) {
-          location.reload();
-          return;
-        }
-        var size = formatBytes(progress.bytes_sent, lang);
-        Array.prototype.forEach.call(lines, function (line) {
-          line.textContent = String(line.getAttribute("data-template")).split("{size}").join(size);
+        // Signed out (a redirect to the sign-in page) or an error page:
+        // stop; reloading would only show the same.
+        if (!usableAnswer(res)) return null;
+        return res.json().then(function (progress) {
+          failures = 0;
+          if (backupNextPoll(progress) === null) {
+            location.replace(reloadUrl(location.href));
+            return;
+          }
+          var size = formatBytes(progress.bytes_sent, lang);
+          Array.prototype.forEach.call(lines, function (line) {
+            line.textContent = String(line.getAttribute("data-template")).split("{size}").join(size);
+          });
+          setTimeout(poll, 3000);
         });
-        setTimeout(poll, 3000);
       })
       .catch(function () {
-        // A failed look: try again a little later.
-        setTimeout(poll, 10000);
+        // A failed look: try again a little later, a few times.
+        failures += 1;
+        var wait = retryAfterFailure(failures);
+        if (wait !== null) setTimeout(poll, wait);
       });
   }
 

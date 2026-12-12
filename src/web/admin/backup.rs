@@ -592,14 +592,19 @@ pub(super) async fn history_context(
     let progress = connect::progress(&parts).await?;
     let site = services::settings::site(&state.db).await?;
     let tz = &site.timezone;
-    let page = page.max(1);
-    let (runs, total) = backup::history(&state.db, page).await?;
+    let mut page = page.max(1);
+    let (mut runs, total) = backup::history(&state.db, page).await?;
+    let per_page = i64::from(backup::HISTORY_PER_PAGE);
+    let pages = (total + per_page - 1) / per_page;
+    // Past the end: the last page.
+    if pages > 0 && i64::from(page) > pages {
+        page = u32::try_from(pages).unwrap_or(u32::MAX);
+        runs = backup::history(&state.db, page).await?.0;
+    }
     let rows: Vec<Value> = runs
         .iter()
         .map(|run| history_row(locale, tz, run, progress.bytes_sent))
         .collect();
-    let per_page = i64::from(backup::HISTORY_PER_PAGE);
-    let pages = (total + per_page - 1) / per_page;
     let link = |n: u32| format!("/admin/storage/backups?page={n}");
     Ok(context! {
         destination => status.destination.map(|d| destination_name(locale, d)),
