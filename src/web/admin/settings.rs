@@ -40,6 +40,12 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/preferences",
             get(to_appearance).post(save_preferences),
         )
+}
+
+/// The sections only an administrator reaches; the caller puts the
+/// admin-only layer on them.
+pub(crate) fn admin_routes() -> Router<AppState> {
+    Router::new()
         // Its form posts to the section's own address.
         .route("/admin/settings/alerts", get(show_alerts).post(save_alerts))
         .route(
@@ -77,6 +83,11 @@ impl Section {
             Section::Backup => "backup",
             Section::System => "system",
         }
+    }
+
+    /// Whether only administrators open the section.
+    fn admin_only(self) -> bool {
+        !matches!(self, Section::Account | Section::Appearance)
     }
 
     fn from_id(id: &str) -> Option<Section> {
@@ -219,6 +230,9 @@ async fn show_section(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let section = Section::from_id(&id).ok_or(AppError::NotFound)?;
+    if section.admin_only() {
+        services::access::require_admin(&current.user)?;
+    }
     let messages = saved_messages(&query);
     render(
         &state,

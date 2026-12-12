@@ -601,3 +601,17 @@ async fn a_full_disk_refuses_theme_uploads() {
             .is_none()
     );
 }
+
+#[tokio::test]
+async fn editor_theme_upload_refused_before_body() {
+    let app = app_with(&[]).await;
+    let editor = signed_in_as(&app, "editor").await;
+    let big = vec![0u8; themes::THEME_ZIP_MAX + 2 * 1024 * 1024];
+    let (status, _, _) = upload(&app, &editor, &big).await;
+    assert_eq!(status, 404);
+    // The upload slot was not taken: an admin can still upload.
+    let admin = signed_in(&app).await;
+    let (status, _, _) = upload(&app, &admin, b"not a zip").await;
+    assert_ne!(status, 404);
+    assert_ne!(status, 503);
+}

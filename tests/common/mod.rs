@@ -128,6 +128,30 @@ pub async fn signed_in(app: &TestApp) -> String {
     )
 }
 
+/// Create a second account with `role` (`admin`, `editor` or `author`) and
+/// return a `Cookie` header value with its session and the helper CSRF cookie.
+pub async fn signed_in_as(app: &TestApp, role: &str) -> String {
+    services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
+        .await
+        .unwrap();
+    let name = format!("{role}@example.com");
+    let hash = featherpost::security::passwords::hash(PASSWORD.to_string())
+        .await
+        .unwrap();
+    featherpost::repo::users::insert_with_role(&app.db.write, &name, role, &hash, role)
+        .await
+        .unwrap();
+    let session = services::auth::sign_in(&app.db, &name, PASSWORD, None)
+        .await
+        .unwrap();
+    format!(
+        "{}={}; {}={CSRF}",
+        session_name(app),
+        session.token,
+        csrf_name(app)
+    )
+}
+
 pub async fn send(
     app: &TestApp,
     method: Method,

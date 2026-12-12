@@ -13,7 +13,9 @@ use crate::render::i18n::{self, Locale};
 use crate::security::passwords::PasswordProblem;
 use crate::services::ServiceError;
 use crate::web::extract::CurrentUser;
-use crate::web::middleware::{clear_page_cache, no_store, require_same_origin, require_session};
+use crate::web::middleware::{
+    clear_page_cache, no_store, require_admin_layer, require_same_origin, require_session,
+};
 
 mod assets;
 mod auth;
@@ -41,7 +43,18 @@ pub(crate) use posts::public_base;
 /// handler set its own), in every mode.
 /// `root_redirect` adds `/` → `/admin` (split mode, where the admin owns its host).
 pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
+    // Administrators only; refused with the admin 404 page. Add a new
+    // admin-only router here.
+    let admin_only = Router::new()
+        .merge(settings::admin_routes())
+        .merge(backup::routes())
+        .merge(export::routes())
+        .merge(blog::routes())
+        .merge(themes::routes())
+        .merge(storage::routes())
+        .route_layer(from_fn(require_admin_layer));
     let protected = Router::new()
+        .merge(admin_only)
         .merge(dashboard::routes())
         .merge(more::routes())
         .merge(notifications::routes())
@@ -49,11 +62,6 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
-        .merge(backup::routes())
-        .merge(export::routes())
-        .merge(blog::routes())
-        .merge(themes::routes())
-        .merge(storage::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.

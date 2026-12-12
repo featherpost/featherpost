@@ -931,3 +931,26 @@ mod system {
         assert_eq!(update_check(&app).await, None);
     }
 }
+
+#[tokio::test]
+async fn editor_cannot_open_admin_only_pages() {
+    let app = app_with(&[]).await;
+    for role in ["editor", "author"] {
+        let cookie = signed_in_as(&app, role).await;
+        for path in [
+            "/admin/blog",
+            "/admin/storage",
+            "/admin/settings/alerts",
+            "/admin/settings/system",
+            "/admin/settings/backup",
+            "/admin/export",
+        ] {
+            let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+            assert_eq!(status, 404, "{role} {path}");
+        }
+        for path in ["/admin/settings/account", "/admin/settings"] {
+            let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
+            assert_eq!(status, 200, "{role} {path}");
+        }
+    }
+}
