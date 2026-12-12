@@ -8,10 +8,19 @@ use crate::security::{passwords, tokens};
 use crate::services::ServiceError;
 
 /// A freshly created session. `token` goes into the cookie; only its hash is stored.
-#[derive(Debug)]
 pub struct NewSession {
     pub token: String,
     pub user_id: i64,
+}
+
+/// Without the token: a log line must not carry a working session.
+impl std::fmt::Debug for NewSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewSession")
+            .field("token", &"<hidden>")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
 }
 
 /// True while no account exists (first run).

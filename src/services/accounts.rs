@@ -53,12 +53,22 @@ impl LinkKind {
 }
 
 /// A link just made. `token` is shown once and never stored.
-#[derive(Debug)]
 pub struct NewLink {
     pub id: i64,
     pub token: String,
     /// Stored timestamp format (UTC).
     pub expires_at: String,
+}
+
+/// Without the token: a log line must not carry a working link.
+impl std::fmt::Debug for NewLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewLink")
+            .field("id", &self.id)
+            .field("token", &"<hidden>")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// What a live link's page shows: the invited name and role, or the
@@ -67,6 +77,11 @@ pub struct NewLink {
 pub struct OpenLink {
     pub display_name: String,
     pub role: Role,
+    /// Stored timestamp format (UTC).
+    pub expires_at: String,
+    /// The display name of the administrator who made the link, while that
+    /// account exists.
+    pub invited_by: Option<String>,
 }
 
 /// One account on the members screen.
@@ -295,16 +310,26 @@ pub async fn open_link(
     let link = live_link(&db.read, Some(kind), token, now)
         .await?
         .ok_or(ServiceError::NotFound)?;
+    let invited_by = match link.created_by {
+        Some(id) => repo::users::find_by_id(&db.read, id)
+            .await?
+            .map(|u| u.display_name),
+        None => None,
+    };
     match kind {
         LinkKind::Invite => Ok(OpenLink {
             display_name: link.display_name.unwrap_or_default(),
             role: Role::parse(link.role.as_deref().unwrap_or_default()),
+            expires_at: link.expires_at,
+            invited_by,
         }),
         LinkKind::Reset => {
             let user = active_user(&db.read, link.user_id).await?;
             Ok(OpenLink {
                 display_name: user.display_name,
                 role: Role::parse(&user.role),
+                expires_at: link.expires_at,
+                invited_by,
             })
         }
     }
@@ -323,6 +348,8 @@ async fn active_user(conn: impl SqliteExecutor<'_>, id: Option<i64>) -> Result<U
 
 /// Accept an invite: create the account with the invite's role, use up the
 /// link, audit `user.joined`, and sign the person in (one transaction).
+/// Like sign-in, the browser's previous session (`old_token`) ends.
+#[allow(clippy::too_many_arguments)]
 pub async fn accept_invite(
     db: &Db,
     token: &str,
@@ -330,6 +357,7 @@ pub async fn accept_invite(
     username: &str,
     password: &str,
     confirm: &str,
+    old_token: Option<&str>,
     now: Timestamp,
 ) -> Result<NewSession, ServiceError> {
     // A dead link is refused before the password is hashed.
@@ -361,6 +389,9 @@ pub async fn accept_invite(
     }
     let detail = json!({ "role": role.code(), "invited_by": link.created_by });
     audit(&mut *tx, user_id, "user.joined", user_id, &detail).await?;
+    if let Some(old) = old_token {
+        repo::sessions::delete(&mut *tx, &tokens::sha256_hex(old)).await?;
+    }
     let session = tokens::random_hex();
     repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&session), user_id).await?;
     repo::users::set_last_login(&mut *tx, user_id, &stamp).await?;
@@ -752,14 +783,15 @@ mod tests {
             Err(ServiceError::NotFound)
         ));
 
-        let mismatch = accept_invite(&db, &link.token, "Lan", "lan", PW, "other words", now).await;
+        let mismatch =
+            accept_invite(&db, &link.token, "Lan", "lan", PW, "other words", None, now).await;
         assert!(matches!(mismatch, Err(ServiceError::PasswordMismatch)));
-        let taken = accept_invite(&db, &link.token, "Lan", "ROOT", PW, PW, now).await;
+        let taken = accept_invite(&db, &link.token, "Lan", "ROOT", PW, PW, None, now).await;
         assert!(matches!(
             taken,
             Err(ServiceError::InvalidInput("error.username_taken"))
         ));
-        let s = accept_invite(&db, &link.token, "Lan Anh", "lan", PW, PW, now)
+        let s = accept_invite(&db, &link.token, "Lan Anh", "lan", PW, PW, None, now)
             .await
             .unwrap();
         let user = reload(&db, s.user_id).await;
@@ -779,6 +811,63 @@ mod tests {
             .unwrap();
         assert_eq!(row.user_id, Some(user.id));
         assert!(row.used_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn accepting_ends_the_browsers_old_session() {
+        let (_dir, db) = test_db().await;
+        let a = root(&db).await;
+        add_session(&db, a.id, "old-browser-session").await;
+        add_session(&db, a.id, "other-device").await;
+        let before = sessions_of(&db, a.id).await;
+        let now = jiff::Timestamp::now();
+        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        accept_invite(
+            &db,
+            &link.token,
+            "Lan",
+            "lan",
+            PW,
+            PW,
+            Some("old-browser-session"),
+            now,
+        )
+        .await
+        .unwrap();
+        // Only the session of the browser that accepted is gone.
+        assert_eq!(sessions_of(&db, a.id).await, before - 1);
+        let gone = repo::sessions::find_valid(&db.read, &tokens::sha256_hex("old-browser-session"))
+            .await
+            .unwrap();
+        assert!(gone.is_none());
+    }
+
+    #[tokio::test]
+    async fn debug_output_hides_tokens() {
+        let (_dir, db) = test_db().await;
+        let a = root(&db).await;
+        let now = jiff::Timestamp::now();
+        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let shown = format!("{link:?}");
+        assert!(!shown.contains(&link.token), "{shown}");
+        let session = accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now)
+            .await
+            .unwrap();
+        let shown = format!("{session:?}");
+        assert!(!shown.contains(&session.token), "{shown}");
+    }
+
+    #[tokio::test]
+    async fn open_link_tells_expiry_and_inviter() {
+        let (_dir, db) = test_db().await;
+        let a = root(&db).await;
+        let now = jiff::Timestamp::now();
+        let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
+        let open = open_link(&db, LinkKind::Invite, &link.token, now)
+            .await
+            .unwrap();
+        assert_eq!(open.expires_at, link.expires_at);
+        assert_eq!(open.invited_by.as_deref(), Some("Root"));
     }
 
     #[tokio::test]
@@ -802,7 +891,7 @@ mod tests {
             open_link(&db, LinkKind::Invite, &link.token, late).await,
             Err(ServiceError::NotFound)
         ));
-        let accepted = accept_invite(&db, &link.token, "Lan", "lan", PW, PW, late).await;
+        let accepted = accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, late).await;
         assert!(matches!(accepted, Err(ServiceError::NotFound)));
         assert_eq!(repo::users::count(&db.read).await.unwrap(), 1);
         // An expired invite is no longer pending.
@@ -869,10 +958,10 @@ mod tests {
         let a = root(&db).await;
         let now = jiff::Timestamp::now();
         let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
-        accept_invite(&db, &link.token, "Lan", "lan", PW, PW, now)
+        accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now)
             .await
             .unwrap();
-        let again = accept_invite(&db, &link.token, "Lan", "lan2", PW, PW, now).await;
+        let again = accept_invite(&db, &link.token, "Lan", "lan2", PW, PW, None, now).await;
         assert!(matches!(again, Err(ServiceError::NotFound)));
         assert!(matches!(
             open_link(&db, LinkKind::Invite, &link.token, now).await,
@@ -889,7 +978,7 @@ mod tests {
         let link = invite(&db, &a, "Lan", Role::Author, now).await.unwrap();
         revoke_invite(&db, &a, link.id, now).await.unwrap();
         assert!(matches!(
-            accept_invite(&db, &link.token, "Lan", "lan", PW, PW, now).await,
+            accept_invite(&db, &link.token, "Lan", "lan", PW, PW, None, now).await,
             Err(ServiceError::NotFound)
         ));
         assert!(matches!(
@@ -1170,7 +1259,7 @@ mod tests {
         let revoked = invite(&db, &a, "Old", Role::Author, now).await.unwrap();
         revoke_invite(&db, &a, revoked.id, now).await.unwrap();
         let used = invite(&db, &a, "Used", Role::Author, now).await.unwrap();
-        accept_invite(&db, &used.token, "Used", "used", PW, PW, now)
+        accept_invite(&db, &used.token, "Used", "used", PW, PW, None, now)
             .await
             .unwrap();
         invite(&db, &a, "Live", Role::Author, now).await.unwrap();
