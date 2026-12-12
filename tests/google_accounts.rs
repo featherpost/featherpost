@@ -332,3 +332,23 @@ async fn admin_unlink_is_for_admins_and_ends_sessions() {
     let again = google::admin_unlink(&app.db, &admin, target.id, now()).await;
     assert!(matches!(again, Err(ServiceError::NotFound)));
 }
+
+#[tokio::test]
+async fn admin_unlink_refuses_the_own_account() {
+    let app = app_with(&[]).await;
+    let admin = account(&app, "boss", "admin").await;
+    google::link(&app.db, &admin, &claims("s-boss", "boss@gmail.com"), now())
+        .await
+        .unwrap();
+    let own = google::admin_unlink(&app.db, &admin, admin.id, now()).await;
+    assert!(
+        matches!(own, Err(ServiceError::Conflict("self"))),
+        "{own:?}"
+    );
+    assert!(
+        google::identity_of(&app.db, admin.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}

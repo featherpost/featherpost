@@ -123,7 +123,8 @@ pub async fn unlink(db: &Db, actor: &User, _now: Timestamp) -> Result<(), Servic
 
 /// An administrator removes someone's Google link and signs that person out
 /// everywhere. Works on a locked account. `NotFound` for non-administrators,
-/// unknown accounts and accounts without a link.
+/// unknown accounts and accounts without a link; `Conflict("self")` for the
+/// administrator's own account (Settings unlinks that one).
 pub async fn admin_unlink(
     db: &Db,
     actor: &User,
@@ -131,6 +132,9 @@ pub async fn admin_unlink(
     _now: Timestamp,
 ) -> Result<(), ServiceError> {
     access::require_admin(actor)?;
+    if user_id == actor.id {
+        return Err(ServiceError::Conflict("self"));
+    }
     let mut tx = db.begin_immediate().await?;
     accounts::still_admin(&mut *tx, actor).await?;
     if !identities::delete_for_user(&mut *tx, user_id, PROVIDER).await? {

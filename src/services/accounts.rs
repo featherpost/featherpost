@@ -83,6 +83,8 @@ impl std::fmt::Debug for NewLink {
 /// account whose password is reset.
 #[derive(Debug)]
 pub struct OpenLink {
+    /// The link's row ID.
+    pub id: i64,
     /// The account's name for a reset; for an invite the name typed before
     /// invites carried an email, empty since.
     pub display_name: String,
@@ -374,23 +376,13 @@ pub async fn open_link(
     let link = live_link(&db.read, Some(kind), token, now)
         .await?
         .ok_or(ServiceError::NotFound)?;
-    let invited_by = match link.created_by {
-        Some(id) => repo::users::find_by_id(&db.read, id)
-            .await?
-            .map(|u| u.display_name),
-        None => None,
-    };
     match kind {
-        LinkKind::Invite => Ok(OpenLink {
-            display_name: link.display_name.unwrap_or_default(),
-            role: Role::parse(link.role.as_deref().unwrap_or_default()),
-            email: link.email,
-            expires_at: link.expires_at,
-            invited_by,
-        }),
+        LinkKind::Invite => invite_page(db, link).await,
         LinkKind::Reset => {
+            let invited_by = made_by(db, &link).await?;
             let user = active_user(&db.read, link.user_id).await?;
             Ok(OpenLink {
+                id: link.id,
                 display_name: user.display_name,
                 role: Role::parse(&user.role),
                 email: None,
@@ -399,6 +391,41 @@ pub async fn open_link(
             })
         }
     }
+}
+
+/// What the invite page shows for the invite `link_id`, when it is live at
+/// `now` (for the pages after Google, which know the row, not the token);
+/// else `NotFound`.
+pub async fn open_invite_by_id(
+    db: &Db,
+    link_id: i64,
+    now: Timestamp,
+) -> Result<OpenLink, ServiceError> {
+    let link = live_invite(&db.read, link_id, now).await?;
+    invite_page(db, link).await
+}
+
+/// The display name of the administrator who made `link`, while that
+/// account exists.
+async fn made_by(db: &Db, link: &AccountLink) -> Result<Option<String>, ServiceError> {
+    Ok(match link.created_by {
+        Some(id) => repo::users::find_by_id(&db.read, id)
+            .await?
+            .map(|u| u.display_name),
+        None => None,
+    })
+}
+
+async fn invite_page(db: &Db, link: AccountLink) -> Result<OpenLink, ServiceError> {
+    let invited_by = made_by(db, &link).await?;
+    Ok(OpenLink {
+        id: link.id,
+        display_name: link.display_name.unwrap_or_default(),
+        role: Role::parse(link.role.as_deref().unwrap_or_default()),
+        email: link.email,
+        expires_at: link.expires_at,
+        invited_by,
+    })
 }
 
 /// The unlocked account `id`, else `NotFound`.
@@ -452,8 +479,8 @@ pub async fn check_invite_google(
 }
 
 /// A free username suggested from `email`: its local part, lower-cased,
-/// without the characters a username cannot have, padded with `user` when
-/// shorter than 3 characters; then `lan`, `lan2`, `lan3`… until one is free.
+/// without the characters a username cannot have, or `user` when fewer
+/// than 3 characters are left; then `lan`, `lan2`, `lan3`… until one is free.
 pub async fn suggest_username(db: &Db, email: &str) -> Result<String, ServiceError> {
     let local = email.trim().split('@').next().unwrap_or_default();
     // Room for a number after it.
@@ -464,7 +491,7 @@ pub async fn suggest_username(db: &Db, email: &str) -> Result<String, ServiceErr
         .take(USERNAME_MAX - 8)
         .collect();
     if base.len() < 3 {
-        base.push_str("user");
+        base = "user".to_string();
     }
     let mut candidate = base.clone();
     let mut n = 2_u32;
@@ -496,8 +523,8 @@ async fn setup_invite(
 /// with the invite's role and a password, link the Google account of
 /// `setup`, use up the invite, audit `user.joined` and sign the person in,
 /// in one transaction. Like sign-in, the browser's previous session
-/// (`old_token`) ends. A dead invite is `NotFound`; a Google account linked
-/// meanwhile is `Conflict("google_taken")`.
+/// (`old_token`) ends. A dead invite or an expired `setup` is `NotFound`; a
+/// Google account linked meanwhile is `Conflict("google_taken")`.
 #[allow(clippy::too_many_arguments)]
 pub async fn accept_invite(
     db: &Db,
@@ -509,7 +536,10 @@ pub async fn accept_invite(
     old_token: Option<&str>,
     now: Timestamp,
 ) -> Result<NewSession, ServiceError> {
-    // A dead invite is refused before the password is hashed.
+    // A dead invite or setup is refused before the password is hashed.
+    if setup.expires_at < now.as_second() {
+        return Err(ServiceError::NotFound);
+    }
     setup_invite(&db.read, setup, now).await?;
     let username = valid_username(username)?;
     let display_name = valid_text(display_name, 80, "error.display_name")?;

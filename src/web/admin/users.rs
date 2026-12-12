@@ -39,6 +39,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/users/{id}/sessions", post(sign_out_everywhere))
         .route("/admin/users/{id}/reset-link", post(reset_link))
         .route("/admin/users/{id}/reset-link/email", post(email_reset))
+        .route("/admin/users/{id}/google/unlink", post(unlink_google))
 }
 
 /// The three roles, most powerful first, as the screens list them.
@@ -80,12 +81,13 @@ pub(super) fn local_datetime(locale: Locale, tz: &TimeZone, stamp: &str) -> Stri
 }
 
 /// Notices after an action, by the code in `?done=`.
-const NOTICES: [(&str, &str); 5] = [
+const NOTICES: [(&str, &str); 6] = [
     ("role", "members.done_role"),
     ("locked", "members.done_locked"),
     ("unlocked", "members.done_unlocked"),
     ("sessions", "members.done_sessions"),
     ("revoked", "members.done_revoked"),
+    ("google_unlinked", "members.done_google_unlinked"),
 ];
 
 /// Refusals, by the code in `?error=` (the service's conflict codes).
@@ -696,6 +698,21 @@ async fn sign_out_everywhere(
 ) -> Result<Response, AppError> {
     match accounts::sign_out_everywhere(&state.db, &current.user, id).await {
         Ok(()) => Ok(done("sessions")),
+        Err(err) => refused(err),
+    }
+}
+
+/// Remove someone's Google link; that person is signed out everywhere.
+async fn unlink_google(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    PathParams(id): PathParams<i64>,
+    CsrfForm(_): CsrfForm<Empty>,
+) -> Result<Response, AppError> {
+    match services::google_accounts::admin_unlink(&state.db, &current.user, id, Timestamp::now())
+        .await
+    {
+        Ok(()) => Ok(done("google_unlinked")),
         Err(err) => refused(err),
     }
 }

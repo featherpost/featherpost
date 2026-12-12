@@ -22,6 +22,13 @@
 //! JSON of an [`InviteSetup`] (invite row ID, Google `sub`, address, name,
 //! expiry) and `mac` under a fifth derived key, for
 //! [`INVITE_SETUP_TTL_SECS`].
+//!
+//! The Google sign-in flow cookie is `{payload}.{mac}`: `payload` the
+//! base64url JSON of a [`GoogleFlow`] (purpose, state, nonce, PKCE
+//! verifier) with its expiry, and `mac` under a sixth derived key, for
+//! [`OAUTH_TTL_SECS`]. The "choose another Google account" button of an
+//! invite carries `{link_id}.{expires_at}.{mac}` under a seventh, for as
+//! long.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -54,6 +61,12 @@ const INVITE_SETUP_KEY_LABEL: &[u8] = b"featherpost invite setup v1";
 /// How long the first-time setup after Google stays open, in seconds
 /// (10 minutes).
 pub const INVITE_SETUP_TTL_SECS: i64 = 600;
+
+/// Domain separation of the Google sign-in flow cookie.
+const GOOGLE_FLOW_KEY_LABEL: &[u8] = b"featherpost google flow v1";
+
+/// Domain separation of the invite retry value.
+const INVITE_RETRY_KEY_LABEL: &[u8] = b"featherpost invite retry v1";
 
 /// The preview key for a `SESSION_SECRET`: HMAC-SHA256(secret, label).
 pub fn derive_key(secret: &[u8]) -> [u8; 32] {
@@ -282,6 +295,111 @@ pub fn verify_invite_setup(key: &[u8; 32], value: &str, now: i64) -> Option<Invi
         return None;
     }
     Some(setup)
+}
+
+/// What a Google sign-in was started for.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FlowPurpose {
+    /// The sign-in page, back to `next` (already checked) afterwards.
+    SignIn { next: String },
+    /// An invite, by its row ID (never its token).
+    Invite { link_id: i64 },
+    /// Linking Google to the signed-in account `user_id`.
+    Link { user_id: i64 },
+}
+
+/// One Google sign-in between its start and Google's redirect back.
+/// `Debug` hides the state, nonce and verifier.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GoogleFlow {
+    pub purpose: FlowPurpose,
+    pub state: String,
+    pub nonce: String,
+    pub verifier: String,
+    /// Google was asked to show its account chooser.
+    pub select_account: bool,
+}
+
+impl std::fmt::Debug for GoogleFlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoogleFlow")
+            .field("purpose", &self.purpose)
+            .field("state", &"…")
+            .field("nonce", &"…")
+            .field("verifier", &"…")
+            .field("select_account", &self.select_account)
+            .finish()
+    }
+}
+
+/// A flow and its expiry, as signed.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SignedFlow {
+    flow: GoogleFlow,
+    expires_at: i64,
+}
+
+/// The signed Google flow cookie value for `flow`, valid until `expires_at`.
+pub fn sign_google_flow(key: &[u8; 32], flow: &GoogleFlow, expires_at: i64) -> String {
+    let signed = SignedFlow {
+        flow: flow.clone(),
+        expires_at,
+    };
+    // Strings, numbers and booleans only: serializing cannot fail.
+    let json = serde_json::to_vec(&signed).expect("a Google flow serializes to JSON");
+    let payload = URL_SAFE_NO_PAD.encode(json);
+    let mut mac = new_mac(&labelled_key(key, GOOGLE_FLOW_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The [`GoogleFlow`] of a valid flow cookie: signed with the flow key
+/// derived from `key`, not expired at `now`, and not expiring more than
+/// [`OAUTH_TTL_SECS`] ahead.
+pub fn verify_google_flow(key: &[u8; 32], value: &str, now: i64) -> Option<GoogleFlow> {
+    let (payload, tag) = value.split_once('.')?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, GOOGLE_FLOW_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let signed: SignedFlow = serde_json::from_slice(&json).ok()?;
+    if now > signed.expires_at || signed.expires_at > now.saturating_add(OAUTH_TTL_SECS) {
+        return None;
+    }
+    Some(signed.flow)
+}
+
+/// The value that lets "choose another Google account" start a new flow
+/// for the invite `link_id`, valid until `expires_at`.
+pub fn sign_invite_retry(key: &[u8; 32], link_id: i64, expires_at: i64) -> String {
+    let payload = format!("{link_id}.{expires_at}");
+    let mut mac = new_mac(&labelled_key(key, INVITE_RETRY_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The invite row ID of a valid retry value: signed with the retry key
+/// derived from `key`, not expired at `now`, and not expiring more than
+/// [`OAUTH_TTL_SECS`] ahead.
+pub fn verify_invite_retry(key: &[u8; 32], value: &str, now: i64) -> Option<i64> {
+    let (payload, tag) = value.rsplit_once('.')?;
+    let (id_text, expires_text) = payload.split_once('.')?;
+    let link_id = canonical_i64(id_text)?;
+    let expires_at = canonical_i64(expires_text)?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, INVITE_RETRY_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    if now > expires_at || expires_at > now.saturating_add(OAUTH_TTL_SECS) {
+        return None;
+    }
+    Some(link_id)
 }
 
 /// HMAC-SHA256(preview key, label): the key of one kind of token.
@@ -536,6 +654,82 @@ mod tests {
         let page = sign_page(&KEY, 1, 2, NOW + 60);
         assert_eq!(verify_oauth(&KEY, &page, NOW), None);
         assert_eq!(verify_page(&KEY, &value, NOW), None);
+    }
+
+    fn flow(purpose: FlowPurpose) -> GoogleFlow {
+        GoogleFlow {
+            purpose,
+            state: "st".into(),
+            nonce: "no".into(),
+            verifier: "ve".into(),
+            select_account: false,
+        }
+    }
+
+    #[test]
+    fn google_flow_round_trips_every_purpose() {
+        for purpose in [
+            FlowPurpose::SignIn {
+                next: "/admin/posts?x=1.2".into(),
+            },
+            FlowPurpose::Invite { link_id: 7 },
+            FlowPurpose::Link { user_id: 3 },
+        ] {
+            let f = flow(purpose);
+            let value = sign_google_flow(&KEY, &f, NOW + OAUTH_TTL_SECS);
+            assert_eq!(verify_google_flow(&KEY, &value, NOW), Some(f));
+        }
+    }
+
+    #[test]
+    fn google_flow_rejects_tampering_expiry_and_other_tokens() {
+        let f = flow(FlowPurpose::Link { user_id: 3 });
+        let value = sign_google_flow(&KEY, &f, NOW + 60);
+        assert_eq!(verify_google_flow(&KEY, &value, NOW + 61), None);
+        assert_eq!(verify_google_flow(&[8; 32], &value, NOW), None);
+        let far = sign_google_flow(&KEY, &f, NOW + OAUTH_TTL_SECS + 1);
+        assert_eq!(verify_google_flow(&KEY, &far, NOW), None);
+        // Another payload under the same tag.
+        let other = sign_google_flow(&KEY, &flow(FlowPurpose::Link { user_id: 4 }), NOW + 60);
+        let forged = format!(
+            "{}.{}",
+            other.split_once('.').unwrap().0,
+            value.split_once('.').unwrap().1
+        );
+        assert_eq!(verify_google_flow(&KEY, &forged, NOW), None);
+        // An invite setup value is not a flow, nor the reverse.
+        let setup = InviteSetup {
+            link_id: 1,
+            subject: "s".into(),
+            email: "a@b.c".into(),
+            name: None,
+            expires_at: NOW + 60,
+        };
+        let setup_value = sign_invite_setup(&KEY, &setup);
+        assert_eq!(verify_google_flow(&KEY, &setup_value, NOW), None);
+        assert_eq!(verify_invite_setup(&KEY, &value, NOW), None);
+        let shown = format!("{f:?}");
+        assert!(
+            !shown.contains("\"st\"") && !shown.contains("\"ve\""),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn invite_retry_round_trips_and_expires() {
+        let value = sign_invite_retry(&KEY, 9, NOW + 60);
+        assert_eq!(verify_invite_retry(&KEY, &value, NOW), Some(9));
+        assert_eq!(verify_invite_retry(&KEY, &value, NOW + 61), None);
+        assert_eq!(verify_invite_retry(&[8; 32], &value, NOW), None);
+        let tampered = value.replacen("9.", "8.", 1);
+        assert_eq!(verify_invite_retry(&KEY, &tampered, NOW), None);
+        let far = sign_invite_retry(&KEY, 9, NOW + OAUTH_TTL_SECS + 1);
+        assert_eq!(verify_invite_retry(&KEY, &far, NOW), None);
+        // A post preview token of the same shape is not a retry value.
+        assert_eq!(
+            verify_invite_retry(&KEY, &sign(&KEY, 9, NOW + 60), NOW),
+            None
+        );
     }
 
     #[test]

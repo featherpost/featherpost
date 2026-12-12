@@ -1002,7 +1002,8 @@ async fn author_settings_has_account_and_appearance_only() {
             ["account", "appearance"],
             "{role}"
         );
-        assert!(!body.contains("Google"), "{role}: {body}");
+        // The account's own Google block is there; Backup's Drive is not.
+        assert!(!body.contains("Google Drive"), "{role}: {body}");
         assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
         assert!(!body.contains("Thành viên."), "{role}: {body}");
     }

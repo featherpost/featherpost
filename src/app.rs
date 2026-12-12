@@ -485,8 +485,8 @@ pub fn router(state: AppState) -> Router {
 
 /// The span of one request, as tower-http's default (`request`, at debug
 /// level, with method, URI and version), but with the token of an invite
-/// or reset link or of the setup page left out: `RUST_LOG=debug` must not
-/// write working links.
+/// or reset link or of the setup page, and Google's code, left out:
+/// `RUST_LOG=debug` must not write working links or codes.
 fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
     tracing::debug_span!(
         "request",
@@ -496,18 +496,27 @@ fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
     )
 }
 
-/// `uri` as logged: the last segment of `/admin/invite/…` and
-/// `/admin/reset/…` (the token) and their query become `…`; the query of
-/// `/admin/setup` (its `token`) is dropped.
+/// `uri` as logged: the token segment of `/admin/invite/…` and
+/// `/admin/reset/…` becomes `…` (what follows it is kept, their query
+/// dropped; `/admin/invite/resume` carries no token); the query of
+/// `/admin/setup` (its `token`) is dropped, and that of the Google callback
+/// (`code`, `state`) becomes `…`.
 fn logged_uri(uri: &axum::http::Uri) -> String {
     let path = uri.path();
+    if path == "/admin/invite/resume" {
+        return path.to_string();
+    }
     for prefix in ["/admin/invite/", "/admin/reset/"] {
-        if path.starts_with(prefix) {
-            return format!("{prefix}…");
+        if let Some(rest) = path.strip_prefix(prefix) {
+            let tail = rest.find('/').map_or("", |at| &rest[at..]);
+            return format!("{prefix}…{tail}");
         }
     }
     if path == "/admin/setup" {
         return path.to_string();
+    }
+    if path == "/admin/auth/google/callback" && uri.query().is_some() {
+        return format!("{path}?…");
     }
     uri.to_string()
 }
@@ -619,5 +628,27 @@ mod trace_tests {
             "/admin/setup"
         );
         assert_eq!(logged_uri(&"/admin/setup".parse().unwrap()), "/admin/setup");
+    }
+
+    #[test]
+    fn logged_paths_hide_google_secrets() {
+        let logged = |uri: &str| logged_uri(&uri.parse().unwrap());
+        assert_eq!(
+            logged("/admin/invite/abc123/google"),
+            "/admin/invite/…/google"
+        );
+        assert_eq!(
+            logged("/admin/invite/abc123/google?x=1"),
+            "/admin/invite/…/google"
+        );
+        assert_eq!(logged("/admin/invite/resume"), "/admin/invite/resume");
+        assert_eq!(
+            logged("/admin/auth/google/callback?code=x&state=y"),
+            "/admin/auth/google/callback?…"
+        );
+        assert_eq!(
+            logged("/admin/auth/google/callback"),
+            "/admin/auth/google/callback"
+        );
     }
 }

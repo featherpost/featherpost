@@ -341,6 +341,19 @@ async fn a_google_account_linked_meanwhile_is_refused_at_submit() {
 }
 
 #[tokio::test]
+async fn an_expired_setup_is_refused() {
+    let app = app_with(&[]).await;
+    let admin = account(&app, "root", "admin").await;
+    let now = Timestamp::now();
+    let (_, mut setup) = invited_setup(&app, &admin, now).await;
+    setup.expires_at = now.as_second() - 1;
+    let result =
+        accounts::accept_invite(&app.db, &setup, "Lan", "lan", PASSWORD, PASSWORD, None, now).await;
+    assert!(matches!(result, Err(ServiceError::NotFound)), "{result:?}");
+    assert_eq!(user_count(&app).await, 1);
+}
+
+#[tokio::test]
 async fn usernames_are_suggested_from_the_email() {
     let app = app_with(&[]).await;
     assert_eq!(
@@ -373,13 +386,20 @@ async fn usernames_are_suggested_from_the_email() {
         accounts::suggest_username(&app.db, "a@gmail.com")
             .await
             .unwrap(),
-        "auser"
+        "user"
     );
     assert_eq!(
         accounts::suggest_username(&app.db, "+@gmail.com")
             .await
             .unwrap(),
         "user"
+    );
+    account(&app, "user", "author").await;
+    assert_eq!(
+        accounts::suggest_username(&app.db, "ab@gmail.com")
+            .await
+            .unwrap(),
+        "user2"
     );
 }
 

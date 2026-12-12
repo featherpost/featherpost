@@ -111,6 +111,59 @@ pub(crate) fn clear_drive_oauth_cookie(mode: DeployMode) -> HeaderValue {
     )
 }
 
+/// The cookie holding the signed state of a Google sign-in, from its start
+/// to Google's redirect back (`SameSite=Lax`: that redirect is a top-level
+/// navigation from Google). Sent only to `/admin/auth/google…`.
+pub(crate) const GOOGLE_FLOW: &str = "fp_google_flow";
+const GOOGLE_FLOW_PATH: &str = "/admin/auth/google";
+
+/// The Google flow cookie holding `value`, kept for `max_age` seconds.
+pub(crate) fn google_flow_cookie(mode: DeployMode, value: &str, max_age: i64) -> HeaderValue {
+    build_at(
+        mode,
+        GOOGLE_FLOW,
+        value,
+        GOOGLE_FLOW_PATH,
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_google_flow_cookie(mode: DeployMode) -> HeaderValue {
+    build_at(
+        mode,
+        GOOGLE_FLOW,
+        "",
+        GOOGLE_FLOW_PATH,
+        "SameSite=Lax; Max-Age=0",
+    )
+}
+
+/// The cookie holding a signed invite setup (after Google confirmed the
+/// invited address), sent only to the invite pages.
+pub(crate) const INVITE_SETUP: &str = "fp_invite_setup";
+const INVITE_SETUP_PATH: &str = "/admin/invite/";
+
+/// The invite setup cookie holding `value`, kept for `max_age` seconds.
+pub(crate) fn invite_setup_cookie(mode: DeployMode, value: &str, max_age: i64) -> HeaderValue {
+    build_at(
+        mode,
+        INVITE_SETUP,
+        value,
+        INVITE_SETUP_PATH,
+        &format!("SameSite=Strict; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_invite_setup_cookie(mode: DeployMode) -> HeaderValue {
+    build_at(
+        mode,
+        INVITE_SETUP,
+        "",
+        INVITE_SETUP_PATH,
+        "SameSite=Strict; Max-Age=0",
+    )
+}
+
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
     build_at(mode, name, value, "/", extra)
 }
@@ -122,8 +175,8 @@ fn build_at(mode: DeployMode, name: &str, value: &str, path: &str, extra: &str) 
         "; Secure"
     };
     let cookie = format!("{name}={value}; Path={path}; HttpOnly{secure}; {extra}");
-    // Names, hex values, verified preview tokens and fixed attributes are
-    // always valid header bytes.
+    // Names, hex values, base64url values, verified preview tokens and
+    // fixed attributes are always valid header bytes.
     HeaderValue::from_str(&cookie).expect("cookie built from ASCII parts")
 }
 
@@ -147,6 +200,32 @@ mod tests {
         assert!(!c.contains("Domain"));
         let local = session_cookie(DeployMode::Local, "v");
         assert!(!local.to_str().unwrap().contains("Secure"));
+    }
+
+    #[test]
+    fn google_cookies_are_scoped() {
+        let flow = google_flow_cookie(DeployMode::Split, "v.t", 600);
+        assert_eq!(
+            flow.to_str().unwrap(),
+            "fp_google_flow=v.t; Path=/admin/auth/google; HttpOnly; Secure; SameSite=Lax; Max-Age=600"
+        );
+        let setup = invite_setup_cookie(DeployMode::Local, "v.t", 600);
+        assert_eq!(
+            setup.to_str().unwrap(),
+            "fp_invite_setup=v.t; Path=/admin/invite/; HttpOnly; SameSite=Strict; Max-Age=600"
+        );
+        assert!(
+            clear_google_flow_cookie(DeployMode::Local)
+                .to_str()
+                .unwrap()
+                .contains("Max-Age=0")
+        );
+        assert!(
+            clear_invite_setup_cookie(DeployMode::Local)
+                .to_str()
+                .unwrap()
+                .contains("Path=/admin/invite/; HttpOnly; SameSite=Strict; Max-Age=0")
+        );
     }
 
     #[test]

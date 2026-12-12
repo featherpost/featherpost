@@ -2,12 +2,19 @@
 {% from "macros.html" import icon %}
 {% block title %}{{ t("login.title") }}{% endblock %}
 {% block content %}
+{%- if google %}
+<form class="card form" method="post" action="/admin/auth/google">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="next" value="{{ next }}">
+<button class="button button-block" type="submit">{{ t("login.google") }}</button>
+</form>
+{%- endif %}
 <form class="card form" method="post" action="/admin/login">
 <div class="form-head">
 <h1>{{ t("login.title") }}</h1>
 <p class="muted">{{ host }}</p>
 </div>
-{% if error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(error, minutes=locked_minutes) }}{% else %}{{ t(error) }}{% endif %}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(error, minutes=locked_minutes) }}{% elif error_email %}{{ t(error, email=error_email) }}{% else %}{{ t(error) }}{% endif %}</p>{% endif %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="next" value="{{ next }}">
 <div class="field">
