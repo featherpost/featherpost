@@ -99,6 +99,27 @@ pub async fn change_password(
     Ok(())
 }
 
+/// Check the account's password before a full copy is downloaded:
+/// `InvalidCredentials` on a mismatch, audited as
+/// `account.export_password_failed`.
+pub async fn verify_password(db: &Db, user_id: i64, password: &str) -> Result<(), ServiceError> {
+    let user = repo::users::find_by_id(&db.read, user_id)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+    if passwords::verify(password.to_string(), user.password_hash).await? {
+        return Ok(());
+    }
+    repo::audit::insert(
+        &db.write,
+        Some(user_id),
+        "account.export_password_failed",
+        None,
+        &json!({}),
+    )
+    .await?;
+    Err(ServiceError::InvalidCredentials)
+}
+
 /// Store the admin language (`None` = follow the browser) and colour mode.
 pub async fn set_preferences(
     db: &Db,
@@ -204,6 +225,24 @@ mod tests {
         assert!(auth::current_user(&db, &a.token).await.unwrap().is_some());
         assert!(auth::current_user(&db, &b.token).await.unwrap().is_none());
         assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn verify_password_checks_and_audits_a_miss() {
+        let (_dir, db) = test_db().await;
+        let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
+            .await
+            .unwrap();
+        verify_password(&db, a.user_id, PW).await.unwrap();
+        let wrong = verify_password(&db, a.user_id, "not the password").await;
+        assert!(matches!(wrong, Err(ServiceError::InvalidCredentials)));
+        let failed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE action = 'account.export_password_failed'",
+        )
+        .fetch_one(&db.read)
+        .await
+        .unwrap();
+        assert_eq!(failed, 1);
     }
 
     #[tokio::test]

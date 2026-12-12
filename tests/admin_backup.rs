@@ -1278,9 +1278,11 @@ async fn dashboard_tile_states() {
 }
 
 #[tokio::test]
-async fn no_export_link_yet() {
+async fn export_link_only_on_storage() {
     let app = app_with(S3).await;
-    for path in ["/admin/storage", "/admin/storage/backups", "/admin"] {
+    let html = page(&app, "localhost", "/admin/storage").await;
+    assert!(html.contains("Tải bản export (.zip)"), "{html}");
+    for path in ["/admin/storage/backups", "/admin", "/admin/settings/backup"] {
         let html = page(&app, "localhost", path).await;
         assert!(!html.contains("Tải bản export"), "{path}: {html}");
     }

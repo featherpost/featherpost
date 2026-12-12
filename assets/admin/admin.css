@@ -3223,6 +3223,16 @@ code.system-note { background: transparent; padding: 0; }
 .history-summary .button[disabled],
 .backup-card .button[disabled] { opacity: 0.5; cursor: not-allowed; }
 .history-card { overflow-x: auto; }
+/* /admin/export: the copy, its encryption, and the password form. */
+.export-page { display: flex; flex-direction: column; gap: 22px; max-width: 1040px; }
+.export-card { display: flex; flex-direction: column; gap: 14px; }
+.export-card p { margin: 0; }
+.export-stats dd { font-size: 18px; }
+.export-file { color: var(--muted); font-size: 13px; }
+.export-form .field { max-width: 360px; margin: 0; }
+.export-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.export-actions .button[disabled] { opacity: 0.5; cursor: not-allowed; }
+.export-footer { margin: 0; font-size: 13px; }
 .history-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .history-table th {
   padding: 0 12px 10px;
@@ -3251,7 +3261,14 @@ code.system-note { background: transparent; padding: 0; }
 .history-back { display: none; }
 @media (max-width: 767px) {
   .history-back { display: inline-flex; }
-  .backup-card [data-run-now] { flex: 1 1 100%; min-height: 44px; }
+  .export-page { gap: 16px; }
+  .export-stats { grid-template-columns: 1fr 1fr; }
+  .export-actions { flex-direction: column; }
+  .export-actions .button { justify-content: center; min-height: 44px; }
+  .backup-card [data-run-now],
+  .backup-card [data-export] { flex: 1 1 100%; min-height: 44px; }
+  /* Without a place, the export sits under the settings row. */
+  .backup-card .export-below { order: 1; }
   .backup-card-actions > .button-primary { flex: 1; min-height: 44px; }
   .history-summary .backup-card-actions { margin: 0; flex: 1 1 100%; }
   .history-summary [data-run-now] { flex: 1; min-height: 44px; }

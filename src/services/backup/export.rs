@@ -81,6 +81,11 @@ pub async fn estimate(cfg: &Config) -> Result<Estimate, BackupError> {
     .await
 }
 
+/// The download's name for a copy taken at `stamp`.
+pub fn file_name(stamp: &str) -> String {
+    format!("featherpost-{stamp}.zip")
+}
+
 /// An export that holds the turn. Pass it to [`run`]; dropped instead, its
 /// run row ends `failed` (`cancelled`) and the turn is free again.
 pub struct ExportJob {
@@ -128,7 +133,7 @@ pub async fn begin(parts: &BackupParts<'_>, actor: &User) -> Result<ExportJob, B
     let stamp = manifest::stamp(jiff::Timestamp::now());
     Ok(ExportJob {
         run_id,
-        file_name: format!("featherpost-{stamp}.zip"),
+        file_name: file_name(&stamp),
         stamp,
         pack_limit: EXPORT_PACK_LIMIT,
         guard,

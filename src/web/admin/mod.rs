@@ -21,6 +21,7 @@ mod backup;
 mod blog;
 pub(crate) mod dashboard;
 mod errors;
+mod export;
 mod import;
 mod media;
 mod more;
@@ -48,6 +49,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(media::routes())
         .merge(settings::routes())
         .merge(backup::routes())
+        .merge(export::routes())
         .merge(blog::routes())
         .merge(themes::routes())
         .merge(storage::routes())

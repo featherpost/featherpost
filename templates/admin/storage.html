@@ -87,6 +87,7 @@
 <div class="tool-warning tone-danger" role="alert" data-backup-none>{{ icon("alert", 18) }}<p><strong>{{ t("storage.backup_none_title") }}</strong> {{ t("storage.backup_none_text") }}</p></div>
 <div class="backup-card-actions">
 <a class="button button-primary" href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a>
+<a class="button export-below" href="/admin/export" data-export>{{ icon("download", 16) }}{{ t("storage.backup_export") }}</a>
 <a href="{{ backup.guide }}" rel="noopener">{{ t("storage.backup_guide") }}</a>
 </div>
 <p class="hint">{{ t("storage.backup_local_note") }}</p>
@@ -112,6 +113,7 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="return_to" value="/admin/storage">
 <button class="button" type="submit" data-run-now{% if backup.running %} disabled{% endif %}>{{ icon("upload", 16) }}{{ t("settings.backup_run") }}</button>
+<a class="button" href="/admin/export" data-export>{{ icon("download", 16) }}{{ t("storage.backup_export") }}</a>
 <span class="backup-card-links"><a href="/admin/storage/backups">{{ t("storage.backup_history") }}</a><a href="/admin/settings/backup">{{ t("storage.backup_settings") }}</a></span>
 </form>
 {%- else %}
