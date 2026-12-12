@@ -848,6 +848,7 @@
 "backup.error.pack_missing" = "Thiếu một gói tệp mà bản sao cần"
 "backup.error.not_configured" = "Chưa có nơi sao lưu"
 "backup.error.busy" = "Một lần sao lưu hoặc dọn dẹp khác đang chạy"
+"backup.error.cancelled" = "Đã hủy tải về"
 "backup.error.remote" = "Nơi sao lưu báo lỗi"
 "backup.error.io" = "Lỗi đọc hoặc ghi tệp"
 "backup.error.integrity" = "Bản sao bị hỏng hoặc không đọc được"

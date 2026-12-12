@@ -446,6 +446,12 @@ impl Config {
         self.tmp_dir().join("backup")
     }
 
+    /// Working space of an export (a full copy for download):
+    /// `DATA_DIR/tmp/export`.
+    pub fn export_tmp_dir(&self) -> PathBuf {
+        self.tmp_dir().join("export")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);
@@ -785,6 +791,7 @@ mod tests {
         let c = cfg(&[("DATA_DIR", "/d")]).unwrap();
         assert_eq!(c.secrets_dir(), PathBuf::from("/d/secrets"));
         assert_eq!(c.backup_tmp_dir(), PathBuf::from("/d/tmp/backup"));
+        assert_eq!(c.export_tmp_dir(), PathBuf::from("/d/tmp/export"));
     }
 
     #[test]

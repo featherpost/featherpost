@@ -60,9 +60,22 @@ impl PackBuilder {
     /// changed while it was read; nothing of it stays in the pack. After an
     /// `Err` the builder must be dropped.
     pub fn add(&mut self, path: &str) -> io::Result<bool> {
+        self.add_sized(path, None)
+    }
+
+    /// [`PackBuilder::add`] of a file the walk listed with `size`; `false`
+    /// as well when its size is no longer `size`.
+    pub fn add_walked(&mut self, path: &str, size: u64) -> io::Result<bool> {
+        self.add_sized(path, Some(size))
+    }
+
+    fn add_sized(&mut self, path: &str, expect: Option<u64>) -> io::Result<bool> {
         debug_assert!(safe_entry_path(path).is_some());
         let full = self.data_dir.join(path);
         let want = match std::fs::symlink_metadata(&full) {
+            Ok(meta) if meta.is_file() && expect.is_some_and(|size| size != meta.len()) => {
+                return Ok(false);
+            }
             Ok(meta) if meta.is_file() => meta.len(),
             Ok(_) => return Ok(false),
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),

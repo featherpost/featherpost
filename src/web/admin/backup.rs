@@ -538,7 +538,9 @@ fn history_row(locale: Locale, tz: &TimeZone, entry: &backup::HistoryRun, sent: 
                 &i18n::format_bytes(locale, run.bytes_sent.max(0) as u64),
             )
             .replace("{n}", &run.files_new.to_string()),
-        ("failed", false) if export && run.error.as_deref() == Some("cancelled") => {
+        ("failed", false)
+            if export && run.error.as_deref() == Some(backup::BackupError::Cancelled.code()) =>
+        {
             super::text(locale, "storage.history_cancelled")
         }
         (_, true) => super::text(locale, "storage.history_check_error")

@@ -848,6 +848,7 @@
 "backup.error.pack_missing" = "A file pack the backup needs is missing"
 "backup.error.not_configured" = "No backup place is set up"
 "backup.error.busy" = "Another backup or cleanup is running"
+"backup.error.cancelled" = "The download was cancelled"
 "backup.error.remote" = "The backup place returned an error"
 "backup.error.io" = "File read or write error"
 "backup.error.integrity" = "The backup is damaged or unreadable"

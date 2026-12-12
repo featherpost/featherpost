@@ -80,6 +80,9 @@ pub struct Manifest {
     pub snapshot: ObjRef,
     pub packs: Vec<ObjRef>,
     pub files: Vec<FileEntry>,
+    /// A full copy made for download (M15); manifests of backups lack it.
+    #[serde(default)]
+    pub export: bool,
 }
 
 impl Manifest {
@@ -237,9 +240,15 @@ mod tests {
                 mtime_ns: -5,
                 pack: 1,
             }],
+            export: true,
         };
         let json = serde_json::to_string(&m).unwrap();
+        assert!(json.contains(r#""export":true"#));
         assert_eq!(serde_json::from_str::<Manifest>(&json).unwrap(), m);
+        // A backup manifest written before exports existed.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value.as_object_mut().unwrap().remove("export");
+        assert!(!serde_json::from_value::<Manifest>(value).unwrap().export);
         // `db_size` is optional on read.
         let old = r#"{"name":"n","size":1,"sha256":"x"}"#;
         assert_eq!(serde_json::from_str::<ObjRef>(old).unwrap().db_size, None);

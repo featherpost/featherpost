@@ -5,6 +5,7 @@ pub mod alerts;
 pub mod check;
 pub mod connect;
 pub mod crypt;
+pub mod export;
 pub mod manifest;
 pub mod pack;
 pub mod remote;
@@ -54,6 +55,9 @@ pub enum BackupError {
     NotConfigured,
     #[error("another backup is running")]
     Busy,
+    /// An export whose download was stopped or stalled.
+    #[error("the download was cancelled")]
+    Cancelled,
     /// The remote said no; the text has been through `redact`.
     #[error("remote error: {0}")]
     Remote(String),
@@ -77,6 +81,7 @@ impl BackupError {
             Self::PackMissing => "pack_missing",
             Self::NotConfigured => "not_configured",
             Self::Busy => "busy",
+            Self::Cancelled => "cancelled",
             Self::Remote(_) => "remote",
             Self::Io(_) => "io",
             Self::Integrity(_) => "integrity",
@@ -91,7 +96,7 @@ impl BackupError {
 
 /// Every code [`BackupError::code`] returns; each has a
 /// `backup.error.<code>` catalog text.
-pub const ERROR_CODES: [&str; 13] = [
+pub const ERROR_CODES: [&str; 14] = [
     "disk_full",
     "passphrase",
     "network",
@@ -102,6 +107,7 @@ pub const ERROR_CODES: [&str; 13] = [
     "pack_missing",
     "not_configured",
     "busy",
+    "cancelled",
     "remote",
     "io",
     "integrity",
@@ -732,6 +738,7 @@ mod tests {
             BackupError::PackMissing,
             BackupError::NotConfigured,
             BackupError::Busy,
+            BackupError::Cancelled,
             BackupError::Remote(String::new()),
             BackupError::Io(String::new()),
             BackupError::Integrity(String::new()),
