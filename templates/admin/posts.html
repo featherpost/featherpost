@@ -107,7 +107,7 @@
 {%- else %}
 <div class="empty">
 {%- if status == "trash" %}
-<p>{{ t("posts.empty_trash") }}</p>
+<p>{{ t("posts.empty_trash" if can.purge else "posts.empty_trash_author") }}</p>
 {%- elif q %}
 <p>{{ t("posts.empty_search") }}</p>
 {%- else %}

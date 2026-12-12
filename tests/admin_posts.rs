@@ -916,3 +916,28 @@ async fn author_list_titled_mine_without_html_tab() {
         .2;
     assert!(body.contains("<h1>My posts</h1>"), "{body}");
 }
+
+#[tokio::test]
+async fn author_empty_trash_says_who_deletes_for_ever() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let vi = [("accept-language", &b"vi"[..])];
+    let body = list(&app, &cookie, "?status=trash", &vi).await.2;
+    assert!(
+        body.contains(
+            "Bài bị xóa sẽ nằm ở đây cho tới khi Biên tập viên hoặc Quản trị viên xóa vĩnh viễn."
+        ),
+        "{body}"
+    );
+    assert!(!body.contains("cho tới khi bạn xóa vĩnh viễn"), "{body}");
+    let en = [("accept-language", &b"en"[..])];
+    let body = list(&app, &cookie, "?status=trash", &en).await.2;
+    assert!(
+        body.contains("until an Editor or Administrator deletes them"),
+        "{body}"
+    );
+    // Those who can purge keep the original text.
+    let admin = signed_in(&app).await;
+    let body = list(&app, &admin, "?status=trash", &vi).await.2;
+    assert!(body.contains("cho tới khi bạn xóa vĩnh viễn"), "{body}");
+}

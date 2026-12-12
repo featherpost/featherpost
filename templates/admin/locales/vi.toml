@@ -1139,3 +1139,4 @@
 "posts.author_locked" = "{name} (đã khoá)"
 "posts.author_apply" = "Lọc"
 "posts.trash_note_author" = "Xóa sẽ chuyển vào Thùng rác; chỉ Biên tập viên và Quản trị viên xóa vĩnh viễn được."
+"posts.empty_trash_author" = "Thùng rác trống. Bài bị xóa sẽ nằm ở đây cho tới khi Biên tập viên hoặc Quản trị viên xóa vĩnh viễn. Không có gì bị xóa tự động."

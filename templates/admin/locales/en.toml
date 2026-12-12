@@ -1139,3 +1139,4 @@
 "posts.author_locked" = "{name} (locked)"
 "posts.author_apply" = "Filter"
 "posts.trash_note_author" = "Deleting moves a post to the Trash; only Editors and Administrators can delete it for ever."
+"posts.empty_trash_author" = "Trash is empty. Deleted posts stay here until an Editor or Administrator deletes them forever; nothing is deleted automatically."

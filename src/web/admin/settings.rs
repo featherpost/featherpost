@@ -704,9 +704,16 @@ async fn render(
         locale,
         &format!("settings.color_{}", current.user.color_mode),
     );
-    let alerts = services::notifications::alert_settings(&state.db)
-        .await
-        .map_err(ServiceError::from)?;
+    // The admin-only sections' data is read only for those who may open
+    // them: a failure there must not take down an author's Account page.
+    let may = |perm: Perm| services::access::can(&current.user, perm);
+    let alerts = if may(Perm::SettingsManage) {
+        services::notifications::alert_settings(&state.db)
+            .await
+            .map_err(ServiceError::from)?
+    } else {
+        services::notifications::AlertSettings::default()
+    };
     let email_configured = state.senders.email_configured();
     let telegram_configured = state.senders.telegram_configured();
     let mut on = Vec::new();
@@ -723,14 +730,12 @@ async fn render(
     };
     // Only Settings › Backup needs the backup status; elsewhere a failure
     // to read it leaves its line in the phone list empty.
-    let (backup, backup_summary) = match super::backup::section_context(
-        state,
-        headers,
-        locale,
-        messages.backup_values,
-    )
-    .await
-    {
+    let backup_context = if may(Perm::BackupManage) {
+        super::backup::section_context(state, headers, locale, messages.backup_values).await
+    } else {
+        Ok((Value::from(()), String::new()))
+    };
+    let (backup, backup_summary) = match backup_context {
         Ok(found) => found,
         Err(err) if section != Section::Backup => {
             tracing::warn!(?err, "cannot read the backup status");
@@ -744,7 +749,11 @@ async fn render(
         messages.backup_notice_code.as_deref(),
     )
     .map(|(is_error, text)| context! { is_error => is_error, text => text });
-    let system = system_context(state, locale).await?;
+    let system = if may(Perm::SettingsManage) {
+        system_context(state, locale).await?
+    } else {
+        (Value::from(()), String::new())
+    };
     let summaries = [
         format!("@{}", current.user.username),
         format!("{language} · {color_mode}"),
