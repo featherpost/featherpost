@@ -65,6 +65,14 @@ Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloud
 
 Danh sách biến cấu hình, các lệnh CLI và lộ trình: xem [README.md](README.md). Lệnh mới `fpost theme check <thư mục|zip> [--json] [--strict]` chạy đúng các bước kiểm tra của admin khi tải theme lên (thoát với mã 0 nếu đạt, 1 nếu bị từ chối, 2 nếu sai cú pháp hoặc lỗi đọc file); lệnh này không cần cấu hình hay cơ sở dữ liệu nên chạy được cả trong image Docker.
 
+## Sao lưu và chuyển máy chủ
+
+Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đặt › Backup; đặt `BACKUP_PASSPHRASE` để mã hóa. Nút "Tải bản export (.zip)" ở trang Lưu trữ tải về một bản sao đầy đủ của blog (cần nhập lại mật khẩu).
+
+Để chuyển sang máy chủ mới: cài Featherpost với cùng file `.env` và thư mục dữ liệu trống, chép file `.zip` vào thư mục dữ liệu, rồi chạy `docker compose run --rm -it featherpost fpost restore --file /data/<tên file>` trước khi khởi động blog.
+
+Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
+
 ## Bộ công cụ theme
 
 Muốn tự làm theme? Bộ công cụ theme `fpost-theme` tạo theme mới từ một theme khởi đầu có chú thích, xem trước với bài viết mẫu ngay trong lúc sửa, kiểm tra như admin và đóng gói file zip để tải lên. Đây là một chương trình riêng, cài từ mã nguồn (từ v0.3 sẽ có bản dựng sẵn):
