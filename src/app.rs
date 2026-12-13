@@ -181,8 +181,12 @@ impl AppState {
                 "backup runs left running were marked interrupted"
             );
         }
-        // Working files of a run or an export that was cut off.
-        for dir in [state.cfg.backup_tmp_dir(), state.cfg.export_tmp_dir()] {
+        // Working files of a run, an export or an upload that was cut off.
+        for dir in [
+            state.cfg.backup_tmp_dir(),
+            state.cfg.export_tmp_dir(),
+            state.cfg.upload_tmp_dir(),
+        ] {
             match std::fs::remove_dir_all(&dir) {
                 Ok(()) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}

@@ -115,7 +115,7 @@ async fn list(
         tags => tags,
         ..req.ctx(&path)
     };
-    let html = req.render(state, "index.html", ctx)?;
+    let html = req.render(state, "index.html", ctx).await?;
     Ok(headers::page(req_headers, html))
 }
 

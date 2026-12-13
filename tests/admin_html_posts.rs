@@ -216,6 +216,48 @@ async fn a_single_html_file_becomes_a_post_without_skipped_files() {
 }
 
 #[tokio::test]
+async fn uploads_are_streamed_to_disk_and_removed_afterwards() {
+    // A bundle goes to tmp/upload/ (never whole into memory), and the copy
+    // is gone once the post is made or the upload refused.
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let dir = app.state.cfg.upload_tmp_dir();
+    let left = || {
+        std::fs::read_dir(&dir)
+            .map(|d| d.count())
+            .unwrap_or_default()
+    };
+    let reply = upload(
+        &app,
+        &cookie,
+        "/admin/posts/html/new",
+        "Deck.html",
+        b"<title>Deck</title><p>x</p>",
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
+    assert!(dir.is_dir());
+    assert_eq!(left(), 0);
+    let id: i64 = location(&reply)
+        .trim_start_matches("/admin/posts/")
+        .split('/')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let reply = upload(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/html/versions"),
+        "notes.txt",
+        b"not a page",
+    )
+    .await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+    assert_eq!(left(), 0);
+}
+
+#[tokio::test]
 async fn html_uploads_run_one_at_a_time() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;

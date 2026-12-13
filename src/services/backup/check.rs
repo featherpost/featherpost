@@ -193,18 +193,29 @@ async fn steps(
 }
 
 /// Open the downloaded snapshot read-only; `PRAGMA integrity_check` must
-/// say `ok`. Returns the number of posts.
+/// say `ok`, and its newest migration must be one this binary knows (a
+/// newer schema could not be opened after a restore). Returns the number
+/// of posts.
 pub(super) async fn inspect(path: &Path) -> Result<i64, BackupError> {
-    let (rows, posts) = repo::backups::inspect_snapshot(path)
+    let info = repo::backups::inspect_snapshot(path)
         .await
         .map_err(|e| BackupError::Integrity(format!("the snapshot: {e:#}")))?;
-    if rows != ["ok"] {
+    if info.integrity != ["ok"] {
         return Err(BackupError::Integrity(format!(
             "the snapshot: {}",
-            rows.join("; ")
+            info.integrity.join("; ")
         )));
     }
-    Ok(posts)
+    let known = crate::db::MIGRATOR.iter().map(|m| m.version).max();
+    if let (Some(schema), Some(known)) = (info.schema, known)
+        && schema > known
+    {
+        return Err(BackupError::Integrity(format!(
+            "the snapshot was made by a newer Featherpost (database migration {schema}, \
+             this version knows up to {known}); restore it with that version or a later one"
+        )));
+    }
+    Ok(info.posts)
 }
 
 #[cfg(test)]

@@ -90,7 +90,7 @@ async fn render(
         preview => false,
         ..req.ctx(path)
     };
-    let rendered = req.render(state, "post.html", ctx)?;
+    let rendered = req.render(state, "post.html", ctx).await?;
     Ok(match shown {
         Some(_) => {
             let csp = headers::html_post_csp(&state.cfg, true);
@@ -188,7 +188,7 @@ pub(crate) async fn render_preview(
         preview => true,
         ..req.ctx(&path)
     };
-    Ok((req.render(state, "post.html", ctx)?, framed))
+    Ok((req.render(state, "post.html", ctx).await?, framed))
 }
 
 /// `PostLink` of the contract.

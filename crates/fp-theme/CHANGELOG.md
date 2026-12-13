@@ -13,6 +13,8 @@ published; versions follow semver for the code that depends on it.
   one without, the others none; `SAMPLE_COVER_URL` and
   `SAMPLE_COVER_640_URL` name the sample image. A theme that never reads
   `cover` still passes.
+- `MAX_OUTPUT` (4 MiB): `Theme::render` returns an error for a larger page
+  instead of building it.
 
 ## [0.1.0]
 

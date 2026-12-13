@@ -455,23 +455,18 @@ async fn steps(
     let seq = repo::backups::content_seq(&db.read)
         .await
         .map_err(internal)?;
-    let data_dir = cfg.data_dir.clone();
-    let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
-    #[cfg(test)]
-    if let Some(hook) = tests::AFTER_WALK.take() {
-        hook();
-    }
     let is_new = |f: &WalkedFile| {
         sent.get(&f.path)
             .is_none_or(|s| i64::try_from(f.size).ok() != Some(s.size) || s.mtime_ns != f.mtime_ns)
     };
-    let new_files: Vec<WalkedFile> = walked.iter().filter(|f| is_new(f)).cloned().collect();
-    if kind == RunKind::Scheduled && !new_chain && new_files.is_empty() {
+    if kind == RunKind::Scheduled && !new_chain {
+        let data_dir = cfg.data_dir.clone();
+        let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
         let last_seq: Option<i64> = repo::settings::get(&db.read, LAST_SEQ_KEY)
             .await
             .map_err(internal)?;
         let same_set = walked.len() == sent.len();
-        if last_seq == Some(seq) && same_set {
+        if last_seq == Some(seq) && same_set && !walked.iter().any(is_new) {
             let mut tx = db.write.begin().await.map_err(internal)?;
             repo::settings::set(&mut *tx, LAST_GOOD_AT_KEY, &crate::db::timestamp(now))
                 .await
@@ -482,6 +477,10 @@ async fn steps(
             tx.commit().await.map_err(internal)?;
             return Ok(Done::Skipped);
         }
+    }
+    #[cfg(test)]
+    if let Some(hook) = tests::BEFORE_SNAPSHOT.take() {
+        hook();
     }
 
     // 4. Snapshot: a copy of the database without sessions and delivery
@@ -506,6 +505,18 @@ async fn steps(
     let snapshot_db_size = std::fs::metadata(&raw)?.len();
     let snapshot_file = work.join(format!("{stamp}.db.gz.sealed"));
     seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
+
+    // The files are listed after the snapshot: a file is written before the
+    // row that points to it is committed, so every file a row of the
+    // snapshot points to is in this listing. Files added since are harmless
+    // extras.
+    let data_dir = cfg.data_dir.clone();
+    let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
+    #[cfg(test)]
+    if let Some(hook) = tests::AFTER_WALK.take() {
+        hook();
+    }
+    let new_files: Vec<WalkedFile> = walked.iter().filter(|f| is_new(f)).cloned().collect();
 
     // 5 and 6. New files into packs, each uploaded before the next is built.
     let mut new_packs: Vec<(i64, ObjRef)> = Vec::new();
@@ -762,6 +773,9 @@ pub(super) mod tests {
     thread_local! {
         /// Free disk bytes [`free_bytes`] reports instead of the real ones.
         pub(in crate::services::backup) static FAKE_FREE: Cell<Option<u64>> =
+            const { Cell::new(None) };
+        /// Runs once, after the skip test and before the database snapshot.
+        pub(in crate::services::backup) static BEFORE_SNAPSHOT: Cell<Option<Box<dyn FnOnce()>>> =
             const { Cell::new(None) };
         /// Runs once, after the files are listed and before they are packed.
         pub(in crate::services::backup) static AFTER_WALK: Cell<Option<Box<dyn FnOnce()>>> =
@@ -1279,6 +1293,25 @@ pub(super) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((run.files_new, run.files_dropped), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn file_written_before_the_snapshot_is_in_the_backup() {
+        // An upload commits its row after its file is written; the snapshot
+        // may hold that row, so the file must be in the same backup.
+        let f = Fixture::new().await;
+        base_files(&f);
+        let late = f.state.cfg.data_dir.join("media/ef/late.jpg");
+        BEFORE_SNAPSHOT.set(Some(Box::new(move || {
+            std::fs::create_dir_all(late.parent().unwrap()).unwrap();
+            std::fs::write(late, b"late").unwrap();
+        })));
+        success(&f.run(RunKind::Manual, 0).await);
+        let run = repo::backups::last_success(&f.state.db.read)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((run.files_new, run.files_dropped), (5, 0));
     }
 
     #[tokio::test]

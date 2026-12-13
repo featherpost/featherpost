@@ -145,9 +145,9 @@ const TABLE: &[Row] = &[
     row("GET", "/admin/settings/preferences", "/admin/settings/preferences", Nothing, [SEE, SEE, SEE, SEE]),
     row("POST", "/admin/settings/preferences", "/admin/settings/preferences", Form("locale=en&color_mode=system"), [SEE, SEE, SEE, SEE]),
     row("GET", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Nothing, [SEE, SEE, SEE, SEE]),
-    row("POST", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Form(""), [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Form("current_password=wrong"), [INVALID, INVALID, INVALID, SEE]),
     row("GET", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Nothing, [SEE, SEE, SEE, SEE]),
-    row("POST", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Form(""), [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Form("current_password=wrong"), [INVALID, INVALID, INVALID, SEE]),
     // Posts: the administrator's, so an author meets the ownership check.
     row("GET", "/admin/posts", "/admin/posts", Nothing, [OK, OK, OK, SEE]),
     row("POST", "/admin/posts", "/admin/posts", Form("title=New&content_json=&action=save"), [SEE, SEE, SEE, SEE]),

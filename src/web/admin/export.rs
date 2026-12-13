@@ -91,8 +91,13 @@ async fn download(
         )
         .await;
     }
-    let checked =
-        services::users::verify_password(&state.db, current.user.id, &form.current_password).await;
+    let checked = services::users::verify_password(
+        &state.db,
+        current.user.id,
+        &form.current_password,
+        "account.export_password_failed",
+    )
+    .await;
     if !matches!(checked, Err(ServiceError::InvalidCredentials)) {
         state.limiter.succeed(&keys);
     }

@@ -21,7 +21,7 @@ Goals: small memory footprint, no external database, safe defaults, no telemetry
 ## Quick start (local, for trying it out)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.1
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.3
 # open http://localhost:3000 and http://localhost:3000/admin
 ```
 
@@ -96,11 +96,13 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
 | `TELEGRAM_BOT_TOKEN` | none | Bot token for Telegram alerts (from @BotFather) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | Your Google OAuth client, used for Google sign-in and invites and for the Google Drive backup destination; set both or neither (see [Google sign-in and Drive](#google-sign-in-and-drive)) |
-| `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with any of them missing it is off |
+| `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with some but not all of them set, startup stops and names the missing ones |
 | `BACKUP_S3_BUCKET` / `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | none | Bucket and credentials of the S3 destination |
 | `BACKUP_S3_REGION` | `us-east-1` | Signing region of the S3 destination (`auto` for Cloudflare R2) |
 | `BACKUP_S3_PREFIX` | `featherpost/` | Key prefix inside the bucket; a `/` is added at the end if missing |
 | `BACKUP_PASSPHRASE` | none | Encrypts backups; at least 12 characters. Keep a copy: without it a backup cannot be restored |
+
+Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup.
 
 ## CLI
 
@@ -121,7 +123,7 @@ In Docker: `docker compose exec featherpost fpost create-admin --username you`, 
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
-`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
+`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.3 theme check /theme`.
 
 ## Google sign-in and Drive
 
@@ -157,9 +159,9 @@ All the variables are in the [configuration table](#configuration); they are rea
 **Restore on a new machine.** Install Featherpost as usual with the same `.env` (the backup variables and, if used, `BACKUP_PASSPHRASE`), an empty data folder, and do not start the blog yet. Then:
 
 ```bash
-docker compose run --rm -it featherpost fpost restore --list      # see the backups
-docker compose run --rm -it featherpost fpost restore --check      # optional: verify without restoring
-docker compose run --rm -it featherpost fpost restore             # restore the newest backup
+docker compose run --rm -it featherpost restore --list      # see the backups
+docker compose run --rm -it featherpost restore --check      # optional: verify without restoring
+docker compose run --rm -it featherpost restore             # restore the newest backup
 docker compose up -d
 ```
 
@@ -189,11 +191,43 @@ To keep a copy yourself, or to move the blog without a Google Drive or S3 destin
 3. Restore from it, then start:
 
 ```bash
-docker compose run --rm -it featherpost fpost restore --file /data/featherpost-<stamp>.zip
+docker compose run --rm -it featherpost restore --file /data/featherpost-<stamp>.zip
 docker compose up -d
 ```
 
-Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once.
+Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once. The container runs as uid 65532, so the file must be readable by it (`sudo chown 65532:65532 /srv/featherpost/data/featherpost-<stamp>.zip`); delete it from the data folder once the blog is back, since an unencrypted copy holds password hashes.
+
+## Upgrade and roll back
+
+Pin a version in `.env` (`FEATHERPOST_VERSION=0.3`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. `0.3` follows the bug-fix releases `0.3.x`; a new minor version (`0.4`) can change the database.
+
+**Upgrade.**
+
+1. Read the [changelog](CHANGELOG.md) for the versions in between, and note the version you run now (`curl -s https://<admin host>/healthz` shows it).
+2. Set the new `FEATHERPOST_VERSION` in `.env`, then:
+
+```bash
+docker compose pull featherpost
+docker compose up -d
+docker compose logs -f featherpost     # wait for "listening"; Ctrl-C to stop following
+```
+
+When the new version changes the database, it first saves a copy of the old one as `backups/pre-migrate-<from>-to-<to>-<time>.db` in the data folder. An older image cannot open a database a newer one has changed: it stops with "database migration failed". To go back, use that copy.
+
+**Roll back** (changes made since the upgrade are lost; files added since stay on disk and are harmless):
+
+```bash
+docker compose stop featherpost
+cd /srv/featherpost/data                          # your DATA_PATH
+ls backups/pre-migrate-*                          # the newest is the one the upgrade made
+sudo mkdir failed-upgrade && sudo mv featherpost.db featherpost.db-wal featherpost.db-shm failed-upgrade/ 2>/dev/null
+sudo cp backups/pre-migrate-<from>-to-<to>-<time>.db featherpost.db
+sudo chown 65532:65532 featherpost.db
+# set FEATHERPOST_VERSION back to the version you noted, then:
+docker compose up -d
+```
+
+If the pre-migrate copy is missing or damaged, restore the last backup made before the upgrade with the old version (`restore --list`, then `restore --snapshot <stamp> --force`; see [Backups](#backups)). A backup made by a newer version is refused by an older one. Delete old `pre-migrate-*` copies once the new version has run well for a while: each is a full copy of the database.
 
 ## Theme kit
 

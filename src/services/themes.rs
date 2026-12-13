@@ -322,11 +322,14 @@ pub async fn install(
     let zip = Bytes::copy_from_slice(zip);
     let (checked, permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
-        (check_zip(&zip), permit)
+        // Unpacking (up to 50 MiB in memory) and the sample renders take
+        // the image work slot, so they never add to an image decode's peak.
+        let checked = staging::image_work_permit_blocking().map(|_work| check_zip(&zip));
+        (checked, permit)
     })
     .await
     .map_err(internal)?;
-    let checked = checked.map_err(zip_refused)?;
+    let checked = checked?.map_err(zip_refused)?;
     let warnings = fp_theme::report::upload_warnings(&checked);
     let (name, version) = (checked.theme.name(), checked.theme.version());
     if repo::themes::find(&parts.db.read, name, version)

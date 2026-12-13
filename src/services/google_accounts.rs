@@ -12,7 +12,7 @@ use crate::repo::{
 };
 use crate::services::auth::{self, NewSession};
 use crate::services::google::IdClaims;
-use crate::services::{ServiceError, access, accounts};
+use crate::services::{ServiceError, access, accounts, notifications};
 
 const PROVIDER: &str = "google";
 
@@ -113,9 +113,30 @@ pub async fn link(
         &json!({}),
     )
     .await?;
+    // A Google link signs in without the password and outlives a password
+    // change: administrators (and the account itself) hear of each new one.
+    let params = json!({ "email": claims.email, "username": actor.username });
+    let none = notifications::Channels::default();
+    let warning = notifications::Severity::Warning;
+    notifications::raise(&mut tx, LINKED_KIND, warning, &params, None, false, &none).await?;
+    if access::require_admin(actor).is_err() {
+        notifications::raise(
+            &mut tx,
+            LINKED_KIND,
+            warning,
+            &params,
+            Some(actor.id),
+            false,
+            &none,
+        )
+        .await?;
+    }
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
+
+/// The notification raised when a Google account is linked.
+pub const LINKED_KIND: &str = "account.google_linked";
 
 /// Remove `actor`'s own Google link; their sessions stay. `NotFound` when
 /// nothing is linked.

@@ -163,6 +163,26 @@ async fn concurrent_installs_of_one_version_install_once() {
 }
 
 #[tokio::test]
+async fn install_waits_while_an_image_is_decoded() {
+    // Unpacking a theme holds up to 50 MiB: it never runs alongside an
+    // image decode, which has its own large peak.
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let zip = theme_zip("paper", "1.0.0");
+    let parts = app.state.theme_parts();
+    let decoding = staging::image_work_permit().await;
+    let install = themes::install(&parts, &user, &zip, staging::upload_permit().await);
+    tokio::pin!(install);
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(300), &mut install).await;
+    assert!(
+        waited.is_err(),
+        "the install did not wait for the image slot"
+    );
+    drop(decoding);
+    install.await.unwrap();
+}
+
+#[tokio::test]
 async fn broken_themes_are_refused_and_nothing_is_kept() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;

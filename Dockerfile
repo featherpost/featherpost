@@ -25,7 +25,7 @@ RUN cargo chef cook --release --recipe-path recipe.json -p featherpost
 COPY . .
 COPY --from=web /web/dist web/dist
 RUN cargo build --release --locked -p featherpost --bin fpost \
-    && mkdir -p /out/data \
+    && mkdir -p /out/data/tmp \
     && cp target/release/fpost /out/fpost
 
 # ---- 3. Runtime: distroless, no shell, runs as non-root (uid 65532) ----
@@ -40,11 +40,15 @@ COPY --from=builder --chown=65532:65532 /out/data /data
 
 # Two glibc malloc arenas: each blocking thread would otherwise keep its own
 # arena, and the image decode peaks then vary by tens of MiB between runs.
+# SQLite's temporary files (a VACUUM of a backup copy needs about the size of
+# the database) go to the data disk: the compose files mount /tmp as tmpfs,
+# which would count them against the container's memory limit.
 ENV DATA_DIR=/data \
     BIND_ADDR=0.0.0.0:3000 \
     LOG_FORMAT=json \
     DEPLOY_MODE=local \
-    MALLOC_ARENA_MAX=2
+    MALLOC_ARENA_MAX=2 \
+    SQLITE_TMPDIR=/data/tmp
 
 EXPOSE 3000
 VOLUME ["/data"]
