@@ -40,6 +40,8 @@ mod post_revisions;
 mod post_trash;
 mod posts;
 mod settings;
+mod settings_account;
+mod settings_admin;
 mod setup;
 mod storage;
 mod themes;
