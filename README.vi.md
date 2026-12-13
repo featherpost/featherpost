@@ -119,7 +119,7 @@ Refresh token của Drive được lưu trong `DATA_DIR/secrets/drive.json` (ch�
 
 Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đặt › Backup; đặt `BACKUP_PASSPHRASE` để mã hóa. Nút "Tải bản export (.zip)" ở trang Lưu trữ tải về một bản sao đầy đủ của blog (cần nhập lại mật khẩu).
 
-Để chuyển sang máy chủ mới: cài Featherpost với cùng file `.env` và thư mục dữ liệu trống, chép file `.zip` vào thư mục dữ liệu, rồi chạy `docker compose run --rm -it featherpost fpost restore --file /data/<tên file>` trước khi khởi động blog.
+Để chuyển sang máy chủ mới: cài Featherpost với cùng file `.env` và thư mục dữ liệu trống, chép file `.zip` vào thư mục dữ liệu, rồi chạy `docker compose run --rm -it featherpost restore --file /data/<tên file>` trước khi khởi động blog.
 
 Cách tạo client Google (dùng chung cho đăng nhập và Drive): xem [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 

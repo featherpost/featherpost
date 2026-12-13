@@ -210,3 +210,13 @@ rm -rf "$THEME_TMP"
 THEME_TMP=
 
 echo "theme check OK"
+
+# The documented restore commands (`docker compose run … featherpost restore …`)
+# pass the subcommand straight to the image's `fpost` entrypoint.
+echo "== restore cli =="
+if [ "$TARGET" = "--image" ]; then
+    docker run --rm "$VALUE" restore --help >/dev/null
+else
+    "$VALUE" restore --help >/dev/null
+fi
+echo "ok   [restore] restore --help"

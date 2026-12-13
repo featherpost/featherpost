@@ -157,9 +157,9 @@ All the variables are in the [configuration table](#configuration); they are rea
 **Restore on a new machine.** Install Featherpost as usual with the same `.env` (the backup variables and, if used, `BACKUP_PASSPHRASE`), an empty data folder, and do not start the blog yet. Then:
 
 ```bash
-docker compose run --rm -it featherpost fpost restore --list      # see the backups
-docker compose run --rm -it featherpost fpost restore --check      # optional: verify without restoring
-docker compose run --rm -it featherpost fpost restore             # restore the newest backup
+docker compose run --rm -it featherpost restore --list      # see the backups
+docker compose run --rm -it featherpost restore --check      # optional: verify without restoring
+docker compose run --rm -it featherpost restore             # restore the newest backup
 docker compose up -d
 ```
 
@@ -189,7 +189,7 @@ To keep a copy yourself, or to move the blog without a Google Drive or S3 destin
 3. Restore from it, then start:
 
 ```bash
-docker compose run --rm -it featherpost fpost restore --file /data/featherpost-<stamp>.zip
+docker compose run --rm -it featherpost restore --file /data/featherpost-<stamp>.zip
 docker compose up -d
 ```
 
