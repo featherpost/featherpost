@@ -269,6 +269,32 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     })
 }
 
+/// Read only the disk, keeping the parts and orphans of the last full
+/// [`measure`] (their `other` follows the new disk use): the folder walks
+/// are what costs, the disk read is one system call.
+pub async fn measure_disk(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
+    let disk = read_disk(parts).context("cannot read the data disk")?;
+    let previous = cached(parts).await;
+    let (found, orphans) = previous.map_or((None, None), |snap| (snap.parts, snap.orphans));
+    let found = found.map(|mut found| {
+        let sum = found
+            .images
+            .saturating_add(found.html)
+            .saturating_add(found.trash)
+            .saturating_add(found.revisions)
+            .saturating_add(found.database);
+        found.other = disk.used.saturating_sub(sum);
+        found
+    });
+    Ok(Snapshot {
+        disk,
+        level: level(&disk),
+        parts: found,
+        orphans,
+        measured_at: jiff::Timestamp::now().to_string(),
+    })
+}
+
 /// The file parts (`revisions` and `other` left at 0).
 fn walk_parts(
     media_dir: &Path,

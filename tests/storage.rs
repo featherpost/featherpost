@@ -103,6 +103,40 @@ async fn tick_reads_the_probe_and_sets_the_level() {
 }
 
 #[tokio::test]
+async fn a_disk_read_keeps_the_last_walk() {
+    let app = common::app_with(&[]).await;
+    probe(&app, 1000 * GB, 900 * GB);
+    let (path, _) = media_path('a');
+    write_file(&app.state.cfg.media_dir().join(&path), 12_345);
+    let walked = jobs::storage::tick(&app.state).await.unwrap();
+    let before = walked.parts.unwrap();
+
+    // A new file and a fuller disk: the disk read sees the disk, not the file.
+    let (other, _) = media_path('b');
+    write_file(&app.state.cfg.media_dir().join(&other), 1_000);
+    probe(&app, 1000 * GB, 80 * GB);
+    let parts = app.state.storage_parts();
+    let snap = featherpost::services::storage::measure_disk(&parts)
+        .await
+        .unwrap();
+    assert_eq!(snap.level, Level::Critical);
+    assert_eq!(snap.disk.used, 920 * GB);
+    let kept = snap.parts.unwrap();
+    assert_eq!(kept.images, before.images);
+    assert_eq!(kept.other, before.other + 820 * GB);
+    assert_eq!(snap.orphans, walked.orphans);
+
+    // With no walk yet, there are no parts to keep.
+    let fresh = common::app_with(&[]).await;
+    probe(&fresh, 1000 * GB, 900 * GB);
+    let parts = fresh.state.storage_parts();
+    let snap = featherpost::services::storage::measure_disk(&parts)
+        .await
+        .unwrap();
+    assert!(snap.parts.is_none());
+}
+
+#[tokio::test]
 async fn a_media_file_counts_in_images() {
     let app = common::app_with(&[]).await;
     probe(&app, 1000 * GB, 900 * GB);
