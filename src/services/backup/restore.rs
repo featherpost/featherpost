@@ -658,6 +658,27 @@ fn in_the_way(cfg: &Config) -> io::Result<Vec<PathBuf>> {
     Ok(found)
 }
 
+/// The first of `paths` on another file system than `data_dir`, where the
+/// moved-aside folder is made (a rename cannot cross file systems).
+fn on_another_device(paths: &[PathBuf], data_dir: &Path) -> io::Result<Option<PathBuf>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if paths.is_empty() {
+            return Ok(None);
+        }
+        let home = fs::metadata(data_dir)?.dev();
+        for path in paths {
+            if fs::symlink_metadata(path)?.dev() != home {
+                return Ok(Some(path.clone()));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (paths, data_dir); // Only Unix is supported for serving.
+    Ok(None)
+}
+
 /// A new `pre-restore-<stamp>/` folder in the data folder, for the data a
 /// `--force` restore moves aside (by rename: nothing is copied or deleted).
 fn aside_dir(data_dir: &Path, now: Timestamp) -> Result<PathBuf, BackupError> {
@@ -742,6 +763,16 @@ async fn restore_into(
     let in_way = in_the_way(cfg)?;
     if !opts.force {
         refusal(&in_way)?;
+    }
+    // Checked before anything is downloaded: a rename to another file
+    // system fails half-way through the moves.
+    if let Some(path) = on_another_device(&in_way, &cfg.data_dir)? {
+        return Err(BackupError::Io(format!(
+            "{} is on another disk than {}, so it cannot be moved aside; \
+             move it away (or put DATABASE_PATH inside DATA_DIR) and restore again",
+            path.display(),
+            cfg.data_dir.display()
+        )));
     }
 
     let scratch = Scratch::at(cfg.tmp_dir().join("restore"))?;
@@ -1208,6 +1239,24 @@ fn fail_point(at: &str) -> Result<(), BackupError> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn files_on_the_data_disk_can_be_moved_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("blog.db");
+        fs::write(&db, b"x").unwrap();
+        assert_eq!(on_another_device(&[db], dir.path()).unwrap(), None);
+        assert_eq!(on_another_device(&[], Path::new("/missing")).unwrap(), None);
+        #[cfg(target_os = "linux")]
+        {
+            // /proc is always its own file system.
+            let other = PathBuf::from("/proc/self");
+            assert_eq!(
+                on_another_device(std::slice::from_ref(&other), dir.path()).unwrap(),
+                Some(other)
+            );
+        }
+    }
     use std::io::Write as _;
 
     use super::*;
