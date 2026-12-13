@@ -47,6 +47,7 @@ mod settings_admin;
 mod setup;
 mod storage;
 mod themes;
+mod user_links;
 mod users;
 
 pub(crate) use posts::public_base;
