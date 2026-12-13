@@ -19,6 +19,7 @@ pub mod import;
 pub mod library;
 pub mod media;
 pub(crate) mod media_html;
+pub mod metrics;
 pub mod notifications;
 pub mod posts;
 pub mod search;

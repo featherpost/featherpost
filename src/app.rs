@@ -486,6 +486,7 @@ pub fn router(state: AppState) -> Router {
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(web::metrics::count_responses))
         // Outermost: the id exists before the request's span is made.
         .layer(axum::middleware::from_fn(request_id))
 }

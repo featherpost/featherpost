@@ -564,6 +564,16 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     if let Some(warning) = cfg.exposure_warning() {
         tracing::warn!("{warning}");
     }
+    let metrics_listener = match cfg.metrics_addr {
+        Some(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr)
+                .await
+                .with_context(|| format!("cannot listen on METRICS_ADDR {addr}"))?;
+            tracing::info!(%addr, "metrics listening on /metrics");
+            Some(listener)
+        }
+        None => None,
+    };
 
     let state = AppState::start(cfg, database.clone()).await?;
     tokio::task::spawn_blocking(featherpost::security::passwords::warm_up)
@@ -600,6 +610,20 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
     let mut stopping = stop_rx.clone();
+    let metrics = metrics_listener.map(|listener| {
+        let mut stop = stop_rx.clone();
+        let router = featherpost::web::metrics::router(state.clone());
+        tokio::spawn(async move {
+            let served = axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    let _ = stop.wait_for(|stop| *stop).await;
+                })
+                .await;
+            if let Err(err) = served {
+                tracing::error!(error = %err, "metrics listener stopped");
+            }
+        })
+    });
     let maintenance =
         featherpost::jobs::maintenance::spawn(database.clone(), dirs, state.clone(), stop_rx);
     // The jobs get the stop signal with the server, not after its
@@ -651,6 +675,9 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         ("media job", media_jobs),
         ("backup job", backup_job),
     ];
+    let jobs = jobs
+        .into_iter()
+        .chain(metrics.map(|m| ("metrics listener", m)));
     for (name, job) in jobs {
         if tokio::time::timeout_at(deadline, job).await.is_err() {
             tracing::warn!(

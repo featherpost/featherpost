@@ -193,6 +193,14 @@ pub async fn delete_older_than(db: impl SqliteExecutor<'_>, cutoff: &str) -> any
     Ok(done.rows_affected())
 }
 
+/// How many email and Telegram deliveries are still waiting to be sent.
+pub async fn pending_deliveries(db: impl SqliteExecutor<'_>) -> anyhow::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM notification_deliveries WHERE status = 'pending'")
+        .fetch_one(db)
+        .await
+        .context("cannot count the pending deliveries")
+}
+
 /// A pending delivery that is due, with its notification.
 #[derive(Debug, sqlx::FromRow)]
 pub struct DueDelivery {

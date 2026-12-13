@@ -192,6 +192,14 @@ pub async fn finish_exhausted(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Resu
     Ok(done.rows_affected())
 }
 
+/// How many images still wait for the media job (variants or cleaning).
+pub async fn pending_count(db: impl sqlx::SqliteExecutor<'_>) -> anyhow::Result<i64> {
+    sqlx::query_scalar("SELECT COUNT(*) FROM media WHERE variants IS NULL OR clean = 0")
+        .fetch_one(db)
+        .await
+        .context("cannot count pending media")
+}
+
 /// The statement of [`finish_exhausted`]. The `variants IS NULL OR
 /// clean = 0` term repeats the `media_pending` index's condition word for
 /// word, so SQLite reads that (small) index instead of every row.

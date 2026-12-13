@@ -84,6 +84,8 @@ pub struct Config {
     pub admin_host: Option<String>,
     pub pages_host: Option<String>,
     pub bind_addr: SocketAddr,
+    /// Where `/metrics` listens (`METRICS_ADDR`); off when unset.
+    pub metrics_addr: Option<SocketAddr>,
     pub data_dir: PathBuf,
     pub database_path: PathBuf,
     pub worker_threads: usize,
@@ -360,6 +362,13 @@ impl Config {
             .unwrap_or_else(|| "0.0.0.0:3000".to_string())
             .parse()
             .context("invalid BIND_ADDR")?;
+        let metrics_addr = non_empty("METRICS_ADDR")
+            .map(|addr| addr.parse::<SocketAddr>())
+            .transpose()
+            .context("invalid METRICS_ADDR")?;
+        if metrics_addr.is_some_and(|addr| addr == bind_addr) {
+            anyhow::bail!("METRICS_ADDR must differ from BIND_ADDR");
+        }
 
         let data_dir = PathBuf::from(non_empty("DATA_DIR").unwrap_or_else(|| "./data".to_string()));
         let database_path = non_empty("DATABASE_PATH")
@@ -412,6 +421,7 @@ impl Config {
             admin_host,
             pages_host,
             bind_addr,
+            metrics_addr,
             data_dir,
             database_path,
             worker_threads,
@@ -574,6 +584,24 @@ mod tests {
         ("ADMIN_HOST", "admin.example.com"),
         ("PAGES_HOST", "pages.example.com"),
     ];
+
+    #[test]
+    fn metrics_addr_is_optional_and_apart_from_bind_addr() {
+        let with = |extra: &[(&str, &str)]| {
+            let mut vars = vec![("BIND_ADDR", "127.0.0.1:3000")];
+            vars.extend_from_slice(extra);
+            cfg(&vars)
+        };
+        assert_eq!(with(&[]).unwrap().metrics_addr, None);
+        assert_eq!(
+            with(&[("METRICS_ADDR", "127.0.0.1:9100")])
+                .unwrap()
+                .metrics_addr,
+            Some("127.0.0.1:9100".parse().unwrap())
+        );
+        assert!(with(&[("METRICS_ADDR", "127.0.0.1:3000")]).is_err());
+        assert!(with(&[("METRICS_ADDR", "nope")]).is_err());
+    }
 
     #[test]
     fn local_mode_on_every_address_is_warned() {

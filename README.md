@@ -88,6 +88,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
 | `WORKER_THREADS` | `2` | Async worker threads |
+| `METRICS_ADDR` | none | Serve `/metrics` (Prometheus text) on this address only, for example `127.0.0.1:9100`; off when unset. Never on the blog's hosts and without a session, so keep it off the internet |
 | `MEDIA_DECODE_BUDGET_MIB` | `180` | Memory (MiB, 64 to 4096) the pixels of one image may take while its smaller sizes are made. The default fits a 256 MiB container; use about 300 for 512 MiB. Pictures over 40 MP get no smaller sizes whatever the value |
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter; add `tower_http=debug` for one line per request. Each request's log lines carry the id it answers with in `X-Request-Id` |

@@ -8,6 +8,7 @@ pub(crate) mod fonts;
 pub mod frame;
 pub mod health;
 pub mod media;
+pub mod metrics;
 pub(crate) mod middleware;
 pub mod pages;
 pub mod preview;
