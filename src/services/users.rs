@@ -144,14 +144,26 @@ pub async fn set_preferences(
     Ok(())
 }
 
+/// What `create-admin` did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdminOutcome {
+    /// The first account, an administrator.
+    Created,
+    /// An existing account's password was reset and its sessions ended.
+    /// Its role and lock stay as they were (an administrator changes them
+    /// in Members; one active administrator always remains): `role` and
+    /// `disabled` say what the account still is.
+    Reset { role: String, disabled: bool },
+}
+
 /// For the `create-admin` CLI: create the account, or reset its password
-/// and sign out all its sessions. Returns `true` when created.
+/// and sign out all its sessions.
 pub async fn create_or_reset_admin(
     db: &Db,
     username: &str,
     display_name: &str,
     password: &str,
-) -> Result<bool, ServiceError> {
+) -> Result<AdminOutcome, ServiceError> {
     let username = valid_username(username)?;
     let display_name = valid_text(display_name, 80, "error.display_name")?;
     passwords::check_policy(password).map_err(ServiceError::Password)?;
@@ -170,7 +182,10 @@ pub async fn create_or_reset_admin(
                 &json!({}),
             )
             .await?;
-            false
+            AdminOutcome::Reset {
+                role: user.role.clone(),
+                disabled: user.disabled_at.is_some(),
+            }
         }
         None => {
             // A mistyped name must not quietly create a second account;
@@ -187,7 +202,7 @@ pub async fn create_or_reset_admin(
                 &json!({}),
             )
             .await?;
-            true
+            AdminOutcome::Created
         }
     };
     tx.commit().await.map_err(anyhow::Error::from)?;
@@ -318,8 +333,15 @@ mod tests {
         let typo = create_or_reset_admin(&db, "roots", "Root", NEW).await;
         assert!(matches!(typo, Err(ServiceError::OtherAdminExists(ref e)) if e == "root"));
         assert_eq!(crate::repo::users::count(&db.read).await.unwrap(), 2);
-        // An existing account of any role can still have its password reset.
-        assert!(!create_or_reset_admin(&db, "lan", "Lan", NEW).await.unwrap());
+        // An existing account of any role can still have its password
+        // reset; the outcome says it is still an author.
+        assert_eq!(
+            create_or_reset_admin(&db, "lan", "Lan", NEW).await.unwrap(),
+            AdminOutcome::Reset {
+                role: "author".into(),
+                disabled: false
+            }
+        );
         let lan = crate::repo::users::find_by_username(&db.read, "lan")
             .await
             .unwrap()
@@ -357,16 +379,21 @@ mod tests {
     #[tokio::test]
     async fn create_or_reset_admin_resets_existing() {
         let (_dir, db) = test_db().await;
-        assert!(
+        assert_eq!(
             create_or_reset_admin(&db, "a@b.test", "A", PW)
                 .await
-                .unwrap()
+                .unwrap(),
+            AdminOutcome::Created
         );
         let s = auth::sign_in(&db, "a@b.test", PW, None).await.unwrap();
-        assert!(
-            !create_or_reset_admin(&db, "A@B.test", "A", NEW)
+        assert_eq!(
+            create_or_reset_admin(&db, "A@B.test", "A", NEW)
                 .await
-                .unwrap()
+                .unwrap(),
+            AdminOutcome::Reset {
+                role: "admin".into(),
+                disabled: false
+            }
         );
         assert!(auth::current_user(&db, &s.token).await.unwrap().is_none());
         assert!(auth::sign_in(&db, "a@b.test", NEW, None).await.is_ok());

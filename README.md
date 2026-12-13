@@ -112,8 +112,9 @@ fpost migrate       # apply database migrations and exit
 fpost healthcheck   # exit 0 if the local server is healthy (used by Docker)
 fpost create-admin --username you [--name "Your name"]
                     # create the first account (an administrator), or reset the password
-                    # of an existing account and sign out its sessions; reads the
-                    # password from stdin. More people join through invite links (Members)
+                    # of an existing account and sign out its sessions (its role and lock
+                    # stay; the command says so); reads the password from stdin. More people
+                    # join through invite links (Members)
 fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
 fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
                     # restore the blog from a backup or a downloaded copy (see Backups); exit 0 done, 1 refused or failed

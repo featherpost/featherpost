@@ -34,7 +34,10 @@ fn create_admin_then_reset() {
 
     let second = create_admin(dir.path(), "another long passphrase\n");
     assert!(second.status.success());
-    assert!(String::from_utf8_lossy(&second.stdout).contains("Password reset"));
+    let said = String::from_utf8_lossy(&second.stdout);
+    assert!(said.contains("Password reset"));
+    // Still an active administrator: nothing more to say.
+    assert!(!said.contains("Note:"), "{said}");
 }
 
 #[test]

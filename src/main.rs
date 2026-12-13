@@ -492,8 +492,13 @@ async fn create_admin(database: &db::Db, username: &str, name: Option<&str>) -> 
     let password = password.trim_end_matches(['\r', '\n']);
     let name = name.unwrap_or_else(|| username.trim().split('@').next().unwrap_or_default());
     match services::users::create_or_reset_admin(database, username, name, password).await {
-        Ok(true) => println!("Administrator created."),
-        Ok(false) => println!("Password reset; all sessions of this account were signed out."),
+        Ok(services::users::AdminOutcome::Created) => println!("Administrator created."),
+        Ok(services::users::AdminOutcome::Reset { role, disabled }) => {
+            println!("Password reset; all sessions of this account were signed out.");
+            for line in reset_notes(&role, disabled) {
+                println!("{line}");
+            }
+        }
         Err(ServiceError::Password(problem)) => bail!("{}", password_message(problem)),
         Err(ServiceError::InvalidInput(key)) => bail!("{}", input_message(key)),
         Err(ServiceError::OtherAdminExists(existing)) => bail!(
@@ -518,6 +523,24 @@ fn input_message(key: &str) -> &'static str {
         "error.display_name" => "enter a name of up to 80 characters",
         _ => "invalid input",
     }
+}
+
+/// What `create-admin` did not change on an existing account: it resets
+/// the password only, so an author stays an author and a locked account
+/// stays locked.
+fn reset_notes(role: &str, disabled: bool) -> Vec<String> {
+    let mut notes = Vec::new();
+    if role != "admin" {
+        notes.push(format!(
+            "Note: this account is still an {role}, not an administrator; an administrator can change its role in Members (Thành viên)."
+        ));
+    }
+    if disabled {
+        notes.push(
+            "Note: this account is locked and cannot sign in; an administrator can unlock it in Members (Thành viên).".to_string(),
+        );
+    }
+    notes
 }
 
 async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
@@ -714,6 +737,16 @@ where
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn create_admin_says_what_a_reset_left_unchanged() {
+        assert!(reset_notes("admin", false).is_empty());
+        let notes = reset_notes("author", true);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].contains("still an author"), "{notes:?}");
+        assert!(notes[1].contains("locked"), "{notes:?}");
+        assert!(reset_notes("editor", false)[0].contains("still an editor"));
+    }
 
     #[derive(Clone, Default)]
     struct Captured(Arc<Mutex<Vec<u8>>>);
