@@ -497,6 +497,12 @@ impl Config {
         self.tmp_dir().join("export")
     }
 
+    /// Uploads streamed to disk before they are unpacked (HTML posts);
+    /// emptied at start-up.
+    pub fn upload_tmp_dir(&self) -> PathBuf {
+        self.tmp_dir().join("upload")
+    }
+
     /// Decide which site a request host belongs to.
     pub fn classify(&self, host: Option<&str>) -> Site {
         let host = host.map(normalize_host);

@@ -8,7 +8,6 @@ use axum::Extension;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
-use bytes::Bytes;
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
@@ -24,7 +23,9 @@ use crate::services::{ServiceError, access};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
-use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, HtmlUpload, PathParams};
+use crate::web::extract::{
+    CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, HtmlUpload, PathParams, Saved,
+};
 
 /// Request body limit of an HTML upload: past [`HTML_ZIP_MAX`] the file is
 /// refused, but the rest of the body is read and dropped up to this limit
@@ -98,7 +99,7 @@ pub(crate) async fn create(
     Extension(current): Extension<CurrentUser>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    mut upload: CsrfUpload<HtmlUpload>,
+    mut upload: CsrfUploadToFile<HtmlUpload>,
 ) -> Result<Response, AppError> {
     // The service refuses too; this also keeps the form page from showing.
     access::require(&current.user, Perm::HtmlPostUpload)?;
@@ -113,13 +114,13 @@ pub(crate) async fn create(
         return render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error), true).await;
     }
     let permit = upload.take_permit().await;
-    let error = match upload.bytes {
+    let error = match save_upload(&state, &mut upload).await? {
         Err(key) => message(ctx.locale(), key, None),
-        Ok(bytes) => {
-            let bytes = Bytes::from(bytes);
+        Ok(file) => {
             let parts = state.html_parts();
-            match html_posts::create(&parts, &current.user, &upload.name, bytes, permit).await {
-                Ok(id) => return Ok(to_page(id, "?saved=created")),
+            let (user, name, path) = (&current.user, &file.name, &file.path);
+            match html_posts::create_from_path(&parts, user, permit, name, path, None, None).await {
+                Ok((id, _permit)) => return Ok(to_page(id, "?saved=created")),
                 Err(ServiceError::Refused { key, detail }) => {
                     message(ctx.locale(), key, detail.as_deref())
                 }
@@ -243,7 +244,7 @@ pub(crate) async fn upload_version(
     PathParams(id): PathParams<i64>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    mut upload: CsrfUpload<HtmlUpload>,
+    mut upload: CsrfUploadToFile<HtmlUpload>,
 ) -> Result<Response, AppError> {
     let ctx = Ctx {
         state: &state,
@@ -258,14 +259,14 @@ pub(crate) async fn upload_version(
         return render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await;
     }
     let permit = upload.take_permit().await;
-    let error = match upload.bytes {
+    let error = match save_upload(&state, &mut upload).await? {
         Err(key) => message(ctx.locale(), key, None),
-        Ok(bytes) => match html_posts::add_version(
+        Ok(file) => match html_posts::add_version_from_path(
             &state.html_parts(),
             &current.user,
             id,
-            &upload.name,
-            Bytes::from(bytes),
+            &file.name,
+            &file.path,
             permit,
         )
         .await
@@ -281,6 +282,50 @@ pub(crate) async fn upload_version(
     let mut view = View::stored(html_posts::get(&state.db, &current.user, id).await?);
     view.version_error = Some(error);
     render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await
+}
+
+/// An upload streamed to `tmp/upload/`, removed once handled.
+struct TempUpload {
+    /// The file name the browser sent.
+    name: String,
+    path: std::path::PathBuf,
+}
+
+impl Drop for TempUpload {
+    fn drop(&mut self) {
+        // Unpacked or refused by now: the copy is not needed. A file left
+        // by a failed removal goes at the next start-up.
+        if let Err(err) = std::fs::remove_file(&self.path) {
+            tracing::warn!(%err, path = %self.path.display(), "cannot remove an upload");
+        }
+    }
+}
+
+/// Stream the upload to a new file under `tmp/upload/`, so a 100 MiB
+/// bundle is never held in memory: the file, or the catalog key of the
+/// refusal (none, empty, too large, a second file).
+async fn save_upload(
+    state: &AppState,
+    upload: &mut CsrfUploadToFile<HtmlUpload>,
+) -> Result<Result<TempUpload, &'static str>, AppError> {
+    let dir = state.cfg.upload_tmp_dir();
+    let saved = upload
+        .save(async |_name: &str| -> Result<_, std::io::Error> {
+            tokio::fs::create_dir_all(&dir).await?;
+            let name = format!("html-{}", crate::security::tokens::random_hex());
+            Ok((dir.join(name), ()))
+        })
+        .await;
+    match saved {
+        Saved::Done { file, .. } => Ok(Ok(TempUpload {
+            name: file.name,
+            path: file.path,
+        })),
+        Saved::Refused { key } | Saved::Failed { key, .. } => Ok(Err(key)),
+        Saved::Rejected(error) | Saved::Broken { error, .. } => {
+            Err(AppError::Internal(anyhow::Error::from(error)))
+        }
+    }
 }
 
 /// `POST /admin/posts/{id}/html/versions/{version}/current`: switch back to

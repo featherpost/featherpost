@@ -621,9 +621,9 @@ struct Staged {
 
 /// Where an upload's bytes are.
 enum Source {
-    /// In memory (the HTML post upload routes).
+    /// In memory (tests and callers holding the bytes).
     Bytes(Bytes),
-    /// In a file (an import session's stored upload).
+    /// In a file (an upload streamed to disk, or an import session's).
     File(PathBuf),
 }
 
@@ -902,18 +902,37 @@ pub async fn add_version(
     bytes: Bytes,
     permit: SemaphorePermit<'static>,
 ) -> Result<(), ServiceError> {
+    let source = Source::Bytes(bytes);
+    add_version_from(parts, actor, post_id, upload_name, source, permit).await
+}
+
+/// [`add_version`] from an upload stored in the file at `path` (the upload
+/// routes stream it there, so a 100 MiB bundle is never held in memory).
+pub async fn add_version_from_path(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    upload_name: &str,
+    path: &Path,
+    permit: SemaphorePermit<'static>,
+) -> Result<(), ServiceError> {
+    let source = Source::File(path.to_path_buf());
+    add_version_from(parts, actor, post_id, upload_name, source, permit).await
+}
+
+async fn add_version_from(
+    parts: &HtmlParts<'_>,
+    actor: &User,
+    post_id: i64,
+    upload_name: &str,
+    source: Source,
+    permit: SemaphorePermit<'static>,
+) -> Result<(), ServiceError> {
     // Checked first so a refused post costs no unpacking; checked again
     // inside the transaction.
     access::require(actor, Perm::HtmlPostUpload)?;
     editable(actor, repo::posts::find(&parts.db.read, post_id).await?)?;
-    let (staged, _permit) = stage(
-        &parts.pages_dir,
-        upload_name,
-        Source::Bytes(bytes),
-        None,
-        permit,
-    )
-    .await?;
+    let (staged, _permit) = stage(&parts.pages_dir, upload_name, source, None, permit).await?;
     let result = add_version_staged(parts, actor, post_id, &staged).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
