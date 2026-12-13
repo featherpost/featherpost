@@ -60,7 +60,8 @@ pub fn spawn(
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    if let Err(err) = tick(&db, &pages, jiff::Timestamp::now(), &mut last_year).await {
+                    let turn = tick(&db, &pages, jiff::Timestamp::now(), &mut last_year);
+                    if let Some(Err(err)) = super::guarded("scheduler", turn).await {
                         tracing::error!(%err, "scheduler tick failed");
                     }
                 }

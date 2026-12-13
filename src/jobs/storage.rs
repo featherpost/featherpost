@@ -38,7 +38,7 @@ pub fn spawn<S: StorageSource + Send + Sync + 'static>(
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    if let Err(err) = tick(&state).await {
+                    if let Some(Err(err)) = super::guarded("storage", tick(&state)).await {
                         tracing::warn!(error = %format!("{err:#}"), "storage: measuring failed");
                     }
                 }

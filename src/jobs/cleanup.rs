@@ -174,7 +174,8 @@ pub fn spawn<S: CleanupSource + Clone + 'static>(
             let step = |state: S, tool, actor, key: String| async move {
                 cleanup::run_one(&state, tool, &key, actor).await
             };
-            if let Err(err) = run_with(&state, Some(&shutdown), step).await {
+            let turn = run_with(&state, Some(&shutdown), step);
+            if let Some(Err(err)) = super::guarded("cleanup", turn).await {
                 tracing::warn!(error = %format!("{err:#}"), "cleanup: the run failed");
             }
             if *shutdown.borrow() {

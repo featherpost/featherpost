@@ -186,7 +186,8 @@ pub fn spawn(
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    run(&db, &dirs, jiff::Timestamp::now(), &mut schedule).await;
+                    let turn = run(&db, &dirs, jiff::Timestamp::now(), &mut schedule);
+                    super::guarded("maintenance", turn).await;
                 }
                 changed = shutdown.changed() => {
                     if changed.is_err() || *shutdown.borrow() { break; }
