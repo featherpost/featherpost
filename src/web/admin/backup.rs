@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
-use crate::security::preview::{OAUTH_TTL_SECS, sign_oauth, verify_oauth};
+use crate::security::oauth_state::{OAUTH_TTL_SECS, sign_oauth, verify_oauth};
 use crate::security::tokens::constant_time_eq;
 use crate::services;
 use crate::services::backup::connect::{self, redirect_uri};

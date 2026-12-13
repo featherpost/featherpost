@@ -16,8 +16,8 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
+use crate::security::oauth_state::FlowPurpose;
 use crate::security::permissions::Perm;
-use crate::security::preview::FlowPurpose;
 use crate::services::{self, ServiceError, google_accounts};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams, PeerAddr};
 

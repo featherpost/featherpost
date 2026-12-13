@@ -3,7 +3,7 @@
 //! callback all three come back to.
 //!
 //! A flow lives in a signed cookie scoped to `/admin/auth/google`
-//! ([`crate::security::preview::GoogleFlow`]): its purpose, the `state`,
+//! ([`crate::security::oauth_state::GoogleFlow`]): its purpose, the `state`,
 //! the nonce and the PKCE verifier; never an invite token. Every start and
 //! the callback check the sign-in rate limiter per client IP: a locked IP
 //! is refused before Google is asked anything. The callback counts a
@@ -27,7 +27,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::security::preview::{
+use crate::security::oauth_state::{
     self, FlowPurpose, GoogleFlow, INVITE_SETUP_TTL_SECS, OAUTH_TTL_SECS,
 };
 use crate::security::rate_limit::ip_key;
@@ -165,7 +165,8 @@ pub(super) async fn start_flow(
         &pkce.challenge,
         select_account,
     );
-    let value = preview::sign_google_flow(&state.preview_key, &flow, unix_now() + OAUTH_TTL_SECS);
+    let value =
+        oauth_state::sign_google_flow(&state.preview_key, &flow, unix_now() + OAUTH_TTL_SECS);
     let mut res = Redirect::to(&url).into_response();
     res.headers_mut().append(
         header::SET_COOKIE,
@@ -232,7 +233,7 @@ async fn restart_invite(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<RetryForm>,
 ) -> Result<Response, AppError> {
-    match preview::verify_invite_retry(&state.preview_key, &form.retry, unix_now()) {
+    match oauth_state::verify_invite_retry(&state.preview_key, &form.retry, unix_now()) {
         Some(link_id) => {
             let purpose = FlowPurpose::Invite { link_id };
             start_unless_locked(&state, peer, &headers, purpose, true).await
@@ -251,7 +252,7 @@ async fn restart_invite(
 
 /// The value behind "choose another Google account" for the invite `link_id`.
 pub(super) fn retry_value(state: &AppState, link_id: i64) -> String {
-    preview::sign_invite_retry(&state.preview_key, link_id, unix_now() + OAUTH_TTL_SECS)
+    oauth_state::sign_invite_retry(&state.preview_key, link_id, unix_now() + OAUTH_TTL_SECS)
 }
 
 #[derive(Deserialize)]
@@ -322,7 +323,7 @@ async fn callback(
         return locked_page(&state, &headers).await;
     }
     let flow = cookies::read(&headers, cookies::GOOGLE_FLOW)
-        .and_then(|value| preview::verify_google_flow(&state.preview_key, &value, unix_now()))
+        .and_then(|value| oauth_state::verify_google_flow(&state.preview_key, &value, unix_now()))
         .filter(|flow| {
             query
                 .state
@@ -440,7 +441,7 @@ async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Re
     let state = cb.state;
     match accounts::check_invite_google(&state.db, link_id, claims, Timestamp::now()).await {
         Ok(setup) => {
-            let value = preview::sign_invite_setup(&state.preview_key, &setup);
+            let value = oauth_state::sign_invite_setup(&state.preview_key, &setup);
             let mut res = Redirect::to("/admin/invite/resume").into_response();
             res.headers_mut().append(
                 header::SET_COOKIE,
