@@ -13,3 +13,5 @@ pub mod pages;
 pub mod preview;
 pub mod public;
 pub(crate) mod site_images;
+pub(crate) mod upload;
+pub(crate) mod upload_file;

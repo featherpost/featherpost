@@ -24,9 +24,9 @@ use crate::services::{ServiceError, access};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
-use crate::web::extract::{
-    CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, HtmlUpload, PathParams, Saved,
-};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::HtmlUpload;
+use crate::web::upload_file::{CsrfUploadToFile, Saved};
 
 /// Request body limit of an HTML upload: past [`HTML_ZIP_MAX`] the file is
 /// refused, but the rest of the body is read and dropped up to this limit

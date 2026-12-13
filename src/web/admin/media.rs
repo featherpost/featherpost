@@ -20,9 +20,9 @@ use crate::services::library::{self, Filter, Kind, LibraryError, MediaRow, Uploa
 use crate::services::media::ImageProblem;
 use crate::services::posts;
 use crate::services::staging;
-use crate::web::extract::{
-    CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, MediaUpload, PathParams,
-};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::MediaUpload;
+use crate::web::upload_file::CsrfUploadToFile;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()

@@ -13,7 +13,9 @@ use crate::app::AppState;
 use crate::services::library::{self, Filter, Kind, LibraryError, MediaRow, UploadFile};
 use crate::services::media::ImageProblem;
 use crate::services::staging;
-use crate::web::extract::{ApiUploadToFile, CsrfHeader, CurrentUser, MediaUpload};
+use crate::web::extract::{CsrfHeader, CurrentUser};
+use crate::web::upload::MediaUpload;
+use crate::web::upload_file::ApiUploadToFile;
 
 /// Request body limit of an upload: the largest image plus its envelope.
 const UPLOAD_LIMIT: usize = 20 * 1024 * 1024 + 1024 * 1024;
@@ -150,17 +152,17 @@ async fn store_one(
     state: &AppState,
     user: &crate::services::users::User,
     permit: &std::sync::Arc<tokio::sync::SemaphorePermit<'static>>,
-    upload: &mut crate::web::extract::CsrfUploadToFile<MediaUpload>,
+    upload: &mut crate::web::upload_file::CsrfUploadToFile<MediaUpload>,
     dir: &std::path::Path,
 ) -> Result<MediaRow, ApiError> {
-    use crate::web::extract::UploadKind;
+    use crate::web::upload::UploadKind;
     let mut files = upload
         .save_all(dir)
         .await
         .map_err(|err| LibraryError::Internal(err.into()))?;
     // A file over the limit also ends the body over the route limit: two
     // refusals for one file, so this comes before the count.
-    let too_large = |each: &crate::web::extract::EachFile| {
+    let too_large = |each: &crate::web::upload_file::EachFile| {
         matches!(each, Err((_, key))
             if *key == MediaUpload::TOO_LARGE || *key == MediaUpload::TOO_LARGE_UNNAMED)
     };
