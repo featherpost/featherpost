@@ -19,7 +19,8 @@ use crate::render::i18n::Locale;
 use crate::services;
 use crate::services::ServiceError;
 use crate::services::site_images::{self, Branding, ImageKind, SiteImage};
-use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, PathParams};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::CsrfUpload;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()

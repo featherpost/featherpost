@@ -88,12 +88,14 @@ web/
 ├── health.rs       GET /healthz
 ├── cookies.rs      session and CSRF cookie names and attributes per deploy mode
 ├── extract.rs      custom extractors (CurrentUser, CsrfToken, CsrfForm, PeerAddr)
+├── upload.rs       upload extractors (CsrfUpload, upload kinds); upload_file.rs streams to disk
 ├── middleware.rs   tower layers (same-origin check, session requirement, no-store)
-├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, …
+├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, cache.rs, …
 ├── admin/          mod.rs (routes), auth.rs (sign-in, sign-out), setup.rs (first run), settings.rs,
-│                   dashboard.rs, more.rs, assets.rs, posts.rs, media.rs, themes.rs, storage.rs, …
-└── api/            mod.rs (merges every served version)
-    ├── v1/         mod.rs (routes), posts.rs, media.rs, notifications.rs, …
+│                   dashboard.rs, more.rs, assets.rs, posts.rs (+ post_editor.rs, post_html.rs, …),
+│                   media.rs, themes.rs, storage.rs, …
+└── api/            mod.rs (merges every served version, shared layers)
+    ├── v1/         mod.rs (routes, error type), posts.rs, media.rs, notifications.rs, …
     └── v2/         only when a breaking change is needed
 ```
 
@@ -103,7 +105,8 @@ web/
 
 **Versioned JSON API** (contract in [api.md §6](api.md#6-json-api-versioned)):
 - All JSON endpoints live in `web/api/v{N}/`, never in `web/admin/` or `web/public/`. The folder name is the path prefix: `web/api/v1/posts.rs` serves `/api/v1/posts…`.
-- Request and response types (`…Request`, `…Response`, with `serde`) are defined in the version's resource file and are never shared between versions. Services stay version-agnostic: a handler maps its DTOs to service types.
+- Request and response types (`…Request`, `…Response`, with `serde`) are defined in the version's resource file and are never shared between versions.
+- Each version owns its error shape: its `mod.rs` defines the error type and the answer the shared layers in `web/api/mod.rs` give for a refused same-origin check (`v1::same_origin_rejected`). Services stay version-agnostic: a handler maps its DTOs to service types.
 - A new version is a new folder. It contains only the resources that changed; unchanged resources are re-used from the previous version with `pub(crate) use super::super::v1::tags;` in its `mod.rs`.
 - Removing a version deletes its folder and its line in `web/api/mod.rs`; services do not change.
 - Each version has its own integration test file: `tests/api_v1.rs`, `tests/api_v2.rs`.

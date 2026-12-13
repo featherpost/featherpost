@@ -23,9 +23,9 @@ use crate::services::{ServiceError, html_posts, media, settings, staging};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
-use crate::web::extract::{
-    CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, ImportUpload, PathParams, Saved,
-};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::ImportUpload;
+use crate::web::upload_file::{CsrfUploadToFile, Saved};
 
 /// Request body limit of an import upload: past
 /// [`import::IMPORT_UPLOAD_MAX`] the file is refused, but the rest of the

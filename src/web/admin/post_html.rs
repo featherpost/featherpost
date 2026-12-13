@@ -12,8 +12,9 @@ use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
 
-use super::editor::{Action, FieldErrors, apply_action, notice_key, saved_key};
-use super::{public_base, status_key};
+use super::post_editor_page::{notice_key, saved_key};
+use super::post_form::{Action, FieldErrors, apply_action};
+use super::posts::{public_base, status_key};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
@@ -23,9 +24,9 @@ use crate::services::{ServiceError, access};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
-use crate::web::extract::{
-    CsrfForm, CsrfToken, CsrfUploadToFile, CurrentUser, HtmlUpload, PathParams, Saved,
-};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::HtmlUpload;
+use crate::web::upload_file::{CsrfUploadToFile, Saved};
 
 /// Request body limit of an HTML upload: past [`HTML_ZIP_MAX`] the file is
 /// refused, but the rest of the body is read and dropped up to this limit

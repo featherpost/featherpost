@@ -122,9 +122,12 @@ struct HistoryQuery {
 
 /// The "Back up now" answer for the template.
 fn notice_context(locale: i18n::Locale, notice: Option<&str>) -> Value {
-    super::backup::message(locale, None, notice).map_or(Value::from(()), |(is_error, text)| {
-        context! { is_error => is_error, text => text }
-    })
+    super::backup_status::message(locale, None, notice).map_or(
+        Value::from(()),
+        |(is_error, text)| {
+            context! { is_error => is_error, text => text }
+        },
+    )
 }
 
 /// `GET /admin/storage`.
@@ -137,7 +140,7 @@ async fn show(
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
     // The rest of the page still shows when the backup status cannot be read.
-    let backup = match super::backup::card_context(&state, locale).await {
+    let backup = match super::backup_status::card_context(&state, locale).await {
         Ok(card) => card,
         Err(err) => {
             tracing::warn!(?err, "cannot read the backup status");
@@ -203,7 +206,7 @@ async fn backups(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
-    let history = super::backup::history_context(
+    let history = super::backup_history::history_context(
         &state,
         &current,
         locale,

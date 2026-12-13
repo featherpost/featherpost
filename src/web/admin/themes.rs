@@ -16,7 +16,8 @@ use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
 use crate::services::ServiceError;
 use crate::services::themes::{self, InstalledTheme, THEME_ZIP_MAX};
-use crate::web::extract::{CsrfForm, CsrfToken, CsrfUpload, CurrentUser, PathParams, ThemeUpload};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::upload::{CsrfUpload, ThemeUpload};
 use fp_theme::{BUILTIN_NAME, OptionDecl, OptionKind};
 
 pub(crate) fn routes() -> Router<AppState> {

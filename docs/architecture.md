@@ -47,6 +47,7 @@ src/
 │                      s3 with sigv4, drive), cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans,
 │                      largest, recompress, vacuum)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
+│                      oauth_state.rs (signed OAuth state cookies: Drive connect, Google sign-in flow, invite setup and retry),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)
 ├── render/
 │   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`, which checks every file against `assets/fonts/SHA256SUMS`; `tests/toolchain.rs` checks the committed files too), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
@@ -63,10 +64,12 @@ src/
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304); page cache layer in mod.rs
+    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
-    ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, CsrfUpload, CsrfUploadToFile (streams a multipart file to disk), PeerAddr
+    ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
+    ├── upload.rs      upload kinds and limits, CsrfUpload (in memory), the shared multipart reading (CSRF field first, idle limit, upload slot, disk gate)
+    ├── upload_file.rs CsrfUploadToFile and ApiUploadToFile (stream a multipart file to disk)
     ├── fonts.rs       GET /fonts/fonts.css (`?v=<hash>`) and /fonts/{file} (+ `OFL-<id>.txt`): on both hosts, no session, immutable cache with the version parameter, ETag and 304, `nosniff`
     ├── files.rs       FileBody: streams a regular file with its length (pages and media)
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
@@ -74,16 +77,18 @@ src/
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards), isolation headers, path checks
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
-    ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
-                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
+    ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
+    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
+                       posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
+                       post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
                        themes.rs (list, upload, activate, preview, delete, options, screenshot),
                        import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
                        media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick),
-                       users.rs (Members: list, person sheet, invite, renew, revoke, role, lock, unlock, sign out, reset link, send by email),
+                       users.rs (Members: list, person sheet, role, lock, unlock, sign out) + user_links.rs (invite, renew, revoke, reset link, send by email),
                        invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages),
                        google.rs (Google sign-in and invite acceptance), notifications.rs, storage.rs (Lưu trữ: usage and cleanup tools),
-                       backup.rs (Settings › Backup, run now, Drive connect), export.rs, errors.rs
+                       backup.rs (run now, progress, Drive connect) + backup_status.rs (Settings › Backup, Storage card, dashboard tile) + backup_history.rs (Storage › Backup history),
+                       export.rs, errors.rs
 (planned)
 └── notify/            webhooks (Discord, Slack); email and Telegram are in services/senders
 migrations/            numbered SQL migrations, embedded at compile time

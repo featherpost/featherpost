@@ -27,8 +27,8 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::security::oauth_state::{self, FlowPurpose, InviteSetup};
 use crate::security::permissions::Role;
-use crate::security::preview::{self, FlowPurpose, InviteSetup};
 use crate::security::rate_limit::ip_key;
 use crate::services::accounts::{self, LinkKind, OpenLink};
 use crate::services::{self, ServiceError};
@@ -440,7 +440,7 @@ pub(super) async fn after_google(
 /// The setup of the setup cookie, when it verifies.
 fn setup_of(state: &AppState, headers: &HeaderMap) -> Option<InviteSetup> {
     let value = cookies::read(headers, cookies::INVITE_SETUP)?;
-    preview::verify_invite_setup(&state.preview_key, &value, Timestamp::now().as_second())
+    oauth_state::verify_invite_setup(&state.preview_key, &value, Timestamp::now().as_second())
 }
 
 /// The display name proposed for the setup: Google's name, else the part
