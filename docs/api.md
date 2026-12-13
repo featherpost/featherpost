@@ -292,7 +292,7 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 - The passphrase comes from `BACKUP_PASSPHRASE`. When the backup is encrypted and the variable is unset, the command asks for it at a terminal (not echoed) and stops with a message when there is none. A wrong one ends with "wrong passphrase, or the backup was not made with this key" and nothing is written.
 - Google Drive without `DATA_DIR/secrets/drive.json` (a new machine): the command prints an authorize URL (redirect `http://localhost`); open it, approve, copy the address of the page that fails to load and paste it back. The result is saved in `secrets/drive.json` (this also happens for `--list` and `--check`; apart from their temporary folder nothing else is written for them). The Google client must list `http://localhost` as a redirect URI.
 - At the end it prints the backup used, the number of posts and files, the size and "Start the blog with `fpost serve`.".
-- **Locking.** `fpost restore` takes an exclusive lock on `DATA_DIR/restore.lock` without waiting; `serve`, `migrate` and `create-admin` hold it shared while they run. Each refuses to start while the other holds it, so stop the container first. In Docker: `docker compose run --rm -it featherpost restore`.
+- **Locking.** `fpost restore` takes an exclusive lock on `DATA_DIR/restore.lock` without waiting; `serve`, `migrate` and `create-admin` hold it shared while they run. `serve` also holds `DATA_DIR/serve.lock` exclusively, so a second server on the same data folder stops at start ("another `fpost serve` is running"). Each refuses to start while the other holds it, so stop the container first. In Docker: `docker compose run --rm -it featherpost restore`.
 
 ## 8. Configuration
 

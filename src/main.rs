@@ -191,6 +191,11 @@ fn run(command: Command) -> anyhow::Result<()> {
         }
         _ => None,
     };
+    // One server per data folder.
+    let _single_server = match command {
+        Command::Serve => Some(restore::lock_single_server(&cfg.data_dir)?),
+        _ => None,
+    };
     init_tracing("info,tower_http=info,sqlx=warn");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(cfg.worker_threads)

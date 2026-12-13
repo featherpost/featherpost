@@ -239,13 +239,38 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 pub struct DataLock(#[allow(dead_code)] File);
 
 fn lock_file(data_dir: &Path) -> io::Result<File> {
+    open_lock(data_dir, LOCK_FILE)
+}
+
+fn open_lock(data_dir: &Path, name: &str) -> io::Result<File> {
     fs::create_dir_all(data_dir)?;
     OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(data_dir.join(LOCK_FILE))
+        .open(data_dir.join(name))
+}
+
+/// The file only one `fpost serve` may lock at a time.
+pub const SERVE_LOCK_FILE: &str = "serve.lock";
+
+/// The exclusive lock of the one server on a data folder: two servers
+/// would each run the jobs, cache pages the other changes and fight over
+/// the single SQLite writer. An error while another server holds it.
+pub fn lock_single_server(data_dir: &Path) -> anyhow::Result<DataLock> {
+    let path = data_dir.join(SERVE_LOCK_FILE);
+    let file = open_lock(data_dir, SERVE_LOCK_FILE)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    if try_lock(&file, FlockOperation::NonBlockingLockExclusive)
+        .with_context(|| format!("cannot lock {}", path.display()))?
+    {
+        return Ok(DataLock(file));
+    }
+    anyhow::bail!(
+        "another `fpost serve` is running on this data folder ({SERVE_LOCK_FILE} is locked); \
+         stop it first"
+    )
 }
 
 /// `false` when another process holds a conflicting lock.
