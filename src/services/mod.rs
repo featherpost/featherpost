@@ -13,6 +13,7 @@ pub mod fonts;
 pub mod google;
 pub mod google_accounts;
 pub mod html_posts;
+pub(crate) mod http_client;
 pub mod image_clean;
 pub mod images;
 pub mod import;

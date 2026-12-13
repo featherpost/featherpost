@@ -35,7 +35,7 @@ const BUF: usize = 64 * 1024;
 
 impl S3 {
     pub fn new(cfg: &S3Config) -> Self {
-        let agent = super::agent();
+        let agent = crate::services::http_client::agent();
         Self {
             agent,
             endpoint: cfg.endpoint.clone(),

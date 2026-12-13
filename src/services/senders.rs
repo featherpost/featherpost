@@ -111,16 +111,10 @@ impl RealSenders {
             secrets.push(token.clone());
             secrets.push(token.replace(':', "%3A"));
         }
-        // ring, the provider lettre uses too; the roots are webpki's. ring
-        // has no post-quantum key exchange (hence the deprecation); the
-        // alternative, aws-lc-rs, needs a C build and a larger binary.
-        #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let tls = ureq::tls::TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(std::sync::Arc::new(provider))
-            .build();
+        // The shared TLS setup; one overall limit per send instead of the
+        // shared agent's idle limits.
         let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(crate::services::http_client::tls())
             .timeout_global(Some(SEND_TIMEOUT))
             .http_status_as_error(false)
             .user_agent(concat!("featherpost/", env!("CARGO_PKG_VERSION")))

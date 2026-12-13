@@ -566,21 +566,6 @@ pub async fn save_settings(
     Ok(SaveOutcome { will_remove })
 }
 
-/// `localhost`, `127.0.0.1` or `[::1]`, with or without a port.
-pub(crate) fn is_loopback_host(host: &str) -> bool {
-    let (name, port) = match host.strip_prefix("[::1]") {
-        Some(rest) => ("[::1]", rest),
-        None => host.split_once(":").unwrap_or((host, "")),
-    };
-    let port_ok = port.is_empty()
-        || port
-            .strip_prefix(':')
-            .unwrap_or(port)
-            .bytes()
-            .all(|b| b.is_ascii_digit());
-    port_ok && (name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "[::1]")
-}
-
 /// The backup status at `now`. `host` is the request's `Host`, for
 /// [`Status::drive_redirect_ok`] in local mode.
 pub async fn status(
@@ -651,7 +636,7 @@ pub async fn status(
         s3_configured: parts.cfg.backup.s3.is_some(),
         google_configured: parts.cfg.google.is_some(),
         drive_redirect_ok: parts.cfg.mode != DeployMode::Local
-            || host.is_some_and(is_loopback_host),
+            || host.is_some_and(crate::services::http_client::is_loopback_host),
     })
 }
 

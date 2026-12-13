@@ -238,7 +238,7 @@ pub fn exchange_code(
 ) -> Result<(Secret, String), BackupError> {
     let secret = String::from_utf8_lossy(client.client_secret.expose());
     let reply = token_call(
-        &super::agent(),
+        &crate::services::http_client::agent(),
         ep,
         &[
             ("grant_type", "authorization_code"),
@@ -269,12 +269,12 @@ pub fn access_token(
     client: &GoogleClient,
     refresh: &str,
 ) -> Result<String, BackupError> {
-    refresh_access(&super::agent(), ep, client, refresh).map(|a| a.token)
+    refresh_access(&crate::services::http_client::agent(), ep, client, refresh).map(|a| a.token)
 }
 
 /// The id of the "Featherpost backup" folder, created when missing.
 pub fn find_or_create_folder(ep: &DriveEndpoints, access: &str) -> Result<String, BackupError> {
-    let agent = super::agent();
+    let agent = crate::services::http_client::agent();
     let bearer = format!("Bearer {access}");
     let secrets = [access];
     let q = format!(
@@ -309,7 +309,7 @@ pub fn find_or_create_folder(ep: &DriveEndpoints, access: &str) -> Result<String
 
 /// Ask Google to forget `refresh`. A failure is only logged.
 pub fn revoke(ep: &DriveEndpoints, refresh: &str) {
-    match super::agent()
+    match crate::services::http_client::agent()
         .post(&ep.revoke)
         .send_form([("token", refresh)])
     {
@@ -533,7 +533,7 @@ pub struct Drive {
 impl Drive {
     pub fn new(ep: DriveEndpoints, client: GoogleClient, token: DriveToken) -> Self {
         Self {
-            agent: super::agent(),
+            agent: crate::services::http_client::agent(),
             ep,
             client,
             token,
