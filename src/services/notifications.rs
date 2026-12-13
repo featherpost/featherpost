@@ -511,8 +511,21 @@ pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyh
     };
     match send(parts, &due).await? {
         Ok(()) => {
-            repo::notifications::delivery_sent(&parts.db.write, due.id, &db::timestamp(now))
-                .await?;
+            // The message is out: losing this write would send it again, so
+            // a busy database gets a few more tries.
+            let at = db::timestamp(now);
+            let mut tries = 0;
+            loop {
+                match repo::notifications::delivery_sent(&parts.db.write, due.id, &at).await {
+                    Ok(()) => break,
+                    Err(err) if tries < 3 => {
+                        tries += 1;
+                        tracing::warn!(error = %format!("{err:#}"), tries, "notifications: cannot record a sent message yet");
+                        tokio::time::sleep(std::time::Duration::from_millis(500 * tries)).await;
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
         }
         Err(not_sent) => {
             let (err, retry) = match not_sent {
@@ -606,6 +619,7 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
         parts.admin_base.as_deref(),
     );
     let senders = parts.senders;
+    let message_id = message_id(due.id, parts.admin_base.as_deref());
     let thread = Some(settings.telegram_thread.as_str()).filter(|t| !t.is_empty());
     let unsendable = |why: &str| Ok(Err(NotSent::Unsendable(why.to_string())));
     let failed = |why: &str| Ok(Err(NotSent::Failed(why.to_string())));
@@ -615,7 +629,9 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
             return failed("email is not configured (SMTP_URL, SMTP_FROM)");
         }
         "email" if settings.email_to.is_empty() => return unsendable("no email recipients"),
-        "email" => senders.send_email(&settings.email_to, &msg.subject, &msg.body),
+        "email" => {
+            senders.send_email_with_id(&settings.email_to, &msg.subject, &msg.body, &message_id)
+        }
         "telegram" if !settings.telegram_enabled => {
             return unsendable("Telegram alerts are off");
         }
@@ -629,6 +645,17 @@ async fn send(parts: &NotifyParts<'_>, due: &DueDelivery) -> anyhow::Result<Resu
     Ok(timed(sending).await.map_err(NotSent::Failed))
 }
 
+/// The `Message-ID` of delivery `id`, the same on every attempt: a retry
+/// after a send whose result was lost is then the same message.
+fn message_id(id: i64, admin_base: Option<&str>) -> String {
+    let host = admin_base
+        .and_then(|base| base.split_once("://").map(|(_, rest)| rest))
+        .map(|host| host.trim_end_matches('/'))
+        .filter(|host| !host.is_empty() && !host.contains(['/', '@', '<', '>', ' ']))
+        .unwrap_or("featherpost.invalid");
+    format!("featherpost-delivery-{id}@{host}")
+}
+
 /// A send that gives up after [`SEND_TIMEOUT`].
 pub(crate) async fn timed(
     sending: impl std::future::Future<Output = Result<(), String>>,
@@ -640,6 +667,26 @@ pub(crate) async fn timed(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_delivery_keeps_one_message_id() {
+        assert_eq!(
+            message_id(7, Some("https://admin.example.com")),
+            "featherpost-delivery-7@admin.example.com"
+        );
+        assert_eq!(
+            message_id(7, Some("https://admin.example.com/")),
+            message_id(7, Some("https://admin.example.com"))
+        );
+        assert_eq!(
+            message_id(8, None),
+            "featherpost-delivery-8@featherpost.invalid"
+        );
+        assert_eq!(
+            message_id(9, Some("https://a b")),
+            "featherpost-delivery-9@featherpost.invalid"
+        );
+    }
     use super::*;
     use serde_json::json;
 
