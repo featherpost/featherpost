@@ -309,10 +309,12 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `SMTP_FROM` | none | sender of alert emails (`a@b` or `Name <a@b>`); checked at startup like `SMTP_URL`. Email alerts can be switched on only when both are set |
 | `TELEGRAM_BOT_TOKEN` | none | bot token for Telegram alerts. Secrets (`SMTP_URL`'s password, the token, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) never appear in logs, pages, the audit log or stored delivery errors |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | the owner's own Google OAuth client, used for Google sign-in, invites and the Drive backup destination; set both or neither (one alone stops startup, naming the variable) |
-| `BACKUP_S3_ENDPOINT` | none | S3-compatible endpoint, `https://…` (`http://` only to `localhost`, `127.0.0.1` or `[::1]`; no user name or password in the URL). The S3 destination needs the endpoint, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with one missing it is off |
+| `BACKUP_S3_ENDPOINT` | none | S3-compatible endpoint, `https://…` (`http://` only to `localhost`, `127.0.0.1` or `[::1]`; no user name or password in the URL). The S3 destination needs the endpoint, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with some but not all set, startup stops and the error names the missing ones |
 | `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` | none | bucket and credentials of the S3 destination |
 | `BACKUP_S3_REGION` | `us-east-1` | signing region (R2 accepts `auto`; B2 and Oracle need their own) |
 | `BACKUP_S3_PREFIX` | `featherpost/` | key prefix in the bucket; a trailing `/` is added when missing |
 | `BACKUP_PASSPHRASE` | none | encrypts backups (age, scrypt); at least 12 characters or startup fails. Used as given, never shown or logged |
+
+The secrets (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can each come from a file instead: `<NAME>_FILE` holds its path (Docker secrets). The file wins when both are set; only the line ending at its end is removed (a passphrase keeps its spaces), and a file that cannot be read stops startup with an error naming the variable.
 
 Alert recipients are set in admin Settings › Alerts. Planned: upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`.

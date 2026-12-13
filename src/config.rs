@@ -134,6 +134,16 @@ pub struct S3Config {
     pub prefix: String,
 }
 
+/// The secrets that may also be read from a file named by `<NAME>_FILE`.
+pub const FILE_SECRETS: [&str; 6] = [
+    "SESSION_SECRET",
+    "GOOGLE_CLIENT_SECRET",
+    "BACKUP_S3_SECRET_KEY",
+    "BACKUP_PASSPHRASE",
+    "SMTP_URL",
+    "TELEGRAM_BOT_TOKEN",
+];
+
 /// Shortest accepted `BACKUP_PASSPHRASE`, in characters.
 const MIN_PASSPHRASE_CHARS: usize = 12;
 
@@ -157,6 +167,14 @@ fn parse_google(
         },
     )
 }
+
+/// The variables S3 backups need: all four or none.
+const S3_VARS: [&str; 4] = [
+    "BACKUP_S3_ENDPOINT",
+    "BACKUP_S3_BUCKET",
+    "BACKUP_S3_ACCESS_KEY",
+    "BACKUP_S3_SECRET_KEY",
+];
 
 fn parse_backup(
     get: &impl Fn(&str) -> Option<String>,
@@ -183,7 +201,18 @@ fn parse_backup(
                 prefix,
             })
         }
-        _ => None,
+        (None, None, None, None) => None,
+        _ => {
+            let missing: Vec<&str> = S3_VARS
+                .into_iter()
+                .filter(|name| non_empty(name).is_none())
+                .collect();
+            bail!(
+                "S3 backups need all of {}; missing: {}",
+                S3_VARS.join(", "),
+                missing.join(", ")
+            )
+        }
     };
 
     // Used exactly as given: no trimming (empty counts as unset).
@@ -293,7 +322,24 @@ impl Config {
     }
 
     /// Build a configuration from any key/value lookup (used by tests).
-    pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        // Each secret may come from a file instead (`NAME_FILE`, as Docker
+        // secrets give them); the file wins when both are set. Only the
+        // line ending at its end is removed: a passphrase keeps its spaces.
+        let mut from_files = std::collections::HashMap::new();
+        for name in FILE_SECRETS {
+            let key = format!("{name}_FILE");
+            let Some(path) = lookup(&key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+            else {
+                continue;
+            };
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("cannot read {key} {path}"))?;
+            from_files.insert(name, text.trim_end_matches(['\r', '\n']).to_string());
+        }
+        let get = |key: &str| from_files.get(key).cloned().or_else(|| lookup(key));
         let non_empty = |key: &str| {
             get(key)
                 .map(|v| v.trim().to_string())
@@ -327,15 +373,7 @@ impl Config {
             .unwrap_or(2)
             .max(1);
 
-        let session_secret = match non_empty("SESSION_SECRET_FILE") {
-            Some(path) => {
-                let text = std::fs::read_to_string(&path)
-                    .with_context(|| format!("cannot read SESSION_SECRET_FILE {path}"))?;
-                Some(text.trim().to_string()).filter(|v| !v.is_empty())
-            }
-            None => non_empty("SESSION_SECRET"),
-        }
-        .map(|v| Secret(v.into_bytes()));
+        let session_secret = non_empty("SESSION_SECRET").map(|v| Secret(v.into_bytes()));
 
         let media_decode_budget_mib = match non_empty("MEDIA_DECODE_BUDGET_MIB") {
             None => DEFAULT_MEDIA_DECODE_BUDGET_MIB,
@@ -622,6 +660,67 @@ mod tests {
     }
 
     #[test]
+    fn every_secret_reads_from_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        // Spaces are kept (a passphrase is used exactly), the newline goes.
+        let pp = write("pp", " twelve chars or more \n");
+        let s3 = write("s3", "s3-secret\r\n");
+        let google = write("google", "google-secret\n");
+        let smtp = write("smtp", "smtps://u:p@mail.example.com:465\n");
+        let telegram = write("telegram", "123:abc\n");
+        let mut vars: Vec<(&str, &str)> = Vec::new();
+        vars.extend([
+            ("BACKUP_PASSPHRASE", "ignored: the file wins"),
+            ("BACKUP_PASSPHRASE_FILE", pp.as_str()),
+            ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
+            ("BACKUP_S3_BUCKET", "b"),
+            ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+            ("BACKUP_S3_SECRET_KEY_FILE", s3.as_str()),
+            ("GOOGLE_CLIENT_ID", "id"),
+            ("GOOGLE_CLIENT_SECRET_FILE", google.as_str()),
+            ("SMTP_URL_FILE", smtp.as_str()),
+            ("TELEGRAM_BOT_TOKEN_FILE", telegram.as_str()),
+        ]);
+        let c = cfg(&vars).unwrap();
+        assert_eq!(
+            c.backup.passphrase.unwrap().expose(),
+            b" twelve chars or more "
+        );
+        assert_eq!(c.backup.s3.unwrap().secret_key.expose(), b"s3-secret");
+        assert_eq!(c.google.unwrap().client_secret.expose(), b"google-secret");
+        assert_eq!(
+            c.smtp_url.unwrap().expose(),
+            b"smtps://u:p@mail.example.com:465"
+        );
+        assert_eq!(c.telegram_bot_token.unwrap().expose(), b"123:abc");
+
+        let err = format!(
+            "{:#}",
+            cfg(&[("BACKUP_PASSPHRASE_FILE", "/nonexistent/pp")]).unwrap_err()
+        );
+        assert!(err.contains("cannot read BACKUP_PASSPHRASE_FILE"), "{err}");
+    }
+
+    #[test]
+    fn partial_s3_settings_stop_startup() {
+        let mut vars: Vec<(&str, &str)> = Vec::new();
+        vars.extend([
+            ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
+            ("BACKUP_S3_BUCKET", "b"),
+            ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+            ("BACKUP_S3_SECRET", "typo: not the right name"),
+        ]);
+        let err = cfg(&vars).unwrap_err().to_string();
+        assert!(err.contains("missing: BACKUP_S3_SECRET_KEY"), "{err}");
+        assert!(!err.contains("typo"), "{err}");
+    }
+
+    #[test]
     fn debug_redacts_secret() {
         let text = format!("{:?}", split());
         assert!(!text.contains(SECRET));
@@ -680,10 +779,12 @@ mod tests {
         assert_eq!(s3.bucket, "blog-backups");
         assert_eq!(s3.access_key, "AKIAEXAMPLE");
         assert_eq!(s3.secret_key.expose(), b"s3-secret-value");
+        // Three of four is a mistake, not "no S3": startup stops and names
+        // the missing variable.
         for (name, _) in S3_VARS {
             let vars: Vec<_> = S3_VARS.into_iter().filter(|(k, _)| *k != name).collect();
-            let c = cfg(&vars).unwrap();
-            assert!(c.backup.s3.is_none(), "missing {name}");
+            let err = cfg(&vars).unwrap_err().to_string();
+            assert!(err.ends_with(&format!("missing: {name}")), "{err}");
         }
         assert!(cfg(&[]).unwrap().backup.s3.is_none());
     }

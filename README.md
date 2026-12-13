@@ -96,11 +96,13 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
 | `TELEGRAM_BOT_TOKEN` | none | Bot token for Telegram alerts (from @BotFather) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | Your Google OAuth client, used for Google sign-in and invites and for the Google Drive backup destination; set both or neither (see [Google sign-in and Drive](#google-sign-in-and-drive)) |
-| `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with any of them missing it is off |
+| `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with some but not all of them set, startup stops and names the missing ones |
 | `BACKUP_S3_BUCKET` / `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | none | Bucket and credentials of the S3 destination |
 | `BACKUP_S3_REGION` | `us-east-1` | Signing region of the S3 destination (`auto` for Cloudflare R2) |
 | `BACKUP_S3_PREFIX` | `featherpost/` | Key prefix inside the bucket; a `/` is added at the end if missing |
 | `BACKUP_PASSPHRASE` | none | Encrypts backups; at least 12 characters. Keep a copy: without it a backup cannot be restored |
+
+Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup.
 
 ## CLI
 
