@@ -290,6 +290,9 @@ CREATE TABLE user_identities (
 ) STRICT;
 ALTER TABLE account_links ADD COLUMN email TEXT;  -- invites from M17 on
 -- Triggers count an insert, a delete and a change of any column except last_login_at as content.
+
+-- 0016_posts_cover_index.sql: posts looked up by cover image.
+CREATE INDEX posts_cover ON posts (cover_media_id) WHERE cover_media_id IS NOT NULL;
 ```
 
 `user_identities` rows are content for backups (a restored blog keeps its links); a sign-in only sets `last_login_at` (and rewrites `email` with the same value when unchanged), which does not mark the database changed. The `sub` is what identifies a person; `email` is only a label and no sign-in or invite ever matches on it. An invite's `email` is trimmed and lower-cased; invites made before 0015 have none and cannot be accepted or renewed. `display_name` stays for old rows; new invites leave it NULL.
