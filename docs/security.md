@@ -238,6 +238,8 @@ The server makes outbound requests only for: Google OIDC (sign-in and invites), 
 ### 4.15 Supply chain
 
 - `cargo-deny` checks licences, advisories (RustSec) and banned crates in CI (impl.).
+- Release images carry an SBOM and build provenance (BuildKit attestations) and a keyless Sigstore signature made by the release workflow (impl.). Verify an image with
+  `cosign verify ghcr.io/featherpost/featherpost:<version> --certificate-identity-regexp '^https://github.com/featherpost/featherpost/.github/workflows/release-image.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`.
 - Known and accepted: `basic-toml` is unmaintained (RUSTSEC-2026-0374). It comes only through `age`'s build-time translation macros (`i18n-embed-fl`), parses the TOML files inside the `age` crate at compile time and never runs in the server; it goes when `age` drops it.
 - Dependabot updates Cargo, GitHub Actions, the Dockerfile's base images and the compose files' images monthly, one grouped PR each (impl.); cargo-deny also runs weekly on `main` for new advisories. Actions are pinned to a commit, base images to a digest, `cargo-chef` to a version and Caddy to a minor version, so nothing changes without such a PR.
 - The compose files run both containers without Linux capabilities (Caddy keeps only `NET_BIND_SERVICE`), with `no-new-privileges` and a limit of 256 processes; the app's root file system is read-only. The image smoke test runs the same way.
