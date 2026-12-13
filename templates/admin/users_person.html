@@ -1,5 +1,5 @@
 {% extends "users.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, google_mark %}
 {#- One person's sheet over the members list: the phone layout's bottom
     sheet, and the page a wide screen shows without JavaScript. -#}
 {% block title %}{{ person.display_name }} · {{ t("nav.users") }}{% endblock %}
@@ -13,6 +13,9 @@
 <span class="member-text">
 <span class="member-name"><strong id="person-title">{{ person.display_name }}</strong>{% if person.is_self %} <span class="chip">{{ t("members.you") }}</span>{% endif %}{% if person.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
 <span class="member-meta">@{{ person.username }} · {{ t("members.joined", date=joined) }} · {{ t("members.post_count_one" if post_count == 1 else "members.post_count", n=post_count) }}</span>
+{%- if person.google_email %}
+<span class="member-meta member-google">{{ google_mark(14) }}<span>{{ person.google_email }}</span></span>
+{%- endif %}
 </span>
 </div>
 {%- if person.can_change and not confirm_lock and not confirm_role %}
@@ -69,9 +72,15 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="list-item row-menu-item" type="submit">{{ t("members.sign_out_all") }}</button>
 </form>
+{%- if person.google_email %}
+<form method="post" action="/admin/users/{{ person.id }}/google/unlink">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="list-item row-menu-item" type="submit">{{ google_mark(16) }}{{ t("members.google_unlink") }}</button>
+</form>
+{%- endif %}
 <a class="list-item row-menu-item action-danger" href="/admin/users/{{ person.id }}?confirm=lock">{{ t("members.lock") }}</a>
 </div>
-<p class="hint">{{ t("members.sheet_note", name=person.display_name) }}</p>
+<p class="hint">{{ t("members.sheet_note_google" if person.google_email else "members.sheet_note", name=person.display_name) }}</p>
 {%- endif %}
 <div class="dialog-actions">
 <a class="button" href="/admin/users">{{ t("members.close") }}</a>

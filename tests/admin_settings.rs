@@ -1002,7 +1002,8 @@ async fn author_settings_has_account_and_appearance_only() {
             ["account", "appearance"],
             "{role}"
         );
-        assert!(!body.contains("Google"), "{role}: {body}");
+        // The account's own Google block is there; Backup's Drive is not.
+        assert!(!body.contains("Google Drive"), "{role}: {body}");
         assert!(body.contains("Tài khoản của riêng bạn."), "{role}");
         assert!(!body.contains("Thành viên."), "{role}: {body}");
     }
@@ -1069,4 +1070,96 @@ async fn account_description_mentions_members_only_for_admins() {
             "{role}"
         );
     }
+}
+
+/// Settings › Account as `cookie` on `host`, in Vietnamese.
+async fn account_page(app: &TestApp, host: &str, cookie: &str) -> String {
+    let (status, headers, body) = get_with(
+        app,
+        host,
+        "/admin/settings/account",
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(status, 200, "{headers:?} {body}");
+    body
+}
+
+const GOOGLE_VARS: [(&str, &str); 2] = [
+    ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),
+    ("GOOGLE_CLIENT_SECRET", "client-secret-value"),
+];
+
+#[tokio::test]
+async fn account_google_block_links_and_unlinks() {
+    let app = app_with(&GOOGLE_VARS).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let body = account_page(&app, HOST, &cookie).await;
+    assert!(
+        body.contains("Đăng nhập bằng Google: chưa liên kết."),
+        "{body}"
+    );
+    assert!(
+        body.contains("action=\"/admin/settings/account/google/link\""),
+        "{body}"
+    );
+    assert!(body.contains("Liên kết Google</button>"), "{body}");
+
+    let user = featherpost::repo::users::find_by_username(&app.db.read, "author@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    featherpost::repo::user_identities::insert(
+        &app.db.write,
+        user.id,
+        "google",
+        "sub-a",
+        "lan@gmail.com",
+    )
+    .await
+    .unwrap();
+    let body = account_page(&app, HOST, &cookie).await;
+    assert!(body.contains("Đã liên kết: lan@gmail.com"), "{body}");
+    assert!(
+        body.contains("action=\"/admin/settings/account/google/unlink\""),
+        "{body}"
+    );
+    assert!(body.contains(">Gỡ liên kết</button>"), "{body}");
+    assert!(!body.contains("Liên kết Google</button>"), "{body}");
+}
+
+#[tokio::test]
+async fn account_google_block_says_why_it_is_not_available() {
+    // No client: administrators get the setup hint, others are sent to them.
+    let app = app_with(&[]).await;
+    let author = signed_in_as(&app, "author").await;
+    let admin = signed_in(&app).await;
+    let body = account_page(&app, HOST, &admin).await;
+    assert!(body.contains("Chưa cấu hình Google"), "{body}");
+    assert!(body.contains("<code>GOOGLE_CLIENT_ID</code>"), "{body}");
+    assert!(body.contains("<code>GOOGLE_CLIENT_SECRET</code>"), "{body}");
+    assert!(
+        !body.contains("/admin/settings/account/google/link"),
+        "{body}"
+    );
+    let body = account_page(&app, HOST, &author).await;
+    assert!(body.contains("Liên hệ quản trị viên"), "{body}");
+    assert!(!body.contains("GOOGLE_CLIENT_ID"), "{body}");
+    assert!(
+        !body.contains("/admin/settings/account/google/link"),
+        "{body}"
+    );
+
+    // Local mode opened on a host that is not loopback: Google needs https.
+    let app = app_with(&GOOGLE_VARS).await;
+    let author = signed_in_as(&app, "author").await;
+    let admin = signed_in(&app).await;
+    let body = account_page(&app, "192.168.1.5:3000", &admin).await;
+    assert!(body.contains("Đăng nhập Google cần https"), "{body}");
+    assert!(
+        !body.contains("/admin/settings/account/google/link"),
+        "{body}"
+    );
+    let body = account_page(&app, "192.168.1.5:3000", &author).await;
+    assert!(body.contains("Liên hệ quản trị viên"), "{body}");
 }

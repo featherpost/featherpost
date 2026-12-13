@@ -21,7 +21,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 
 **Phase 1 scope (until v0.3).** Content comes only from the admin editor, uploaded Markdown and uploaded HTML. Other formats (PDF, DOC/DOCX, spreadsheets, video files) are rejected with a clear message. Video is embed-only (YouTube, Vimeo). Attachments are planned after v1.
 
-**Phase 1 product choices.** One administrator in v0.1; from v0.4 several accounts with three roles, administrator, editor and author, who join through invite links (impl.; [decisions](decisions.md) 94 to 99). Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Default upload limits: image 20 MB, zip 100 MB, 2,000 files per zip (editable in Settings).
+**Phase 1 product choices.** One administrator in v0.1; from v0.4 several accounts with three roles, administrator, editor and author, who join through invite links bound to an email and accepted with that Google account, and can sign in with Google (impl.; [decisions](decisions.md) 94 to 104). Importers, the theme store and password invites confirmed by an emailed code come after v0.4. Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Default upload limits: image 20 MB, zip 100 MB, 2,000 files per zip (editable in Settings).
 
 ### Non-functional targets
 
@@ -72,7 +72,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 | Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
 | Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names; one heavy upload at a time, and no image is stored or checked by an import analysis while the media job decodes one; imports never fetch a URL; stored images served with `nosniff` and a sandbox CSP |
-| Accounts | argon2id passwords, optional Google sign-in (OIDC + PKCE) restricted to pre-approved users, login rate limiting, audit log |
+| Accounts | argon2id passwords, optional Google sign-in (OIDC + PKCE, impl.) for linked accounts only, with invites bound to an email accepted only with that Google account, login rate limiting, audit log |
 | Roles (impl.) | Administrator, editor, author; every service checks the acting user's permission and ownership, admin-only routers also refuse in a route layer before the body is read; refusals are `404` (an author's HTML import is a `422` message); admin pages load scripts only from `/admin/assets/`, so HTML post files on the same origin cannot run there; one-time invite (48 h) and reset (1 h) links stored as hashes ([security §4.4](security.md#44-authorization)) |
 | Container | Distroless image, non-root user, read-only root filesystem, memory limit; only `/data` is writable |
 
@@ -86,7 +86,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 - Three levels: theme options (form generated from `theme.toml`), skins (CSS over a parent theme), full themes (minijinja templates, CSS, optional JS, fonts).
 - Upload pipeline: validate the manifest → compile templates → render every page type with fixture data → install inactive → preview → activate. Versions install side by side; rollback re-activates an older version. A page that fails to render falls back to the default theme and notifies admins.
-- **Theme store** (planned, v0.4): a Git registry (`featherpost/themes`) publishes a signed `index.json` to GitHub Pages; each entry pins a release zip by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
+- **Theme store** (planned, after v0.4): a Git registry (`featherpost/themes`) publishes a signed `index.json` to GitHub Pages; each entry pins a release zip by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
 
 ## 8. Storage, backup and alerts
 

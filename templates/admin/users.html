@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, google_mark %}
 {#- The members screen. A dialog (invite form, link just made) or a
     person's sheet is drawn over the list by the server: no JavaScript
     needed. Wide screens show the table, phones the list of people. -#}
@@ -12,9 +12,16 @@
 <p class="muted">{{ t("members.people_one" if people_count == 1 else "members.people", n=people_count) }} · {{ t("members.invites_one" if invite_count == 1 else "members.invites", n=invite_count) }}</p>
 </div>
 <div class="actions">
+{%- if google_available %}
 <a class="button button-primary members-invite" href="/admin/users/invite" aria-label="{{ t('members.invite') }}">{{ icon("plus") }}<span class="members-invite-text">{{ t("members.invite") }}</span></a>
+{%- else %}
+<button class="button button-primary members-invite" type="button" disabled aria-label="{{ t('members.invite') }}" aria-describedby="invite-needs-google">{{ icon("plus") }}<span class="members-invite-text">{{ t("members.invite") }}</span></button>
+{%- endif %}
 </div>
 </div>
+{%- if not google_available %}
+<p class="hint members-invite-hint" id="invite-needs-google">{{ t("members.invite_needs_https" if google_unavailable == "https" else "members.invite_needs_google") }} <a href="{{ google_guide }}" rel="noopener">{{ t("members.install_guide") }}</a></p>
+{%- endif %}
 {%- if notice is defined and notice %}
 <p class="notice" role="status">{{ t(notice) }}</p>
 {%- endif %}
@@ -40,7 +47,7 @@
 <span class="avatar">{{ p.initial }}</span>
 <span class="member-text">
 <span class="member-name"><strong>{{ p.display_name }}</strong>{% if p.is_self %} <span class="chip">{{ t("members.you") }}</span>{% endif %}{% if p.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
-<span class="member-handle">@{{ p.username }}</span>
+<span class="member-handle">@{{ p.username }}{% if p.google_email %} <span aria-hidden="true">·</span> <span class="member-google">{{ google_mark(14) }}<span>{{ p.google_email }}</span></span>{% endif %}</span>
 </span>
 </span>
 </td>
@@ -79,11 +86,17 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="row-menu-item" type="submit">{{ t("members.sign_out_all") }}</button>
 </form>
+{%- if p.google_email %}
+<form method="post" action="/admin/users/{{ p.id }}/google/unlink">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="row-menu-item" type="submit">{{ google_mark(16) }}{{ t("members.google_unlink") }}</button>
+</form>
+{%- endif %}
 <form method="post" action="/admin/users/{{ p.id }}/lock">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="row-menu-item action-danger" type="submit">{{ t("members.lock") }}</button>
 </form>
-<p class="hint">{{ t("members.menu_note", name=p.display_name) }}</p>
+<p class="hint">{{ t("members.menu_note_google" if p.google_email else "members.menu_note", name=p.display_name) }}</p>
 </div>
 </details>
 {%- endif %}
@@ -98,7 +111,7 @@
 {%- if p.can_change or p.locked %}<a class="member-row" href="/admin/users/{{ p.id }}">{% else %}<span class="member-row">{% endif %}
 <span class="avatar">{{ p.initial }}</span>
 <span class="member-text">
-<span class="member-name"><strong>{{ p.display_name }}</strong>{% if p.is_self %} <span class="chip">{{ t("members.you") }}</span>{% else %} <span class="member-handle">@{{ p.username }}</span>{% endif %}{% if p.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
+<span class="member-name"><strong>{{ p.display_name }}</strong>{% if p.is_self %} <span class="chip">{{ t("members.you") }}</span>{% else %} <span class="member-handle">@{{ p.username }}</span>{% endif %}{% if p.google_email %} <span class="member-google" title="{{ p.google_email }}">{{ google_mark(14) }}<span class="visually-hidden">{{ t("members.google_linked", email=p.google_email) }}</span></span>{% endif %}{% if p.locked %} <span class="chip chip-danger">{{ t("members.locked") }}</span>{% endif %}</span>
 <span class="member-meta">{{ t(p.role_key) }} · {{ p.last_login }}</span>
 </span>
 {%- if p.can_change or p.locked %}<span class="chevron">{{ icon("chevron", 16) }}</span></a>{% else %}</span>{% endif %}
@@ -115,13 +128,15 @@
 <li class="pending-row">
 <span class="member-text">
 <strong>{{ i.display_name }} · {{ t(i.role_key) }}</strong>
-<span class="member-meta">{{ t("members.pending_row", created=i.created, expires=i.expires) }}</span>
+<span class="member-meta">{{ t("members.pending_row", created=i.created, expires=i.expires) }}{% if i.old %} · {{ t("members.pending_old") }}{% endif %}</span>
 </span>
 <span class="pending-actions">
+{%- if not i.old %}
 <form method="post" action="/admin/users/invites/{{ i.id }}/renew">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button button-small" type="submit">{{ t("members.renew") }}</button>
 </form>
+{%- endif %}
 <form method="post" action="/admin/users/invites/{{ i.id }}/revoke">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="link-button action-danger" type="submit">{{ t("members.revoke") }}</button>
@@ -163,9 +178,9 @@
 {%- endif %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field">
-<label for="invite-name">{{ t("form.invitee_name") }}</label>
-<input id="invite-name" name="display_name" required maxlength="80" autocomplete="off" value="{{ invite_form.display_name }}" aria-describedby="invite-name-hint">
-<span class="hint" id="invite-name-hint">{{ t("members.display_name_hint") }}</span>
+<label for="invite-email">{{ t("form.invitee_email") }}</label>
+<input id="invite-email" name="email" type="email" required maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{ invite_form.email }}" aria-describedby="invite-email-hint">
+<span class="hint" id="invite-email-hint">{{ t("members.invite_email_hint") }}</span>
 </div>
 <fieldset class="mode-choices">
 <legend>{{ t("members.col_role") }}</legend>
@@ -197,7 +212,17 @@
 {%- if new_link.email_sent %}
 <p class="notice" role="status">{{ t("members.email_sent") }}</p>
 {%- endif %}
-{%- if new_link.email_on %}
+{%- if new_link.email_on and new_link.kind == "invite" %}
+<form class="link-email-to" method="post" action="{{ new_link.email_action }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="token" value="{{ new_link.token }}">
+{%- if new_link.email_error %}
+<p class="alert" role="alert">{{ t(new_link.email_error) }}</p>
+{%- endif %}
+<button class="button" type="submit">{{ icon("send") }}<span>{{ t("members.email_send_to", email=new_link.display_name) }}</span></button>
+<span class="hint">{{ t("members.email_note") }}</span>
+</form>
+{%- elif new_link.email_on %}
 <details class="disclosure link-email"{% if new_link.email_error %} open{% endif %}>
 <summary><span class="disclosure-text"><strong>{{ t("members.email") }}</strong><span class="muted">{{ t("members.email_note") }}</span></span>{{ icon("chevron-down", 16) }}</summary>
 <form class="disclosure-body link-email-form" method="post" action="{{ new_link.email_action }}">

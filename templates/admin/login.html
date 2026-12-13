@@ -1,13 +1,22 @@
 {% extends "auth_layout.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, google_mark %}
 {% block title %}{{ t("login.title") }}{% endblock %}
 {% block content %}
-<form class="card form" method="post" action="/admin/login">
+<div class="card form">
 <div class="form-head">
 <h1>{{ t("login.title") }}</h1>
 <p class="muted">{{ host }}</p>
 </div>
-{% if error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(error, minutes=locked_minutes) }}{% else %}{{ t(error) }}{% endif %}</p>{% endif %}
+{% if error %}<p class="alert" role="alert">{% if locked_minutes %}{{ t(error, minutes=locked_minutes) }}{% elif error_email %}{{ t(error, email=error_email) }}{% else %}{{ t(error) }}{% endif %}</p>{% endif %}
+{%- if google %}
+<form method="post" action="/admin/auth/google">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="next" value="{{ next }}">
+<button class="button button-block button-google" type="submit">{{ google_mark(20) }}{{ t("login.google") }}</button>
+</form>
+<p class="divider"><span>{{ t("login.or_password") }}</span></p>
+{%- endif %}
+<form class="auth-fields" method="post" action="/admin/login">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="next" value="{{ next }}">
 <div class="field">
@@ -21,5 +30,6 @@
 <button class="button button-primary button-block" type="submit">{{ icon("login") }}{{ t("login.submit") }}</button>
 <p class="help">{{ t("login.help") }}</p>
 </form>
+</div>
 {% if setup_hint %}<p class="help">{{ t("login.setup_hint") }}</p>{% endif %}
 {% endblock %}

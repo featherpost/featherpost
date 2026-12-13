@@ -1131,11 +1131,7 @@ pub fn drive_paste_flow(
     read_line: &mut dyn FnMut() -> io::Result<String>,
     print: &mut dyn FnMut(&str),
 ) -> Result<DriveToken, BackupError> {
-    let client = cfg
-        .backup
-        .google
-        .as_ref()
-        .ok_or(BackupError::NotConfigured)?;
+    let client = cfg.google.as_ref().ok_or(BackupError::NotConfigured)?;
     let pkce = drive::pkce()?;
     let state = random_hex()?;
     let url = drive::authorize_url(

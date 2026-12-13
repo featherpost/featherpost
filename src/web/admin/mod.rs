@@ -26,6 +26,7 @@ mod csp;
 pub(crate) mod dashboard;
 mod errors;
 mod export;
+mod google;
 mod import;
 mod invite;
 mod media;
@@ -83,6 +84,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(assets::routes())
         .merge(setup::routes())
         .merge(auth::public_routes())
+        .merge(google::routes(state))
         .merge(invite::routes())
         // The wildcard in `errors` needs a non-empty rest, so the bare
         // trailing slash is handled here, with or without a session.

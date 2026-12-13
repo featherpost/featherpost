@@ -712,8 +712,9 @@ mod tests {
         assert!(seq(&db).await > after_user);
     }
 
-    const CONTENT_TABLES: [&str; 10] = [
+    const CONTENT_TABLES: [&str; 11] = [
         "users",
+        "user_identities",
         "posts",
         "post_revisions",
         "tags",

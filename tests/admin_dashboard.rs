@@ -323,7 +323,7 @@ async fn admin_more_counts_pending_invites() {
     featherpost::services::accounts::invite(
         &app.db,
         &admin,
-        "Lan",
+        "lan@gmail.com",
         featherpost::security::permissions::Role::Author,
         jiff::Timestamp::now(),
     )

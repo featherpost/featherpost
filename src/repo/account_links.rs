@@ -17,10 +17,12 @@ pub struct AccountLink {
     pub expires_at: String,
     pub used_at: Option<String>,
     pub revoked_at: Option<String>,
+    /// The Google address an invite is bound to (invites from M17 on).
+    pub email: Option<String>,
 }
 
 const COLUMNS: &str = "id, kind, token_hash, user_id, display_name, role, created_by, \
-     created_at, expires_at, used_at, revoked_at";
+     created_at, expires_at, used_at, revoked_at, email";
 
 /// Store a new link; returns its ID. `expires_at` is an RFC 3339 UTC
 /// timestamp from the caller's clock.
@@ -34,11 +36,12 @@ pub async fn insert(
     role: Option<&str>,
     created_by: Option<i64>,
     expires_at: &str,
+    email: Option<&str>,
 ) -> anyhow::Result<i64> {
     let done = sqlx::query(
         "INSERT INTO account_links \
-         (kind, token_hash, user_id, display_name, role, created_by, expires_at) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+         (kind, token_hash, user_id, display_name, role, created_by, expires_at, email) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(kind)
     .bind(token_hash)
@@ -47,6 +50,7 @@ pub async fn insert(
     .bind(role)
     .bind(created_by)
     .bind(expires_at)
+    .bind(email)
     .execute(db)
     .await?;
     Ok(done.last_insert_rowid())
@@ -175,6 +179,23 @@ pub async fn count_pending_invites(db: impl SqliteExecutor<'_>, now: &str) -> an
     .await?)
 }
 
+/// The live invite bound to this address (compared case-insensitively), if
+/// any. `email` is trimmed by the caller.
+pub async fn pending_invite_with_email(
+    db: impl SqliteExecutor<'_>,
+    email: &str,
+    now: &str,
+) -> anyhow::Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM account_links WHERE kind = 'invite' AND lower(email) = lower(?) \
+         AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(email)
+    .bind(now)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Delete used, revoked or expired links created before `cutoff`.
 pub async fn purge_older_than(db: impl SqliteExecutor<'_>, cutoff: &str) -> anyhow::Result<u64> {
     let done = sqlx::query(
@@ -208,6 +229,7 @@ mod tests {
             Some("author"),
             Some(by),
             expires,
+            None,
         )
         .await
         .unwrap()
@@ -293,5 +315,45 @@ mod tests {
         assert!(find_by_hash(&db.read, "live").await.unwrap().is_some());
         assert!(find_by_hash(&db.read, "revoked").await.unwrap().is_none());
         assert!(find_by_hash(&db.read, "expired").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn pending_invite_with_email_matches_live_invites_only() {
+        let (_dir, db) = test_db().await;
+        let admin = users::insert(&db.write, "a", "A", None).await.unwrap();
+        let mk = |hash: &'static str, expires: &'static str| {
+            let pool = db.write.clone();
+            async move {
+                insert(
+                    &pool,
+                    "invite",
+                    hash,
+                    None,
+                    None,
+                    Some("author"),
+                    Some(admin),
+                    expires,
+                    Some("lan@gmail.com"),
+                )
+                .await
+                .unwrap()
+            }
+        };
+        let old = mk("old", PAST).await;
+        let live = mk("live", LATER).await;
+        let found = pending_invite_with_email(&db.read, "LAN@gmail.com", NOW).await;
+        assert_eq!(found.unwrap(), Some(live));
+        assert_eq!(
+            find_by_id(&db.read, old)
+                .await
+                .unwrap()
+                .unwrap()
+                .email
+                .as_deref(),
+            Some("lan@gmail.com")
+        );
+        assert!(revoke(&db.write, live, NOW).await.unwrap());
+        let found = pending_invite_with_email(&db.read, "lan@gmail.com", NOW).await;
+        assert_eq!(found.unwrap(), None);
     }
 }

@@ -89,6 +89,7 @@ use Payload::{Form, Json, Nothing, Upload};
 
 // Statuses, by name.
 const OK: u16 = 200;
+const BAD: u16 = 400;
 const CREATED: u16 = 201;
 const SEE: u16 = 303;
 const PERM: u16 = 308;
@@ -113,9 +114,19 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/setup", "/admin/setup", Form("token=&username=second&display_name=Second&password=a+long+enough+password&password_confirm=a+long+enough+password&site_title=Blog"), [GONE, GONE, GONE, GONE]),
     row("GET", "/admin/assets/{*path}", "/admin/assets/admin.css", Nothing, [OK, OK, OK, OK]),
     row("GET", "/admin/invite/{token}", "/admin/invite/{token}", Nothing, [GONE, GONE, GONE, GONE]),
-    row("POST", "/admin/invite/{token}", "/admin/invite/{token}", Form(""), [GONE, GONE, GONE, GONE]),
     row("GET", "/admin/reset/{token}", "/admin/reset/{token}", Nothing, [GONE, GONE, GONE, GONE]),
     row("POST", "/admin/reset/{token}", "/admin/reset/{token}", Form(""), [GONE, GONE, GONE, GONE]),
+    // Google sign-in, without a Google client here. The link pages and the
+    // callback count failures per IP: the callback's is the fifth, the last
+    // one before the lock (no row after them checks it).
+    row("GET", "/admin/auth/google", "/admin/auth/google", Nothing, [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/auth/google", "/admin/auth/google", Form("next=%2Fadmin"), [SEE, SEE, SEE, SEE]),
+    row("GET", "/admin/auth/google/invite", "/admin/auth/google/invite", Nothing, [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/auth/google/invite", "/admin/auth/google/invite", Form("retry=x"), [BAD, BAD, BAD, BAD]),
+    row("POST", "/admin/invite/{token}/google", "/admin/invite/{token}/google", Form(""), [GONE, GONE, GONE, GONE]),
+    row("GET", "/admin/invite/resume", "/admin/invite/resume", Nothing, [GONE, GONE, GONE, GONE]),
+    row("POST", "/admin/invite/resume", "/admin/invite/resume", Form(""), [GONE, GONE, GONE, GONE]),
+    row("GET", "/admin/auth/google/callback", "/admin/auth/google/callback?code=c&state=s", Nothing, [BAD, BAD, BAD, BAD]),
     // Every signed-in user.
     row("GET", "/admin", "/admin", Nothing, [OK, OK, OK, SEE]),
     row("GET", "/admin/more", "/admin/more", Nothing, [OK, OK, OK, SEE]),
@@ -133,6 +144,10 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/settings/sessions", "/admin/settings/sessions", Form(""), [SEE, SEE, SEE, SEE]),
     row("GET", "/admin/settings/preferences", "/admin/settings/preferences", Nothing, [SEE, SEE, SEE, SEE]),
     row("POST", "/admin/settings/preferences", "/admin/settings/preferences", Form("locale=en&color_mode=system"), [SEE, SEE, SEE, SEE]),
+    row("GET", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Nothing, [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/settings/account/google/link", "/admin/settings/account/google/link", Form(""), [SEE, SEE, SEE, SEE]),
+    row("GET", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Nothing, [SEE, SEE, SEE, SEE]),
+    row("POST", "/admin/settings/account/google/unlink", "/admin/settings/account/google/unlink", Form(""), [SEE, SEE, SEE, SEE]),
     // Posts: the administrator's, so an author meets the ownership check.
     row("GET", "/admin/posts", "/admin/posts", Nothing, [OK, OK, OK, SEE]),
     row("POST", "/admin/posts", "/admin/posts", Form("title=New&content_json=&action=save"), [SEE, SEE, SEE, SEE]),
@@ -226,7 +241,7 @@ const TABLE: &[Row] = &[
     // Thành viên: administrators only.
     row("GET", "/admin/users", "/admin/users", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/users/invite", "/admin/users/invite", Nothing, [OK, GONE, GONE, SEE]),
-    row("POST", "/admin/users/invite", "/admin/users/invite", Form("display_name=Lan&role=author"), [OK, GONE, GONE, SEE]),
+    row("POST", "/admin/users/invite", "/admin/users/invite", Form("email=new%40gmail.com&role=author"), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/renew", "/admin/users/invites/{invite}/renew", Form(""), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/revoke", "/admin/users/invites/{invite2}/revoke", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/email", "/admin/users/invites/{invite3}/email", Form("token={invite3_token}&to=a%40example.com"), [OK, GONE, GONE, SEE]),
@@ -237,6 +252,8 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/users/{id}/reset-link", "/admin/users/{user}/reset-link", Form(""), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/{id}/lock", "/admin/users/{user}/lock", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/users/{id}/unlock", "/admin/users/{user}/unlock", Form(""), [SEE, GONE, GONE, SEE]),
+    // The person has no Google link: nothing to remove.
+    row("POST", "/admin/users/{id}/google/unlink", "/admin/users/{user}/google/unlink", Form(""), [GONE, GONE, GONE, SEE]),
     // Last: it ends the session.
     row("POST", "/admin/logout", "/admin/logout", Form(""), [SEE, SEE, SEE, SEE]),
 ];
@@ -767,9 +784,9 @@ async fn fixtures(app: &TestApp, admin_cookie: &str) -> Fixtures {
         .unwrap();
     let now = jiff::Timestamp::now();
     let mut invites = Vec::new();
-    for name in ["Lan", "Minh", "Hoa"] {
+    for email in ["lan@gmail.com", "minh@gmail.com", "hoa@gmail.com"] {
         invites.push(
-            accounts::invite(&app.db, &admin, name, Role::Author, now)
+            accounts::invite(&app.db, &admin, email, Role::Author, now)
                 .await
                 .unwrap(),
         );
@@ -818,7 +835,13 @@ async fn fixtures(app: &TestApp, admin_cookie: &str) -> Fixtures {
 
 /// Walk every row as `who`; every mismatch is listed in the failure.
 async fn walk(who: Who) {
-    let mut app = app_with(&[]).await;
+    // A Google client, so the invite rows can make invites (they are
+    // accepted only with Google).
+    let mut app = app_with(&[
+        ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),
+        ("GOOGLE_CLIENT_SECRET", "client-secret-value"),
+    ])
+    .await;
     // Email and Telegram "configured", without the network.
     app.state.senders = Arc::new(QuietSenders);
     app.router = featherpost::app::router(app.state.clone());

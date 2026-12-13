@@ -99,22 +99,23 @@ pub struct Config {
     pub smtp_from: Option<String>,
     /// Telegram bot token for alerts (`TELEGRAM_BOT_TOKEN`).
     pub telegram_bot_token: Option<Secret>,
-    /// Backup destinations and encryption (`GOOGLE_*`, `BACKUP_*`).
+    /// Google OAuth client (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`),
+    /// shared by the Drive backup destination and Google sign-in.
+    pub google: Option<GoogleClient>,
+    /// Backup destinations and encryption (`BACKUP_*`).
     pub backup: BackupConfig,
 }
 
 /// Backup settings from the environment. Each part is optional.
 #[derive(Debug, Clone)]
 pub struct BackupConfig {
-    /// Google Drive OAuth client (`GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`).
-    pub google: Option<GoogleClient>,
     /// S3-compatible destination (`BACKUP_S3_*`).
     pub s3: Option<S3Config>,
     /// Encryption passphrase (`BACKUP_PASSPHRASE`, at least 12 characters).
     pub passphrase: Option<Secret>,
 }
 
-/// The OAuth client of the Google Drive destination.
+/// The Google OAuth client.
 #[derive(Debug, Clone)]
 pub struct GoogleClient {
     pub client_id: String,
@@ -136,23 +137,31 @@ pub struct S3Config {
 /// Shortest accepted `BACKUP_PASSPHRASE`, in characters.
 const MIN_PASSPHRASE_CHARS: usize = 12;
 
+/// The Google OAuth client: both variables or neither. The error never
+/// quotes a value.
+fn parse_google(
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<Option<GoogleClient>> {
+    Ok(
+        match (
+            non_empty("GOOGLE_CLIENT_ID"),
+            non_empty("GOOGLE_CLIENT_SECRET"),
+        ) {
+            (Some(client_id), Some(secret)) => Some(GoogleClient {
+                client_id,
+                client_secret: Secret(secret.into_bytes()),
+            }),
+            (None, None) => None,
+            (Some(_), None) => bail!("GOOGLE_CLIENT_ID is set but GOOGLE_CLIENT_SECRET is missing"),
+            (None, Some(_)) => bail!("GOOGLE_CLIENT_SECRET is set but GOOGLE_CLIENT_ID is missing"),
+        },
+    )
+}
+
 fn parse_backup(
     get: &impl Fn(&str) -> Option<String>,
     non_empty: &impl Fn(&str) -> Option<String>,
 ) -> anyhow::Result<BackupConfig> {
-    let google = match (
-        non_empty("GOOGLE_CLIENT_ID"),
-        non_empty("GOOGLE_CLIENT_SECRET"),
-    ) {
-        (Some(client_id), Some(secret)) => Some(GoogleClient {
-            client_id,
-            client_secret: Secret(secret.into_bytes()),
-        }),
-        (None, None) => None,
-        (Some(_), None) => bail!("GOOGLE_CLIENT_ID is set but GOOGLE_CLIENT_SECRET is missing"),
-        (None, Some(_)) => bail!("GOOGLE_CLIENT_SECRET is set but GOOGLE_CLIENT_ID is missing"),
-    };
-
     let s3 = match (
         non_empty("BACKUP_S3_ENDPOINT"),
         non_empty("BACKUP_S3_BUCKET"),
@@ -185,11 +194,7 @@ fn parse_backup(
         other => other.map(|p| Secret(p.into_bytes())),
     };
 
-    Ok(BackupConfig {
-        google,
-        s3,
-        passphrase,
-    })
+    Ok(BackupConfig { s3, passphrase })
 }
 
 /// `https://` anywhere, or `http://` only to a loopback host. The error
@@ -360,6 +365,7 @@ impl Config {
         }
         let telegram_bot_token = non_empty("TELEGRAM_BOT_TOKEN").map(|v| Secret(v.into_bytes()));
 
+        let google = parse_google(&non_empty)?;
         let backup = parse_backup(&get, &non_empty)?;
 
         let cfg = Self {
@@ -376,6 +382,7 @@ impl Config {
             smtp_url: smtp_url.map(|v| Secret(v.into_bytes())),
             smtp_from,
             telegram_bot_token,
+            google,
             backup,
         };
         cfg.validate()?;
@@ -760,10 +767,10 @@ mod tests {
         assert!(err.contains("GOOGLE_CLIENT_ID"), "{err}");
         assert!(!err.contains("g-secret-xyz987"), "{err}");
         let c = cfg(&[("GOOGLE_CLIENT_ID", "id"), ("GOOGLE_CLIENT_SECRET", "sec")]).unwrap();
-        let g = c.backup.google.unwrap();
+        let g = c.google.unwrap();
         assert_eq!(g.client_id, "id");
         assert_eq!(g.client_secret.expose(), b"sec");
-        assert!(cfg(&[]).unwrap().backup.google.is_none());
+        assert!(cfg(&[]).unwrap().google.is_none());
     }
 
     #[test]
@@ -775,7 +782,7 @@ mod tests {
             ("BACKUP_PASSPHRASE", "passphrase-value-123"),
         ]);
         let c = cfg(&vars).unwrap();
-        let text = format!("{:?}", c.backup);
+        let text = format!("{:?} {:?}", c.google, c.backup);
         for secret in [
             "s3-secret-value",
             "google-secret-value",

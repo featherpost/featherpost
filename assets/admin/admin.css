@@ -3336,10 +3336,12 @@ code.system-note { background: transparent; padding: 0; }
 .role-form { display: flex; align-items: center; gap: 8px; margin: 0; }
 .role-form select {
   min-height: 32px;
-  padding: 0 8px;
+  /* Only the colour: the shorthand would reset the shared arrow. */
+  padding: 0 30px 0 8px;
   border: 1px solid var(--button-border);
   border-radius: 8px;
-  background: var(--surface);
+  background-color: var(--surface);
+  background-position: right 8px center;
   color: var(--text);
   font: inherit;
   font-size: 14px;
@@ -3504,3 +3506,106 @@ body.has-sheet { overflow: hidden; }
   }
   .dialog-card .field input { font-size: 16px; }
 }
+
+/* Google sign-in. Google's button: white, a grey border and the "G" in its
+   own colours, the only colour on these screens (in dark mode too, as
+   Google's branding rules allow). */
+.google-mark { flex: none; }
+.button.button-google {
+  gap: 10px;
+  border-color: #d3d7df;
+  background: #ffffff;
+  color: #15171c;
+}
+.button.button-google:hover { background: #f6f7f9; }
+.auth-fields { display: flex; flex-direction: column; gap: 18px; margin: 0; }
+.auth-box .form > form { margin: 0; }
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.divider::before,
+.divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.form-chip { align-self: flex-start; }
+.help.help-left { text-align: left; }
+.info-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.info-box .icon { flex: none; margin-top: 2px; }
+.alert strong,
+.info-box strong { font-weight: 600; }
+.alert { line-height: 1.5; overflow-wrap: anywhere; }
+.google-confirmed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.google-confirmed { flex-wrap: wrap; }
+.google-confirmed-email { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .auth-box .form { padding: 24px 20px; }
+}
+.google-confirmed .chip { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Settings › Account: the Google row. */
+.google-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--divider);
+}
+.google-row form { margin: 0; }
+.google-tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+}
+.google-text { display: flex; flex: 1 1 200px; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; }
+.google-text strong { font-weight: 600; }
+.google-text .muted { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.google-text code { font-size: 12px; }
+.google-error { flex-basis: 100%; }
+
+/* Members: the Google mark, the unlink item, no invites without Google. */
+.member-google { display: inline-flex; align-items: center; gap: 4px; }
+.row-menu-item .google-mark { margin-right: 8px; }
+.members-invite[disabled] { opacity: 0.5; cursor: not-allowed; }
+.members-invite-hint { margin: 0; font-size: 13px; }
+.link-email-to { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; }
+.link-email-to .button { max-width: 100%; }
+.link-email-to .button span { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 767px) {
+  .link-email-to .button { width: 100%; min-height: 48px; }
+}
+/* The row menu may reach past the last row: the card must not clip it. */
+.members-card { overflow: visible; }
+/* A flex cell stops being a table cell, so its border would follow its own
+   height, not the row's: keep it a cell and line its controls up inline. */
+.members-table .cell-actions { display: table-cell; text-align: right; }
+.members-table .cell-actions > * { display: inline-block; vertical-align: middle; }

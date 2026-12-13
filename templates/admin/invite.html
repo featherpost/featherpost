@@ -1,5 +1,8 @@
 {% extends "auth_layout.html" %}
-{#- Joining with an invite link. Every dead link shows the same page. -#}
+{% from "macros.html" import icon, google_mark, strong_in %}
+{#- Joining with an invite link: the invite page with its Google button,
+    the same page after Google (refused, or cancelled), and the first-time
+    setup. Every dead link shows the same page. -#}
 {% block title %}{{ t("invite.title") }}{% endblock %}
 {% block content %}
 {%- if dead is defined %}
@@ -13,36 +16,73 @@
 <div class="card form">
 <p class="alert" role="alert">{{ t("login.locked", minutes=locked_minutes) }}</p>
 </div>
-{%- else %}
-<form class="card form" method="post" action="{{ action }}">
+{%- elif setup is defined %}
+<form class="card form" method="post" action="/admin/invite/resume">
 <div class="form-head">
-<span class="chip">{{ t("invite.badge", role=t(role_key)) }}</span>
-<h1>{{ t("invite.heading", site=site_title) }}</h1>
-<p class="muted">{{ t(intro_key, name=invited_by) }}</p>
+<span class="chip form-chip">{{ t("invite.badge", role=t(role_key)) }}</span>
+<h1>{{ t("invite.hello", name=hello_name) }}</h1>
+<p class="muted">{{ t("invite.setup_intro", site=site_title) }}</p>
 </div>
+<div class="google-confirmed">{{ google_mark(20) }}<span class="google-confirmed-email">{{ setup_email }}</span><span class="chip chip-ok">{{ icon("check", 12) }}{{ t("invite.confirmed") }}</span></div>
 {% if error %}<p class="alert" role="alert">{{ t(error) }}</p>{% endif %}
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field">
 <label for="display_name">{{ t("form.display_name") }}</label>
-<input id="display_name" name="display_name" autocomplete="name" required maxlength="80" value="{{ display_name }}" aria-describedby="display-name-hint">
+<input id="display_name" name="display_name" type="text" autocomplete="name" required maxlength="80" value="{{ display_name }}" aria-describedby="display-name-hint">
 <span class="hint" id="display-name-hint">{{ t("invite.display_name_hint") }}</span>
 </div>
 <div class="field">
 <label for="username">{{ t("form.username") }}</label>
-<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._@\-]+" value="{{ username or '' }}" aria-describedby="username-hint">
+<input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="64" value="{{ username }}" aria-describedby="username-hint">
 <span class="hint" id="username-hint">{{ t("form.username_hint") }}</span>
 </div>
 <div class="field">
 <label for="password">{{ t("form.password") }}</label>
 <input id="password" name="password" type="password" autocomplete="new-password" required minlength="12" aria-describedby="password-hint">
-<span class="hint" id="password-hint">{{ t("form.password_hint") }}</span>
+<span class="hint" id="password-hint">{{ t("invite.password_hint") }}</span>
 </div>
 <div class="field">
 <label for="password_confirm">{{ t("form.password_confirm") }}</label>
 <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="12">
 </div>
-<button class="button button-primary button-block" type="submit">{{ t("invite.submit") }}</button>
-<p class="help">{{ t("invite.expires", expires=expires) }}</p>
+<button class="button button-primary button-block" type="submit">{{ t("invite.create") }}</button>
+<p class="help help-left">{{ t("invite.setup_help") }}</p>
 </form>
+{%- else %}
+<div class="card form">
+<div class="form-head">
+<span class="chip form-chip">{{ t("invite.badge", role=t(role_key)) }}</span>
+<h1>{{ t("invite.heading", site=site_title) }}</h1>
+<p class="muted">{{ t(intro_key, name=invited_by) }}</p>
+</div>
+{%- if error %}
+<p class="alert" role="alert">{% if google_email %}{{ strong_in(t(error, got="[[a]]", email="[[b]]"), google_email, email) }}{% else %}{{ t(error) }}{% endif %}</p>
+{%- elif not email %}
+<p class="alert" role="alert">{{ t("invite.old") }}</p>
+{%- else %}
+<p class="info-box">{{ icon("mail", 18) }}<span>{{ strong_in(t("invite.for", email="[[a]]"), email) }}</span></p>
+{%- endif %}
+{%- if email %}
+{%- if google %}
+<form method="post" action="{{ google_action }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- if retry is defined %}
+<input type="hidden" name="retry" value="{{ retry }}">
+{%- endif %}
+<button class="button button-block button-google" type="submit">{{ google_mark(20) }}{{ t("invite.choose_other" if retry_button else "invite.google_continue") }}</button>
+</form>
+{%- if error == "invite.wrong_account" %}
+<p class="help help-left">{{ t("invite.choose_other_help", email=email) }}</p>
+{%- endif %}
+{%- else %}
+<p class="notice">{{ t("invite.google_https" if google_why == "https" else "invite.google_unavailable") }}</p>
+{%- endif %}
+{%- if not retry_button %}
+<p class="help help-left">{{ t("invite.expires_google", expires=expires) }}</p>
+{%- endif %}
+{%- else %}
+<p class="help help-left">{{ t("invite.expires", expires=expires) }}</p>
+{%- endif %}
+</div>
 {%- endif %}
 {% endblock %}

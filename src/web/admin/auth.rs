@@ -69,6 +69,8 @@ struct LoginView<'a> {
     username: Option<&'a str>,
     error: Option<&'static str>,
     locked_minutes: Option<u64>,
+    /// The Google address an error names (an unlinked Google account).
+    error_email: Option<&'a str>,
 }
 
 async fn show_login(
@@ -90,9 +92,30 @@ async fn show_login(
         username: None,
         error: None,
         locked_minutes: None,
+        error_email: None,
     };
     let html = render(&state, &headers, &csrf, view).await?;
     Ok(csrf.attach(html.into_response()))
+}
+
+/// The sign-in page after a refused Google sign-in: `error` (a catalog
+/// key) names `email` when given.
+pub(super) async fn login_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    csrf: &CsrfToken,
+    next: &str,
+    error: &'static str,
+    email: Option<&str>,
+) -> Result<Html<String>, AppError> {
+    let view = LoginView {
+        next: safe_next(Some(next)),
+        username: None,
+        error: Some(error),
+        locked_minutes: None,
+        error_email: email,
+    };
+    render(state, headers, csrf, view).await
 }
 
 async fn sign_in(
@@ -112,6 +135,7 @@ async fn sign_in(
             username: Some(&form.username),
             error: Some("login.locked"),
             locked_minutes: Some(remaining.as_secs().div_ceil(60).max(1)),
+            error_email: None,
         };
         let html = render(&state, &headers, &csrf, view).await?;
         return Ok(csrf.attach((StatusCode::TOO_MANY_REQUESTS, html).into_response()));
@@ -136,6 +160,7 @@ async fn sign_in(
                 username: Some(&form.username),
                 error: Some("login.invalid"),
                 locked_minutes: None,
+                error_email: None,
             };
             let html = render(&state, &headers, &csrf, view).await?;
             Ok(csrf.attach(html.into_response()))
@@ -166,7 +191,9 @@ async fn render(
             username => view.username,
             error => view.error,
             locked_minutes => view.locked_minutes,
+            error_email => view.error_email,
             setup_hint => setup_hint,
+            google => super::google::available(state, headers),
         },
     };
     super::render_page(state, headers, page).await

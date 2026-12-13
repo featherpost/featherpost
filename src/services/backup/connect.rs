@@ -10,10 +10,7 @@ use jiff::Timestamp;
 use serde_json::json;
 
 use super::remote::drive::{self, DriveToken};
-use super::{
-    BackupError, BackupParts, BackupSource, DESTINATION_KEY, Destination, is_loopback_host,
-};
-use crate::config::DeployMode;
+use super::{BackupError, BackupParts, BackupSource, DESTINATION_KEY, Destination};
 use crate::repo;
 use crate::security::rate_limit::RateLimiter;
 use crate::security::tokens;
@@ -30,15 +27,7 @@ const RUN_KEY: &str = "backup:run";
 /// (`https`) in a public mode; locally only on a loopback `host`
 /// (Google accepts plain `http` there), else `None`.
 pub fn redirect_uri(parts: &BackupParts<'_>, host: Option<&str>) -> Option<String> {
-    let cfg = parts.cfg;
-    let base = match cfg.mode {
-        DeployMode::Split => cfg.admin_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Single => cfg.public_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Local => host
-            .filter(|h| is_loopback_host(h))
-            .map(|h| format!("http://{h}")),
-    }?;
-    Some(format!("{base}{CALLBACK_PATH}"))
+    crate::services::google::redirect_uri(parts.cfg, host, CALLBACK_PATH)
 }
 
 /// The start of a Drive connection: where to send the browser, and what
@@ -54,7 +43,6 @@ pub struct ConnectStart {
 pub fn start_connect(parts: &BackupParts<'_>, redirect: &str) -> Result<ConnectStart, BackupError> {
     let client = parts
         .cfg
-        .backup
         .google
         .as_ref()
         .ok_or(BackupError::NotConfigured)?;
@@ -111,12 +99,7 @@ pub async fn finish_connect(
     if !access::can(actor, Perm::BackupManage) {
         return Err(BackupError::NotFound);
     }
-    let client = parts
-        .cfg
-        .backup
-        .google
-        .clone()
-        .ok_or(BackupError::NotConfigured)?;
+    let client = parts.cfg.google.clone().ok_or(BackupError::NotConfigured)?;
     let ep = parts.drive.clone();
     let secrets_dir = parts.cfg.secrets_dir();
     let (code, verifier, redirect) = (code.to_owned(), verifier.to_owned(), redirect.to_owned());

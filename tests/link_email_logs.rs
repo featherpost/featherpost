@@ -106,7 +106,8 @@ async fn email_both_links(app: &TestApp, admin: &str, to: &str) -> (StatusCode, 
     let actor = user_named(app, USERNAME).await;
     let target = user_named(app, "editor@example.com").await;
     let now = jiff::Timestamp::now();
-    let invite = accounts::invite(&app.db, &actor, "Lan", Role::Author, now)
+    // An invite goes to the address it is bound to.
+    let invite = accounts::invite(&app.db, &actor, to, Role::Author, now)
         .await
         .unwrap();
     let reset = accounts::create_reset_link(&app.db, &actor, target.id, now)

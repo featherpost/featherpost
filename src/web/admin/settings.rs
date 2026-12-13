@@ -17,8 +17,9 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
 use crate::security::permissions::Perm;
-use crate::services::{self, ServiceError};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::security::preview::FlowPurpose;
+use crate::services::{self, ServiceError, google_accounts};
+use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams, PeerAddr};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -40,6 +41,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/admin/settings/preferences",
             get(to_appearance).post(save_preferences),
+        )
+        .route(
+            "/admin/settings/account/google/link",
+            get(to_account).post(link_google),
+        )
+        .route(
+            "/admin/settings/account/google/unlink",
+            get(to_account).post(unlink_google),
         )
 }
 
@@ -119,7 +128,7 @@ struct SavedQuery {
     saved: Option<String>,
     /// Backups the next success will remove (after a Backup save).
     remove: Option<String>,
-    /// A Drive connect that failed (Backup).
+    /// A Drive connect (Backup) or a Google link (Account) that failed.
     error: Option<String>,
     /// What "Back up now" did (Backup).
     notice: Option<String>,
@@ -199,6 +208,8 @@ struct Messages {
     test_results: Option<Vec<(bool, String)>>,
     /// Fills `{count}` in the saved message.
     saved_count: Option<u32>,
+    /// Why linking Google failed (Account), a catalog key.
+    google_error: Option<&'static str>,
     /// The Backup section's `?error=` and `?notice=` codes.
     backup_error_code: Option<String>,
     backup_notice_code: Option<String>,
@@ -391,11 +402,19 @@ fn saved_messages(query: &SavedQuery) -> Messages {
         Some("backup") => Some("settings.saved_backup"),
         Some("drive_connected") => Some("settings.saved_drive_connected"),
         Some("drive_disconnected") => Some("settings.saved_drive_disconnected"),
+        Some("google_linked") => Some("settings.saved_google_linked"),
+        Some("google_unlinked") => Some("settings.saved_google_unlinked"),
+        _ => None,
+    };
+    let google_error = match query.error.as_deref() {
+        Some("google_taken") => Some("settings.google_error_taken"),
+        Some("google_already_linked") => Some("settings.google_error_already_linked"),
         _ => None,
     };
     Messages {
         saved,
         saved_count: remove,
+        google_error,
         backup_error_code: query.error.clone(),
         backup_notice_code: query.notice.clone(),
         ..Messages::default()
@@ -648,6 +667,36 @@ async fn revoke_sessions(
     Ok(Redirect::to("/admin/settings/account?saved=sessions").into_response())
 }
 
+/// `POST …/account/google/link`: Google's sign-in page, to link the Google
+/// account chosen there to this account.
+async fn link_google(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    PeerAddr(peer): PeerAddr,
+    headers: HeaderMap,
+    CsrfForm(_): CsrfForm<Empty>,
+) -> Result<Response, AppError> {
+    let purpose = FlowPurpose::Link {
+        user_id: current.user.id,
+    };
+    super::google::start_unless_locked(&state, peer, &headers, purpose, false).await
+}
+
+/// `POST …/account/google/unlink`: remove this account's Google link; its
+/// sessions stay.
+async fn unlink_google(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    CsrfForm(_): CsrfForm<Empty>,
+) -> Result<Response, AppError> {
+    match google_accounts::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
+        // Nothing linked (a second click): nothing to say.
+        Ok(()) | Err(ServiceError::NotFound) => {}
+        Err(err) => return Err(err.into()),
+    }
+    Ok(Redirect::to("/admin/settings/account?saved=google_unlinked").into_response())
+}
+
 async fn save_preferences(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -788,6 +837,16 @@ async fn render(
         })
         .collect();
     let may_manage_users = services::access::can(&current.user, Perm::UserManage);
+    let google = if section == Section::Account {
+        let identity = google_accounts::identity_of(&state.db, current.user.id).await?;
+        context! {
+            unavailable => super::google::unavailable(state, headers),
+            email => identity.map(|i| i.email),
+            error => messages.google_error,
+        }
+    } else {
+        Value::from(())
+    };
     let page = super::Page {
         template: "settings.html",
         active: "settings",
@@ -824,6 +883,7 @@ async fn render(
             backup_message => backup_message,
             backup_error => messages.backup_error,
             system => system,
+            google => google,
         },
     };
     let html = super::render_page(state, headers, page).await?;

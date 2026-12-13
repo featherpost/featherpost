@@ -86,15 +86,9 @@ pub async fn sign_in(
     }
     let user_id = user_id.ok_or_else(|| anyhow::anyhow!("user vanished during sign-in"))?;
 
-    let token = tokens::random_hex();
+    let now = jiff::Timestamp::now();
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    if let Some(old) = old_token {
-        repo::sessions::delete(&mut *tx, &tokens::sha256_hex(old)).await?;
-    }
-    let now = crate::db::timestamp(jiff::Timestamp::now());
-    repo::sessions::delete_expired(&mut *tx, &now).await?;
-    repo::sessions::insert(&mut *tx, &tokens::sha256_hex(&token), user_id).await?;
-    repo::users::set_last_login(&mut *tx, user_id, &now).await?;
+    let session = start_session(&mut tx, user_id, old_token, now).await?;
     repo::audit::insert(
         &mut *tx,
         Some(user_id),
@@ -104,8 +98,30 @@ pub async fn sign_in(
     )
     .await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
-    let session = NewSession { token, user_id };
     Ok(session)
+}
+
+/// A write transaction.
+pub(crate) type Tx = sqlx::Transaction<'static, sqlx::Sqlite>;
+
+/// The session part of every sign-in: end `old_token`'s session, purge the
+/// expired ones, open a new session for `user_id` and record the sign-in
+/// time. The caller audits and commits.
+pub(crate) async fn start_session(
+    tx: &mut Tx,
+    user_id: i64,
+    old_token: Option<&str>,
+    now: jiff::Timestamp,
+) -> anyhow::Result<NewSession> {
+    let token = tokens::random_hex();
+    if let Some(old) = old_token {
+        repo::sessions::delete(&mut **tx, &tokens::sha256_hex(old)).await?;
+    }
+    let now = crate::db::timestamp(now);
+    repo::sessions::delete_expired(&mut **tx, &now).await?;
+    repo::sessions::insert(&mut **tx, &tokens::sha256_hex(&token), user_id).await?;
+    repo::users::set_last_login(&mut **tx, user_id, &now).await?;
+    Ok(NewSession { token, user_id })
 }
 
 /// Delete the sessions that are expired or idle at `now`; returns how many.

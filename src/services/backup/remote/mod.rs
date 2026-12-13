@@ -99,7 +99,7 @@ pub fn retry_with<T>(
 /// webpki roots (as for the alert senders; no aws-lc), the spec's timeouts,
 /// statuses returned rather than raised, and no redirect followed (a wrong
 /// S3 region is reported; a Drive upload answers `308` mid-way).
-pub(super) fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let tls = ureq::tls::TlsConfig::builder()

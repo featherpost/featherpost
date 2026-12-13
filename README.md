@@ -4,7 +4,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.3.0-rc.1 (alpha).** A release candidate for v0.3. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. Work toward v0.4 has added several accounts with three roles (administrator, editor, author) and one-time invite links. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.3.0-rc.1 (alpha).** A release candidate for v0.3. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. Work toward v0.4 has added several accounts with three roles (administrator, editor, author), invite links bound to an email and accepted with that Google account, and Google sign-in. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -47,7 +47,7 @@ Open it on the admin host (`http://localhost:3000/admin/setup?token=…` locally
 
 ### More people
 
-An administrator invites people from **Members** (Thành viên) in the admin: a display name and a role give a one-time link, valid 48 hours, that the person opens to pick a username and password. Three roles:
+An administrator invites people from **Members** (Thành viên) in the admin: an email address and a role give a one-time link, valid 48 hours. The link works only for a Google account with that verified address: the person opens it, continues with Google, then picks a display name, a username and a password (the password is for when Google is not available). Anyone else who opens the link gets nothing. Inviting needs the Google client described in [Google sign-in and Drive](#google-sign-in-and-drive). Three roles:
 
 | Role | Can |
 |------|-----|
@@ -55,7 +55,7 @@ An administrator invites people from **Members** (Thành viên) in the admin: a 
 | Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images and tags |
 | Author | write, publish and trash their own posts, import Markdown, upload images and delete their own |
 
-The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked.
+The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
 
 ## Deploying on a server
 
@@ -95,7 +95,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `SMTP_URL` | none | Mail server for alert emails: `smtps://user:pass@host:465` (TLS) or `smtp://user:pass@host:587` (STARTTLS, required). Percent-encode special characters in the user and password. An invalid value stops startup |
 | `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
 | `TELEGRAM_BOT_TOKEN` | none | Bot token for Telegram alerts (from @BotFather) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | OAuth client of the Google Drive backup destination; set both or neither |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | none | Your Google OAuth client, used for Google sign-in and invites and for the Google Drive backup destination; set both or neither (see [Google sign-in and Drive](#google-sign-in-and-drive)) |
 | `BACKUP_S3_ENDPOINT` | none | S3-compatible backup endpoint, `https://...` (plain `http://` only to localhost, 127.0.0.1 or [::1]). The S3 destination needs `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; with any of them missing it is off |
 | `BACKUP_S3_BUCKET` / `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | none | Bucket and credentials of the S3 destination |
 | `BACKUP_S3_REGION` | `us-east-1` | Signing region of the S3 destination (`auto` for Cloudflare R2) |
@@ -123,6 +123,18 @@ Before applying migrations to an existing database, Featherpost writes a backup 
 
 `fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
 
+## Google sign-in and Drive
+
+**Google OAuth client.** Google sign-in (and with it, inviting people) and the Google Drive destination use the same client, which you create yourself in about five minutes at no cost. One client serves both; you only need the Drive API enabled if you use Drive:
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and, if you will back up to Drive, enable the **Google Drive API** for it.
+2. Configure the OAuth consent screen (user type External) with the account that owns the Drive (sign-in asks only for `openid email profile`).
+3. **Publish the app: set its status to "In production".** While it stays in "Testing", Google revokes Drive access after 7 days and backups start failing (the admin shows an alert), and only listed test users can sign in.
+4. Create credentials: OAuth client ID, type **Web application**. Add the authorized redirect URIs `https://<your ADMIN_HOST>/admin/auth/google/callback` (sign-in and invites), `https://<your ADMIN_HOST>/admin/settings/backup/drive/callback` (Drive) and `http://localhost` (used by `fpost restore` on a new machine). In `single` mode `<your ADMIN_HOST>` is the one public host.
+5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect Drive in Settings › Backup if you use it. In `DEPLOY_MODE=local` Google sign-in and connecting Drive work only when the admin is opened on a loopback host (`localhost`, `127.0.0.1` or `[::1]`; Google itself accepts plain `http` redirects only to `localhost` and `127.0.0.1`); otherwise it needs an `https` `ADMIN_HOST`.
+
+The Drive refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
+
 ## Backups
 
 Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Cloudflare R2, Backblaze B2, Oracle Object Storage, AWS S3, MinIO). It does not keep copies on the same disk, which would not survive the failures a backup is for, and it needs no other program. Set it up in the admin under Settings › Backup.
@@ -131,20 +143,10 @@ Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Clou
 
 **Choose a destination.** One is active at a time, chosen in Settings › Backup. Each shows only when it is set up:
 
-- **Google Drive.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` (below), then click "Connect Google Drive" in Settings › Backup. Featherpost asks only for the `drive.file` permission, so it sees just the files it created, in a folder named "Featherpost backup".
+- **Google Drive.** Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` ([Google sign-in and Drive](#google-sign-in-and-drive)), then click "Connect Google Drive" in Settings › Backup. Featherpost asks only for the `drive.file` permission, so it sees just the files it created, in a folder named "Featherpost backup".
 - **S3-compatible storage.** Set `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY` and `BACKUP_S3_SECRET_KEY`; `BACKUP_S3_REGION` (default `us-east-1`; Cloudflare R2 accepts `auto`) and `BACKUP_S3_PREFIX` (default `featherpost/`) are optional. Use a private bucket, with credentials that can only write to that prefix if your provider allows it.
 
 All the variables are in the [configuration table](#configuration); they are read at startup, so restart after changing them (`docker compose up -d`).
-
-**Google OAuth client.** Google Drive needs your own client, which takes about five minutes and costs nothing:
-
-1. In the [Google Cloud console](https://console.cloud.google.com/), create a project and enable the **Google Drive API** for it.
-2. Configure the OAuth consent screen (user type External) with the account that owns the Drive.
-3. **Publish the app: set its status to "In production".** While it stays in "Testing", Google revokes the access after 7 days and backups start failing (the admin shows an alert).
-4. Create credentials: OAuth client ID, type **Web application**. Add the authorized redirect URIs `https://<your ADMIN_HOST>/admin/settings/backup/drive/callback` and `http://localhost` (the second one is used by `fpost restore` on a new machine).
-5. Put the client ID and secret in `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart, and connect in Settings › Backup. In `DEPLOY_MODE=local` connecting works only when the admin is opened on a loopback host (`localhost`, `127.0.0.1` or `[::1]`; Google itself accepts plain `http` redirects only to `localhost` and `127.0.0.1`); otherwise it needs an `https` `ADMIN_HOST`.
-
-The refresh token is stored in `DATA_DIR/secrets/drive.json` (readable only by the app), not in the database.
 
 **Encryption.** Set `BACKUP_PASSPHRASE` (at least 12 characters; startup fails with a shorter one) and every backup is encrypted in the standard [age](https://age-encryption.org) format, so the `age` tool can open the files even without Featherpost. Without it backups are stored in plain form and Settings shows a warning. **Keep a copy of the passphrase somewhere other than this server: if it is lost, the encrypted backups cannot be opened.** Changing it (or switching encryption on or off) starts a new chain: the next run sends every file again, and the older backups still need the old passphrase until they age out.
 
@@ -216,7 +218,8 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
 - **v0.3**: images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file`; restoring from the admin comes later
-- **v0.4**: several accounts with three roles (administrator, editor, author) and invite links (done), Google sign-in, importers (WordPress, Ghost, Hugo), community theme store
+- **v0.4**: several accounts with three roles and invite links, Google sign-in (done)
+- **Later**: importers (WordPress, Ghost, Hugo), the community theme store, and password invites confirmed by an emailed code
 
 ## Contributing
 

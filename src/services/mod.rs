@@ -10,6 +10,8 @@ pub mod backup;
 pub mod cleanup;
 pub mod dashboard;
 pub mod fonts;
+pub mod google;
+pub mod google_accounts;
 pub mod html_posts;
 pub mod image_clean;
 pub mod images;

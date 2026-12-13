@@ -455,7 +455,7 @@ fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, 
             ))
         }
         Destination::Drive => {
-            let client = cfg.backup.google.clone().ok_or(
+            let client = cfg.google.clone().ok_or(
                 "no backup place is set up: set the BACKUP_S3_* variables, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google Drive",
             )?;
             let ep = DriveEndpoints::google();
