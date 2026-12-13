@@ -72,6 +72,12 @@ pub(super) fn place_prefix(destination: Destination, remote: &dyn Remote) -> Str
     )
 }
 
+/// Count a change the content triggers cannot see, such as files removed
+/// without a row change (the skip test then backs up).
+pub async fn note_change(db: &Db) -> anyhow::Result<()> {
+    repo::backups::bump_content(&db.write).await
+}
+
 /// Run a backup to the active destination through `remote`.
 ///
 /// `Err(Busy)` when another backup or a cleanup run holds the turn and
@@ -165,6 +171,14 @@ pub(super) fn remove_work(work: &Path) -> std::io::Result<()> {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
         _ => Ok(()),
     }
+}
+
+/// Run `fut`; `None` when it panicked (the backup job runs each look
+/// through it, so a panic does not end the job).
+pub async fn catch_panic<'a, T>(
+    fut: impl std::future::Future<Output = T> + Send + 'a,
+) -> Option<T> {
+    CatchUnwind(Box::pin(fut)).await.ok()
 }
 
 /// Polls a future and turns a panic inside it into an `Err`.

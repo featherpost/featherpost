@@ -299,7 +299,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::services::backup::tests::{GOOGLE_VARS, app_state, user};
+    use crate::services::backup::test_support::{GOOGLE_VARS, app_state, user};
     use crate::services::remote::stub::{Reply, stub_replies};
 
     fn json(body: serde_json::Value) -> Reply {
@@ -367,7 +367,7 @@ mod tests {
             revoke: format!("{root}revoke"),
             ..drive::DriveEndpoints::google()
         });
-        crate::services::backup::tests::connect_drive(&state);
+        crate::services::backup::test_support::connect_drive(&state);
         let actor = user(&state).await;
         let call = disconnect_detached(state.clone(), actor);
         assert!(tokio::time::timeout(Duration::ZERO, call).await.is_err());
