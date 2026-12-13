@@ -1,7 +1,7 @@
 //! Checks the layer rules of docs/conventions.md §2.2 on `src/`:
 //! which `crate::` modules each layer may import, and that HTTP types and
-//! SQL stay in their own layers. Test modules (`#[cfg(test)]` and below)
-//! are not checked.
+//! SQL stay in their own layers. Items marked `#[cfg(test)]` are not
+//! checked; the code around them is.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -50,13 +50,45 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The file without its test module.
+/// The file without its test-only items.
 fn production_code(path: &Path) -> String {
-    let text = std::fs::read_to_string(path).unwrap();
-    match text.find("#[cfg(test)]") {
-        Some(i) => text[..i].to_string(),
-        None => text,
+    without_test_items(&std::fs::read_to_string(path).unwrap())
+}
+
+/// `text` without each item marked `#[cfg(test)]`: the item after the
+/// attribute is skipped up to its closing brace or its `;` at the top
+/// level, and the code after it is kept (a test hook in the middle of a
+/// file must not hide the production code below it).
+fn without_test_items(text: &str) -> String {
+    const MARK: &str = "#[cfg(test)]";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find(MARK) {
+        out.push_str(&rest[..i]);
+        let item = &rest[i + MARK.len()..];
+        let mut depth = 0usize;
+        let mut end = item.len();
+        for (j, c) in item.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        end = j + 1;
+                        break;
+                    }
+                }
+                ';' if depth == 0 => {
+                    end = j + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = &item[end..];
     }
+    out.push_str(rest);
+    out
 }
 
 /// Top-level module names after every `crate::`, including `crate::{a, b::c}`.
@@ -205,6 +237,18 @@ fn theme_lib_stays_out_of_storage() {
         "fp_theme named outside render, services and web:\n{}",
         errors.join("\n")
     );
+}
+
+#[test]
+fn only_test_items_are_left_out() {
+    let code = "use crate::a;\n#[cfg(test)]\nuse crate::t;\n\
+                #[cfg(test)]\nfn hook() { if x { crate::t2(); } }\n\
+                fn real() { crate::b::go(); }\n\
+                #[cfg(test)]\nmod tests { use crate::t3; fn f() {} }\nfn after() { crate::c::go(); }";
+    let names: Vec<_> = crate_modules(&without_test_items(code))
+        .into_iter()
+        .collect();
+    assert_eq!(names, ["a", "b", "c"]);
 }
 
 #[test]
