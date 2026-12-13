@@ -164,6 +164,12 @@ impl From<ServiceError> for ApiError {
     }
 }
 
+/// This version's answer to a request the shared same-origin check refused
+/// (`web::api` swaps the check's plain-text 403 for it).
+pub(crate) fn same_origin_rejected() -> Response {
+    ApiError::csrf().into_response()
+}
+
 /// Fallback for unknown `/api/v1/...` paths.
 async fn not_found() -> ApiError {
     ApiError::not_found()
