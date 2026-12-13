@@ -10,14 +10,14 @@
 
 ## 2. Code layout
 
-Implemented (M0–M11) unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
+Implemented unless marked *(planned)*. Diagrams: [components](uml/components.md), [sequences](uml/sequences.md), [deployment](uml/deployment.md). Rules for where new code goes: [conventions §2](conventions.md#2-code-organization).
 
 The repository is a Cargo workspace with one `Cargo.lock`: the server is the root package (`featherpost`), and `crates/` holds the theme library and the theme kit (see "Crates" below).
 
 ```
 Cargo.toml             [workspace] (members crates/fp-theme, crates/fp-theme-kit), shared [workspace.dependencies], the server [package]
 src/
-├── main.rs            CLI (serve | migrate | healthcheck | create-admin | theme check), tokio runtime, graceful shutdown, logging; `theme check` runs before config, logging and the runtime
+├── main.rs            CLI (serve | migrate | healthcheck | create-admin | restore | theme check), tokio runtime, graceful shutdown, logging; `theme check` runs before config, logging and the runtime
 ├── lib.rs             module exports (integration tests use the library)
 ├── config.rs          Config from environment; DeployMode; host classification (Site); redacted Secret
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup, timestamp format
@@ -25,7 +25,7 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), audit, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
+├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, remote objects, packs), cleanup (cleanup runs and items), site_images, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
 │                      accounts (Members: invite links 48 h, reset links 1 h, accept, reset, role change, lock and unlock, sign out everywhere, link email, last-admin rule, 90-day link purge),
@@ -39,7 +39,13 @@ src/
 │                      media_html (adds width, height, srcset and sizes to a text post's images at page build),
 │                      library (the images library: list, filters, upload, alt text, delete when unused; takes `LibraryParts`),
 │                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
-│                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`
+│                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`,
+│                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
+│                      notifications (the admin notice centre, deliveries), alerts (Settings › Alerts), senders (SMTP and Telegram),
+│                      storage (disk level and what the blog's files take), updates (the optional release check), fonts, dashboard,
+│                      backup/ (schedule, run, pack, crypt, manifest, retention, check, restore, export, connect, alerts; remote/: archive,
+│                      s3 with sigv4, drive), cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans,
+│                      largest, recompress, vacuum)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)
 ├── render/
@@ -53,7 +59,7 @@ src/
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 │   └── xml.rs         escaping XML writer for the feed and sitemap
 │                      (the theme engine, public dates and the safe zip reader moved to the `fp-theme` library in M10)
-├── jobs/              scheduler.rs: publishes due posts every 60 s, clears the page cache, stops on shutdown; media_variants.rs: the media job (cleans v0.2 files, makes WebP variants, one image at a time); maintenance.rs: hourly sessions purge, dead account links older than 90 days, orphaned `.tmp-*` sweep, WAL checkpoint, daily optimize, weekly integrity check
+├── jobs/              scheduler, maintenance, media_variants, storage, notify, update_check, cleanup, backup: see §7
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
@@ -75,13 +81,11 @@ src/
                        import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
                        media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick),
                        users.rs (Members: list, person sheet, invite, renew, revoke, role, lock, unlock, sign out, reset link, send by email),
-                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages)
+                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages),
+                       google.rs (Google sign-in and invite acceptance), notifications.rs, storage.rs (Lưu trữ: usage and cleanup tools),
+                       backup.rs (Settings › Backup, run now, Drive connect), export.rs, errors.rs
 (planned)
-├── repo/, services/   notifications
-├── storage/           atomic file writes, disk usage
-├── security/          OIDC
-├── notify/            email (lettre), webhooks
-└── jobs/              storage monitor, notify, update check, cleanup runner (with the scheduler, maintenance and media variants)
+└── notify/            webhooks (Discord, Slack); email and Telegram are in services/senders
 migrations/            numbered SQL migrations, embedded at compile time
 tests/                 HTTP integration tests (tower::ServiceExt::oneshot against the router), service tests (posts), layer rules, roles.rs (every admin and API route as each role; fails when a route has no row)
 themes/default/        the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
@@ -127,7 +131,7 @@ Rules:
 - Handlers never run SQL directly: they call `services/`, which call `repo/`.
 - Permission checks live in services, not only in handlers. Every service that reads or changes something a role restricts takes the acting user (`actor: &User`): it loads the object, answers `NotFound` when the actor may not see it, then calls `services::access` with the `Perm` of the action (own or any), which also answers `NotFound`. Lists are filtered in SQL for authors. CLI commands and jobs act as the system and call internal functions.
 - **Two layers for admin-only screens** (impl., [decision 96](decisions.md)): `web::admin::routes` mounts the Blog, themes, Storage, backup, export, admin Settings and Members routers through `gate(router, perm)`, a `route_layer` running `web::middleware::require_perm` after the session check; the HTML post upload routes carry the same layer with `HtmlPostUpload`. It refuses with the admin 404 page before any extractor reads the body, so a refused upload never takes the upload slot. It reads the same table as the services (`security::permissions::allows`), so it only refuses earlier: removing it leaves the app as safe. A new admin-only router is mounted in that `gated` list; `tests/roles.rs` fails until the new route has a row for each role.
-- Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`. Images are decoded only by the media job, one at a time (`jobs::media_variants`).
+- Blocking or CPU-heavy work (zip extraction, image processing, hashing) runs in `tokio::task::spawn_blocking`. Images are decoded only by the media job (`jobs::media_variants`) and the cleanup tool that recompresses large images (`services::cleanup::recompress`), one image at a time app-wide (the image work slot below).
 - **One heavy upload at a time, app-wide** (impl.): `services::staging::upload_permit()` is a semaphore of one shared by theme uploads, HTML posts and versions, import uploads, adding images to an import, import confirm and image uploads (library and editor). The upload extractors (`CsrfUpload`, `CsrfUploadToFile`) take the permit before reading the body (the CSRF field included); handlers pass it into the service, which moves it into its `spawn_blocking` closure (confirm: into its own spawned task) and gets it back with the result, so it is released only when the work ends, also when the client goes away. Cancel of an import waits for the permit itself. An upload waits at most 30 s for the slot (`staging::UPLOAD_WAIT`), then its body is dropped and it gets `503` (admin: the busy page; API: `upload_busy`); an upload body that sends nothing for 60 s (`staging::UPLOAD_IDLE`) ends as a broken upload, so a stalled client cannot keep the slot.
 - **One piece of image work at a time, app-wide** (impl.): `staging::IMAGE_WORK` is a second semaphore of one. Storing an image (library and editor uploads, each image of an import confirm, a re-copy after a purge: read into memory, metadata removed, written) takes it on its blocking thread, waiting up to 30 s (`image_work_permit_blocking`); the media job takes it (`image_work_permit`) around the cleaning of a v0.2 file and around the decode, resize and encode. So no upload is stored while a variant decode runs, and the other way round: the later one waits. An upload takes the heavy upload slot first and this one inside it; the media job never takes the upload slot and holds this one only around blocking work, never across a database call, so there is no cycle. The semaphore serves the media job's queued wait before an upload's next try, and an import takes it per image, so the job gets a turn between the images of a long import.
 
@@ -154,30 +158,36 @@ Admin responses carry `X-Robots-Tag: noindex, nofollow`, `Content-Security-Polic
 
 ## 5. State
 
+`AppState` (`src/app.rs`, each field documented there) holds shared handles only, grouped by purpose:
+
 ```rust
 pub struct AppState {
+    // configuration and storage
     pub cfg: Arc<Config>,
-    pub db: Db,                 // read pool (4, read-only) + write pool (1)
-    pub admin: Arc<AdminTemplates>,            // embedded admin templates
-    pub limiter: Arc<RateLimiter>,             // sign-in failures per IP and per username, in memory
-    pub setup_token: Arc<Mutex<Option<String>>>, // one-time first-run token
-    pub preview_key: Arc<[u8; 32]>,            // signs preview links
-    pub theme: Arc<RwLock<Arc<Theme>>>,        // the active theme, swapped on activation (read with state.theme())
-    pub builtin_theme: Arc<Theme>,             // the built-in theme, always loaded: fallback and its assets
-    pub preview_theme: Arc<RwLock<Option<Arc<Theme>>>>, // the one theme kept loaded for previews
-    pub theme_failures: Arc<Mutex<HashSet<(String, String)>>>, // render failures already logged
-    pub pages: Arc<PageCache>,                 // rendered public pages (and their CSP), 32 MiB cap, cleared as a whole on any change
-    pub media_jobs: Arc<Notify>,               // wakes the media job after a commit that stored media
-    // planned:
-    // notifier, storage, …
+    pub db: Db,                                 // read pool (4, read-only) + write pool (1)
+    pub pages: Arc<PageCache>,                  // rendered public pages (and their CSP), 32 MiB, cleared as a whole
+    // admin and sign-in
+    pub admin: Arc<AdminTemplates>,             // embedded admin templates
+    pub limiter: Arc<RateLimiter>,              // sign-in failures per IP and per username, in memory
+    pub setup_token: Arc<Mutex<Option<String>>>,// one-time first-run token
+    pub preview_key: Arc<[u8; 32]>,             // signs preview links
+    pub google_endpoints, drive_endpoints,      // Google sign-in and Drive (a local server in tests)
+    // themes
+    pub theme, builtin_theme, preview_theme,    // active (swapped on activation), fallback, the one preview
+    pub theme_switched_at, theme_failures,      // ends older previews; render failures already reported
+    // background jobs: wake signals and shared readings
+    pub media_jobs, notify_wake, cleanup_wake, backup_wake: Arc<Notify>,
+    pub backup_progress, backup_manual,         // bytes sent by the run in progress; "Back up now"
+    pub storage_snapshot, disk_probe, alert_lock, // last disk reading (a fixed one in tests); one alert check at a time
+    pub senders: Arc<dyn Senders>,              // email and Telegram (a fake in tests)
 }
 ```
 
 Runtime: multi-threaded tokio with `WORKER_THREADS` (default 2).
 
-## 6. Pipelines (planned)
+## 6. Pipelines
 
-### 6.1 Publishing a rich-text post
+### 6.1 Publishing a rich-text post (impl.)
 `content_json` from TipTap → validate against the node schema → `render::doc` (allow-listed nodes, marks, attributes; URL schemes `https`/`mailto`) → ammonia → store revision with `body_html`, `body_text`, `fonts_used` → add `post_media` references (impl.; the cover too) → update FTS → audit → clear page cache. When a page is built, `services::media_html` adds `width`, `height`, `srcset`, `sizes` and `decoding` to its `/media/…` images from the media table (one query per page); the page cache keeps the result.
 
 ### 6.2 Import (folder, zip, `.md`, `.html`) (impl.)
@@ -202,11 +212,14 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 |-----|----------|---------|
 | scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
 | storage monitor (impl., `jobs::storage`) | 30 s after start, then 10 min (+ the upload gate reads the disk) | read the disk, walk the data folders into parts, store `storage_snapshot`, run the alert rule (`services::storage`), raise `disk.level` notices; stops on graceful shutdown |
-| notify (impl., `jobs::notify`) | 60 s | send due `notification_deliveries` by email and Telegram (`services::senders`) with retries, prune notices older than 90 days |
+| notify (impl., `jobs::notify`) | 60 s, and woken after a notice is queued | send due `notification_deliveries` by email and Telegram (`services::senders`) with retries |
+| backup (impl., `jobs::backup`) | 60 s, and woken by "Back up now" or a settings change | a manual backup when asked, the scheduled backup when a slot is due (a missed slot once, 5 min after start), the weekly restore check after a scheduled backup, the stale and "no backup place" alerts; a run cut off by a restart is marked interrupted at the next start |
 | update check (impl., `jobs::update_check`) | first run 60 s after start, then checks every 600 s whether 24 h have passed | only when `update_check` is on: read the latest GitHub release, raise one `update.available` notice per version |
 | cleanup runner (impl., `jobs::cleanup`) | 60 s, and woken when a run starts | run the confirmed items of a storage tool one by one, one run at a time; at start a leftover `running` row becomes `interrupted` |
 | media job (impl., `jobs::media_variants`) | after every store (`Notify`) and at start-up | one row at a time, oldest first, among `variants IS NULL` or `clean = 0` with fewer than 3 attempts: count the attempt, clean a v0.2 file in place, make the WebP variants on a blocking thread (the only image decoder: a 40 MP cap and a pixels budget, 180 MiB by default, `MEDIA_DECODE_BUDGET_MIB`), store the variants JSON or the skip reason, clear the page cache; a row out of attempts is closed with `variant_error` `failed` (or `clean`); stops on graceful shutdown, a cut-off row is retried at the next start |
-| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, delete used, revoked or expired invite and reset links older than 90 days, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`, and audit rows removed (sign-in failures after 90 days, the rest after two years); weekly: `PRAGMA integrity_check` (a bad result logs an error and raises a critical notice). A failing step is logged and the others still run; stops on graceful shutdown |
+| maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, delete used, revoked or expired invite and reset links older than 90 days, notices older than 90 days with their deliveries, old backup runs, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`, and audit rows removed (sign-in failures after 90 days, the rest after two years); weekly: `PRAGMA integrity_check` (a bad result logs an error and raises a critical notice). A failing step is logged and the others still run; stops on graceful shutdown |
+
+At shutdown every job gets the stop signal and they share one 5-second deadline (`docker stop` kills after 10 s); then the database is closed.
 
 Every turn of every job runs inside `jobs::guarded` (the backup job uses the same `catch_panic`): a panic is logged as an error with the job's name and that turn counts as failed, and the loop goes on at its next turn, so one bad row cannot stop scheduled posts or notices for good while `/healthz` still answers ok.
 
@@ -214,7 +227,7 @@ What needs a person is never only logged: a failed weekly database check raises 
 
 ## 8. Errors and logging
 
-- `anyhow` at the edges (CLI, startup); typed errors (`thiserror`) in services once they exist; handlers map errors to status codes and never leak internals.
+- `anyhow` at the edges (CLI, startup); typed errors (`thiserror`) at the service boundary ([conventions §1](conventions.md)); handlers map errors to status codes and never leak internals.
 - `tracing` everywhere; `LOG_FORMAT=json` in containers. Never log secrets, passwords, tokens or full request bodies.
 
 ## 9. Build and deployment

@@ -73,7 +73,40 @@ async fn every_release_fixture_upgrades_and_renders() {
             assert_eq!(page.total, 1, "{name}: {label} count");
         }
 
+        // Every fixture predates the newest migration, so opening it took
+        // a full copy first, and that copy is the fixture as it was.
+        let copies: Vec<_> = std::fs::read_dir(dir.path().join("backups"))
+            .unwrap_or_else(|e| panic!("{name}: no pre-migration copy: {e}"))
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(copies.len(), 1, "{name}: {copies:?}");
+        let copy_name = copies[0]
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            copy_name.starts_with("pre-migrate-") && copy_name.ends_with(".db"),
+            "{name}: {copy_name}"
+        );
+        let old = posts_in(&copies[0]).await;
+        assert_eq!(old, 4, "{name}: posts in the pre-migration copy");
+
         drop(db);
         assert_eq!(before, sha256(&fixture), "{name}: fixture was modified");
     }
+}
+
+/// The posts in a database file, read without migrating it.
+async fn posts_in(path: &Path) -> i64 {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true);
+    let mut conn = sqlx::ConnectOptions::connect(&options).await.unwrap();
+    let count = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    sqlx::Connection::close(conn).await.unwrap();
+    count
 }

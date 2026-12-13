@@ -27,8 +27,8 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 Checks that the database answers.
 
 ```json
-200 {"status": "ok", "version": "0.1.0"}
-503 {"status": "error", "version": "0.1.0"}
+200 {"status": "ok", "version": "0.3.0"}
+503 {"status": "error", "version": "0.3.0"}
 ```
 
 ## 4. Public routes
