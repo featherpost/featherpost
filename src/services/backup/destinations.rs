@@ -7,7 +7,7 @@ use super::{BackupError, BackupParts, CONFIGURED_AT_KEY, settings};
 use crate::config::Config;
 use crate::db::Db;
 use crate::repo;
-use crate::services::remote::drive::DriveToken;
+use crate::services::remote::drive_connect::DriveToken;
 use crate::services::remote::{self, Remote};
 
 /// Where backups go.
@@ -37,7 +37,7 @@ impl Destination {
 /// The saved Drive connection; an unreadable `drive.json` counts as none
 /// (logged).
 pub(super) fn drive_token(cfg: &Config) -> Option<DriveToken> {
-    remote::drive::load_token(&cfg.secrets_dir()).unwrap_or_else(|err| {
+    remote::drive_connect::load_token(&cfg.secrets_dir()).unwrap_or_else(|err| {
         tracing::warn!(err = %format!("{err:#}"), "cannot read the Drive connection");
         None
     })
@@ -78,7 +78,7 @@ pub fn open_remote(parts: &BackupParts<'_>, d: Destination) -> anyhow::Result<Bo
     match d {
         Destination::Drive => {
             let client = parts.cfg.google.clone().ok_or(BackupError::NotConfigured)?;
-            let token = remote::drive::load_token(&parts.cfg.secrets_dir())?
+            let token = remote::drive_connect::load_token(&parts.cfg.secrets_dir())?
                 .ok_or(BackupError::NotConfigured)?;
             Ok(Box::new(remote::drive::Drive::new(
                 parts.drive.clone(),
@@ -160,7 +160,7 @@ mod tests {
         repo::settings::set(&state.db.write, DESTINATION_KEY, "drive")
             .await
             .unwrap();
-        remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
+        remote::drive_connect::delete_token(&state.cfg.secrets_dir()).unwrap();
         assert_eq!(active(&parts).await.unwrap(), Some(Destination::S3));
         assert!(open_remote(&parts, Destination::Drive).is_err());
 
@@ -192,7 +192,7 @@ mod tests {
         status(&parts, t2, None).await.unwrap();
         assert_eq!(configured_at(&state).await, first);
         // Cleared when nothing is usable.
-        remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
+        remote::drive_connect::delete_token(&state.cfg.secrets_dir()).unwrap();
         status(&parts, t2, None).await.unwrap();
         assert_eq!(configured_at(&state).await, None);
     }

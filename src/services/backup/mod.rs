@@ -34,7 +34,7 @@ use tokio::sync::Notify;
 use crate::config::Config;
 use crate::db::Db;
 use crate::services::notifications::NotifyParts;
-use crate::services::remote::drive::DriveEndpoints;
+use crate::services::remote::drive_connect::DriveEndpoints;
 
 pub use destinations::{Destination, active, open_remote, sync_configured_at, usable};
 pub use due::{CHECK_EVERY, check_due, record_scheduled_attempt, scheduled_due};

@@ -3,6 +3,8 @@
 
 pub mod archive;
 pub mod drive;
+mod drive_api;
+pub mod drive_connect;
 pub mod s3;
 pub mod sigv4;
 // A canned HTTP server: the clients' unit tests and the admin's HTTP

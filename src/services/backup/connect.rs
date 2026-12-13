@@ -18,7 +18,7 @@ use crate::repo;
 use crate::security::rate_limit::RateLimiter;
 use crate::security::tokens;
 use crate::services::ServiceError;
-use crate::services::remote::drive::{self, DriveEndpoints, DriveToken};
+use crate::services::remote::drive_connect::{self, DriveEndpoints, DriveToken};
 use crate::services::users::User;
 
 /// The callback's path; Google sends the browser back there.
@@ -50,9 +50,9 @@ pub fn start_connect(parts: &BackupParts<'_>, redirect: &str) -> Result<ConnectS
         .google
         .as_ref()
         .ok_or(BackupError::NotConfigured)?;
-    let pkce = drive::pkce()?;
+    let pkce = drive_connect::pkce()?;
     let state = tokens::random_hex();
-    let url = drive::authorize_url(
+    let url = drive_connect::authorize_url(
         parts.drive,
         &client.client_id,
         redirect,
@@ -110,17 +110,18 @@ pub async fn finish_connect(
     let dir = secrets_dir.clone();
     // Blocking calls to Google, then the file: off the async workers.
     tokio::task::spawn_blocking(move || -> Result<(), BackupError> {
-        let (refresh, email) = drive::exchange_code(&ep, &client, &code, &verifier, &redirect)?;
+        let (refresh, email) =
+            drive_connect::exchange_code(&ep, &client, &code, &verifier, &redirect)?;
         let refresh_text = String::from_utf8_lossy(refresh.expose()).into_owned();
-        let access = drive::access_token(&ep, &client, &refresh_text)?;
-        let folder_id = drive::find_or_create_folder(&ep, &access)?;
+        let access = drive_connect::access_token(&ep, &client, &refresh_text)?;
+        let folder_id = drive_connect::find_or_create_folder(&ep, &access)?;
         let token = DriveToken {
             refresh_token: refresh,
             email,
             folder_id,
             connected_at: crate::db::timestamp(now),
         };
-        drive::save_token(&dir, &token).map_err(|err| {
+        drive_connect::save_token(&dir, &token).map_err(|err| {
             tracing::error!(err = %format!("{err:#}"), "cannot save the Drive connection");
             BackupError::Io("cannot save the Drive connection".into())
         })
@@ -129,7 +130,7 @@ pub async fn finish_connect(
     .map_err(super::work::internal)??;
 
     if let Err(err) = record_connect(parts, actor).await {
-        if let Err(undo) = drive::delete_token(&secrets_dir) {
+        if let Err(undo) = drive_connect::delete_token(&secrets_dir) {
             tracing::error!(err = %format!("{undo:#}"), "cannot remove the Drive connection");
         }
         return Err(super::work::internal(format!("{err:#}")));
@@ -183,10 +184,10 @@ pub async fn disconnect(parts: &BackupParts<'_>, actor: &User) -> Result<(), Ser
     let secrets_dir = parts.cfg.secrets_dir();
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         // An unreadable file is still removed.
-        if let Ok(Some(token)) = drive::load_token(&secrets_dir) {
-            drive::revoke(&ep, &String::from_utf8_lossy(token.refresh_token.expose()));
+        if let Ok(Some(token)) = drive_connect::load_token(&secrets_dir) {
+            drive_connect::revoke(&ep, &String::from_utf8_lossy(token.refresh_token.expose()));
         }
-        drive::delete_token(&secrets_dir)
+        drive_connect::delete_token(&secrets_dir)
     })
     .await
     .map_err(anyhow::Error::from)??;
@@ -313,9 +314,9 @@ pub fn drive_paste_flow(
     print: &mut dyn FnMut(&str),
 ) -> Result<DriveToken, BackupError> {
     let client = cfg.google.as_ref().ok_or(BackupError::NotConfigured)?;
-    let pkce = drive::pkce()?;
+    let pkce = drive_connect::pkce()?;
     let state = super::restore_fetch::random_hex()?;
-    let url = drive::authorize_url(
+    let url = drive_connect::authorize_url(
         ep,
         &client.client_id,
         PASTE_REDIRECT,
@@ -329,16 +330,18 @@ pub fn drive_paste_flow(
     );
     let line = read_line()?;
     let code = code_from(&line, &state)?;
-    let (refresh, email) = drive::exchange_code(ep, client, &code, &pkce.verifier, PASTE_REDIRECT)?;
-    let access = drive::access_token(ep, client, &String::from_utf8_lossy(refresh.expose()))?;
-    let folder_id = drive::find_or_create_folder(ep, &access)?;
+    let (refresh, email) =
+        drive_connect::exchange_code(ep, client, &code, &pkce.verifier, PASTE_REDIRECT)?;
+    let access =
+        drive_connect::access_token(ep, client, &String::from_utf8_lossy(refresh.expose()))?;
+    let folder_id = drive_connect::find_or_create_folder(ep, &access)?;
     let token = DriveToken {
         refresh_token: refresh,
         email,
         folder_id,
         connected_at: crate::db::timestamp(Timestamp::now()),
     };
-    drive::save_token(&cfg.secrets_dir(), &token)
+    drive_connect::save_token(&cfg.secrets_dir(), &token)
         .map_err(|err| BackupError::Io(format!("{err:#}")))?;
     print(&format!("Google Drive connected ({}).", token.email));
     Ok(token)
@@ -404,7 +407,7 @@ mod tests {
             json(serde_json::json!({"access_token": "b", "expires_in": 3599})),
             json(serde_json::json!({"files": [{"id": "folder-1"}]})),
         ]);
-        state.drive_endpoints = Arc::new(drive::DriveEndpoints {
+        state.drive_endpoints = Arc::new(drive_connect::DriveEndpoints {
             auth: format!("{root}auth"),
             token: format!("{root}token"),
             api: format!("{root}drive/v3"),
@@ -429,7 +432,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         assert_eq!(audit_count(&state.db, "backup.drive_connected").await, 1);
-        let token = drive::load_token(&state.cfg.secrets_dir())
+        let token = drive_connect::load_token(&state.cfg.secrets_dir())
             .unwrap()
             .unwrap();
         assert_eq!(token.folder_id, "folder-1");
@@ -441,9 +444,9 @@ mod tests {
     async fn disconnect_finishes_when_the_request_is_dropped() {
         let (_dir, mut state) = app_state(GOOGLE_VARS).await;
         let (root, _) = stub_replies(vec![Reply::new(200, "")]);
-        state.drive_endpoints = Arc::new(drive::DriveEndpoints {
+        state.drive_endpoints = Arc::new(drive_connect::DriveEndpoints {
             revoke: format!("{root}revoke"),
-            ..drive::DriveEndpoints::google()
+            ..drive_connect::DriveEndpoints::google()
         });
         crate::services::backup::test_support::connect_drive(&state);
         let actor = user(&state).await;
@@ -457,7 +460,7 @@ mod tests {
         }
         assert_eq!(audit_count(&state.db, "backup.drive_disconnected").await, 1);
         assert!(
-            drive::load_token(&state.cfg.secrets_dir())
+            drive_connect::load_token(&state.cfg.secrets_dir())
                 .unwrap()
                 .is_none()
         );
@@ -471,7 +474,7 @@ mod tests {
         use base64::Engine as _;
 
         use super::*;
-        use crate::services::remote::drive::load_token;
+        use crate::services::remote::drive_connect::load_token;
         use crate::services::remote::stub::{Reply, stub_replies};
 
         fn google_cfg(dir: &Path) -> Config {

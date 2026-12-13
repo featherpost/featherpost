@@ -27,7 +27,7 @@ use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::google::GoogleEndpoints;
 use crate::services::html_posts::HtmlParts;
 use crate::services::notifications::{NotifyParts, NotifySource};
-use crate::services::remote::drive::DriveEndpoints;
+use crate::services::remote::drive_connect::DriveEndpoints;
 use crate::services::senders::{RealSenders, Senders};
 use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};

@@ -13,7 +13,7 @@ use crate::app::AppState;
 use crate::config::{Config, Secret};
 use crate::repo;
 use crate::services::remote::Remote;
-use crate::services::remote::drive::DriveToken;
+use crate::services::remote::drive_connect::DriveToken;
 use crate::services::remote::test_support::FsRemote;
 use crate::services::users::User;
 
@@ -65,7 +65,7 @@ pub(crate) fn connect_drive(state: &AppState) {
         folder_id: "folder".into(),
         connected_at: "2026-12-12T00:00:00Z".into(),
     };
-    crate::services::remote::drive::save_token(&state.cfg.secrets_dir(), &token).unwrap();
+    crate::services::remote::drive_connect::save_token(&state.cfg.secrets_dir(), &token).unwrap();
 }
 
 thread_local! {

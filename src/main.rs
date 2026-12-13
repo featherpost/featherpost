@@ -18,7 +18,8 @@ use featherpost::services::backup::{BackupError, Destination};
 use featherpost::services::backup::{connect, restore_data, restore_fetch};
 use featherpost::services::remote::Remote;
 use featherpost::services::remote::archive::ArchiveRemote;
-use featherpost::services::remote::drive::{self, Drive, DriveEndpoints};
+use featherpost::services::remote::drive::Drive;
+use featherpost::services::remote::drive_connect::{self, DriveEndpoints};
 use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
 use fp_theme::report::{Input, check_path, write_report};
@@ -458,7 +459,8 @@ fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, 
                 "no backup place is set up: set the BACKUP_S3_* variables, or GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for Google Drive",
             )?;
             let ep = DriveEndpoints::google();
-            let saved = drive::load_token(&cfg.secrets_dir()).map_err(|err| format!("{err:#}"))?;
+            let saved =
+                drive_connect::load_token(&cfg.secrets_dir()).map_err(|err| format!("{err:#}"))?;
             let token = match saved {
                 Some(token) => token,
                 None => {
