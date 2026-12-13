@@ -47,7 +47,7 @@ async fn upload_files(app: &TestApp, cookie: &str, files: &[(&str, &[u8])]) -> R
         .method(Method::POST)
         .uri("/admin/media")
         .header(header::HOST, HOST)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::COOKIE, cookie)
         .header(
             header::CONTENT_TYPE,

@@ -62,7 +62,7 @@ async fn send_bytes(app: &TestApp, path: &str, cookie: &str, body: Vec<u8>) -> R
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, HOST)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::COOKIE, cookie)
         .header(
             header::CONTENT_TYPE,

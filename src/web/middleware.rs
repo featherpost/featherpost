@@ -7,6 +7,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
 use crate::app::AppState;
+use crate::config::DeployMode;
 use crate::security::permissions::Perm;
 use crate::services;
 use crate::web::cookies;
@@ -17,9 +18,15 @@ use crate::web::extract::CurrentUser;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SameOriginRejected;
 
-/// Reject state-changing requests whose `Origin` (or `Referer`) is not this host.
-pub(crate) async fn require_same_origin(req: Request, next: Next) -> Response {
-    if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(&req) {
+/// Reject state-changing requests whose `Origin` (or `Referer`) is not this
+/// host, or (outside `local` mode, where the admin is only served over
+/// https) not `https`.
+pub(crate) async fn require_same_origin(
+    State(mode): State<DeployMode>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if matches!(*req.method(), Method::GET | Method::HEAD) || same_origin(&req, mode) {
         next.run(req).await
     } else {
         let mut res = (StatusCode::FORBIDDEN, "Forbidden").into_response();
@@ -28,7 +35,7 @@ pub(crate) async fn require_same_origin(req: Request, next: Next) -> Response {
     }
 }
 
-fn same_origin(req: &Request) -> bool {
+fn same_origin(req: &Request, mode: DeployMode) -> bool {
     let Some(host) = crate::app::request_host(req) else {
         return false;
     };
@@ -37,9 +44,11 @@ fn same_origin(req: &Request) -> bool {
         .get(header::ORIGIN)
         .or_else(|| headers.get(header::REFERER))
         .and_then(|v| v.to_str().ok());
-    source
-        .and_then(authority)
-        .is_some_and(|authority| authority.eq_ignore_ascii_case(&host))
+    let Some(source) = source else {
+        return false;
+    };
+    let scheme_ok = mode == DeployMode::Local || source.starts_with("https://");
+    scheme_ok && authority(source).is_some_and(|authority| authority.eq_ignore_ascii_case(&host))
 }
 
 /// `host[:port]` of an absolute `http(s)://` URL.
@@ -284,6 +293,23 @@ mod tests {
         assert_eq!(authority("null"), None);
         assert_eq!(authority("https://user@evil.test"), None);
         assert_eq!(authority("ftp://a.test"), None);
+    }
+
+    #[test]
+    fn origin_must_be_https_outside_local_mode() {
+        let req = |origin: &str| {
+            Request::post("/admin/x")
+                .header(header::HOST, "a.test")
+                .header(header::ORIGIN, origin)
+                .body(axum::body::Body::empty())
+                .unwrap()
+        };
+        assert!(same_origin(&req("https://a.test"), DeployMode::Split));
+        assert!(!same_origin(&req("http://a.test"), DeployMode::Split));
+        assert!(!same_origin(&req("http://a.test"), DeployMode::Single));
+        assert!(same_origin(&req("http://a.test"), DeployMode::Local));
+        assert!(same_origin(&req("https://a.test"), DeployMode::Local));
+        assert!(!same_origin(&req("https://b.test"), DeployMode::Local));
     }
 
     #[test]

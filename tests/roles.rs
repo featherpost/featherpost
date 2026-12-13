@@ -585,7 +585,7 @@ async fn call(
         .method(method)
         .uri(url)
         .header(header::HOST, HOST)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::COOKIE, cookie);
     let body = match send {
         Nothing => Vec::new(),

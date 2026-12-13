@@ -99,7 +99,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     Router::new()
         .merge(public)
         .merge(protected)
-        .layer(from_fn(require_same_origin))
+        .layer(from_fn_with_state(state.cfg.mode, require_same_origin))
         // Outside the origin check, so its plain-text 403 becomes a page too;
         // inside `no_store`, so the page is not stored.
         .layer(from_fn_with_state(state.clone(), errors::admin_error_pages))

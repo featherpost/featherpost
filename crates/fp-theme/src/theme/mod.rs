@@ -260,6 +260,12 @@ impl ThemeAsset {
     }
 }
 
+/// The most missing `t()` keys one theme remembers (and logs).
+pub const MAX_MISSING: usize = 1000;
+
+/// Longer missing keys are neither kept nor logged.
+const MAX_MISSING_KEY: usize = 200;
+
 /// The theme's strings in both site languages.
 struct Catalogs {
     en: HashMap<String, String>,
@@ -293,11 +299,15 @@ impl Catalogs {
     }
 
     /// `true` the first time this `(language, key)` is reported missing.
+    /// At most [`MAX_MISSING`] keys are kept: a template that passes a
+    /// visitor's text to `t()` must not grow memory for ever. Past the cap
+    /// nothing more is logged.
     fn first_missing(&self, language: &'static str, key: &str) -> bool {
-        self.missing
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert((language, key.to_string()))
+        let mut missing = self.missing.lock().unwrap_or_else(|p| p.into_inner());
+        if missing.len() >= MAX_MISSING || key.len() > MAX_MISSING_KEY {
+            return false;
+        }
+        missing.insert((language, key.to_string()))
     }
 
     /// `t(key, name=value, ...)`: the string for `key` in the site language
@@ -616,6 +626,18 @@ mod tests {
         assert!(!catalogs.first_missing("en", "x"));
         assert!(catalogs.first_missing("vi", "x"));
         assert!(catalogs.first_missing("en", "y"));
+    }
+
+    #[test]
+    fn missing_keys_kept_are_capped() {
+        let catalogs = Catalogs::parse("a = \"A\"", "a = \"A\"").unwrap();
+        assert!(!catalogs.first_missing("en", &"k".repeat(MAX_MISSING_KEY + 1)));
+        for i in 0..MAX_MISSING * 2 {
+            catalogs.first_missing("en", &format!("visitor-{i}"));
+        }
+        let kept = catalogs.missing.lock().unwrap().len();
+        assert_eq!(kept, MAX_MISSING);
+        assert!(!catalogs.first_missing("vi", "new"));
     }
 
     #[test]

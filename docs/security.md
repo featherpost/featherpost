@@ -78,7 +78,7 @@ The central rule: **untrusted code never runs on the admin origin**.
 
 - `GET` and `HEAD` never change state.
 - Every state-changing request carries a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx), compared in constant time with the CSRF cookie (double submit; impl. for forms). The CSRF cookie lives as long as a session (30 days), so a browser restart does not break the next form.
-- In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the request host; requests without either are rejected with `403` (impl.).
+- In addition, the `Origin` header (or `Referer` when `Origin` is missing) must match the request host, and outside `local` mode use `https`; requests without either are rejected with `403` (impl.).
 - No CORS headers are sent by the admin or the JSON API; cross-origin reads are blocked by the browser.
 - The versioned JSON API ([api.md §6](api.md#6-json-api-versioned)) follows the same rules while it uses session cookies; bearer-token clients (planned) are exempt from CSRF because the browser never sends the token on its own.
 

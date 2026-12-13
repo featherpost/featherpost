@@ -4,11 +4,12 @@
 use axum::Router;
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue};
-use axum::middleware::{Next, from_fn};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
+use crate::config::DeployMode;
 use crate::web::api::v1::ApiError;
 use crate::web::middleware::{SameOriginRejected, no_store, require_same_origin};
 
@@ -18,16 +19,20 @@ pub(crate) mod v1;
 /// Each version is nested with its own layers, so a later `/api/v2` gets
 /// its own `API-Version` and error shape without changing v1's.
 pub fn routes(state: &AppState) -> Router<AppState> {
-    Router::new().nest("/api/v1", versioned(v1::routes(state), "1"))
+    Router::new().nest("/api/v1", versioned(v1::routes(state), "1", state.cfg.mode))
 }
 
 /// The layers of one API version: no caching, same origin only (its
 /// rejection in that version's JSON) and `API-Version` on every answer,
 /// errors and unknown paths under the version included.
-fn versioned(router: Router<AppState>, version: &'static str) -> Router<AppState> {
+fn versioned(
+    router: Router<AppState>,
+    version: &'static str,
+    mode: DeployMode,
+) -> Router<AppState> {
     router
         .layer(from_fn(no_store))
-        .layer(from_fn(require_same_origin))
+        .layer(from_fn_with_state(mode, require_same_origin))
         .layer(from_fn(json_forbidden))
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("api-version"),
@@ -70,7 +75,7 @@ mod tests {
     async fn only_the_same_origin_rejection_becomes_csrf() {
         let rejected = Router::new()
             .route("/x", post(|| async { "ok" }))
-            .layer(from_fn(require_same_origin))
+            .layer(from_fn_with_state(DeployMode::Split, require_same_origin))
             .layer(from_fn(json_forbidden));
         let (status, body) = call(rejected, "https://evil.test").await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -83,7 +88,7 @@ mod tests {
                 "/x",
                 post(|| async { (StatusCode::FORBIDDEN, "Not yours") }),
             )
-            .layer(from_fn(require_same_origin))
+            .layer(from_fn_with_state(DeployMode::Split, require_same_origin))
             .layer(from_fn(json_forbidden));
         let (status, body) = call(other, "https://a.test").await;
         assert_eq!(status, StatusCode::FORBIDDEN);
