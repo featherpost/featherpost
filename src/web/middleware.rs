@@ -196,8 +196,11 @@ fn clears_page_cache(method: &Method, path: &str, status: StatusCode) -> bool {
 }
 
 /// Writes that change nothing the public blog shows: creating an empty
-/// draft, autosave, preview links, logout, and the password, session and
-/// preference forms.
+/// draft, autosave, preview links, logout, the password, session and
+/// preference forms, notices read, alert, system and backup settings,
+/// backups and exports, an import before its confirm, and storing a new
+/// image (no page uses it yet). A write that is not listed clears the
+/// cache, which is always safe.
 fn keeps_page_cache(method: &Method, path: &str) -> bool {
     if *method != Method::POST {
         return false;
@@ -211,6 +214,21 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
             | "/admin/settings/preferences"
             // An upload installs a theme but does not change the site.
             | "/admin/themes/upload"
+            | "/admin/notifications/read-all"
+            | "/admin/settings/alerts"
+            | "/admin/settings/alerts/test"
+            | "/admin/settings/system"
+            | "/admin/settings/backup"
+            | "/admin/settings/backup/drive/connect"
+            | "/admin/settings/backup/drive/disconnect"
+            | "/admin/backup/run"
+            | "/admin/export"
+            // Imports start, add files, set the entry and cancel without a
+            // post; the confirm (a draft) is not listed, to stay safe.
+            | "/admin/import"
+            // A new image is not on any page until a post uses it.
+            | "/admin/media"
+            | "/api/v1/media"
     ) {
         return true;
     }
@@ -228,6 +246,16 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
         .or_else(|| {
             path.strip_prefix("/admin/themes/")
                 .and_then(|rest| rest.strip_suffix("/preview"))
+        })
+        .or_else(|| {
+            path.strip_prefix("/admin/notifications/")
+                .and_then(|rest| rest.strip_suffix("/read"))
+        })
+        .or_else(|| {
+            let rest = path.strip_prefix("/admin/import/")?;
+            ["/files", "/entry", "/cancel"]
+                .iter()
+                .find_map(|step| rest.strip_suffix(step))
         })
         .is_some_and(one_id)
 }
@@ -284,6 +312,18 @@ mod tests {
             "/admin/themes/paper@1.0.0/preview",
             "/admin/users/invite",
             "/admin/users/3/lock",
+            "/admin/notifications/read-all",
+            "/admin/notifications/12/read",
+            "/admin/settings/alerts",
+            "/admin/settings/backup",
+            "/admin/backup/run",
+            "/admin/export",
+            "/admin/import",
+            "/admin/import/ab12/files",
+            "/admin/import/ab12/entry",
+            "/admin/import/ab12/cancel",
+            "/admin/media",
+            "/api/v1/media",
         ] {
             assert!(keeps_page_cache(&Method::POST, path), "{path}");
         }
@@ -299,6 +339,12 @@ mod tests {
             "/admin/themes/paper@1.0.0/activate",
             "/admin/themes/paper@1.0.0/delete",
             "/admin/themes/options",
+            // A draft is made; alt text and deletions show on pages.
+            "/admin/import/ab12/confirm",
+            "/admin/media/5",
+            "/admin/media/5/delete",
+            "/api/v1/media/5",
+            "/admin/notifications/1/2/read",
         ] {
             assert!(!keeps_page_cache(&Method::POST, path), "{path}");
         }
