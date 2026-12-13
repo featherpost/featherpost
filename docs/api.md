@@ -184,6 +184,8 @@ Every non-GET admin request must carry an `Origin` (or `Referer`) of the same ho
 
 HTML pages, feeds, `/healthz` and form posts are **not** versioned: browsers follow whatever the server renders. Every endpoint that accepts or returns JSON lives under a version prefix, including the ones used only by the admin JavaScript.
 
+Two exceptions are status reads of an admin page, not contracts: `GET /admin/storage/run` and `GET /admin/backup/run` answer the JSON their own page polls (rendered by the same server version, behind the admin session and its permission), may change with the page, and are not for other clients. Anything another program should rely on goes under `/api/v{N}/`.
+
 ### 6.1 Naming
 
 - Path: `/api/v{N}/<resource>[/{id}[/<action>]]`, where `N` is a positive integer: `/api/v1/posts/42/autosave`. Only the major version appears in the path; there is no `v1.1`.
