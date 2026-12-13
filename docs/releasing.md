@@ -7,7 +7,7 @@ Checklist for a release. Only the maintainer pushes tags and creates releases. R
 3. In `CHANGELOG.md`, replace `UNRELEASED-DATE` with the release date and check the version links at the bottom.
 4. Bump `version` in `Cargo.toml` if needed, and check that `cargo run -- --version` prints `fpost <version>`.
 5. Create a signed tag and push it: `git tag -s v<version>` then `git push origin v<version>`.
-6. Watch the release-image workflow: it first builds the image and runs the smoke test (the Docker workflow), and builds and pushes amd64 and arm64 only if that passes. Then check that the image has amd64 and arm64: `docker buildx imagetools inspect ghcr.io/featherpost/featherpost:<version>`.
+6. Watch the release-image workflow: it stops unless the tag matches the version in `Cargo.toml` and every Rust check (the CI workflow) passes on the tagged commit; then, on a native runner per architecture, it builds the image, runs the smoke test on it (deployment modes, the real editor bundle, theme check) and only then pushes amd64 and arm64. Then check that the image has amd64 and arm64: `docker buildx imagetools inspect ghcr.io/featherpost/featherpost:<version>`.
 7. Create a GitHub release with the matching `CHANGELOG.md` section.
 8. Run the pushed image through the smoke test: `sh scripts/smoke-modes.sh --image ghcr.io/featherpost/featherpost:<version>`.
 

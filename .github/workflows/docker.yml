@@ -1,11 +1,10 @@
-# Docker image build and smoke test: the slowest job, so for now only
-# before a release (release-image.yml calls it on a version tag and publishes
-# only if it passes) or by hand. Not on pull requests or pushes to main.
+# Docker image build and smoke test by hand: the slowest job, so not on pull
+# requests or pushes to main. A release smoke-tests each architecture's image
+# in release-image.yml before it pushes it.
 name: Docker
 
 on:
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
