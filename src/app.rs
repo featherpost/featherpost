@@ -275,6 +275,7 @@ impl AppState {
             db: &self.db,
             media_dir: self.cfg.media_dir(),
             pages_dir: self.cfg.pages_dir(),
+            themes_dir: self.cfg.themes_dir(),
             database_path: &self.cfg.database_path,
             pages: self.pages.as_ref(),
             wake: &self.cleanup_wake,

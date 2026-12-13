@@ -256,6 +256,7 @@ pub struct CleanupParts<'a> {
     pub db: &'a Db,
     pub media_dir: PathBuf,
     pub pages_dir: PathBuf,
+    pub themes_dir: PathBuf,
     pub database_path: &'a Path,
     /// The public page cache, cleared after a run that changed content.
     pub pages: &'a dyn ClearPages,

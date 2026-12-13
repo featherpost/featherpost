@@ -249,8 +249,11 @@ pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
     // A failed orphan walk only leaves the tool's estimate unknown.
     let orphans = crate::services::cleanup::orphans::totals(
         parts.db,
-        parts.media_dir.clone(),
-        parts.pages_dir.clone(),
+        crate::services::cleanup::orphans::Roots {
+            media: parts.media_dir.clone(),
+            pages: parts.pages_dir.clone(),
+            themes: parts.data_dir.join("themes"),
+        },
     )
     .await
     .inspect_err(

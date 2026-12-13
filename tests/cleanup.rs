@@ -530,6 +530,58 @@ async fn orphans_are_old_unnamed_files_and_folders() {
 }
 
 #[tokio::test]
+async fn theme_folders_without_a_row_are_orphans() {
+    let app = app_with(&[]).await;
+    let user = admin(&app).await;
+    let themes = data_dir(&app).join("themes");
+    let folder = |rel: &str| {
+        let path = themes.join(rel);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("theme.toml"), b"12345").unwrap();
+        age(&path, 2 * HOUR);
+        path
+    };
+    // Installed: kept. A version of an installed name with no row (an
+    // install cut off), a name with no row at all, a fresh one, a stray
+    // file and a folder whose name is not a theme name.
+    folder("paper/1.0.0");
+    folder("paper/1.1.0");
+    folder("gone/2.0.0");
+    age(&themes.join("gone"), 2 * HOUR);
+    folder("paper/1.2.0");
+    age(&themes.join("paper/1.2.0"), Duration::from_secs(60));
+    folder("Not-A-Name/1.0.0");
+    exec(
+        &app,
+        "INSERT INTO themes (name, version, size_bytes, file_count, sha256) \
+         VALUES ('paper', '1.0.0', 5, 1, 'x')",
+    )
+    .await;
+
+    let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Orphans)
+        .await
+        .unwrap();
+    let mut listed = keys(&preview);
+    listed.sort_unstable();
+    assert_eq!(listed, ["themes/gone", "themes/paper/1.1.0"]);
+
+    let run_id = cleanup::start(
+        &app.state,
+        &user,
+        Tool::Orphans,
+        vec!["themes/gone".into(), "themes/paper/1.1.0".into()],
+    )
+    .await
+    .unwrap();
+    let (status, done, skipped, freed) = run(&app, run_id).await;
+    assert_eq!((status.as_str(), done, skipped, freed), ("done", 2, 0, 10));
+    assert!(!themes.join("gone").exists());
+    assert!(!themes.join("paper/1.1.0").exists());
+    assert!(themes.join("paper/1.0.0/theme.toml").exists());
+    assert!(themes.join("paper/1.2.0").exists());
+}
+
+#[tokio::test]
 async fn an_orphan_that_turns_out_used_is_skipped() {
     let app = app_with(&[]).await;
     let user = admin(&app).await;
