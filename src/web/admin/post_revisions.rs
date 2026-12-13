@@ -120,7 +120,7 @@ pub(crate) async fn show(
     let mut res = render_page(&state, &headers, page).await?.into_response();
     res.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        super::post_editor::editor_csp(&state),
+        super::post_editor_page::editor_csp(&state),
     );
     Ok(res)
 }

@@ -33,6 +33,8 @@ mod media;
 mod more;
 mod notifications;
 mod post_editor;
+mod post_editor_page;
+mod post_form;
 mod post_html;
 mod post_revisions;
 mod post_trash;

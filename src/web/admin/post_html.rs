@@ -12,7 +12,8 @@ use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
 
-use super::post_editor::{Action, FieldErrors, apply_action, notice_key, saved_key};
+use super::post_editor_page::{notice_key, saved_key};
+use super::post_form::{Action, FieldErrors, apply_action};
 use super::posts::{public_base, status_key};
 use crate::app::AppState;
 use crate::error::AppError;

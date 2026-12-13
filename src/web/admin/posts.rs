@@ -1,6 +1,6 @@
 //! The `/admin/posts` area: its routes and the post list. The handlers of
-//! the other pages are in the sibling files: the editor and its form
-//! actions (`post_editor.rs`), the pages of HTML posts
+//! the other pages are in the sibling files: the editor (`post_editor.rs`,
+//! with `post_form.rs` and `post_editor_page.rs`), the pages of HTML posts
 //! (`post_html.rs`), revisions (`post_revisions.rs`) and the trash
 //! (`post_trash.rs`).
 
