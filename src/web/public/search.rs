@@ -120,6 +120,6 @@ async fn render(
         total => listed.total,
         ..req.ctx("/search")
     };
-    let html = req.render(state, "search.html", ctx)?;
+    let html = req.render(state, "search.html", ctx).await?;
     Ok(headers::uncached(StatusCode::OK, html))
 }

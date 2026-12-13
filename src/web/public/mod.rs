@@ -209,24 +209,44 @@ pub fn base_ctx(
     }
 }
 
+/// Uploaded themes rendering at once. A theme is untrusted: its template
+/// can be slow or build huge strings within the fuel limit, so uploaded
+/// themes render on blocking threads, two at a time, never on the async
+/// workers that also serve the admin.
+static THEME_RENDERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// How long a page waits for a render slot.
+const THEME_RENDER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long an uploaded theme may take for one page. A slower render keeps
+/// its slot until it ends (a thread cannot be stopped), but the visitor
+/// gets the built-in theme's page meanwhile.
+const THEME_RENDER_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Render `template` with the request's theme. When an uploaded theme
 /// fails on a real page (it passed the sample renders, so real data must
-/// differ), the failure is logged once per theme and template and the same
-/// template is rendered with the built-in theme and its default options:
-/// saved options belong to the other theme. Built-in failures are errors.
-fn render(state: &AppState, req: &Request, template: &str, ctx: Value) -> Result<String, AppError> {
+/// differ), takes too long, or every render slot is taken, the failure is
+/// logged once per theme and template and the same template is rendered
+/// with the built-in theme and its default options: saved options belong
+/// to the other theme. Built-in failures are errors.
+async fn render(
+    state: &AppState,
+    req: &Request,
+    template: &str,
+    ctx: Value,
+) -> Result<String, AppError> {
     let theme = &req.theme;
-    let err = match theme.render(template, ctx.clone()) {
+    if theme.source() != ThemeSource::Uploaded {
+        return Ok(with_fonts(req, theme.render(template, ctx)?));
+    }
+    let err = match render_uploaded(theme.clone(), template, ctx.clone()).await {
         Ok(html) => return Ok(with_fonts(req, html)),
-        Err(err) if theme.source() == ThemeSource::Uploaded => err,
-        Err(err) => return Err(err.into()),
+        Err(err) => err,
     };
     let key = theme.key();
     if state.first_theme_failure(&key, template) {
         tracing::error!(
             theme = %key,
             template,
-            error = ?err,
+            error = %format!("{err:#}"),
             "theme template failed on a real page; rendering it with the built-in theme"
         );
     }
@@ -237,6 +257,40 @@ fn render(state: &AppState, req: &Request, template: &str, ctx: Value) -> Result
         ..ctx
     };
     Ok(with_fonts(req, builtin.render(template, ctx)?))
+}
+
+/// Render with an uploaded theme on a blocking thread, within
+/// [`THEME_RENDERS`] and [`THEME_RENDER_LIMIT`].
+async fn render_uploaded(theme: Arc<Theme>, template: &str, ctx: Value) -> anyhow::Result<String> {
+    let template = template.to_string();
+    let limits = (THEME_RENDER_WAIT, THEME_RENDER_LIMIT);
+    render_off_worker(&THEME_RENDERS, limits, move || theme.render(&template, ctx)).await
+}
+
+/// Run `render` on a blocking thread holding a permit of `slots`: an error
+/// when no permit comes within `wait` or the render takes longer than
+/// `limit` (the thread keeps its permit until the render ends).
+async fn render_off_worker<F>(
+    slots: &'static tokio::sync::Semaphore,
+    (wait, limit): (std::time::Duration, std::time::Duration),
+    render: F,
+) -> anyhow::Result<String>
+where
+    F: FnOnce() -> Result<String, fp_theme::ThemeError> + Send + 'static,
+{
+    let permit = match tokio::time::timeout(wait, slots.acquire()).await {
+        Ok(Ok(permit)) => permit,
+        Ok(Err(_)) | Err(_) => anyhow::bail!("every theme render slot is busy"),
+    };
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        render()
+    });
+    match tokio::time::timeout(limit, task).await {
+        Ok(Ok(result)) => Ok(result?),
+        Ok(Err(join)) => Err(anyhow::anyhow!("the render panicked: {join}")),
+        Err(_) => anyhow::bail!("the render took longer than {limit:?}"),
+    }
 }
 
 /// Add the blog's font links before the page's `</head>`.
@@ -332,8 +386,13 @@ impl Request {
     }
 
     /// Render `template` with this request's theme (see [`render`]).
-    fn render(&self, state: &AppState, template: &str, ctx: Value) -> Result<String, AppError> {
-        render(state, self, template, ctx)
+    async fn render(
+        &self,
+        state: &AppState,
+        template: &str,
+        ctx: Value,
+    ) -> Result<String, AppError> {
+        render(state, self, template, ctx).await
     }
 }
 
@@ -422,7 +481,7 @@ async fn finish(
 async fn not_found(state: &AppState, headers: &HeaderMap, path: &str) -> Response {
     let render = async {
         let req = Request::load(state, headers).await?;
-        req.render(state, "404.html", req.ctx(path))
+        req.render(state, "404.html", req.ctx(path)).await
     };
     match render.await {
         Ok(html) => headers::uncached(StatusCode::NOT_FOUND, html),
@@ -446,6 +505,32 @@ async fn fallback(State(state): State<AppState>, uri: Uri, headers: HeaderMap) -
 
 #[cfg(test)]
 mod tests {
+
+    #[tokio::test]
+    async fn theme_renders_wait_for_a_slot_and_time_out() {
+        use std::time::Duration;
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let quick = (Duration::from_millis(50), Duration::from_millis(50));
+        let ok = render_off_worker(&SLOTS, quick, || Ok("page".to_string())).await;
+        assert_eq!(ok.unwrap(), "page");
+
+        // Too slow: the page gives up, the slot stays taken until it ends.
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let slow = render_off_worker(&SLOTS, quick, move || {
+            let _ = wait.recv();
+            Ok("late".to_string())
+        });
+        let err = slow.await.unwrap_err().to_string();
+        assert!(err.contains("took longer"), "{err}");
+        let busy = render_off_worker(&SLOTS, quick, || Ok("page".to_string())).await;
+        assert!(busy.unwrap_err().to_string().contains("busy"));
+
+        release.send(()).unwrap();
+        let again = (Duration::from_secs(5), Duration::from_secs(5));
+        let ok = render_off_worker(&SLOTS, again, || Ok("page".to_string())).await;
+        assert_eq!(ok.unwrap(), "page");
+    }
+
     use super::*;
 
     fn config(vars: &[(&str, &str)]) -> Config {

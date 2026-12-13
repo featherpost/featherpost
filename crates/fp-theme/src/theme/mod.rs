@@ -44,8 +44,42 @@ pub const CONTRACT_TEMPLATES: &[&str] = &[
 ];
 
 /// Template instructions allowed per render, so a runaway loop in a theme
-/// cannot hold a worker.
+/// cannot hold a worker. Fuel counts instructions, not the work each one
+/// does (`"a" * 1000000` is one): [`MAX_OUTPUT`] caps the page, and the
+/// server runs uploaded themes off its async workers with a time limit.
 const FUEL_PER_RENDER: u64 = 2_000_000;
+
+/// The largest page a template may produce, in bytes. Real pages are tens
+/// of KiB; the cap stops a theme from answering with hundreds of MiB.
+pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+/// A writer that refuses to grow past [`MAX_OUTPUT`].
+struct Capped(Vec<u8>);
+
+impl std::io::Write for Capped {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.0.len() + buf.len() > MAX_OUTPUT {
+            return Err(std::io::Error::other(format!(
+                "the page is larger than {MAX_OUTPUT} bytes"
+            )));
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Render `template` into at most [`MAX_OUTPUT`] bytes.
+fn render_capped(template: &minijinja::Template<'_, '_>, ctx: Value) -> Result<String, Error> {
+    let mut out = Capped(Vec::new());
+    template.render_captured_to(ctx, &mut out)?;
+    // Templates only write `str`s, so the bytes are UTF-8.
+    String::from_utf8(out.0)
+        .map_err(|_| Error::new(ErrorKind::WriteFailure, "the page is not UTF-8"))
+}
 
 /// A theme file: its path inside the theme directory and its bytes.
 #[cfg(any(test, feature = "builtin"))]
@@ -184,9 +218,10 @@ impl Theme {
         options::validate(&self.options, form)
     }
 
-    /// Render a contract template with `ctx` (which must hold `site`).
+    /// Render a contract template with `ctx` (which must hold `site`). A
+    /// page larger than [`MAX_OUTPUT`] is an error, not a huge string.
     pub fn render(&self, template: &str, ctx: Value) -> Result<String, ThemeError> {
-        Ok(self.env.get_template(template)?.render(ctx)?)
+        Ok(render_capped(&self.env.get_template(template)?, ctx)?)
     }
 
     /// The `(language, key)` pairs `t()` has not found in this theme's
@@ -713,6 +748,20 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::OutOfFuel);
+    }
+
+    #[test]
+    fn output_cap_stops_huge_pages() {
+        let theme = Theme::load_builtin().unwrap();
+        // One instruction, far under the fuel limit, but 5 MB of output.
+        let huge = theme
+            .env
+            .template_from_str("{{ \"a\" * 5000000 }}")
+            .unwrap();
+        let err = render_capped(&huge, context! {}).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::WriteFailure);
+        let small = theme.env.template_from_str("{{ \"é\" * 3 }}").unwrap();
+        assert_eq!(render_capped(&small, context! {}).unwrap(), "ééé");
     }
 
     #[test]
