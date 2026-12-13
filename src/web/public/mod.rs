@@ -510,8 +510,11 @@ mod tests {
     async fn theme_renders_wait_for_a_slot_and_time_out() {
         use std::time::Duration;
         static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        // Generous limits where the render must succeed (a loaded test
+        // machine), short ones where it must give up.
+        let roomy = (Duration::from_secs(5), Duration::from_secs(5));
         let quick = (Duration::from_millis(50), Duration::from_millis(50));
-        let ok = render_off_worker(&SLOTS, quick, || Ok("page".to_string())).await;
+        let ok = render_off_worker(&SLOTS, roomy, || Ok("page".to_string())).await;
         assert_eq!(ok.unwrap(), "page");
 
         // Too slow: the page gives up, the slot stays taken until it ends.
@@ -526,8 +529,7 @@ mod tests {
         assert!(busy.unwrap_err().to_string().contains("busy"));
 
         release.send(()).unwrap();
-        let again = (Duration::from_secs(5), Duration::from_secs(5));
-        let ok = render_off_worker(&SLOTS, again, || Ok("page".to_string())).await;
+        let ok = render_off_worker(&SLOTS, roomy, || Ok("page".to_string())).await;
         assert_eq!(ok.unwrap(), "page");
     }
 
