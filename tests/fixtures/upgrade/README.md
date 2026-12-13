@@ -25,6 +25,7 @@ Every fixture holds the same content:
 |------|---------|-------|
 | `v0.1.0.db` | 0.1.0 | First release; migrations up to the first tag. |
 
-The backup that is taken before migrating an existing database is not checked
-yet: `v0.1.0.db` has no pending migration, so nothing is backed up. The
-assertion is added together with the first fixture that does have one.
+Opening a fixture runs the migrations added since its release, so the test
+also checks the copy taken before migrating: one `pre-migrate-*.db` file,
+holding the fixture's four posts. A fixture of the newest release has no
+pending migration until the next one is added; skip that check for it then.

@@ -334,11 +334,18 @@ impl FontChoice {
             self.body.map_or("", |f| f.name),
             self.scale.code()
         );
-        if let Some(hit) = CACHE.lock().unwrap().get(&key) {
+        if let Some(hit) = CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&key)
+        {
             return hit.clone();
         }
         let hash = format!("{:016x}", fnv1a64(stylesheet(self).as_bytes()));
-        CACHE.lock().unwrap().insert(key, hash.clone());
+        CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key, hash.clone());
         hash
     }
 

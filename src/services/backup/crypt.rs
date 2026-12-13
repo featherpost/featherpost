@@ -36,6 +36,7 @@ pub fn key_id(passphrase: Option<&str>) -> String {
 pub(super) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::new(), |mut out, b| {
+        // Writing to a String cannot fail.
         let _ = write!(out, "{b:02x}");
         out
     })
@@ -145,6 +146,7 @@ impl Part {
 impl Drop for Part {
     fn drop(&mut self) {
         if !self.done {
+            // Cleanup only: a file already gone, or one left behind, changes no result here.
             let _ = std::fs::remove_file(&self.path);
         }
     }

@@ -67,6 +67,9 @@ pub struct Report {
     /// Used, revoked or expired invite and reset links older than 90 days
     /// removed.
     pub links_removed: u64,
+    /// Old audit rows removed (daily): sign-in failures after 90 days,
+    /// the rest after two years.
+    pub audit_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -138,6 +141,13 @@ pub async fn run(
         }
     }
     if due(schedule.last_daily, now, DAILY) {
+        match services::auth::purge_old_audit(db, now).await {
+            Ok(n) => report.audit_removed = n,
+            Err(err) => {
+                tracing::warn!(%err, "maintenance: purging old audit rows failed");
+                report.failures += 1;
+            }
+        }
         match db.optimize().await {
             Ok(()) => {
                 schedule.last_daily = Some(now);

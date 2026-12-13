@@ -30,7 +30,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 | Memory | Idle RSS well under 100 MB for the app; full stack (OS, Docker, Caddy, app) under 550 MB |
 | Throughput | Cached public pages: thousands of requests per second on 1 vCPU (to be confirmed in [benchmarks](benchmarks.md)) |
 | Startup | Under 1 second to healthy, excluding migrations |
-| Durability | No automatic deletion of content; continuous off-site DB replication when configured |
+| Durability | No automatic deletion of content; scheduled off-site backups (database snapshot and changed files) when configured ([decision 79](decisions.md)) |
 | Privacy | No telemetry; all assets (fonts, editor, viewers) self-hosted |
 | Portability | Full export/import; images for `linux/amd64` and `linux/arm64` |
 
@@ -44,7 +44,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
  Iframes ──HTTPS──► pages.example.com ┘            │        │                          pages/      │
                                                    │   backup job ──► Drive / S3     themes/     │
                                                    └───────────────────────────────────────────────┘
-                                         Notifications: SMTP · Telegram/Discord/Slack webhooks
+                                         Notifications: SMTP · Telegram (Discord/Slack webhooks planned)
 ```
 
 - **Caddy** terminates TLS (automatic certificates) and compresses responses; everything, the pages host, `/p/` and `/media/` included, is proxied to the app, and Caddy has no access to the data folder. The app serves the files of HTML posts itself so that drafts, older versions and trashed posts stay private (only the current version of a published post is public; previews use a signed token) and every response gets its isolation headers ([decision 44](decisions.md)); it serves stored images too, so their `nosniff` and sandbox headers come from one place in every mode ([decision 49](decisions.md)).
@@ -84,8 +84,8 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 ## 7. Themes
 
-- Three levels: theme options (form generated from `theme.toml`), skins (CSS over a parent theme), full themes (minijinja templates, CSS, optional JS, fonts).
-- Upload pipeline: validate the manifest → compile templates → render every page type with fixture data → install inactive → preview → activate. Versions install side by side; rollback re-activates an older version. A page that fails to render falls back to the default theme and notifies admins.
+- Three levels: theme options (form generated from `theme.toml`), skins (CSS over a parent theme), full themes (minijinja templates, CSS, fonts; no JavaScript, [decision 41](decisions.md)).
+- Upload pipeline: validate the manifest → compile templates → render every page type with fixture data → install inactive → preview → activate. Versions install side by side; rollback re-activates an older version. A page that fails to render falls back to the built-in theme and raises a `theme.render_failed` notice for administrators.
 - **Theme store** (planned, after v0.4): a Git registry (`featherpost/themes`) publishes a signed `index.json` to GitHub Pages; each entry pins a release zip by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
 
 ## 8. Storage, backup and alerts

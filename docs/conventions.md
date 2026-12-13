@@ -12,7 +12,7 @@
 
 **Errors**
 - `anyhow::Result` in `main`, startup and CLI code; add context with `.context("…")`.
-- Typed errors (`thiserror`) in services; handlers convert them to responses. Users never see internal error text.
+- Typed errors (`thiserror`) at the service boundary: what a handler or job calls returns `ServiceError` or the area's own error (`BackupError`, `LibraryError`, …); handlers convert them to responses. Helpers inside a service, and functions only jobs and the CLI call, may return `anyhow::Result` with context; it reaches the boundary as an internal error. Users never see internal error text.
 - No `unwrap()`/`expect()` outside tests and provably infallible cases (state the reason in a comment).
 - Never ignore a `Result` silently; if dropping it is intended, write `let _ = …;` with a comment.
 
@@ -99,7 +99,7 @@ web/
 
 - Split by site (`public`, `admin`) first, then by resource. Admin resources follow the admin navigation, one file per section.
 - Every route module exposes `pub(crate) fn routes() -> Router<AppState>`; its parent merges them. A path is written in exactly one place.
-- Handler names are `<verb>_<resource>`: `list_posts`, `show_post`, `new_post`, `create_post`, `edit_post`, `update_post`, `delete_post`.
+- Handler names are `<verb>_<resource>`: `list_posts`, `show_post`, `new_post`, `create_post`, `edit_post`, `update_post`, `delete_post`. In a file that serves one resource (`themes.rs`, `members.rs`, …) the verb alone is enough (`show`, `upload`, `activate`, `lock`), since the module names the resource.
 
 **Versioned JSON API** (contract in [api.md §6](api.md#6-json-api-versioned)):
 - All JSON endpoints live in `web/api/v{N}/`, never in `web/admin/` or `web/public/`. The folder name is the path prefix: `web/api/v1/posts.rs` serves `/api/v1/posts…`.
@@ -181,7 +181,7 @@ Signed-off-by: Name <email>
 | `build` / `ci` | Dockerfile, dependencies, workflows |
 | `chore` | maintenance |
 
-Breaking changes: `feat!:` or a `BREAKING CHANGE:` footer. Scopes: `admin`, `public`, `db`, `theme`, `import`, `auth`, `storage`, `deploy`, `cli`.
+Breaking changes: `feat!:` or a `BREAKING CHANGE:` footer. Scopes name the area changed, usually a module or a part of the admin: `admin`, `public`, `api`, `db`, `theme`, `themes`, `pages`, `import`, `media`, `auth`, `sessions`, `invites`, `google`, `roles`, `storage`, `backup`, `restore`, `notices`, `jobs`, `maintenance`, `uploads`, `cache`, `config`, `deploy`, `cli`, `deps`.
 
 Every commit is signed off (`git commit -s`) under the [DCO](https://developercertificate.org/).
 

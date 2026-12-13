@@ -20,6 +20,25 @@ pub async fn insert(
     Ok(())
 }
 
+/// Delete the rows of `action` older than `action_cutoff` and every row
+/// older than `cutoff` (stored timestamp format); returns how many.
+pub async fn delete_old(
+    db: impl SqliteExecutor<'_>,
+    action: &str,
+    action_cutoff: &str,
+    cutoff: &str,
+) -> anyhow::Result<u64> {
+    let done = sqlx::query(
+        "DELETE FROM audit_log WHERE created_at < ? OR (action = ? AND created_at < ?)",
+    )
+    .bind(cutoff)
+    .bind(action)
+    .bind(action_cutoff)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

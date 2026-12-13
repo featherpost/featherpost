@@ -362,6 +362,32 @@ pub async fn version_keys(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<(i6
         .context("cannot list the HTML versions")
 }
 
+/// Every installed theme: name and version.
+pub async fn theme_keys(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<(String, String)>> {
+    sqlx::query_as("SELECT name, version FROM themes")
+        .fetch_all(db)
+        .await
+        .context("cannot list the installed themes")
+}
+
+/// Whether a version of theme `name` is installed (any version when
+/// `version` is `None`).
+pub async fn theme_exists(
+    db: impl SqliteExecutor<'_>,
+    name: &str,
+    version: Option<&str>,
+) -> anyhow::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM themes WHERE name = ? AND (? IS NULL OR version = ?))",
+    )
+    .bind(name)
+    .bind(version)
+    .bind(version)
+    .fetch_one(db)
+    .await
+    .with_context(|| format!("cannot read theme {name}"))
+}
+
 /// Whether post `id` exists and is an HTML post.
 pub async fn html_post_exists(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<bool> {
     sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM posts WHERE id = ? AND kind = 'html')")

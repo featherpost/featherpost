@@ -144,6 +144,7 @@ impl Remote for ArchiveRemote {
     }
 
     fn get(&self, name: &str, _id: Option<&str>, to: &Path) -> Result<(), BackupError> {
+        // The target may not exist yet; it is written below.
         let _ = std::fs::remove_file(to);
         let mut part_name = to.as_os_str().to_owned();
         part_name.push(".part");

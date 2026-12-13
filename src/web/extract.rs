@@ -659,6 +659,7 @@ impl PartialFile {
 impl Drop for PartialFile {
     fn drop(&mut self) {
         if let Some(path) = self.0.take() {
+            // Cleanup only: a file already gone, or one left behind, changes no result here.
             let _ = std::fs::remove_file(path);
         }
     }

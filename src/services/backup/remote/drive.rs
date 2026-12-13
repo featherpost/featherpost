@@ -179,6 +179,7 @@ pub fn save_token(secrets_dir: &Path, t: &DriveToken) -> anyhow::Result<()> {
         Ok(())
     };
     write().map_err(|e| {
+        // The error below is the one that matters.
         let _ = std::fs::remove_file(&tmp);
         anyhow::Error::new(e).context(format!("writing {}", path.display()))
     })
@@ -819,12 +820,14 @@ impl Remote for Drive {
                         Ok(out.sync_all()?)
                     });
                 if result.is_err() {
+                    // A partial download is useless; the error is returned.
                     let _ = std::fs::remove_file(to);
                 }
                 result
             })
         });
         if result.is_err() {
+            // A partial download is useless; the error is returned.
             let _ = std::fs::remove_file(to);
         }
         result

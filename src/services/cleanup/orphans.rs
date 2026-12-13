@@ -1,12 +1,16 @@
-//! Tool "Orphan files": what is on disk under `DATA_DIR/media` and
-//! `DATA_DIR/pages` that the database no longer names.
+//! Tool "Orphan files": what is on disk under `DATA_DIR/media`,
+//! `DATA_DIR/pages` and `DATA_DIR/themes` that the database no longer
+//! names.
 //!
 //! - **media:** a file in `media/<aa>/` that is neither a `media.path` nor
 //!   a variant `<sha256>-<w>.webp` of a row's `sha256`;
 //! - **pages:** a folder `pages/<id>` with no HTML post `id` (trashed or
 //!   not), a folder `pages/<id>/v<n>` with no version row;
+//! - **themes:** a folder `themes/<name>` with no installed version, a
+//!   folder `themes/<name>/<version>` with no `themes` row (an install
+//!   cut off before its row, a delete whose folder removal failed);
 //! - a leftover `.tmp-*` entry directly in `media/`, `media/<aa>/`,
-//!   `pages/` or `pages/<id>/`.
+//!   `pages/`, `pages/<id>/` or `themes/`.
 //!
 //! Anything modified less than [`MIN_AGE`] ago is never listed (an upload
 //! in progress). Links are never followed nor listed, and the walk stops
@@ -44,6 +48,10 @@ enum Candidate {
     PostDir(i64),
     /// `pages/<id>/v<n>`: a folder.
     VersionDir(i64, i64),
+    /// `themes/<name>`: a folder.
+    ThemeName(String),
+    /// `themes/<name>/<version>`: a folder.
+    ThemeVersion(String, String),
     /// A `.tmp-*` entry.
     Temp,
 }
@@ -54,6 +62,7 @@ impl Candidate {
             Candidate::MediaFile { .. } => "storage.orphan_media",
             Candidate::PostDir(_) => "storage.orphan_post",
             Candidate::VersionDir(..) => "storage.orphan_version",
+            Candidate::ThemeName(_) | Candidate::ThemeVersion(..) => "storage.orphan_theme",
             Candidate::Temp => "storage.orphan_temp",
         }
     }
@@ -88,7 +97,13 @@ fn parse_key(key: &str) -> Option<(&str, Candidate)> {
     }
     let temp = |name: &str| name.starts_with(TEMP_PREFIX) && name.len() > TEMP_PREFIX.len();
     let candidate = match parts.as_slice() {
-        ["media" | "pages", name] if temp(name) => Candidate::Temp,
+        ["media" | "pages" | "themes", name] if temp(name) => Candidate::Temp,
+        ["themes", name] if fp_theme::valid_name(name) => Candidate::ThemeName((*name).to_string()),
+        ["themes", name, version]
+            if fp_theme::valid_name(name) && fp_theme::valid_version(version) =>
+        {
+            Candidate::ThemeVersion((*name).to_string(), (*version).to_string())
+        }
         ["media", folder, name] if is_media_folder(folder) => {
             if temp(name) {
                 Candidate::Temp
@@ -134,6 +149,7 @@ struct Known {
     hashes: HashSet<String>,
     html_posts: HashSet<i64>,
     versions: HashSet<(i64, i64)>,
+    themes: HashSet<(String, String)>,
 }
 
 impl Known {
@@ -146,6 +162,10 @@ impl Known {
             }
             Candidate::PostDir(id) => self.html_posts.contains(id),
             Candidate::VersionDir(id, n) => self.versions.contains(&(*id, *n)),
+            Candidate::ThemeName(name) => self.themes.iter().any(|(n, _)| n == name),
+            Candidate::ThemeVersion(name, version) => {
+                self.themes.contains(&(name.clone(), version.clone()))
+            }
             Candidate::Temp => false,
         }
     }
@@ -165,6 +185,10 @@ async fn known(db: &Db) -> anyhow::Result<Known> {
         .await?
         .into_iter()
         .collect();
+    known.themes = repo::cleanup::theme_keys(&db.read)
+        .await?
+        .into_iter()
+        .collect();
     Ok(known)
 }
 
@@ -177,7 +201,10 @@ fn removable(path: &Path, candidate: &Candidate, now: SystemTime) -> Option<u64>
     let kind = meta.file_type();
     let fits = match candidate {
         Candidate::MediaFile { .. } => kind.is_file(),
-        Candidate::PostDir(_) | Candidate::VersionDir(..) => kind.is_dir(),
+        Candidate::PostDir(_)
+        | Candidate::VersionDir(..)
+        | Candidate::ThemeName(_)
+        | Candidate::ThemeVersion(..) => kind.is_dir(),
         Candidate::Temp => kind.is_file() || kind.is_dir(),
     };
     if !fits {
@@ -227,8 +254,26 @@ fn entries(dir: &Path, budget: &mut usize) -> Vec<(String, bool)> {
     out
 }
 
-/// Walk `media/` and `pages/` (blocking).
-fn scan(media_dir: &Path, pages_dir: &Path, known: &Known, now: SystemTime) -> Vec<Found> {
+/// The data folders the tool looks in.
+pub struct Roots {
+    pub media: PathBuf,
+    pub pages: PathBuf,
+    pub themes: PathBuf,
+}
+
+impl Roots {
+    fn of(parts: &super::CleanupParts<'_>) -> Self {
+        Roots {
+            media: parts.media_dir.clone(),
+            pages: parts.pages_dir.clone(),
+            themes: parts.themes_dir.clone(),
+        }
+    }
+}
+
+/// Walk `media/`, `pages/` and `themes/` (blocking).
+fn scan(roots: &Roots, known: &Known, now: SystemTime) -> Vec<Found> {
+    let (media_dir, pages_dir) = (roots.media.as_path(), roots.pages.as_path());
     let mut budget = SCAN_MAX;
     let mut found = Vec::new();
     let mut check = |root: &str, base: &Path, rel: &str| {
@@ -275,30 +320,42 @@ fn scan(media_dir: &Path, pages_dir: &Path, known: &Known, now: SystemTime) -> V
             check("pages", pages_dir, &format!("{name}/{sub}"));
         }
     }
+
+    let themes_dir = roots.themes.as_path();
+    for (name, is_dir) in entries(themes_dir, &mut budget) {
+        if name.starts_with(TEMP_PREFIX) || !is_dir {
+            check("themes", themes_dir, &name);
+            continue;
+        }
+        if !known.names(&Candidate::ThemeName(name.clone())) {
+            // The whole folder; its versions are not listed apart.
+            check("themes", themes_dir, &name);
+            continue;
+        }
+        for (version, _) in entries(&themes_dir.join(&name), &mut budget) {
+            check("themes", themes_dir, &format!("{name}/{version}"));
+        }
+    }
     found
 }
 
 async fn walk(state: &impl CleanupSource) -> anyhow::Result<Vec<Found>> {
     let parts = state.cleanup_parts();
-    walk_in(parts.db, parts.media_dir.clone(), parts.pages_dir.clone()).await
+    walk_in(parts.db, Roots::of(&parts)).await
 }
 
-/// Every orphan below `media_dir` and `pages_dir`.
-async fn walk_in(db: &Db, media_dir: PathBuf, pages_dir: PathBuf) -> anyhow::Result<Vec<Found>> {
+/// Every orphan below the data folders.
+async fn walk_in(db: &Db, roots: Roots) -> anyhow::Result<Vec<Found>> {
     let known = known(db).await?;
-    tokio::task::spawn_blocking(move || scan(&media_dir, &pages_dir, &known, SystemTime::now()))
+    tokio::task::spawn_blocking(move || scan(&roots, &known, SystemTime::now()))
         .await
         .context("the orphan walk stopped")
 }
 
 /// How many orphans there are and what they take (one bounded walk): the
 /// storage monitor keeps it in its snapshot for [`estimate`].
-pub(crate) async fn totals(
-    db: &Db,
-    media_dir: PathBuf,
-    pages_dir: PathBuf,
-) -> anyhow::Result<Orphans> {
-    let found = walk_in(db, media_dir, pages_dir).await?;
+pub(crate) async fn totals(db: &Db, roots: Roots) -> anyhow::Result<Orphans> {
+    let found = walk_in(db, roots).await?;
     Ok(Orphans {
         count: found.len() as u64,
         bytes: found
@@ -341,11 +398,12 @@ pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
 
 /// The path of a parsed key below the data folders, when every folder on
 /// the way is a real folder (not a link).
-fn resolve(media_dir: &Path, pages_dir: &Path, key: &str) -> Option<PathBuf> {
+fn resolve(roots: &Roots, key: &str) -> Option<PathBuf> {
     let (root, rest) = key.split_once('/')?;
     let base = match root {
-        "media" => media_dir,
-        "pages" => pages_dir,
+        "media" => &roots.media,
+        "pages" => &roots.pages,
+        "themes" => &roots.themes,
         _ => return None,
     };
     let mut path = base.to_path_buf();
@@ -386,18 +444,18 @@ pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Ou
         }
         Candidate::PostDir(id) => repo::cleanup::html_post_exists(&mut *conn, *id).await?,
         Candidate::VersionDir(id, n) => repo::cleanup::version_exists(&mut *conn, *id, *n).await?,
+        Candidate::ThemeName(name) => repo::cleanup::theme_exists(&mut *conn, name, None).await?,
+        Candidate::ThemeVersion(name, version) => {
+            repo::cleanup::theme_exists(&mut *conn, name, Some(version)).await?
+        }
         Candidate::Temp => false,
     };
     if named {
         return Ok(Outcome::Skipped);
     }
-    let (media_dir, pages_dir, key) = (
-        parts.media_dir.clone(),
-        parts.pages_dir.clone(),
-        key.to_string(),
-    );
+    let (roots, key) = (Roots::of(&parts), key.to_string());
     let removed = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<u64>> {
-        let Some(path) = resolve(&media_dir, &pages_dir, &key) else {
+        let Some(path) = resolve(&roots, &key) else {
             return Ok(None);
         };
         let Some(bytes) = removable(&path, &candidate, SystemTime::now()) else {
@@ -445,7 +503,11 @@ mod tests {
             "pages/1/x",
             "pages/1/v01",
             "pages/1/v2/x",
-            "themes/.tmp-x",
+            "themes/Paper",
+            "themes/paper/1.0",
+            "themes/paper/01.0.0",
+            "themes/paper/1.0.0/x",
+            "themes/../x",
             "/etc/passwd",
             "media\\ab\\x",
             "media/.tmp-",
@@ -464,11 +526,20 @@ mod tests {
             parse_key("pages/12/v3").unwrap().1,
             Candidate::VersionDir(12, 3)
         );
+        assert_eq!(
+            parse_key("themes/paper").unwrap().1,
+            Candidate::ThemeName("paper".into())
+        );
+        assert_eq!(
+            parse_key("themes/paper/1.0.0").unwrap().1,
+            Candidate::ThemeVersion("paper".into(), "1.0.0".into())
+        );
         for key in [
             "media/.tmp-a",
             "media/ab/.tmp-a",
             "pages/.tmp-a",
             "pages/4/.tmp-a",
+            "themes/.tmp-a",
         ] {
             assert_eq!(parse_key(key).unwrap().1, Candidate::Temp, "{key}");
         }

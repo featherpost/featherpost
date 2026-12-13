@@ -811,6 +811,7 @@ pub(crate) mod tests {
         set_deleted(&db.write, trashed, Some("2026-01-01T00:00:00.000Z"))
             .await
             .unwrap();
+        // Kept only so the draft exists; the query must not return it.
         let _ = draft;
         assert_eq!(
             due_scheduled(&db.read, "2026-01-02T00:00:00.000Z")

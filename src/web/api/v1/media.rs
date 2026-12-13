@@ -139,6 +139,7 @@ async fn upload(
         .map_err(|err| LibraryError::Internal(err.into()))?;
     let result = store_one(&state, &user.user, &permit, &mut upload, &dir).await;
     let cleanup = dir.clone();
+    // Cleanup only: a folder left behind goes with the next temporary-folder sweep.
     let _ = tokio::task::spawn_blocking(move || staging::remove_dir(&cleanup)).await;
     let row = result?;
     Ok((StatusCode::CREATED, Json(row.into())))

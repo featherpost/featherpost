@@ -1073,6 +1073,7 @@
 "storage.orphan_post" = "Folder of a deleted HTML post"
 "storage.orphan_version" = "Folder of a deleted version"
 "storage.orphan_temp" = "Leftover temporary file"
+"storage.orphan_theme" = "Folder of a removed theme"
 "storage.vacuum_note" = "VACUUM rewrites the database to give its free space back to the disk. Meanwhile writes wait a few seconds; reading goes on."
 "storage.vacuum_no_room" = "Not enough free disk to compact: it needs at least the database's size."
 "storage.vacuum_too_big" = "The database is over 1 GB: compacting would hold writes too long, so it does not run here."

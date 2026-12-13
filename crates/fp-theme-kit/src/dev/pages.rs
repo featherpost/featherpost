@@ -2,6 +2,9 @@
 //! the error page and the placeholder in the HTML post's frame. They are
 //! plain `format!` strings; everything they print from the theme or the
 //! request goes through [`escape_html`].
+//!
+//! The pages are built with `write!` into a `String`, which cannot fail:
+//! its `let _ =` drop a result that is always `Ok`.
 
 use std::fmt::Write as _;
 

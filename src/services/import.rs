@@ -377,6 +377,7 @@ impl SessionDir {
     /// Remove the session (an upload refused before [`start`]).
     pub async fn discard(self) {
         let dir = self.dir;
+        // Cleanup only: a folder left behind goes with the next temporary-folder sweep.
         let _ = tokio::task::spawn_blocking(move || staging::remove_dir(&dir)).await;
     }
 }
@@ -531,6 +532,7 @@ pub async fn start(
     let stored = finish_analysis(parts, actor, &dir, meta, analysis).await;
     if stored.is_err() {
         let dir = dir.clone();
+        // Cleanup only: a folder left behind goes with the next temporary-folder sweep.
         let _ = blocking(move || staging::remove_dir(&dir)).await;
     }
     stored.map(|()| id)
@@ -788,6 +790,7 @@ pub async fn add_files(
         Ok(found) => found,
         Err(err) => {
             let path = upload.path.clone();
+            // The upload copy is not needed; a leftover goes with the session folder.
             let _ = blocking(move || std::fs::remove_file(path)).await;
             return Err(err);
         }
@@ -796,6 +799,7 @@ pub async fn add_files(
     let (result, _permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
         let result = add_files_blocking(&work_dir, meta, &upload, &tz, now);
+        // The upload copy is read; a leftover goes with the session folder.
         let _ = std::fs::remove_file(&upload.path);
         (result, permit)
     })
@@ -908,10 +912,15 @@ fn add_files_blocking(
     };
     let remove_placed = |placed: &[String]| {
         for p in placed {
+            // Cleanup only: a file already gone, or one left behind, changes no result here.
             let _ = std::fs::remove_file(files_dir.join(p));
         }
         for (backup, file) in &aside {
-            let _ = std::fs::rename(backup, file);
+            // Putting back a file the upload replaced: a failure leaves the
+            // session without that file, so it is logged.
+            if let Err(err) = std::fs::rename(backup, file) {
+                tracing::warn!(%err, file = %file.display(), "import: cannot put a replaced file back");
+            }
         }
     };
     if let Err(err) = result {
@@ -929,6 +938,7 @@ fn add_files_blocking(
     match analyse::analyse(dir, &meta, tz, now) {
         Ok(analysis) => {
             for (backup, _) in &aside {
+                // The import is analysed: the moved-aside copies are no longer needed; a leftover goes with the session.
                 let _ = std::fs::remove_file(backup);
             }
             Ok((meta, analysis))
