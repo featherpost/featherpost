@@ -29,7 +29,7 @@ const EDITOR_CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; 
 /// the preview form's redirect lands on the public host, which `form-action`
 /// must allow.
 pub(super) fn editor_csp(state: &AppState) -> HeaderValue {
-    let base = super::public_base(state);
+    let base = super::posts::public_base(state);
     if base.is_empty() {
         return HeaderValue::from_static(EDITOR_CSP);
     }

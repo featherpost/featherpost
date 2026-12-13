@@ -12,8 +12,8 @@ use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
 
-use super::editor::{Action, FieldErrors, apply_action, notice_key, saved_key};
-use super::{public_base, status_key};
+use super::post_editor::{Action, FieldErrors, apply_action, notice_key, saved_key};
+use super::posts::{public_base, status_key};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;

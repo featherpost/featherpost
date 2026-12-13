@@ -1,6 +1,8 @@
-//! The `/admin/posts` area: the post list, the editor with its form
-//! actions (in `posts/editor.rs`) and the pages of HTML posts (in
-//! `posts/html.rs`).
+//! The `/admin/posts` area: its routes and the post list. The handlers of
+//! the other pages are in the sibling files: the editor and its form
+//! actions (`post_editor.rs`), the pages of HTML posts
+//! (`post_html.rs`), revisions (`post_revisions.rs`) and the trash
+//! (`post_trash.rs`).
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::HeaderMap;
@@ -21,10 +23,10 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 use crate::web::middleware::require_perm;
 use axum::middleware::from_fn;
 
-mod editor;
-mod html;
-mod revisions;
-mod trash;
+use super::post_editor as editor;
+use super::post_html as html;
+use super::post_revisions as revisions;
+use super::post_trash as trash;
 
 const PER_PAGE: u32 = 20;
 
