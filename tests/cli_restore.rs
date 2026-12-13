@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use featherpost::services::backup::export::{self, OwnedBackupParts};
-use featherpost::services::backup::restore::lock_for_restore;
+use featherpost::services::backup::restore_data::lock_for_restore;
 use featherpost::services::backup::run::{RunKind, RunOutcome, run};
 use featherpost::services::remote::test_support::FsRemote;
 use http_body_util::BodyExt;

@@ -15,6 +15,7 @@ use featherpost::render::i18n::{Locale, format_bytes};
 use featherpost::security::passwords::PasswordProblem;
 use featherpost::services::backup::restore::{self, RestoreOptions, RestoreReport};
 use featherpost::services::backup::{BackupError, Destination};
+use featherpost::services::backup::{connect, restore_data, restore_fetch};
 use featherpost::services::remote::Remote;
 use featherpost::services::remote::archive::ArchiveRemote;
 use featherpost::services::remote::drive::{self, Drive, DriveEndpoints};
@@ -187,7 +188,7 @@ fn run(command: Command) -> anyhow::Result<()> {
     // restore runs, they do not start.
     let _serve_lock = match command {
         Command::Serve | Command::Migrate | Command::CreateAdmin { .. } => {
-            Some(restore::lock_for_serve(&cfg.data_dir)?)
+            Some(restore_data::lock_for_serve(&cfg.data_dir)?)
         }
         _ => None,
     };
@@ -284,7 +285,7 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
     };
     // An existing blog is refused before any sign-in, download or prompt.
     if !args.list && !args.check && !args.force {
-        restore::refuse_existing(cfg).map_err(|err| restore_message(&err))?;
+        restore_data::refuse_existing(cfg).map_err(|err| restore_message(&err))?;
     }
     let remote: Box<dyn Remote> = match &args.file {
         Some(path) => Box::new(ArchiveRemote::open(path).map_err(|err| restore_message(&err))?),
@@ -305,7 +306,7 @@ async fn restore_run(cfg: &Config, args: RestoreArgs) -> Result<(), String> {
     let passphrase = match env_passphrase {
         Some(passphrase) => Some(passphrase),
         None => {
-            let encrypted = match restore::chosen(remote, args.snapshot.as_deref()) {
+            let encrypted = match restore_fetch::chosen(remote, args.snapshot.as_deref()) {
                 Ok(entry) => entry.name.ends_with(".age"),
                 // `--list` shows an empty destination; the rest report it.
                 Err(_) if args.list => false,
@@ -426,7 +427,7 @@ fn destination_label(d: Destination) -> &'static str {
 
 /// A stamp in this machine's time zone (`2026-12-12 16:02 +07`).
 fn local_time(stamp: &str) -> String {
-    restore::stamp_time(stamp)
+    restore_fetch::stamp_time(stamp)
         .map(|t| {
             t.to_zoned_datetime(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M %:z")
@@ -467,7 +468,7 @@ fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, 
                         Ok(line)
                     };
                     let mut print = |line: &str| println!("{line}");
-                    restore::drive_paste_flow(cfg, &ep, &mut read_line, &mut print)
+                    connect::drive_paste_flow(cfg, &ep, &mut read_line, &mut print)
                         .map_err(|err| restore_message(&err))?
                 }
             };
