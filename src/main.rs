@@ -543,6 +543,9 @@ fn reset_notes(role: &str, disabled: bool) -> Vec<String> {
     notes
 }
 
+/// How long, in all, shutdown waits for the background jobs.
+const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
@@ -602,60 +605,34 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     .context("server error");
 
     let _ = stop_tx.send(true);
-    if tokio::time::timeout(std::time::Duration::from_secs(5), scheduler)
-        .await
-        .is_err()
-    {
-        tracing::warn!("scheduler did not stop within 5 s");
-    }
-    if tokio::time::timeout(std::time::Duration::from_secs(5), maintenance)
-        .await
-        .is_err()
-    {
-        tracing::warn!("maintenance did not stop within 5 s");
-    }
-    if tokio::time::timeout(std::time::Duration::from_secs(5), storage)
-        .await
-        .is_err()
-    {
-        tracing::warn!("storage monitor did not stop within 5 s");
-    }
-    if tokio::time::timeout(std::time::Duration::from_secs(5), notify)
-        .await
-        .is_err()
-    {
-        tracing::warn!("notification sender did not stop within 5 s");
-    }
-    if tokio::time::timeout(std::time::Duration::from_secs(5), update_check)
-        .await
-        .is_err()
-    {
-        tracing::warn!("update check did not stop within 5 s");
-    }
-    // A cleanup item in progress finishes first; the run left `running` is
-    // marked interrupted at the next start.
-    if tokio::time::timeout(std::time::Duration::from_secs(5), cleanup)
-        .await
-        .is_err()
-    {
-        tracing::warn!("cleanup runner did not stop within 5 s");
-    }
-    // A picture being processed finishes first; a cut-off row is retried
-    // at the next start.
-    if tokio::time::timeout(std::time::Duration::from_secs(5), media_jobs)
-        .await
-        .is_err()
-    {
-        tracing::warn!("media job did not stop within 5 s");
-    }
-    // A backup or restore check in progress is not cut off by the stop
-    // signal; if it outlasts the wait, the process exits under it and the
-    // next start marks its row interrupted and empties its working folder.
-    if tokio::time::timeout(std::time::Duration::from_secs(5), backup_job)
-        .await
-        .is_err()
-    {
-        tracing::warn!("backup job did not stop within 5 s");
+    // One deadline for every job together, not 5 s each: `docker stop`
+    // kills the process 10 s after its signal, and the database must be
+    // closed before that.
+    //
+    // A cleanup item or a picture in progress finishes first (a cut-off
+    // row is retried, a run left `running` is marked interrupted at the
+    // next start). A backup or restore check is not cut off by the stop
+    // signal; if it outlasts the deadline, the process exits under it and
+    // the next start marks its row interrupted and empties its folder.
+    let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
+    let jobs = [
+        ("scheduler", scheduler),
+        ("maintenance", maintenance),
+        ("storage monitor", storage),
+        ("notification sender", notify),
+        ("update check", update_check),
+        ("cleanup runner", cleanup),
+        ("media job", media_jobs),
+        ("backup job", backup_job),
+    ];
+    for (name, job) in jobs {
+        if tokio::time::timeout_at(deadline, job).await.is_err() {
+            tracing::warn!(
+                job = name,
+                wait_s = SHUTDOWN_WAIT.as_secs(),
+                "a job did not stop in time"
+            );
+        }
     }
     served?;
 
