@@ -18,6 +18,9 @@ published; versions follow semver for the code that depends on it.
 - `archive::visit_zip_kept`: `visit_zip` for the files a `keep` filter
   accepts; the others are neither inflated nor counted against the size
   and ratio limits.
+- `MAX_MISSING` (1 000): a theme keeps at most that many missing
+  translation keys (each at most 200 bytes) for its once-per-key warning;
+  later ones are not logged.
 
 ## [0.1.0]
 
