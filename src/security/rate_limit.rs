@@ -106,15 +106,21 @@ fn record_failure(entries: &mut Entries, keys: &[String], now: Instant) {
         entries.retain(|_, e| live(e));
     }
     if entries.len() + keys.len() > MAX_ENTRIES {
-        // Still full of live keys: drop the oldest failures.
-        let mut by_age: Vec<(Option<Instant>, String)> = entries
+        // Still full of live keys: drop the least useful first. Keys not
+        // locked go before locked ones, client addresses before account
+        // names, older failures before newer: junk failures from many
+        // addresses cannot push out the lock on the account they target.
+        let mut by_use: Vec<(bool, bool, Option<Instant>, String)> = entries
             .iter()
-            .map(|(k, e)| (e.last_failure, k.clone()))
+            .map(|(k, e)| {
+                let locked = e.locked_until.is_some_and(|u| u > now);
+                (locked, k.starts_with("name:"), e.last_failure, k.clone())
+            })
             .collect();
-        by_age.sort();
+        by_use.sort();
         // Evict a tenth at once so a full map is not re-sorted on every failure.
         let excess = (entries.len() + keys.len() - MAX_ENTRIES).max(MAX_ENTRIES / 10);
-        for (_, key) in by_age.into_iter().take(excess) {
+        for (_, _, _, key) in by_use.into_iter().take(excess) {
             entries.remove(&key);
         }
     }
@@ -254,6 +260,29 @@ mod tests {
             limiter.fail(&[format!("k{i}")], now);
         }
         assert!(limiter.len() <= MAX_ENTRIES);
+    }
+
+    #[test]
+    fn junk_failures_do_not_push_out_a_locked_account() {
+        // An account locked by guessing, then failures from many new
+        // addresses (an IPv6 range) to fill the table: the lock stays.
+        let limiter = RateLimiter::default();
+        let now = Instant::now();
+        let victim = login_keys(IP, "admin");
+        for _ in 0..5 {
+            limiter.fail(&victim, now);
+        }
+        assert!(limiter.check(&victim[1..], now).is_err());
+        for i in 0..(2 * MAX_ENTRIES) {
+            let later = now + Duration::from_millis(1 + i as u64);
+            limiter.fail(&[format!("ip:junk{i}")], later);
+        }
+        assert!(limiter.len() <= MAX_ENTRIES);
+        let soon = now + Duration::from_secs(30);
+        assert!(
+            limiter.check(&victim[1..], soon).is_err(),
+            "the account lock was evicted"
+        );
     }
 
     #[test]
