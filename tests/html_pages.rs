@@ -19,7 +19,7 @@ const BLOG: &str = "blog.example.com";
 const SPLIT_CSP: &str =
     "sandbox allow-scripts allow-popups allow-forms; frame-ancestors https://blog.example.com";
 const SANDBOX_CSP: &str = "sandbox allow-scripts allow-popups allow-forms; frame-ancestors 'self'";
-const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const PUBLISHED: &str = "public, max-age=300";
 
 const INDEX: &str = "<!doctype html><title>T</title><body><p>Hello</p>\
 <script>let s = '</body>';</script></BODY></html>";
@@ -110,7 +110,7 @@ async fn split_serves_the_current_version_of_a_published_post() {
     let page = get(&app, PAGES, &format!("/{id}/v1/index.html")).await;
     assert_eq!(page.0, StatusCode::OK);
     assert_isolated(&page, SPLIT_CSP, "index");
-    assert_eq!(header(&page, "cache-control"), IMMUTABLE);
+    assert_eq!(header(&page, "cache-control"), PUBLISHED);
     assert_eq!(header(&page, "content-type"), "text/html; charset=utf-8");
     assert!(page.2.contains("<p>Hello</p>"));
 
@@ -128,7 +128,7 @@ async fn split_serves_the_current_version_of_a_published_post() {
         let reply = get(&app, PAGES, &format!("/{id}/v1/{path}")).await;
         assert_eq!(reply.0, StatusCode::OK, "{path}");
         assert_eq!(header(&reply, "content-type"), content_type, "{path}");
-        assert_eq!(header(&reply, "cache-control"), IMMUTABLE, "{path}");
+        assert_eq!(header(&reply, "cache-control"), PUBLISHED, "{path}");
         assert_eq!(header(&reply, "content-length"), body.len().to_string());
         assert_eq!(header(&reply, "accept-ranges"), "none", "{path}");
         assert_eq!(reply.2, body, "{path}: served as stored, nothing injected");
@@ -209,7 +209,7 @@ async fn single_and_local_serve_under_p_with_the_sandbox_policy() {
             let reply = get(&app, host, &format!("/p/{id}/v1/{path}")).await;
             assert_eq!(reply.0, StatusCode::OK, "{path}");
             assert_isolated(&reply, SANDBOX_CSP, path);
-            assert_eq!(header(&reply, "cache-control"), IMMUTABLE, "{path}");
+            assert_eq!(header(&reply, "cache-control"), PUBLISHED, "{path}");
             assert!(!reply.1.contains_key("etag"), "{path}");
         }
         // Even with a theme preview cookie.
@@ -228,7 +228,7 @@ async fn single_and_local_serve_under_p_with_the_sandbox_policy() {
         .await;
         assert_eq!(reply.0, StatusCode::OK);
         assert_isolated(&reply, SANDBOX_CSP, "with a theme preview cookie");
-        assert_eq!(header(&reply, "cache-control"), IMMUTABLE);
+        assert_eq!(header(&reply, "cache-control"), PUBLISHED);
 
         for path in [
             "/p",

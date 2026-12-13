@@ -62,7 +62,7 @@ Every public HTML page (home, post, tags, search, 404) is rendered by the active
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `{base}/{post_id}/v{n}/{path}` (impl.) | A file of version `n`. Served only when the post is published, not in the trash, and `n` is its current version: `Cache-Control: public, max-age=31536000, immutable` (a version never changes). Anything else (draft, scheduled, trashed, an older version, unknown post or file) is a plain `404` with `no-store` |
+| GET | `{base}/{post_id}/v{n}/{path}` (impl.) | A file of version `n`. Served only when the post is published, not in the trash, and `n` is its current version: `Cache-Control: public, max-age=300` (a version never changes, but a post unpublished, trashed or rolled back must leave browser and CDN caches within 5 minutes). Anything else (draft, scheduled, trashed, an older version, unknown post or file) is a plain `404` with `no-store` |
 | GET | `{base}/t/{token}/{path}` (impl.) | The same files behind a signed page preview token (30 minutes; names the post and the version): any version of a post that is not in the trash, `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`. A bad or expired token, or a trashed post, is a plain `404`; a preview left open past its 30 minutes stops loading the files it has not loaded yet |
 | GET | `{base}/_featherpost/resize.js` (impl.) | The height script added to every served page; `Cache-Control: public, max-age=86400` |
 
