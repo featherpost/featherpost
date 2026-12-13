@@ -530,6 +530,9 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         version = env!("CARGO_PKG_VERSION"),
         "featherpost listening"
     );
+    if let Some(warning) = cfg.exposure_warning() {
+        tracing::warn!("{warning}");
+    }
 
     let state = AppState::start(cfg, database.clone()).await?;
     tokio::task::spawn_blocking(featherpost::security::passwords::warm_up)

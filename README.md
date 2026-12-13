@@ -76,7 +76,7 @@ docker compose up -d
 docker compose logs featherpost | grep setup   # the one-time /admin/setup?token=… link
 ```
 
-Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`.
+Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`, and read the proxy settings at its top (forwarded headers, and bodies up to 110 MB: Nginx accepts 1 MB by default).
 
 ## Configuration
 
