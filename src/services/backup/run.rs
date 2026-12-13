@@ -14,11 +14,11 @@ use jiff::Timestamp;
 
 use super::manifest::{self, FileEntry, Manifest, ObjRef, WalkedFile};
 use super::pack::{PACK_LIMIT, PackBuilder};
-use super::remote::Remote;
 use super::{BackupError, BackupParts, Destination, LAST_SUCCESS_AT_KEY, crypt, retention};
 use crate::db::Db;
 use crate::repo;
 use crate::repo::backups::{NewObject, RunCounts, SentFile};
+use crate::services::remote::Remote;
 use crate::services::users::User;
 
 /// Who started a run.
@@ -804,7 +804,7 @@ pub(super) mod tests {
     use crate::app::AppState;
     use crate::config::{Config, Secret};
     use crate::services::backup::KEEP_KEY;
-    use crate::services::backup::remote::test_support::FsRemote;
+    use crate::services::remote::test_support::FsRemote;
 
     thread_local! {
         /// Free disk bytes [`free_bytes`] reports instead of the real ones.

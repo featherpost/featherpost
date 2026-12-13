@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 
 use common::*;
 use featherpost::config::Secret;
-use featherpost::services::backup::remote::drive::{self, DriveEndpoints, DriveToken};
-use featherpost::services::backup::remote::stub::{Recorded, Reply as StubReply, stub_replies};
+use featherpost::services::remote::drive::{self, DriveEndpoints, DriveToken};
+use featherpost::services::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 
 const GOOGLE: &[(&str, &str)] = &[
     ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),

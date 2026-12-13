@@ -19,8 +19,8 @@ use zip::CompressionMethod;
 use zip::ZipArchive;
 use zip::result::ZipError;
 
-use super::super::crypt::{HashWriter, Part};
 use super::{BackupError, Remote, RemoteEntry};
+use crate::services::backup::crypt::{HashWriter, Part};
 
 /// What `open` says of a file that is not a copy this blog made.
 pub const NOT_AN_EXPORT: &str = "not a Featherpost export";
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"0123456789");
         assert_eq!(
             remote.get_hashed("packs/a.zip", None).unwrap(),
-            super::super::super::crypt::sha256_file(&to).unwrap()
+            crate::services::backup::crypt::sha256_file(&to).unwrap()
         );
 
         assert_eq!(

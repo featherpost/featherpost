@@ -9,12 +9,12 @@ use std::time::{Duration, Instant};
 use jiff::Timestamp;
 use serde_json::json;
 
-use super::remote::drive::{self, DriveToken};
 use super::{BackupError, BackupParts, BackupSource, DESTINATION_KEY, Destination};
 use crate::repo;
 use crate::security::rate_limit::RateLimiter;
 use crate::security::tokens;
 use crate::services::ServiceError;
+use crate::services::remote::drive::{self, DriveToken};
 use crate::services::users::User;
 
 /// The callback's path; Google sends the browser back there.
@@ -299,8 +299,8 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::services::backup::remote::stub::{Reply, stub_replies};
     use crate::services::backup::tests::{GOOGLE_VARS, app_state, user};
+    use crate::services::remote::stub::{Reply, stub_replies};
 
     fn json(body: serde_json::Value) -> Reply {
         Reply::new(200, body.to_string()).header("content-type", "application/json")

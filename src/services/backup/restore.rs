@@ -20,8 +20,6 @@ use rustix::fs::FlockOperation;
 
 use super::manifest::{self, FileEntry, Manifest, ObjRef, ROOTS};
 use super::pack;
-use super::remote::drive::{self, DriveEndpoints, DriveToken};
-use super::remote::{Remote, RemoteEntry};
 use super::run::{
     CHAIN_KEY, KEY_ID_KEY, LAST_GOOD_AT_KEY, LAST_SEQ_KEY, blocking, place_prefix, remove_work,
 };
@@ -30,6 +28,8 @@ use crate::config::Config;
 use crate::db::Db;
 use crate::repo;
 use crate::repo::backups::{NewObject, RunCounts};
+use crate::services::remote::drive::{self, DriveEndpoints, DriveToken};
+use crate::services::remote::{Remote, RemoteEntry};
 
 /// The lock file in the data folder: `fpost restore` holds it exclusively,
 /// `serve` shared, so neither starts while the other runs.
@@ -1265,9 +1265,9 @@ mod tests {
     use crate::repo;
     use crate::services::backup::crypt;
     use crate::services::backup::manifest::{self as mf, walk};
-    use crate::services::backup::remote::test_support::FsRemote;
     use crate::services::backup::run::tests::{Fixture, S3_VARS};
     use crate::services::backup::run::{RunKind, RunOutcome, run};
+    use crate::services::remote::test_support::FsRemote;
 
     const PASS: &str = "a passphrase of words";
 
@@ -2077,8 +2077,8 @@ mod tests {
         use base64::Engine as _;
 
         use super::*;
-        use crate::services::backup::remote::drive::load_token;
-        use crate::services::backup::remote::stub::{Reply, stub_replies};
+        use crate::services::remote::drive::load_token;
+        use crate::services::remote::stub::{Reply, stub_replies};
 
         fn google_cfg(dir: &Path) -> Config {
             let data = dir.to_string_lossy().into_owned();

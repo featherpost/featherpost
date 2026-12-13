@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use percent_encoding::utf8_percent_encode;
 
-use super::super::crypt::HashWriter;
 use super::sigv4;
 use super::{BackupError, Remote, RemoteEntry, retry_with};
 use crate::config::S3Config;
+use crate::services::backup::crypt::HashWriter;
 
 /// The S3 client. Holds the secret key; it has no `Debug`.
 pub struct S3 {

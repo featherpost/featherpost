@@ -8,7 +8,6 @@ pub mod crypt;
 pub mod export;
 pub mod manifest;
 pub mod pack;
-pub mod remote;
 pub mod restore;
 pub mod retention;
 pub mod run;
@@ -29,9 +28,9 @@ use crate::repo;
 use crate::repo::backups::RunRow;
 use crate::services::ServiceError;
 use crate::services::notifications::NotifyParts;
+use crate::services::remote::Remote;
+use crate::services::remote::drive::{DriveEndpoints, DriveToken};
 use crate::services::users::User;
-use remote::Remote;
-use remote::drive::{DriveEndpoints, DriveToken};
 
 /// Why a backup step failed. [`BackupError::code`] is the stable word stored
 /// in the run history and shown in the admin; `Display` never holds a secret.
@@ -341,7 +340,7 @@ pub async fn settings(db: &Db) -> anyhow::Result<BackupSettings> {
 /// The saved Drive connection; an unreadable `drive.json` counts as none
 /// (logged).
 fn drive_token(cfg: &Config) -> Option<DriveToken> {
-    remote::drive::load_token(&cfg.secrets_dir()).unwrap_or_else(|err| {
+    crate::services::remote::drive::load_token(&cfg.secrets_dir()).unwrap_or_else(|err| {
         tracing::warn!(err = %format!("{err:#}"), "cannot read the Drive connection");
         None
     })
@@ -382,9 +381,9 @@ pub fn open_remote(parts: &BackupParts<'_>, d: Destination) -> anyhow::Result<Bo
     match d {
         Destination::Drive => {
             let client = parts.cfg.google.clone().ok_or(BackupError::NotConfigured)?;
-            let token = remote::drive::load_token(&parts.cfg.secrets_dir())?
+            let token = crate::services::remote::drive::load_token(&parts.cfg.secrets_dir())?
                 .ok_or(BackupError::NotConfigured)?;
-            Ok(Box::new(remote::drive::Drive::new(
+            Ok(Box::new(crate::services::remote::drive::Drive::new(
                 parts.drive.clone(),
                 client,
                 token,
@@ -397,7 +396,7 @@ pub fn open_remote(parts: &BackupParts<'_>, d: Destination) -> anyhow::Result<Bo
                 .s3
                 .as_ref()
                 .ok_or(BackupError::NotConfigured)?;
-            Ok(Box::new(remote::s3::S3::new(cfg)))
+            Ok(Box::new(crate::services::remote::s3::S3::new(cfg)))
         }
     }
 }
@@ -710,7 +709,7 @@ mod tests {
             folder_id: "folder".into(),
             connected_at: "2026-12-12T00:00:00Z".into(),
         };
-        remote::drive::save_token(&state.cfg.secrets_dir(), &token).unwrap();
+        crate::services::remote::drive::save_token(&state.cfg.secrets_dir(), &token).unwrap();
     }
 
     fn input<'a>(
@@ -927,7 +926,7 @@ mod tests {
         repo::settings::set(&state.db.write, DESTINATION_KEY, "drive")
             .await
             .unwrap();
-        remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
+        crate::services::remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
         assert_eq!(active(&parts).await.unwrap(), Some(Destination::S3));
         assert!(open_remote(&parts, Destination::Drive).is_err());
 
@@ -959,7 +958,7 @@ mod tests {
         status(&parts, t2, None).await.unwrap();
         assert_eq!(configured_at(&state).await, first);
         // Cleared when nothing is usable.
-        remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
+        crate::services::remote::drive::delete_token(&state.cfg.secrets_dir()).unwrap();
         status(&parts, t2, None).await.unwrap();
         assert_eq!(configured_at(&state).await, None);
     }

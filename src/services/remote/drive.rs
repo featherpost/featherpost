@@ -18,9 +18,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::super::crypt::HashWriter;
 use super::{BackupError, Remote, RemoteEntry, retry_with, with_retry};
 use crate::config::{GoogleClient, Secret};
+use crate::services::backup::crypt::HashWriter;
 
 /// The OAuth scope: only files the app created, plus the account email.
 pub const SCOPE: &str = "https://www.googleapis.com/auth/drive.file openid email";

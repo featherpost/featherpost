@@ -18,8 +18,8 @@ use crate::security::preview::{OAUTH_TTL_SECS, sign_oauth, verify_oauth};
 use crate::security::tokens::constant_time_eq;
 use crate::services;
 use crate::services::backup::connect::{self, redirect_uri};
-use crate::services::backup::remote::drive;
 use crate::services::backup::{self, Destination, schedule};
+use crate::services::remote::drive;
 use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CurrentUser};
 

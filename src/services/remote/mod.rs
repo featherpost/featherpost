@@ -19,7 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::BackupError;
+use crate::services::backup::BackupError;
 
 /// One object at the destination. `name` is relative to the backup root
 /// (the S3 prefix or the Drive folder).

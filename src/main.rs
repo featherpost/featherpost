@@ -13,11 +13,11 @@ use featherpost::app::{self, AppState};
 use featherpost::config::Config;
 use featherpost::render::i18n::{Locale, format_bytes};
 use featherpost::security::passwords::PasswordProblem;
-use featherpost::services::backup::remote::Remote;
-use featherpost::services::backup::remote::archive::ArchiveRemote;
-use featherpost::services::backup::remote::drive::{self, Drive, DriveEndpoints};
 use featherpost::services::backup::restore::{self, RestoreOptions, RestoreReport};
 use featherpost::services::backup::{BackupError, Destination};
+use featherpost::services::remote::Remote;
+use featherpost::services::remote::archive::ArchiveRemote;
+use featherpost::services::remote::drive::{self, Drive, DriveEndpoints};
 use featherpost::services::{self, ServiceError};
 use featherpost::{db, healthcheck};
 use fp_theme::report::{Input, check_path, write_report};
@@ -442,7 +442,7 @@ fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, 
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("FPOST_TEST_REMOTE_DIR") {
         return Ok(Box::new(
-            featherpost::services::backup::remote::test_support::FsRemote::new(dir.into()),
+            featherpost::services::remote::test_support::FsRemote::new(dir.into()),
         ));
     }
     match d {
@@ -450,9 +450,7 @@ fn open_restore_remote(cfg: &Config, d: Destination) -> Result<Box<dyn Remote>, 
             let s3 = cfg.backup.s3.as_ref().ok_or(
                 "S3 is not set up: set BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY and BACKUP_S3_SECRET_KEY",
             )?;
-            Ok(Box::new(
-                featherpost::services::backup::remote::s3::S3::new(s3),
-            ))
+            Ok(Box::new(featherpost::services::remote::s3::S3::new(s3)))
         }
         Destination::Drive => {
             let client = cfg.google.clone().ok_or(

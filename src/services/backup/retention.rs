@@ -4,10 +4,10 @@
 
 use std::collections::HashSet;
 
-use super::remote::Remote;
 use super::{BackupError, BackupParts, Destination};
 use crate::repo;
 use crate::repo::backups::ObjectRow;
+use crate::services::remote::Remote;
 
 /// Delete `obj` from the remote, then forget it (a pack's sent files go
 /// with it). `false` when the remote refused: the row stays and the next

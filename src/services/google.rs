@@ -187,7 +187,7 @@ pub fn exchange_for_claims(
         ("client_secret", &secret),
         ("redirect_uri", redirect),
     ];
-    let response = crate::services::backup::remote::agent()
+    let response = crate::services::remote::agent()
         .post(&ep.token)
         // ureq's own text names the cause (timeout, refused, TLS), never the form.
         .send_form(form)
