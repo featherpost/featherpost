@@ -221,6 +221,7 @@ struct Partial {
 impl Drop for Partial {
     fn drop(&mut self) {
         if self.armed {
+            // Cleanup only: a file already gone, or one left behind, changes no result here.
             let _ = fs::remove_file(&self.path);
         }
     }
@@ -343,6 +344,7 @@ fn read_manifest(
         })
     };
     let result = read();
+    // Read (or not): the downloaded copies are not needed either way.
     let _ = fs::remove_file(&sealed);
     let _ = fs::remove_file(&json);
     let m = result?;
@@ -402,6 +404,7 @@ fn fetch_verified(
     remote.get(&obj.name, entry.id.as_deref(), to)?;
     let (size, sha256) = crypt::sha256_file(to)?;
     if size != obj.size || sha256 != obj.sha256 {
+        // A partial download is useless; the error below says why.
         let _ = fs::remove_file(to);
         return Err(BackupError::Integrity(format!(
             "{} is damaged: its size or SHA-256 does not match the manifest",
@@ -491,6 +494,7 @@ fn fetch_snapshot(
         other => other,
     })?;
     let opened = crypt::open_file(&sealed, to, true, passphrase);
+    // The sealed copy is opened (or not); it is not needed either way.
     let _ = fs::remove_file(&sealed);
     opened
 }
@@ -509,6 +513,7 @@ async fn inspect(path: &Path, m: &Manifest) -> Result<i64, BackupError> {
     }
     // A read-only open of a WAL database may leave empty side files.
     for side in ["-wal", "-shm"] {
+        // Absent files are the usual case; the next open recreates them.
         let _ = fs::remove_file(with_suffix(path, side));
     }
     Ok(posts)
@@ -1196,6 +1201,7 @@ fn fail_point(at: &str) -> Result<(), BackupError> {
     if tests::FAIL_AT.with(|c| c.borrow().as_deref() == Some(at)) {
         return Err(BackupError::Io(format!("injected failure at {at}")));
     }
+    // Used only by the test hook above.
     let _ = at;
     Ok(())
 }

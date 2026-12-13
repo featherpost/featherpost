@@ -334,6 +334,7 @@ async fn upload(
     .map_err(internal)?;
     counts.bytes_sent += i64::try_from(size).unwrap_or(i64::MAX);
     parts.progress.fetch_add(size, Ordering::Relaxed);
+    // Sent: a leftover goes when the working folder is emptied.
     let _ = std::fs::remove_file(file);
     Ok((
         id,
@@ -355,6 +356,7 @@ pub(super) async fn seal(
 ) -> Result<(), BackupError> {
     file_work(move || {
         crypt::seal_file(&src, &dst, gzip, passphrase.as_deref())?;
+        // The plain copy is sealed; a leftover goes when the working folder is emptied.
         let _ = std::fs::remove_file(&src);
         Ok(())
     })

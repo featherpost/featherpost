@@ -286,6 +286,7 @@ pub async fn run(
             let code = err.code();
             // A reader still there learns of it; one gone needs nothing.
             if !keep_open.is_closed() {
+                // Already set by an earlier failure: the first reason is kept.
                 let _ = failed.set(format!("the export failed: {code}"));
             }
             if matches!(err, BackupError::Cancelled) {
@@ -470,6 +471,7 @@ impl OuterZip {
                 "{name} changed while it was copied"
             )));
         }
+        // Cleanup only: a file already gone, or one left behind, changes no result here.
         let _ = std::fs::remove_file(file);
         Ok(ObjRef {
             name,

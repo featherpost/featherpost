@@ -221,6 +221,7 @@ async fn upload(
         .map_err(|err| AppError::Internal(err.into()))?;
     let result = store_all(&state, &current, &permit, &mut upload, &dir, locale).await;
     let cleanup = dir.clone();
+    // Cleanup only: a folder left behind goes with the next temporary-folder sweep.
     let _ = tokio::task::spawn_blocking(move || staging::remove_dir(&cleanup)).await;
     let (last, errors) = result?;
     drop(permit);

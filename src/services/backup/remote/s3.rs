@@ -267,6 +267,7 @@ impl Remote for S3 {
                     Ok(out.sync_all()?)
                 });
             if result.is_err() {
+                // A partial download is useless; the error is returned.
                 let _ = std::fs::remove_file(to);
             }
             result

@@ -117,6 +117,7 @@ fn write_atomic(target: &Path, bytes: &[u8], force: bool) -> Result<(), PackErro
             file.sync_all()
         });
     if let Err(err) = written {
+        // The write error below is the one that matters.
         let _ = fs::remove_file(&temp);
         return Err(cannot(err));
     }

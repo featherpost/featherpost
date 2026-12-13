@@ -228,6 +228,7 @@ impl Db {
 
     /// Flush the WAL and close all connections.
     pub async fn close(&self) {
+        // Best effort on close: SQLite replays the WAL at the next open.
         let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(&self.write)
             .await;

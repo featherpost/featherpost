@@ -15,6 +15,9 @@ published; versions follow semver for the code that depends on it.
   `cover` still passes.
 - `MAX_OUTPUT` (4 MiB): `Theme::render` returns an error for a larger page
   instead of building it.
+- `archive::visit_zip_kept`: `visit_zip` for the files a `keep` filter
+  accepts; the others are neither inflated nor counted against the size
+  and ratio limits.
 
 ## [0.1.0]
 

@@ -99,6 +99,7 @@ pub fn stub_replies(responses: Vec<Reply>) -> (url::Url, Arc<Mutex<Vec<Recorded>
                 reply.body.len(),
                 reply.body
             ));
+            // The client may have gone; a stub server does not care.
             let _ = stream.write_all(answer.as_bytes());
         }
     });

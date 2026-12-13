@@ -482,6 +482,7 @@ fn replace(file: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     if let Some(dir) = file.parent()
         && let Ok(dir) = std::fs::File::open(dir)
     {
+        // Best effort: the rename is done; syncing the folder only makes it durable sooner.
         let _ = dir.sync_all();
     }
     Ok(())

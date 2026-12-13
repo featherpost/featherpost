@@ -159,6 +159,7 @@ fn dev_command(dir: PathBuf, bind: String, lang: Lang) -> u8 {
             }
         };
         let shutdown = async {
+            // No handler means no Ctrl-C; the kit is stopped another way then.
             let _ = tokio::signal::ctrl_c().await;
         };
         match axum::serve(listener, app)

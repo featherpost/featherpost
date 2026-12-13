@@ -241,6 +241,7 @@ impl Terminal {
 
 pub fn say(line: &str) {
     let mut out = std::io::stdout().lock();
+    // A closed stdout (a pipe) must not stop the dev server.
     let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 

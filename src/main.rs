@@ -604,6 +604,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     .await
     .context("server error");
 
+    // An error only means every job already stopped (no receiver left).
     let _ = stop_tx.send(true);
     // One deadline for every job together, not 5 s each: `docker stop`
     // kills the process 10 s after its signal, and the database must be
@@ -647,6 +648,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
 
 async fn shutdown_signal() {
     let ctrl_c = async {
+        // No handler means no Ctrl-C; SIGTERM below still stops the server.
         let _ = tokio::signal::ctrl_c().await;
     };
     #[cfg(unix)]
