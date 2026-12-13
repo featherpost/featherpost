@@ -486,6 +486,23 @@ pub fn router(state: AppState) -> Router {
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        // Outermost: the id exists before the request's span is made.
+        .layer(axum::middleware::from_fn(request_id))
+}
+
+/// The response header that names a request, also in every log line of
+/// its span: someone reporting an error can quote it.
+pub const REQUEST_ID: header::HeaderName = header::HeaderName::from_static("x-request-id");
+
+/// Give the request a fresh 16-hex-digit id (a client's own value is
+/// replaced: logs must not carry what a visitor chose) and send it back.
+async fn request_id(mut req: Request, next: axum::middleware::Next) -> Response {
+    let id = crate::security::tokens::random_hex()[..16].to_string();
+    let value = HeaderValue::from_str(&id).unwrap_or_else(|_| HeaderValue::from_static("-"));
+    req.headers_mut().insert(REQUEST_ID, value.clone());
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(REQUEST_ID, value);
+    res
 }
 
 /// The span of one request, as tower-http's default (`request`, at debug
@@ -493,8 +510,16 @@ pub fn router(state: AppState) -> Router {
 /// or reset link or of the setup page, and Google's code, left out:
 /// `RUST_LOG=debug` must not write working links or codes.
 fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
-    tracing::debug_span!(
+    let id = req
+        .headers()
+        .get(REQUEST_ID)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    // At error level, so a failure logged inside it names the request even
+    // when debug logs are off; the access lines themselves stay at debug.
+    tracing::error_span!(
         "request",
+        id = %id,
         method = %req.method(),
         uri = %logged_uri(req.uri()),
         version = ?req.version(),

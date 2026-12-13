@@ -327,3 +327,22 @@ async fn only_versioned_asset_urls_are_immutable() {
     assert_eq!(status, StatusCode::NOT_MODIFIED);
     assert!(body.is_empty());
 }
+
+#[tokio::test]
+async fn every_answer_names_its_request() {
+    let app = split_app().await;
+    let (_, first, _) = get(&app, "blog.example.com", "/").await;
+    let (_, second, _) = get_with(
+        &app,
+        "admin.example.com",
+        "/admin/login",
+        &[("x-request-id", b"chosen-by-the-client")],
+    )
+    .await;
+    let (a, b) = (&first["x-request-id"], &second["x-request-id"]);
+    for id in [a, b] {
+        assert_eq!(id.len(), 16, "{id}");
+        assert!(id.bytes().all(|c| c.is_ascii_hexdigit()), "{id}");
+    }
+    assert_ne!(a, b);
+}

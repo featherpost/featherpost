@@ -7,7 +7,9 @@
 	encode zstd gzip
 	header {
 		-Server
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# No includeSubDomains: PUBLIC_HOST may be the bare domain, and that
+		# would force https on every other name under it for a year.
+		Strict-Transport-Security "max-age=31536000"
 	}
 }
 
