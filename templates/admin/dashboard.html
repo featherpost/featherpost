@@ -30,7 +30,7 @@
 <span class="stat-label">{{ t("dashboard.scheduled") }}</span>
 <span class="stat-value">{{ scheduled }}</span>
 {%- if next_scheduled_at %}
-<span class="stat-note">{{ t("dashboard.scheduled_next") }} <time datetime="{{ next_scheduled_at }}" data-format="datetime">{{ next_scheduled_at[:10] }}</time></span>
+<span class="stat-note">{{ t("dashboard.scheduled_next") }} <time datetime="{{ next_scheduled_at }}" data-format="datetime">{{ next_scheduled_text }}</time></span>
 {%- endif %}
 </div>
 <a class="stat stat-link" href="/admin/posts?status=trash">

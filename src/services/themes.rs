@@ -165,6 +165,9 @@ pub struct InstalledTheme {
     pub installed_at: Option<String>,
     /// SHA-256 of the uploaded zip, hex (empty for the built-in theme).
     pub sha256: String,
+    /// The upload's warnings ([`fp_theme::report::upload_warnings`]); set
+    /// by [`install`] only, empty in the list.
+    pub warnings: Vec<&'static str>,
 }
 
 /// A theme operation refused with the catalog `key` and its `{detail}`.
@@ -324,6 +327,7 @@ pub async fn install(
     .await
     .map_err(internal)?;
     let checked = checked.map_err(zip_refused)?;
+    let warnings = fp_theme::report::upload_warnings(&checked);
     let (name, version) = (checked.theme.name(), checked.theme.version());
     if repo::themes::find(&parts.db.read, name, version)
         .await?
@@ -345,7 +349,7 @@ pub async fn install(
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
     }
-    result
+    result.map(|theme| InstalledTheme { warnings, ..theme })
 }
 
 /// Record the staged version and move its files into place.
@@ -424,6 +428,7 @@ async fn commit_install(
         file_count: staged.file_count,
         installed_at,
         sha256: staged.sha256.clone(),
+        warnings: Vec::new(),
     })
 }
 
@@ -448,6 +453,7 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
         file_count: 0,
         installed_at: None,
         sha256: String::new(),
+        warnings: Vec::new(),
     }];
     themes.extend(rows.into_iter().map(|row| {
         let key = format!("{}@{}", row.name, row.version);
@@ -461,6 +467,7 @@ pub async fn list(parts: &ThemeParts<'_>) -> Result<Vec<InstalledTheme>, Service
             file_count: u64::try_from(row.file_count).unwrap_or(0),
             installed_at: Some(row.installed_at),
             sha256: row.sha256,
+            warnings: Vec::new(),
         }
     }));
     Ok(themes)

@@ -88,6 +88,7 @@ impl Section {
 struct PageQuery {
     saved: Option<String>,
     theme: Option<String>,
+    warn: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,7 +221,12 @@ async fn show(
     };
     let messages = Messages {
         saved,
-        theme: themes::Messages::from_query(locale, query.saved.as_deref(), query.theme.as_deref()),
+        theme: themes::Messages::from_query(
+            locale,
+            query.saved.as_deref(),
+            query.theme.as_deref(),
+            query.warn.as_deref(),
+        ),
         ..Messages::default()
     };
     render(

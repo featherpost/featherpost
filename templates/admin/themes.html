@@ -15,6 +15,7 @@
 {%- if fallback %}<p class="alert" role="alert">{{ t("themes.fallback", theme=fallback) }}</p>{% endif %}
 {%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif %}
 {%- if saved %}<p class="notice" role="status">{{ t(saved.key, theme=saved.theme) }}</p>{% endif %}
+{%- if warnings %}<div class="tool-warning tone-warn theme-warnings" role="note">{{ icon("warning", 18) }}<div><p><strong>{{ t("themes.warnings_title") }}</strong></p><ul>{% for key in warnings %}<li>{{ t(key) }}</li>{% endfor %}</ul></div></div>{% endif %}
 </div>
 <div class="themes{% if not options %} themes-no-options{% endif %}">
 <div class="theme-grid">

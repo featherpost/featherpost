@@ -589,7 +589,14 @@ mod alerts {
 
     #[tokio::test]
     async fn saves_and_audits_counts_not_addresses() {
-        let app = app_with(&[]).await;
+        let mut app = app_with(&[]).await;
+        with_fake(
+            &mut app,
+            Fake {
+                fail: None,
+                meet: None,
+            },
+        );
         let cookie = signed_in(&app).await;
         let reply = save(
             &app,
@@ -632,6 +639,37 @@ mod alerts {
         assert_eq!(page.0, 200);
         assert!(page.2.contains("-1001234567890"));
         assert!(page.2.contains("role=\"status\""));
+    }
+
+    #[tokio::test]
+    async fn a_channel_without_its_sender_cannot_be_switched_on() {
+        // No SMTP and no bot in the test app.
+        let app = app_with(&[]).await;
+        let cookie = signed_in(&app).await;
+        let reply = save(
+            &app,
+            &cookie,
+            &form(true, "a@example.com", true, "@my_channel", ""),
+        )
+        .await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        let stored = notifications::alert_settings(&app.db).await.unwrap();
+        assert!(!stored.email_enabled && !stored.telegram_enabled);
+        // The addresses are kept for when the sender is set up.
+        assert_eq!(stored.email_to, ["a@example.com"]);
+        let page = get_with(
+            &app,
+            HOST,
+            "/admin/settings/alerts",
+            &[("cookie", cookie.as_bytes())],
+        )
+        .await;
+        assert!(
+            !page
+                .2
+                .contains(r#"name="email_enabled" value="on" checked"#)
+        );
+        assert!(!page.2.contains(r#"type="hidden" name="email_enabled""#));
     }
 
     #[tokio::test]
@@ -1126,6 +1164,39 @@ async fn account_google_block_links_and_unlinks() {
     );
     assert!(body.contains(">Gỡ liên kết</button>"), "{body}");
     assert!(!body.contains("Liên kết Google</button>"), "{body}");
+}
+
+#[tokio::test]
+async fn unlink_says_unlinked_only_when_a_link_was_removed() {
+    let app = app_with(&GOOGLE_VARS).await;
+    let cookie = signed_in_as(&app, "author").await;
+    let path = "/admin/settings/account/google/unlink";
+    let body = format!("_csrf={CSRF}");
+    let origin = Some("http://localhost");
+    // Nothing linked: back to the page, no "unlinked" message.
+    let reply = post_form(&app, HOST, path, &cookie, &body, origin).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(reply.1["location"], "/admin/settings/account");
+
+    let user = featherpost::repo::users::find_by_username(&app.db.read, "author@example.com")
+        .await
+        .unwrap()
+        .unwrap();
+    featherpost::repo::user_identities::insert(
+        &app.db.write,
+        user.id,
+        "google",
+        "sub-a",
+        "lan@gmail.com",
+    )
+    .await
+    .unwrap();
+    let reply = post_form(&app, HOST, path, &cookie, &body, origin).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/settings/account?saved=google_unlinked"
+    );
 }
 
 #[tokio::test]

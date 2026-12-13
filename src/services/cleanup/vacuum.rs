@@ -33,16 +33,24 @@ async fn size(state: &impl CleanupSource) -> anyhow::Result<u64> {
         .context("cannot measure the database")
 }
 
-/// ≈ what VACUUM gives back: the free pages × the page size.
+/// ≈ what VACUUM gives back: the free pages × the page size, plus the WAL
+/// file, which the checkpoint after it truncates.
 pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
-    let db = state.cleanup_parts().db;
-    let mut conn = db
+    let parts = state.cleanup_parts();
+    let mut conn = parts
+        .db
         .read
         .acquire()
         .await
         .context("cannot read the database")?;
     let (free, page) = repo::cleanup::free_pages(&mut conn).await?;
-    Ok(u64::try_from(free.saturating_mul(page)).unwrap_or(0))
+    drop(conn);
+    let mut wal = parts.database_path.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = tokio::fs::metadata(&wal).await.map_or(0, |m| m.len());
+    Ok(u64::try_from(free.saturating_mul(page))
+        .unwrap_or(0)
+        .saturating_add(wal))
 }
 
 /// Why VACUUM cannot run now (a catalog key), if it cannot. A disk that

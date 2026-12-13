@@ -23,7 +23,7 @@ use super::super::crypt::{HashWriter, Part};
 use super::{BackupError, Remote, RemoteEntry};
 
 /// What `open` says of a file that is not a copy this blog made.
-pub const NOT_AN_EXPORT: &str = "không phải bản export của Featherpost";
+pub const NOT_AN_EXPORT: &str = "not a Featherpost export";
 
 /// A downloaded copy, opened read-only.
 pub struct ArchiveRemote {
@@ -265,7 +265,7 @@ mod tests {
         assert!(err.to_string().contains(NOT_AN_EXPORT), "{err}");
         assert!(
             err.to_string()
-                .contains("không phải bản export của Featherpost")
+                .contains("integrity check failed: not a Featherpost export")
         );
     }
 

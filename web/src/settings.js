@@ -18,6 +18,12 @@ export function readingMinutes(words) {
   return Math.max(1, Math.ceil(words / WORDS_PER_MINUTE));
 }
 
+/** The catalog key of the word count line: no reading time for nothing. */
+export function wordCountKey(words) {
+  if (words === 0) return "word_count_zero";
+  return words === 1 ? "word_count_one" : "word_count";
+}
+
 /** Tag names from the comma-separated field, without blanks or repeats. */
 export function splitTags(value) {
   const seen = new Set();
@@ -170,7 +176,7 @@ export function mountSettings({ form, t, chooseCover = null }) {
     words(text) {
       if (!wordCount) return;
       const words = countWords(text);
-      wordCount.textContent = t(words === 1 ? "word_count_one" : "word_count", {
+      wordCount.textContent = t(wordCountKey(words), {
         words: words.toLocaleString(document.documentElement.lang || undefined),
         minutes: readingMinutes(words),
       });

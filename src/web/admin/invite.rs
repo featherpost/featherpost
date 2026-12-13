@@ -37,7 +37,7 @@ use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CsrfToken, PeerAddr};
 
 use super::users::{local_datetime, role_key};
-use super::{Page, form_error_key, locale_for, render_page};
+use super::{Page, form_error_key, render_page};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -135,7 +135,7 @@ async fn render(
     kind: LinkKind,
     view: View<'_>,
 ) -> Result<Html<String>, AppError> {
-    let locale = locale_for(headers, None);
+    let locale = super::locale_for_visitor(state, headers).await;
     let site = services::settings::site(&state.db).await?;
     let link_context = |link: &OpenLink| {
         context! {

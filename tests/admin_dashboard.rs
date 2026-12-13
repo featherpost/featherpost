@@ -138,6 +138,26 @@ async fn recent_rows_show_updated_at_even_when_scheduled() {
     assert!(body.contains(&format!("datetime=\"{scheduled_at}\"")));
 }
 
+#[tokio::test]
+async fn the_next_scheduled_post_shows_its_time_without_javascript() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Hẹn giờ").await;
+    let at: jiff::Timestamp = "2099-01-02T03:04:00Z".parse().unwrap();
+    posts::schedule(&app.db, &user, id, at, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let site = featherpost::services::settings::site(&app.db)
+        .await
+        .unwrap();
+    let local = site.timezone.to_datetime(at);
+    let (_, _, body) = get_with(&app, HOST, "/admin", &[("cookie", cookie.as_bytes())]).await;
+    let card = body.split("data-format=\"datetime\">").nth(1).unwrap();
+    let shown = card.split("</time>").next().unwrap();
+    assert_eq!(shown, local.strftime("%Y-%m-%d %H:%M").to_string());
+}
+
 // ---- Storage tile, banner and menu percent ----
 
 use featherpost::services::storage::DiskUsage;

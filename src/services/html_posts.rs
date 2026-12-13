@@ -327,11 +327,16 @@ fn unpack_from<R: std::io::Read + std::io::Seek>(
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("cannot create {}", dir.display()))?;
             let (mut files, mut skipped, mut size_bytes) = (Vec::new(), Vec::new(), 0);
-            archive::visit_zip(source, &HTML_ZIP_LIMITS, |path, reader| {
-                if !ALLOWED_EXTENSIONS.contains(&extension(path).as_str()) {
+            // Skipped types are listed, not inflated: their size or ratio
+            // never refuses the bundle.
+            let keep = |path: &str| {
+                let kept = ALLOWED_EXTENSIONS.contains(&extension(path).as_str());
+                if !kept {
                     skipped.push(path.to_string());
-                    return Ok(());
                 }
+                kept
+            };
+            archive::visit_zip_kept(source, &HTML_ZIP_LIMITS, keep, |path, reader| {
                 let html = is_html(path);
                 let cap = if html {
                     HTML_FILE_MAX as u64 + 1
@@ -1459,6 +1464,15 @@ mod tests {
         let at_limit = vec![b' '; HTML_FILE_MAX];
         let zip = stored_zip(&[("index.html", &at_limit), ("v.mp3", &big)]);
         assert!(check_bundle("b.zip", &zip).is_ok());
+    }
+
+    #[test]
+    fn a_skipped_file_is_not_inflated_or_checked() {
+        // Zeros compress far past the ratio cap; the file is never stored.
+        let zip = zip_of(&[("index.html", b"x"), ("video.mp4", &vec![0u8; 1024 * 1024])]);
+        let bundle = check_bundle("b.zip", &zip).unwrap();
+        assert_eq!(bundle.skipped, ["video.mp4"]);
+        assert_eq!(paths(&bundle), ["index.html"]);
     }
 
     #[test]

@@ -255,6 +255,43 @@ async fn trash_and_restore_from_list() {
 }
 
 #[tokio::test]
+async fn undo_returns_to_the_list_it_came_from() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let id = draft(&app, &user, "Lỡ tay").await;
+    act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    // Undo on the list the post was trashed from.
+    let referer =
+        format!("http://localhost/admin/posts?status=draft&page=2&notice=trashed&post={id}");
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/restore"),
+        &[("referer", referer.as_bytes())],
+    )
+    .await;
+    assert_eq!(reply.0, 303);
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=draft&page=2&notice=restored"
+    );
+    // Restore from the trash tab stays there.
+    act(&app, &cookie, &format!("/admin/posts/{id}/trash"), &[]).await;
+    let reply = act(
+        &app,
+        &cookie,
+        &format!("/admin/posts/{id}/restore"),
+        &[("referer", b"http://localhost/admin/posts?status=trash")],
+    )
+    .await;
+    assert_eq!(
+        reply.1["location"],
+        "/admin/posts?status=trash&notice=restored"
+    );
+}
+
+#[tokio::test]
 async fn trash_redirect_ignores_foreign_referer() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;

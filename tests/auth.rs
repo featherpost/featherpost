@@ -1017,3 +1017,27 @@ async fn profile_change_bumps_content_version() {
         .unwrap();
     assert!(content_seq(&app).await > before);
 }
+
+#[tokio::test]
+async fn sign_in_page_without_a_browser_language_uses_the_blog_language() {
+    let app = app_with(&[]).await;
+    sqlx::query("INSERT OR REPLACE INTO settings (key, value) VALUES ('site_language', '\"vi\"')")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    // No Accept-Language, or none the admin speaks: the blog's language.
+    for headers in [&[][..], &[("accept-language", &b"fr"[..])][..]] {
+        let (status, _, body) = get_with(&app, "localhost", "/admin/login", headers).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Đăng nhập quản trị"), "{body}");
+    }
+    // The browser's own choice still wins.
+    let (_, _, body) = get_with(
+        &app,
+        "localhost",
+        "/admin/login",
+        &[("accept-language", b"en")],
+    )
+    .await;
+    assert!(body.contains("Sign in to the admin"), "{body}");
+}

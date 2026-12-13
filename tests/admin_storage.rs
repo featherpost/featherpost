@@ -186,6 +186,28 @@ async fn vacuum_is_refused_without_room_on_the_disk() {
 }
 
 #[tokio::test]
+async fn vacuum_estimate_counts_the_wal_it_truncates() {
+    let app = app_with(&[]).await;
+    // Writes left in the WAL, no free pages.
+    for sql in [
+        "CREATE TABLE kept (x BLOB)",
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) \
+         INSERT INTO kept SELECT randomblob(2000) FROM n",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+    }
+    let mut wal = app.state.cfg.database_path.as_os_str().to_owned();
+    wal.push("-wal");
+    let wal = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert!(wal > 500_000, "wal {wal}");
+    let estimate = cleanup::vacuum::estimate(&app.state).await.unwrap();
+    assert!(estimate >= wal, "estimate {estimate} < wal {wal}");
+}
+
+#[tokio::test]
 async fn vacuum_runs_frees_space_audits_and_notifies() {
     let app = app_with(&[]).await;
     make_free_pages(&app).await;

@@ -130,18 +130,40 @@ pub fn list_zip<R: Read + Seek>(source: R, limits: &Limits) -> Result<Vec<String
 /// [`ArchiveError::Ratio`] or [`ArchiveError::TooLarge`] (even if `visit`
 /// returned an error of its own). A file `visit` does not read to the end
 /// is still inflated and counted. An error from `visit` stops the walk.
-pub fn visit_zip<R, E, F>(source: R, limits: &Limits, mut visit: F) -> Result<(), E>
+pub fn visit_zip<R, E, F>(source: R, limits: &Limits, visit: F) -> Result<(), E>
 where
     R: Read + Seek,
     E: From<ArchiveError>,
     F: FnMut(&str, &mut dyn Read) -> Result<(), E>,
 {
+    visit_zip_kept(source, limits, |_: &str| true, visit)
+}
+
+/// [`visit_zip`] for the files `keep` accepts (it sees every file's shown
+/// path, after the path checks): the others are neither inflated nor
+/// counted, so their sizes and ratios do not matter.
+pub fn visit_zip_kept<R, E, K, F>(
+    source: R,
+    limits: &Limits,
+    mut keep: K,
+    mut visit: F,
+) -> Result<(), E>
+where
+    R: Read + Seek,
+    E: From<ArchiveError>,
+    K: FnMut(&str) -> bool,
+    F: FnMut(&str, &mut dyn Read) -> Result<(), E>,
+{
     let mut archive = open(source, limits)?;
     let (files, strip) = scan(&mut archive)?;
 
-    // Pass 2: inflate each file into `visit`, counting what really comes out.
+    // Pass 2: inflate each kept file into `visit`, counting what really
+    // comes out.
     let mut total: u64 = 0;
     for (i, path) in &files {
+        if !keep(&path[strip..]) {
+            continue;
+        }
         let file = archive.by_index(*i).map_err(|_| ArchiveError::NotZip)?;
         let cap_total = limits.max_total_bytes - total;
         let cap_ratio = limits
@@ -430,6 +452,30 @@ mod tests {
             matches!(e, ArchiveError::Ratio(ref p) if p == "zeros.txt"),
             "{e:?}"
         );
+    }
+
+    #[test]
+    fn files_not_kept_are_not_inflated() {
+        let z = build(&[("zeros.bin", &vec![0u8; 1024 * 1024]), ("a.txt", b"a")]);
+        let (mut left, mut seen) = (Vec::new(), Vec::new());
+        visit_zip_kept(
+            std::io::Cursor::new(&z),
+            &LIMITS,
+            |path: &str| {
+                let keep = path != "zeros.bin";
+                if !keep {
+                    left.push(path.to_string());
+                }
+                keep
+            },
+            |path: &str, _: &mut dyn Read| -> Result<(), ArchiveError> {
+                seen.push(path.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(left, ["zeros.bin"]);
+        assert_eq!(seen, ["a.txt"]);
     }
 
     #[test]

@@ -145,6 +145,22 @@ pub(crate) fn locale_for(headers: &HeaderMap, user: Option<&CurrentUser>) -> Loc
     i18n::negotiate(accept.as_deref())
 }
 
+/// The admin language for a page without a session (sign-in, invite and
+/// reset links, setup): the browser's when the admin speaks it, else the
+/// blog's.
+pub(crate) async fn locale_for_visitor(state: &AppState, headers: &HeaderMap) -> Locale {
+    let accept = headers
+        .get(header::ACCEPT_LANGUAGE)
+        .map(|v| String::from_utf8_lossy(v.as_bytes()));
+    if let Some(locale) = i18n::negotiate_supported(accept.as_deref()) {
+        return locale;
+    }
+    match crate::services::settings::site(&state.db).await {
+        Ok(site) => Locale::from_code(site.language.code()).unwrap_or(Locale::En),
+        Err(_) => Locale::En,
+    }
+}
+
 /// Render an admin page in the right language and colour mode. A signed-in
 /// page also reads the unread notification count for the bell (one query).
 pub(crate) async fn render_page(
@@ -152,7 +168,10 @@ pub(crate) async fn render_page(
     headers: &HeaderMap,
     page: Page<'_>,
 ) -> Result<Html<String>, AppError> {
-    let locale = locale_for(headers, page.user);
+    let locale = match page.user {
+        Some(_) => locale_for(headers, page.user),
+        None => locale_for_visitor(state, headers).await,
+    };
     let can = |perm: Perm| page.user.is_some_and(|u| access::can(&u.user, perm));
     let unread = match page.user {
         // The bell is not worth failing the page for.

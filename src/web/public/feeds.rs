@@ -26,11 +26,12 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/robots.txt", get(robots))
 }
 
-/// An RFC 2822 date in UTC from a stored RFC 3339 timestamp.
+/// An RFC 2822 date in UTC (`+0000`; a bare timestamp would print `-0000`,
+/// "zone unknown") from a stored RFC 3339 timestamp.
 fn rfc2822_date(stored: &str) -> Option<String> {
     let ts: Timestamp = stored.parse().ok()?;
     rfc2822::DateTimePrinter::new()
-        .timestamp_to_string(&ts)
+        .zoned_datetime_to_string(&ts.to_zoned_datetime(jiff::tz::TimeZone::UTC))
         .ok()
 }
 
@@ -227,6 +228,15 @@ async fn robots(State(state): State<AppState>, req_headers: HeaderMap) -> Respon
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rss_dates_are_utc_not_an_unknown_zone() {
+        // RFC 2822 §3.3: `-0000` means the zone is unknown; ours is UTC.
+        assert_eq!(
+            rfc2822_date("2026-12-13T07:05:09Z").as_deref(),
+            Some("Sun, 13 Dec 2026 07:05:09 +0000")
+        );
+    }
 
     #[test]
     fn description_prefers_the_summary() {
