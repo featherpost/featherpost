@@ -193,7 +193,7 @@
 </section>
 {%- endif %}
 {%- if report.raw_html_removed %}
-<p class="notice">{{ t("import.raw_html", n=report.raw_html_removed) }}</p>
+<p class="notice">{{ t("import.raw_html_one" if report.raw_html_removed == 1 else "import.raw_html", n=report.raw_html_removed) }}</p>
 {%- endif %}
 <div class="import-actions">
 <form method="post" action="{{ confirm_url }}">

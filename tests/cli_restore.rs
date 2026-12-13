@@ -469,7 +469,7 @@ async fn truncated_file_refused() {
         let (_, stderr) = text(&out);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(
-            stderr.contains("không phải bản export của Featherpost"),
+            stderr.contains("not a Featherpost export") && !stderr.contains("không phải"),
             "{stderr}"
         );
         assert!(!data.exists(), "{args:?} touched the data folder");

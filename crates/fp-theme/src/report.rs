@@ -309,6 +309,24 @@ fn count_files(stats: &mut Stats, files: &[(String, Bytes)]) {
     stats.unpacked_bytes = Some(files.iter().map(|(_, b)| b.len() as u64).sum());
 }
 
+/// The codes of the warnings a theme the upload accepted still has, each
+/// once, as the report lists them: `no_screenshot`, `no_license`,
+/// `no_readme`, `missing_string`, `no_head_end`. For the admin, which shows
+/// them after the install (the zip's size warning is left out).
+pub fn upload_warnings(checked: &CheckedZip) -> Vec<&'static str> {
+    let mut codes: Vec<&'static str> = file_warnings(&checked.files)
+        .iter()
+        .map(|w| w.code)
+        .collect();
+    if !checked.theme.missing_strings().is_empty() {
+        codes.push("missing_string");
+    }
+    if !checked.theme.templates_without_head_end().is_empty() {
+        codes.push("no_head_end");
+    }
+    codes
+}
+
 /// The warnings that depend only on which files the theme has.
 fn file_warnings(files: &[(String, Bytes)]) -> Vec<Finding> {
     let has = |path: &str| files.iter().any(|(p, _)| p == path);

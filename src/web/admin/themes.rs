@@ -58,6 +58,8 @@ struct Empty {}
 pub(super) struct Messages {
     /// Catalog key of the success notice, and the theme it names.
     saved: Option<(&'static str, String)>,
+    /// After an install: catalog keys of the theme's upload warnings.
+    warnings: Vec<&'static str>,
     /// A refused upload, activation or deletion, ready to show.
     error: Option<String>,
     /// `error` is the disk-full refusal: it links to the Storage page.
@@ -70,7 +72,14 @@ pub(super) struct Messages {
 
 impl Messages {
     /// The notice named by `?saved=…&theme=…` after a redirect.
-    pub(super) fn from_query(locale: Locale, saved: Option<&str>, theme: Option<&str>) -> Self {
+    /// `warn` (after an install) lists upload warning codes, comma
+    /// separated; unknown ones are dropped.
+    pub(super) fn from_query(
+        locale: Locale,
+        saved: Option<&str>,
+        theme: Option<&str>,
+        warn: Option<&str>,
+    ) -> Self {
         let key = match saved {
             Some("installed") => Some("themes.saved_installed"),
             Some("activated") => Some("themes.saved_activated"),
@@ -84,11 +93,31 @@ impl Messages {
             (Some(key), Some(theme)) => Some((key, label(locale, theme))),
             _ => None,
         };
+        let warnings = match (&saved, warn) {
+            (Some(("themes.saved_installed", _)), Some(warn)) => {
+                warn.split(',').filter_map(warning_key).collect()
+            }
+            _ => Vec::new(),
+        };
         Messages {
             saved,
+            warnings,
             ..Messages::default()
         }
     }
+}
+
+/// The catalog key of an upload warning code
+/// ([`fp_theme::report::upload_warnings`]).
+fn warning_key(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "no_screenshot" => "themes.warn_no_screenshot",
+        "no_license" => "themes.warn_no_license",
+        "no_readme" => "themes.warn_no_readme",
+        "missing_string" => "themes.warn_missing_string",
+        "no_head_end" => "themes.warn_no_head_end",
+        _ => return None,
+    })
 }
 
 /// `GET /admin/themes`, the old address of the page: the Theme section of
@@ -121,7 +150,14 @@ async fn upload(
     let error = match &upload.bytes {
         Err(key) => message(locale, key, None),
         Ok(zip) => match themes::install(&state.theme_parts(), &current.user, zip, permit).await {
-            Ok(installed) => return Ok(saved("installed", &installed.key)),
+            Ok(installed) => {
+                let mut to = format!("/admin/blog/theme?saved=installed&theme={}", installed.key);
+                if !installed.warnings.is_empty() {
+                    to.push_str("&warn=");
+                    to.push_str(&installed.warnings.join(","));
+                }
+                return Ok(Redirect::to(&to).into_response());
+            }
             Err(ServiceError::Refused { key, detail }) => message(locale, key, detail.as_deref()),
             Err(err) => return Err(err.into()),
         },
@@ -419,6 +455,7 @@ pub(super) async fn section(
         themes => cards,
         fallback => fallback,
         saved => messages.saved.map(|(key, theme)| context! { key => key, theme => theme }),
+        warnings => messages.warnings,
         error => messages.error,
         disk_full => messages.disk_full,
         options => options,
@@ -544,6 +581,7 @@ mod tests {
             file_count: 0,
             installed_at: None,
             sha256: String::new(),
+            warnings: Vec::new(),
         }
     }
 

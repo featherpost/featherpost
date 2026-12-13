@@ -206,6 +206,8 @@ async fn settings_refuse_non_admins() {
         telegram_enabled: false,
         telegram_chat: "",
         telegram_thread: "",
+        email_configured: false,
+        telegram_configured: false,
     };
     for role in ROLES {
         let actor = member(role);

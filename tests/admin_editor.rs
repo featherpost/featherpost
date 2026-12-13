@@ -810,6 +810,44 @@ async fn create_with_invalid_input_stores_nothing() {
 }
 
 #[tokio::test]
+async fn create_publish_or_schedule_without_title_stores_nothing() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let content = doc("no title yet").to_string();
+    let future = "2099-01-01T00:00:00Z";
+    for fields in [
+        vec![("action", "publish")],
+        vec![("action", "schedule"), ("publish_at", future)],
+    ] {
+        let mut all = vec![("title", "  "), ("content_json", content.as_str())];
+        all.extend(fields);
+        let reply = submit(&app, &cookie, "/admin/posts", &form(&all)).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
+        assert!(reply.2.contains("id=\"title-error\""), "{}", reply.2);
+        // The form posts to create again, with the typed text.
+        assert!(reply.2.contains("action=\"/admin/posts\""));
+        assert_eq!(post_data(&reply.2)["content"], doc("no title yet"));
+        assert_eq!(post_count(&app).await, 0);
+    }
+}
+
+#[tokio::test]
+async fn create_schedule_in_the_past_stores_nothing() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let content = doc("x").to_string();
+    let body = form(&[
+        ("title", "Late"),
+        ("content_json", &content),
+        ("action", "schedule"),
+        ("publish_at", "2001-01-01T08:00:00Z"),
+    ]);
+    let reply = submit(&app, &cookie, "/admin/posts", &body).await;
+    assert_eq!(reply.0, 422, "{}", reply.2);
+    assert_eq!(post_count(&app).await, 0);
+}
+
+#[tokio::test]
 async fn document_is_embedded_once() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;

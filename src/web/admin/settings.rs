@@ -453,6 +453,8 @@ async fn save_alerts(
         telegram_enabled: values.telegram_enabled,
         telegram_chat: &values.telegram_chat,
         telegram_thread: &values.telegram_thread,
+        email_configured: state.senders.email_configured(),
+        telegram_configured: state.senders.telegram_configured(),
     };
     match services::alerts::save_alerts(&state.db, &current.user, &input).await {
         Ok(()) => Ok(Redirect::to("/admin/settings/alerts?saved=alerts").into_response()),
@@ -689,12 +691,13 @@ async fn unlink_google(
     Extension(current): Extension<CurrentUser>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    match google_accounts::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
-        // Nothing linked (a second click): nothing to say.
-        Ok(()) | Err(ServiceError::NotFound) => {}
+    let to = match google_accounts::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
+        Ok(()) => "/admin/settings/account?saved=google_unlinked",
+        // Nothing linked (a second click): nothing was removed, nothing to say.
+        Err(ServiceError::NotFound) => "/admin/settings/account",
         Err(err) => return Err(err.into()),
-    }
-    Ok(Redirect::to("/admin/settings/account?saved=google_unlinked").into_response())
+    };
+    Ok(Redirect::to(to).into_response())
 }
 
 async fn save_preferences(

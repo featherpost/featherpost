@@ -167,6 +167,8 @@ pub(crate) trait UploadKind {
     /// Refused while the disk is full ([`storage::check_upload`]), checked
     /// before the upload slot is taken or the file is read.
     const GATED: bool;
+    /// [`CsrfUploadToFile::save`] got more than one file.
+    const ONE_FILE: &'static str = "error.upload_one_file";
 }
 
 /// The upload gate for kind `K`: the used percent when the disk is full
@@ -416,6 +418,16 @@ async fn drain(form: &mut Multipart) {
     }
 }
 
+/// [`drain`], telling whether another named file came.
+async fn drain_had_file(form: &mut Multipart) -> bool {
+    let mut had_file = false;
+    while let Ok(Some(mut rest)) = form.next_field().await {
+        had_file |= rest.file_name().is_some_and(|name| !name.is_empty());
+        while let Ok(Some(_)) = rest.chunk().await {}
+    }
+    had_file
+}
+
 /// Bytes kept of each text field read before the file of a
 /// [`CsrfUploadToFile`] (the rest is read and dropped).
 const TEXT_FIELD_MAX: usize = 128 * 1024;
@@ -468,8 +480,9 @@ pub(crate) enum Saved<T, E> {
     Refused { key: &'static str },
     /// `target` refused the file name.
     Rejected(E),
-    /// The file was refused while it was written (too large, empty, or the
-    /// body ended early); what was written is removed.
+    /// The file was refused while it was written (too large, empty, the
+    /// body ended early, or another file followed); what was written is
+    /// removed.
     Failed { key: &'static str, extra: T },
     /// The disk refused the write; what was written is removed.
     Broken { error: std::io::Error, extra: T },
@@ -670,7 +683,16 @@ impl<K: UploadKind> CsrfUploadToFile<K> {
             return Saved::Broken { error, extra };
         }
         drop(out);
-        drain(form).await;
+        // One file per request: a second one is refused, not dropped. The
+        // read field must be dropped before the next one can be read.
+        drop(field);
+        if drain_had_file(form).await {
+            drop(partial);
+            return Saved::Failed {
+                key: K::ONE_FILE,
+                extra,
+            };
+        }
         let sha256 = hasher
             .finalize()
             .iter()

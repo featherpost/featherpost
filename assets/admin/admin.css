@@ -1150,7 +1150,10 @@ button.button { cursor: pointer; font-family: inherit; }
   border-bottom: 1px solid var(--divider);
   vertical-align: middle;
 }
-.cell-title { display: flex; flex-direction: column; gap: 2px; }
+/* Cells stay table cells so a row's bottom borders line up; the layout
+   inside them is on their children. */
+.cell-title > * { display: block; }
+.cell-title > * + * { margin-top: 2px; }
 .post-title {
   font-weight: 700;
   overflow-wrap: anywhere;
@@ -1190,14 +1193,13 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 .tag-list .tag:not(:last-child)::after { content: ","; }
 .cell-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
   font-size: 13px;
   font-weight: 500;
+  text-align: right;
   white-space: nowrap;
 }
+.cell-actions > * { display: inline-block; vertical-align: middle; }
+.cell-actions > * + * { margin-left: 2px; }
 .cell-actions form { margin: 0; }
 .icon-action {
   display: inline-flex;
@@ -1273,12 +1275,15 @@ button.button { cursor: pointer; font-family: inherit; }
   .cell-status { grid-row: 2; }
   .cell-updated { grid-row: 2; justify-self: end; }
   .cell-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
     grid-column: 2;
     grid-row: 1;
     align-self: start;
-    gap: 0;
     margin: -6px -8px 0 0;
   }
+  .cell-actions > * + * { margin-left: 0; }
   .cell-title { grid-column: 1; }
   /* Phones show the icons alone; the words stay for screen readers. */
   .icon-action {
@@ -3195,6 +3200,7 @@ code.system-note { background: transparent; padding: 0; }
 }
 .tool-warning .icon { flex: none; margin-top: 2px; }
 .tool-warning p { margin: 0; }
+.theme-warnings ul { margin: 4px 0 0; padding-left: 18px; }
 .confirm-bar {
   position: sticky;
   bottom: 0;

@@ -93,10 +93,16 @@ pub fn group_digits(locale: Locale, n: u64) -> String {
 }
 
 /// `used / total` in one unit for the dashboard tile (`32,8 / 40 GB`): GB
-/// with one decimal, a trailing `.0` dropped, else whole MB.
+/// with one decimal, a trailing `.0` dropped, else whole MB. Under 1 GB of
+/// a GB total, `used` keeps its own unit (`21 MB / 4,1 GB`), never `0`.
 pub fn format_bytes_pair(locale: Locale, used: u64, total: u64) -> String {
     const MB: u64 = 1_000_000;
     const GB: u64 = 1_000_000_000;
+    if total >= GB && used < GB {
+        let total = format_bytes_pair(locale, total, total);
+        let total = total.rsplit_once(" / ").map_or(total.as_str(), |(_, t)| t);
+        return format!("{} / {total}", format_bytes(locale, used));
+    }
     let text = if total >= GB {
         let tenths = |b: u64| (b + GB / 20) / (GB / 10);
         let num = |t: u64| {
@@ -164,6 +170,12 @@ pub fn with_prefix(locale: Locale, prefix: &str) -> BTreeMap<&'static str, &'sta
 
 /// Pick the admin language from an `Accept-Language` header; English by default.
 pub fn negotiate(accept_language: Option<&str>) -> Locale {
+    negotiate_supported(accept_language).unwrap_or(Locale::En)
+}
+
+/// The admin language `Accept-Language` asks for, if it names one the
+/// admin speaks.
+pub fn negotiate_supported(accept_language: Option<&str>) -> Option<Locale> {
     let mut best: Option<(Locale, f32)> = None;
     for entry in accept_language.unwrap_or_default().split(',') {
         let mut parts = entry.split(';');
@@ -196,7 +208,7 @@ pub fn negotiate(accept_language: Option<&str>) -> Locale {
             best = Some((locale, q));
         }
     }
-    best.map_or(Locale::En, |(locale, _)| locale)
+    best.map(|(locale, _)| locale)
 }
 
 #[cfg(test)]
@@ -214,6 +226,23 @@ mod tests {
         assert_eq!(
             super::format_bytes_pair(Locale::En, 300_000_000, 500_000_000),
             "300 / 500 MB"
+        );
+    }
+
+    #[test]
+    fn pair_never_rounds_a_small_use_to_zero() {
+        // Under 1 GB of a GB total: the use keeps its own unit.
+        assert_eq!(
+            super::format_bytes_pair(Locale::Vi, 21_000_000, 4_100_000_000),
+            "21 MB / 4,1 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 900_000_000, 4_100_000_000),
+            "900 MB / 4.1 GB"
+        );
+        assert_eq!(
+            super::format_bytes_pair(Locale::En, 1_000_000_000, 4_100_000_000),
+            "1 / 4.1 GB"
         );
     }
 

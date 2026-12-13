@@ -81,6 +81,19 @@ All notable changes to this project are documented here. The format follows [Kee
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
 - Members: the role picker shows its arrow once (it repeated in dark mode and was missing in light mode), and the row lines run straight across every column.
 - Members: when Google is set up but the admin is opened over plain `http` in local mode, the invite hint says https is missing instead of asking for `GOOGLE_CLIENT_ID`.
+- Publishing or scheduling a new post without a title (or scheduling it in the past) no longer leaves an empty "Untitled" draft behind: the form comes back with the message and nothing is stored.
+- Post list (desktop): the row lines run straight across every column.
+- Import: picking several files (which loses their folders) now matches `anh/do.png` to the picked `do.png`; a request with more than one `file` field is refused instead of keeping only the first.
+- Image upload API: a body over 21 MiB answers `413 too_large`, not `400`.
+- Alerts: email or Telegram can no longer be switched on while its sender (`SMTP_URL`/`SMTP_FROM`, `TELEGRAM_BOT_TOKEN`) is not set up.
+- Settings › Account: unlinking Google when nothing is linked no longer says "unlinked".
+- Dashboard: the storage card shows a small use in its own unit (`21 MB / 4,1 GB`), never `0`; the next scheduled post shows its time as well as its date.
+- Compact the database: the estimate counts the WAL file the run truncates, so it no longer says "≈ 0 B" before freeing megabytes.
+- HTML posts: a file of a skipped type (such as a video) is no longer inflated, so it cannot get the whole zip refused for its compression ratio.
+- Themes: the upload's warnings (no screenshot, LICENSE or README, missing strings, a template without `</head>`) are listed in the admin after the install, as `fpost theme check` lists them.
+- Undo after moving a post to the trash returns to the list it came from, not the trash tab.
+- Pages without a session (sign-in, invite and reset links) use the blog's language when the browser asks for none the admin speaks, instead of English.
+- Wording: "1 piece of raw HTML was removed"; an empty post shows "0 words" without a reading time; `fpost restore` says "not a Featherpost export" in English like the rest of the command; RSS dates end in `+0000` (UTC) instead of `-0000` ("zone unknown").
 
 ### Security
 - Permissions are checked in two layers: every service checks the acting user (role and ownership) and answers `404` for anything that user may not see or do, and the administrator-only screens are also refused by a route layer before the request body is read, so a refused upload never holds the upload slot. Refusals are `404`, never `403`, except an author's HTML import, which is refused with a `422` message saying why. A test walks every admin and API route as each role.

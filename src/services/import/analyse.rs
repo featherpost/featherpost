@@ -246,6 +246,9 @@ struct FileIndex<'a> {
     lower: HashMap<String, Vec<&'a str>>,
     /// Lower-case file name → paths.
     by_name: HashMap<String, Vec<&'a str>>,
+    /// No file is in a folder: the files were picked one by one, so their
+    /// folders were lost.
+    flat: bool,
 }
 
 impl<'a> FileIndex<'a> {
@@ -254,6 +257,7 @@ impl<'a> FileIndex<'a> {
             exact: HashSet::new(),
             lower: HashMap::new(),
             by_name: HashMap::new(),
+            flat: files.iter().all(|f| !f.contains('/')),
         };
         for f in files {
             index.exact.insert(f);
@@ -380,14 +384,37 @@ fn resolve(index: &FileIndex, entry_dir: &str, image: &ImageRef) -> Resolution {
             case: false,
         };
     }
-    match index.lower.get(&resolved.to_lowercase()).map(Vec::as_slice) {
-        Some([only]) => Resolution::Local {
+    if let Some([only]) = index.lower.get(&resolved.to_lowercase()).map(Vec::as_slice) {
+        return Resolution::Local {
             path: only.to_string(),
             case: true,
-        },
-        _ => Resolution::Missing {
-            resolved: Some(resolved),
-        },
+        };
+    }
+    if index.flat
+        && let Some((_, name)) = resolved.rsplit_once('/')
+        && let Some(found) = resolve_flat(index, name)
+    {
+        return found;
+    }
+    Resolution::Missing {
+        resolved: Some(resolved),
+    }
+}
+
+/// In a flat upload, the one file named `name` (exact case first).
+fn resolve_flat(index: &FileIndex, name: &str) -> Option<Resolution> {
+    let candidates = index.by_name.get(&name.to_lowercase())?;
+    let exact: Vec<&str> = candidates.iter().copied().filter(|p| *p == name).collect();
+    match (exact.as_slice(), candidates.as_slice()) {
+        ([only], _) => Some(Resolution::Local {
+            path: only.to_string(),
+            case: false,
+        }),
+        ([], [only]) => Some(Resolution::Local {
+            path: only.to_string(),
+            case: true,
+        }),
+        _ => None,
     }
 }
 
@@ -1156,6 +1183,63 @@ mod tests {
             w("none.png"),
             Resolution::Missing {
                 resolved: Some("none.png".into())
+            }
+        );
+    }
+
+    #[test]
+    fn flat_uploads_match_folder_references_by_file_name() {
+        // "Choose files" sends the picked files without their folders.
+        let files = paths(&["post.md", "do.png", "Xanh.JPG"]);
+        let index = FileIndex::new(&files);
+        let r = |src: &str| {
+            resolve(
+                &index,
+                "",
+                &ImageRef {
+                    src,
+                    alt: "",
+                    title: None,
+                    wikilink: false,
+                },
+            )
+        };
+        assert_eq!(
+            r("anh/do.png"),
+            Resolution::Local {
+                path: "do.png".into(),
+                case: false
+            }
+        );
+        assert_eq!(
+            r("./anh/xanh.jpg"),
+            Resolution::Local {
+                path: "Xanh.JPG".into(),
+                case: true
+            }
+        );
+        assert_eq!(
+            r("anh/gone.png"),
+            Resolution::Missing {
+                resolved: Some("anh/gone.png".into())
+            }
+        );
+        // Leaving the upload is still refused.
+        assert_eq!(r("../do.png"), Resolution::UnsupportedSource);
+
+        // An upload with folders keeps the folder rules.
+        let files = paths(&["post.md", "do.png", "img/x.png"]);
+        let index = FileIndex::new(&files);
+        let image = ImageRef {
+            src: "anh/do.png",
+            alt: "",
+            title: None,
+            wikilink: false,
+        };
+        assert_eq!(
+            resolve(&index, "", &image),
+            Resolution::Missing {
+                resolved: Some("anh/do.png".into())
             }
         );
     }

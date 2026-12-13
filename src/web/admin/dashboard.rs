@@ -111,6 +111,10 @@ async fn show_dashboard(
             published_this_month => overview.published_this_month,
             drafts => overview.drafts,
             scheduled => overview.scheduled,
+            next_scheduled_text => overview
+                .next_scheduled_at
+                .as_deref()
+                .map(|at| super::users::local_datetime(locale, &site.timezone, at)),
             next_scheduled_at => overview.next_scheduled_at,
             trash => overview.trash,
             recent => recent,

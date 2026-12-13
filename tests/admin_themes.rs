@@ -126,9 +126,9 @@ async fn upload_installs_and_lists_the_theme() {
     let cookie = signed_in(&app).await;
     let (status, headers, body) = upload(&app, &cookie, &theme_zip("paper", "1.0.0")).await;
     assert_eq!(status, 303, "{body}");
-    assert_eq!(
-        headers["location"],
-        "/admin/blog/theme?saved=installed&theme=paper@1.0.0"
+    assert!(
+        headers["location"].starts_with("/admin/blog/theme?saved=installed&theme=paper@1.0.0"),
+        "{headers:?}"
     );
     let (status, body) = page(&app, &cookie, "?saved=installed&theme=paper@1.0.0").await;
     assert_eq!(status, 200);
@@ -142,6 +142,47 @@ async fn upload_installs_and_lists_the_theme() {
     assert!(paper.contains(r#"action="/admin/themes/paper@1.0.0/preview""#));
     // Nothing changed on the public site.
     assert!(!home(&app).await.contains("theme-marker"));
+}
+
+#[tokio::test]
+async fn upload_warnings_are_shown_after_the_install() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    // No screenshot, LICENSE or README.
+    let (status, headers, body) = upload(&app, &cookie, &theme_zip("paper", "1.0.0")).await;
+    assert_eq!(status, 303, "{body}");
+    let location = &headers["location"];
+    assert_eq!(
+        location,
+        "/admin/blog/theme?saved=installed&theme=paper@1.0.0&warn=no_screenshot,no_license,no_readme"
+    );
+    let query = location.trim_start_matches("/admin/blog/theme");
+    let (status, body) = page(&app, &cookie, query).await;
+    assert_eq!(status, 200);
+    assert!(body.contains("paper 1.0.0 is installed"), "{body}");
+    assert!(body.contains("no screenshot"), "{body}");
+    assert!(body.contains("no LICENSE"), "{body}");
+    assert!(body.contains("no README"), "{body}");
+    // Unknown codes are ignored.
+    let (_, body) = page(
+        &app,
+        &cookie,
+        "?saved=installed&theme=paper@1.0.0&warn=%3Cb%3Ex,nope",
+    )
+    .await;
+    assert!(!body.contains("theme-warnings"), "{body}");
+
+    // A theme with all three: no warnings.
+    let mut files = theme_files("ink", "1.0.0");
+    files.push(("assets/screenshot.png".into(), png(32, 20)));
+    files.push(("LICENSE".into(), b"MIT".to_vec()));
+    files.push(("README.md".into(), b"# Ink".to_vec()));
+    let (status, headers, body) = upload(&app, &cookie, &zip_of(&files)).await;
+    assert_eq!(status, 303, "{body}");
+    assert_eq!(
+        headers["location"],
+        "/admin/blog/theme?saved=installed&theme=ink@1.0.0"
+    );
 }
 
 #[tokio::test]

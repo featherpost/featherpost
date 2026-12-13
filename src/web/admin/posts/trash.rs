@@ -89,15 +89,27 @@ pub(crate) async fn trash(
     }
 }
 
-/// `POST /admin/posts/{id}/restore`.
+/// `POST /admin/posts/{id}/restore`: back to the list it was sent from
+/// (Undo on the list the post was trashed from, or the trash tab), else
+/// the trash tab.
 pub(crate) async fn restore(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
     PathParams(id): PathParams<i64>,
+    headers: HeaderMap,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Redirect, AppError> {
     match posts::restore(&state.db, &current.user, id).await {
-        Ok(()) => Ok(Redirect::to("/admin/posts?status=trash&notice=restored")),
+        Ok(()) => {
+            let from_list =
+                referer_path(&headers).is_some_and(|p| p.split('?').next() == Some("/admin/posts"));
+            let back = if from_list {
+                return_path(&headers)
+            } else {
+                "/admin/posts?status=trash".to_string()
+            };
+            Ok(Redirect::to(&with_query(&back, "notice=restored")))
+        }
         Err(err) => conflict_redirect(err),
     }
 }

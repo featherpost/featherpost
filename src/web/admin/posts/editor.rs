@@ -242,6 +242,13 @@ pub(crate) async fn create(
         Ok(parsed) => parsed,
         Err(errors) => return render_unsaved(&ctx, &form, errors).await,
     };
+    // What publishing or scheduling would refuse after the save, refused
+    // here, so the refusal stores no post.
+    if let Some(key) = unsaved_action_error(&form, action, at) {
+        let errors =
+            FieldErrors::from_service(&ServiceError::InvalidInput(key)).unwrap_or_default();
+        return render_unsaved(&ctx, &form, errors).await;
+    }
     let tags = form_tags(&form);
     let draft = form_draft(&form, doc::empty_doc(), None, &tags);
     match posts::create_with(&state.db, &current.user, &draft).await {
@@ -250,6 +257,27 @@ pub(crate) async fn create(
             Some(errors) => render_unsaved(&ctx, &form, errors).await,
             None => Err(err.into()),
         },
+    }
+}
+
+/// For a post not stored yet: the error `posts::publish` or
+/// `posts::schedule` would give, checked before anything is stored.
+fn unsaved_action_error(
+    form: &PostForm,
+    action: Action,
+    at: Option<jiff::Timestamp>,
+) -> Option<&'static str> {
+    if !matches!(action, Action::Publish | Action::Schedule) {
+        return None;
+    }
+    if form.title.trim().is_empty() {
+        return Some("error.post_title_required");
+    }
+    match at {
+        Some(at) if action == Action::Schedule && at <= jiff::Timestamp::now() => {
+            Some("error.post_schedule_past")
+        }
+        _ => None,
     }
 }
 

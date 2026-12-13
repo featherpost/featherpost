@@ -33,6 +33,10 @@ pub struct AlertsInput<'a> {
     pub telegram_enabled: bool,
     pub telegram_chat: &'a str,
     pub telegram_thread: &'a str,
+    /// Whether the server can send email (SMTP) and Telegram messages (a
+    /// bot): a channel without its sender cannot be switched on.
+    pub email_configured: bool,
+    pub telegram_configured: bool,
 }
 
 /// `local@domain`: one `@`, both sides non-empty, no spaces or characters
@@ -104,14 +108,17 @@ pub async fn save_alerts(
     if !valid_thread(thread) {
         return Err(ServiceError::InvalidInput("error.alert_thread"));
     }
+    let old = alert_settings(db).await?;
+    // Switching on needs the sender; a channel already on stays on (its
+    // sender may be missing for a while), so the page keeps it.
     let new = AlertSettings {
-        email_enabled: input.email_enabled,
+        email_enabled: input.email_enabled && (input.email_configured || old.email_enabled),
         email_to,
-        telegram_enabled: input.telegram_enabled,
+        telegram_enabled: input.telegram_enabled
+            && (input.telegram_configured || old.telegram_enabled),
         telegram_chat: chat.to_string(),
         telegram_thread: thread.to_string(),
     };
-    let old = alert_settings(db).await?;
     let changed: Vec<&str> = [
         ("email_enabled", old.email_enabled != new.email_enabled),
         ("email_to", old.email_to != new.email_to),

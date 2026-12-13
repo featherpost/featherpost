@@ -227,6 +227,21 @@ async fn a_markdown_file_goes_to_a_report_with_title_and_counts() {
 }
 
 #[tokio::test]
+async fn the_raw_html_notice_counts_in_the_singular_and_plural() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let one = b"# One\n\nText <kbd> end\n";
+    let report = start(&app, &cookie, "one.md", one).await;
+    let (_, _, body) = page(&app, &cookie, &report).await;
+    assert!(body.contains("1 piece of raw HTML was removed"), "{body}");
+    let two = b"# Two\n\nText <span>x</span> end\n";
+    let report = start(&app, &cookie, "two.md", two).await;
+    let (_, _, body) = page(&app, &cookie, &report).await;
+    assert!(body.contains("pieces of raw HTML were removed"), "{body}");
+    assert!(!body.contains("1 pieces"), "{body}");
+}
+
+#[tokio::test]
 async fn a_zip_with_images_lists_each_reference_and_says_gps_is_removed() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
@@ -662,6 +677,33 @@ async fn refused_uploads_are_shown_on_step_one() {
     assert!(body.contains("holds no Markdown"), "{body}");
 
     // No session left behind.
+    let tmp = data_dir(&app).join("tmp");
+    let left = std::fs::read_dir(&tmp)
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .filter(|e| e.file_name().to_string_lossy().starts_with("import-"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn several_file_fields_are_refused_not_dropped() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let mut body = multipart(Some(CSRF), &[], Some(("post.md", b"# Hi\n\n![](do.png)\n")));
+    // A second `file` field after the first one.
+    body.truncate(body.len() - format!("--{BOUNDARY}--\r\n").len());
+    body.extend_from_slice(
+        format!(
+            "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"do.png\"\r\nContent-Type: image/png\r\n\r\nPNG\r\n--{BOUNDARY}--\r\n"
+        )
+        .as_bytes(),
+    );
+    let (status, _, body) = send_bytes(&app, "/admin/import", &cookie, body).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body.contains("Send one file"), "{body}");
     let tmp = data_dir(&app).join("tmp");
     let left = std::fs::read_dir(&tmp)
         .map(|d| {

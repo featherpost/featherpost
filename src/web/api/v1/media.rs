@@ -157,15 +157,20 @@ async fn store_one(
         .save_all(dir)
         .await
         .map_err(|err| LibraryError::Internal(err.into()))?;
+    // A file over the limit also ends the body over the route limit: two
+    // refusals for one file, so this comes before the count.
+    let too_large = |each: &crate::web::extract::EachFile| {
+        matches!(each, Err((_, key))
+            if *key == MediaUpload::TOO_LARGE || *key == MediaUpload::TOO_LARGE_UNNAMED)
+    };
+    if files.iter().any(too_large) {
+        return Err(ApiError::too_large());
+    }
     if files.len() != 1 {
         return Err(ApiError::bad_request());
     }
-    let file = match files.remove(0) {
-        Ok(file) => file,
-        Err((_, key)) if key == MediaUpload::TOO_LARGE || key == MediaUpload::TOO_LARGE_UNNAMED => {
-            return Err(ApiError::too_large());
-        }
-        Err(_) => return Err(ApiError::bad_request()),
+    let Ok(file) = files.remove(0) else {
+        return Err(ApiError::bad_request());
     };
     let file = UploadFile {
         name: file.name,

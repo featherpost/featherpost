@@ -34,6 +34,31 @@ fn code(reply: &Reply) -> String {
         .to_string()
 }
 
+/// A request body sent in pieces, as a browser's upload arrives: each
+/// piece after a pause (the reader would otherwise take them all at once).
+struct Pieces(std::collections::VecDeque<axum::body::Bytes>, bool);
+
+impl http_body::Body for Pieces {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        self.1 = !self.1;
+        if self.1 {
+            cx.waker().wake_by_ref();
+            return std::task::Poll::Pending;
+        }
+        std::task::Poll::Ready(
+            self.0
+                .pop_front()
+                .map(|piece| Ok(http_body::Frame::data(piece))),
+        )
+    }
+}
+
 /// POST multipart to `/api/v1/media`: one `file` part per `(name, bytes)`,
 /// the CSRF header only when `csrf` is set.
 async fn upload(app: &TestApp, cookie: &str, csrf: bool, files: &[(&str, &[u8])]) -> Reply {
@@ -55,6 +80,8 @@ async fn upload(app: &TestApp, cookie: &str, csrf: bool, files: &[(&str, &[u8])]
         .header(header::HOST, HOST)
         .header(header::ORIGIN, format!("http://{HOST}"))
         .header(header::COOKIE, cookie)
+        // As browsers send it.
+        .header(header::CONTENT_LENGTH, body.len())
         .header(
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={BOUNDARY}"),
@@ -65,7 +92,13 @@ async fn upload(app: &TestApp, cookie: &str, csrf: bool, files: &[(&str, &[u8])]
     let res = app
         .router
         .clone()
-        .oneshot(req.body(Body::from(body)).unwrap())
+        .oneshot(
+            req.body(Body::new(Pieces(
+                body.chunks(64 * 1024).map(|c| c.to_vec().into()).collect(),
+                false,
+            )))
+            .unwrap(),
+        )
         .await
         .unwrap();
     let status = res.status();
@@ -207,6 +240,17 @@ async fn upload_over_20_mib_is_413() {
     let mut big = jpeg(8, 8);
     big.resize(20 * 1024 * 1024 + 1, 0);
     let reply = upload(&app, &cookie, true, &[("big.jpg", &big)]).await;
+    assert_eq!(reply.0, 413, "{}", reply.2);
+    assert_eq!(code(&reply), "too_large");
+}
+
+#[tokio::test]
+async fn upload_body_over_21_mib_is_413() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let mut big = jpeg(8, 8);
+    big.resize(22 * 1024 * 1024, 0);
+    let reply = upload(&app, &cookie, true, &[("huge.jpg", &big)]).await;
     assert_eq!(reply.0, 413, "{}", reply.2);
     assert_eq!(code(&reply), "too_large");
 }
