@@ -1287,6 +1287,44 @@ mod tests {
         assert!(!cfg.data_dir.join("secrets").exists());
     }
 
+    /// A backup made by a newer Featherpost (a migration this binary does
+    /// not know) is refused before anything is moved into place.
+    #[tokio::test]
+    async fn restore_refuses_a_newer_schema() {
+        let f = Fixture::new().await;
+        add_posts(&f, &["one"]).await;
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations \
+             (version, description, success, checksum, execution_time) \
+             VALUES (99990101000000, 'from the future', 1, x'00', 0)",
+        )
+        .execute(&f.state.db.write)
+        .await
+        .unwrap();
+        success(&f.run(RunKind::Manual, 0).await);
+
+        let b = tempfile::tempdir().unwrap();
+        let cfg = cfg_b(b.path(), None);
+        let remote = remote_of(&f);
+        for check in [true, false] {
+            let options = RestoreOptions { check, ..opts() };
+            let err = restore(&cfg, &remote, None, &options).await.unwrap_err();
+            let BackupError::Integrity(text) = &err else {
+                panic!("expected an integrity error, got {err:?}");
+            };
+            assert!(text.contains("newer Featherpost"), "{text}");
+        }
+        assert!(!cfg.database_path.exists());
+        let left: Vec<String> = std::fs::read_dir(&cfg.data_dir)
+            .map(|d| {
+                d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|n| n.starts_with("pre-restore") || n == "media")
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
     #[tokio::test]
     async fn restore_into_empty_dir_roundtrip() {
         let f = Fixture::new().await;
@@ -1335,10 +1373,10 @@ mod tests {
         left.sort();
         assert!(left.is_empty(), "{left:?}");
 
-        let (rows, count) = repo::backups::inspect_snapshot(&cfg.database_path)
+        let info = repo::backups::inspect_snapshot(&cfg.database_path)
             .await
             .unwrap();
-        assert_eq!((rows, count), (vec!["ok".to_string()], 2));
+        assert_eq!((info.integrity, info.posts), (vec!["ok".to_string()], 2));
 
         let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
             .await
@@ -1484,10 +1522,10 @@ mod tests {
             std::fs::read(cfg.data_dir.join("media/ab/1.jpg")).unwrap(),
             b"one"
         );
-        let (rows, _) = repo::backups::inspect_snapshot(&cfg.database_path)
+        let info = repo::backups::inspect_snapshot(&cfg.database_path)
             .await
             .unwrap();
-        assert_eq!(rows, ["ok"]);
+        assert_eq!(info.integrity, ["ok"]);
     }
 
     /// A `--force` restore over an old blog (db, -wal, media) whose final

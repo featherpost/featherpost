@@ -617,9 +617,19 @@ pub async fn strip_snapshot(path: &std::path::Path) -> anyhow::Result<Vec<String
     Ok(rows)
 }
 
+/// What [`inspect_snapshot`] reads from a snapshot.
+#[derive(Debug)]
+pub struct SnapshotInfo {
+    /// The rows of `PRAGMA integrity_check` (`["ok"]` when sound).
+    pub integrity: Vec<String>,
+    pub posts: i64,
+    /// The newest migration applied to it (`None` when there is none).
+    pub schema: Option<i64>,
+}
+
 /// Open a downloaded snapshot read-only: the rows of `PRAGMA
-/// integrity_check` and the number of posts.
-pub async fn inspect_snapshot(path: &std::path::Path) -> anyhow::Result<(Vec<String>, i64)> {
+/// integrity_check`, the number of posts and the newest migration.
+pub async fn inspect_snapshot(path: &std::path::Path) -> anyhow::Result<SnapshotInfo> {
     use sqlx::Connection as _;
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(path)
@@ -635,8 +645,17 @@ pub async fn inspect_snapshot(path: &std::path::Path) -> anyhow::Result<(Vec<Str
         .fetch_one(&mut conn)
         .await
         .context("cannot count the posts of the snapshot")?;
+    let schema = sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success")
+        .fetch_one(&mut conn)
+        .await
+        .context("cannot read the migrations of the snapshot")?;
+    // Read-only: nothing to flush, so a failed close loses nothing.
     let _ = conn.close().await;
-    Ok((rows, posts))
+    Ok(SnapshotInfo {
+        integrity: rows,
+        posts,
+        schema,
+    })
 }
 
 #[cfg(test)]
