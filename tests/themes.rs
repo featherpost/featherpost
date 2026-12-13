@@ -170,8 +170,11 @@ async fn install_waits_while_an_image_is_decoded() {
     let user = admin(&app).await;
     let zip = theme_zip("paper", "1.0.0");
     let parts = app.state.theme_parts();
+    // The app's order: the upload slot first, then the image slot. The
+    // other way round waits on the installs of the tests running beside.
+    let uploading = staging::upload_permit().await;
     let decoding = staging::image_work_permit().await;
-    let install = themes::install(&parts, &user, &zip, staging::upload_permit().await);
+    let install = themes::install(&parts, &user, &zip, uploading);
     tokio::pin!(install);
     let waited = tokio::time::timeout(std::time::Duration::from_millis(300), &mut install).await;
     assert!(
