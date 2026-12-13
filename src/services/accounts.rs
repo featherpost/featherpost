@@ -441,9 +441,25 @@ async fn active_user(conn: impl SqliteExecutor<'_>, id: Option<i64>) -> Result<U
         .ok_or(ServiceError::NotFound)
 }
 
-/// Two addresses compared without regard to case.
+/// Two addresses of the same mailbox: compared without regard to case,
+/// and for Gmail the way Gmail delivers (dots and a `+tag` in the name do
+/// not count, and `googlemail.com` is `gmail.com`), so an invite typed as
+/// `firstlast@gmail.com` matches the `first.last@gmail.com` Google reports.
 fn same_email(a: &str, b: &str) -> bool {
-    a.trim().to_lowercase() == b.trim().to_lowercase()
+    mailbox(a) == mailbox(b)
+}
+
+/// The mailbox an address delivers to, for [`same_email`].
+fn mailbox(address: &str) -> String {
+    let address = address.trim().to_lowercase();
+    let Some((name, domain)) = address.rsplit_once('@') else {
+        return address;
+    };
+    if domain != "gmail.com" && domain != "googlemail.com" {
+        return address;
+    }
+    let name = name.split('+').next().unwrap_or_default().replace('.', "");
+    format!("{name}@gmail.com")
 }
 
 /// Step 1 of accepting an invite, after Google: the invite `link_id` must be
@@ -974,6 +990,20 @@ pub async fn purge_links(db: &Db, now: Timestamp) -> Result<u64, ServiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gmail_addresses_match_the_way_gmail_delivers() {
+        assert!(same_email("FirstLast@gmail.com", "first.last@gmail.com"));
+        assert!(same_email(
+            "first.last+blog@googlemail.com",
+            " firstlast@Gmail.com "
+        ));
+        assert!(!same_email("first@gmail.com", "last@gmail.com"));
+        // Other providers keep dots and tags: they may mean other mailboxes.
+        assert!(same_email("A.B@Example.com", "a.b@example.com"));
+        assert!(!same_email("a.b@example.com", "ab@example.com"));
+        assert!(!same_email("a+x@example.com", "a@example.com"));
+    }
     use crate::db::{test_db, timestamp};
     use crate::services::auth;
     use crate::services::senders::BoxFuture;
