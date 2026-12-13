@@ -27,9 +27,9 @@ use zip::write::{SimpleFileOptions, StreamWriter};
 use zip::{CompressionMethod, ZipWriter};
 
 use super::manifest::{self, FileEntry, Manifest, ObjRef};
-use super::run::{
-    self, CatchUnwind, DISK_MARGIN, RunKind, RunOutcome, Unfinished, file_work, internal,
-    remove_work, take_turn,
+use super::run::{RunKind, RunOutcome};
+use super::work::{
+    self, CatchUnwind, DISK_MARGIN, Unfinished, file_work, internal, remove_work, take_turn,
 };
 use super::{BackupError, BackupParts, crypt};
 use crate::config::Config;
@@ -109,12 +109,12 @@ pub async fn begin(parts: &BackupParts<'_>, actor: &User) -> Result<ExportJob, B
         return Err(BackupError::NotFound);
     }
     let cfg = parts.cfg;
-    run::passphrase(cfg)?;
+    work::passphrase(cfg)?;
     let db_size = std::fs::metadata(&cfg.database_path)?.len();
     let need = db_size
         .saturating_add(EXPORT_PACK_LIMIT)
         .saturating_add(DISK_MARGIN);
-    if run::free_bytes(&cfg.data_dir)? < need {
+    if work::free_bytes(&cfg.data_dir)? < need {
         return Err(BackupError::DiskFull);
     }
     let run_id = take_turn(parts.db, RunKind::Export.code(), DESTINATION, Some(actor)).await?;
@@ -325,7 +325,7 @@ async fn steps(
     let cfg = &*parts.cfg;
 
     // 1. Preconditions: `begin` checked the disk; the passphrase as text.
-    let passphrase = run::passphrase(cfg)?;
+    let passphrase = work::passphrase(cfg)?;
     let encrypted = passphrase.is_some();
     let key_id = crypt::key_id(passphrase.as_deref());
 
@@ -348,13 +348,13 @@ async fn steps(
     }
     let snapshot_db_size = std::fs::metadata(&raw)?.len();
     let snapshot_file = work.join(format!("{stamp}.db.gz.sealed"));
-    run::seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
+    work::seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
 
     // 3. Every file is new.
     let data_dir = cfg.data_dir.clone();
     let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
     #[cfg(test)]
-    if let Some(hook) = run::tests::AFTER_WALK.take() {
+    if let Some(hook) = super::test_support::AFTER_WALK.take() {
         hook();
     }
 
@@ -367,7 +367,7 @@ async fn steps(
         let plain = work.join("pack.zip");
         let (data_dir, work_dir, dst) = (cfg.data_dir.clone(), work.to_path_buf(), plain.clone());
         let built =
-            file_work(move || run::build_pack(&data_dir, &work_dir, &dst, todo, pack_limit))
+            file_work(move || work::build_pack(&data_dir, &work_dir, &dst, todo, pack_limit))
                 .await?;
         todo = built.rest;
         if built.dropped > 0 {
@@ -383,7 +383,7 @@ async fn steps(
         let n = u32::try_from(packs.len() + 1).map_err(internal)?;
         let file = if encrypted {
             let sealed = work.join("pack.zip.sealed");
-            run::seal(plain, sealed.clone(), false, passphrase.clone()).await?;
+            work::seal(plain, sealed.clone(), false, passphrase.clone()).await?;
             sealed
         } else {
             plain
@@ -425,7 +425,7 @@ async fn steps(
     let json = work.join(format!("{stamp}.json"));
     std::fs::write(&json, serde_json::to_vec(&doc).map_err(internal)?)?;
     let manifest_file = work.join(format!("{stamp}.json.gz.sealed"));
-    run::seal(json, manifest_file.clone(), true, passphrase).await?;
+    work::seal(json, manifest_file.clone(), true, passphrase).await?;
     let name = manifest::manifest_name(stamp, encrypted);
     (zip, _) = zip_work(zip, move |z| z.add(name, &manifest_file)).await?;
 
@@ -592,8 +592,9 @@ mod tests {
     use super::*;
     use crate::config::{Config, Secret};
     use crate::repo;
-    use crate::services::backup::run::tests::{AFTER_WALK, FAKE_FREE, Fixture};
-    use crate::services::backup::run::{DISK_MARGIN, RunKind, RunOutcome};
+    use crate::services::backup::run::{RunKind, RunOutcome};
+    use crate::services::backup::test_support::{AFTER_WALK, FAKE_FREE, Fixture};
+    use crate::services::backup::work::DISK_MARGIN;
     use crate::services::backup::{BackupParts, crypt, manifest};
     use crate::services::users::User;
 

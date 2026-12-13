@@ -22,6 +22,7 @@ mod settings;
 mod status;
 #[cfg(test)]
 mod test_support;
+mod work;
 
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
@@ -36,12 +37,13 @@ pub use destinations::{Destination, active, open_remote, sync_configured_at, usa
 pub use due::{CHECK_EVERY, check_due, record_scheduled_attempt, scheduled_due};
 pub use error::{BackupError, ERROR_CODES};
 pub use history::{HISTORY_PER_PAGE, HistoryRun, RUNS_KEEP, history, purge_old_runs, run_row};
-pub use run::{catch_panic, note_change};
+pub use run::note_change;
 pub use settings::{
     BackupSettings, DEFAULT_EVERY_HOURS, DEFAULT_KEEP, DEFAULT_START, EVERY_HOURS, KEEP,
     SaveOutcome, SettingsInput, save_settings, settings,
 };
 pub use status::{Status, status};
+pub use work::catch_panic;
 
 /// `drive` or `s3`; empty when none was chosen.
 pub const DESTINATION_KEY: &str = "backup_destination";

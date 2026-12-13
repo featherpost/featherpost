@@ -20,9 +20,8 @@ use rustix::fs::FlockOperation;
 
 use super::manifest::{self, FileEntry, Manifest, ObjRef, ROOTS};
 use super::pack;
-use super::run::{
-    CHAIN_KEY, KEY_ID_KEY, LAST_GOOD_AT_KEY, LAST_SEQ_KEY, blocking, place_prefix, remove_work,
-};
+use super::run::{CHAIN_KEY, KEY_ID_KEY, LAST_GOOD_AT_KEY, LAST_SEQ_KEY, place_prefix};
+use super::work::{blocking, remove_work};
 use super::{BackupError, DESTINATION_KEY, Destination, LAST_SUCCESS_AT_KEY, crypt};
 use crate::config::Config;
 use crate::db::Db;
@@ -1265,8 +1264,8 @@ mod tests {
     use crate::repo;
     use crate::services::backup::crypt;
     use crate::services::backup::manifest::{self as mf, walk};
-    use crate::services::backup::run::tests::{Fixture, S3_VARS};
     use crate::services::backup::run::{RunKind, RunOutcome, run};
+    use crate::services::backup::test_support::{Fixture, S3_VARS};
     use crate::services::remote::test_support::FsRemote;
 
     const PASS: &str = "a passphrase of words";

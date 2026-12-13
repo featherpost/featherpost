@@ -79,7 +79,7 @@ pub async fn connect_detached<S: BackupSource + Send + Sync + 'static>(
         finish_connect(&parts, &actor, &code, &verifier, &redirect, now).await
     })
     .await
-    .map_err(super::run::internal)?
+    .map_err(super::work::internal)?
 }
 
 /// Trade `code` for the refresh token and email, find or create the
@@ -122,13 +122,13 @@ pub async fn finish_connect(
         })
     })
     .await
-    .map_err(super::run::internal)??;
+    .map_err(super::work::internal)??;
 
     if let Err(err) = record_connect(parts, actor).await {
         if let Err(undo) = drive::delete_token(&secrets_dir) {
             tracing::error!(err = %format!("{undo:#}"), "cannot remove the Drive connection");
         }
-        return Err(super::run::internal(format!("{err:#}")));
+        return Err(super::work::internal(format!("{err:#}")));
     }
     if let Err(err) = super::sync_configured_at(parts, now).await {
         tracing::warn!(err = %format!("{err:#}"), "cannot record when backups were set up");
