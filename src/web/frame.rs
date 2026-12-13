@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
-use crate::config::{Config, DeployMode};
+use crate::config::Config;
 use crate::render::xml::{escape_attr, escape_text};
 
 /// The parent-side listener, inserted verbatim between `<script>` and
@@ -42,10 +42,7 @@ pub fn listener_hash() -> &'static str {
 /// What `frame-src` must allow for HTML posts: `https://{PAGES_HOST}` in
 /// `split` mode, `'self'` (the `/p/` paths) otherwise.
 pub fn frame_source(cfg: &Config) -> String {
-    match (cfg.mode, cfg.pages_host.as_deref()) {
-        (DeployMode::Split, Some(host)) => format!("https://{host}"),
-        _ => "'self'".to_string(),
-    }
+    cfg.pages_origin().unwrap_or_else(|| "'self'".to_string())
 }
 
 /// The sandbox of every HTML post frame: scripts, popups and forms, but

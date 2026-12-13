@@ -469,6 +469,42 @@ impl Config {
         Ok(())
     }
 
+    /// `https://{host}` of the blog: `PUBLIC_HOST` in split and single
+    /// mode; `None` locally, where the request's own host is used.
+    pub fn public_origin(&self) -> Option<String> {
+        match self.mode {
+            DeployMode::Split | DeployMode::Single => https(self.public_host.as_deref()),
+            DeployMode::Local => None,
+        }
+    }
+
+    /// `https://{host}` of the admin: `ADMIN_HOST` in split mode, the one
+    /// host (`PUBLIC_HOST`) in single mode; `None` locally.
+    pub fn admin_origin(&self) -> Option<String> {
+        match self.mode {
+            DeployMode::Split => https(self.admin_host.as_deref()),
+            DeployMode::Single => https(self.public_host.as_deref()),
+            DeployMode::Local => None,
+        }
+    }
+
+    /// `https://{PAGES_HOST}` in split mode, where HTML posts have their own
+    /// host; `None` otherwise (they are under `/p/` of the blog).
+    pub fn pages_origin(&self) -> Option<String> {
+        match self.mode {
+            DeployMode::Split => https(self.pages_host.as_deref()),
+            DeployMode::Single | DeployMode::Local => None,
+        }
+    }
+
+    /// [`Config::public_origin`] when the blog has a host of its own, apart
+    /// from the admin (split mode): links from the admin to the blog need it
+    /// then, and stay relative otherwise.
+    pub fn separate_public_origin(&self) -> Option<String> {
+        self.public_origin()
+            .filter(|_| self.mode == DeployMode::Split)
+    }
+
     /// Where uploaded themes are installed: `DATA_DIR/themes`, one folder
     /// per name, one sub-folder per version.
     pub fn themes_dir(&self) -> PathBuf {
@@ -563,6 +599,11 @@ impl Config {
     }
 }
 
+/// `https://{host}`, for a configured host.
+fn https(host: Option<&str>) -> Option<String> {
+    host.map(|host| format!("https://{host}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,6 +625,45 @@ mod tests {
         ("ADMIN_HOST", "admin.example.com"),
         ("PAGES_HOST", "pages.example.com"),
     ];
+
+    #[test]
+    fn origins_follow_the_mode() {
+        let hosts = [
+            ("PUBLIC_HOST", "blog.example.com"),
+            ("ADMIN_HOST", "admin.example.com"),
+            ("PAGES_HOST", "pages.example.com"),
+            ("SESSION_SECRET", "0123456789abcdef0123456789abcdef"),
+        ];
+        let with = |mode: &str| {
+            let mut vars = vec![("DEPLOY_MODE", mode)];
+            vars.extend_from_slice(&hosts);
+            if mode != "split" {
+                vars.retain(|(k, _)| !matches!(*k, "ADMIN_HOST" | "PAGES_HOST"));
+            }
+            if mode == "local" {
+                vars.retain(|(k, _)| *k == "DEPLOY_MODE");
+            }
+            cfg(&vars).unwrap()
+        };
+        let some = |s: &str| Some(s.to_string());
+        let split = with("split");
+        assert_eq!(split.public_origin(), some("https://blog.example.com"));
+        assert_eq!(split.admin_origin(), some("https://admin.example.com"));
+        assert_eq!(split.pages_origin(), some("https://pages.example.com"));
+        assert_eq!(
+            split.separate_public_origin(),
+            some("https://blog.example.com")
+        );
+        let single = with("single");
+        assert_eq!(single.public_origin(), some("https://blog.example.com"));
+        assert_eq!(single.admin_origin(), some("https://blog.example.com"));
+        assert_eq!(single.pages_origin(), None);
+        assert_eq!(single.separate_public_origin(), None);
+        let local = with("local");
+        assert_eq!(local.public_origin(), None);
+        assert_eq!(local.admin_origin(), None);
+        assert_eq!(local.pages_origin(), None);
+    }
 
     #[test]
     fn metrics_addr_is_optional_and_apart_from_bind_addr() {

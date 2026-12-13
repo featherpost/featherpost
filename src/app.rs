@@ -320,12 +320,7 @@ impl AppState {
     /// `https://{host}` of the admin for links sent outside (the admin
     /// host in split mode, the one host in single mode); `None` locally.
     pub fn admin_base(&self) -> Option<String> {
-        let host = match self.cfg.mode {
-            DeployMode::Split => self.cfg.admin_host.as_deref(),
-            DeployMode::Single => self.cfg.public_host.as_deref(),
-            DeployMode::Local => None,
-        };
-        host.map(|host| format!("https://{host}"))
+        self.cfg.admin_origin()
     }
 
     /// The data folders the maintenance job sweeps.

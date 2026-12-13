@@ -127,8 +127,7 @@ pub fn random_token() -> String {
 /// there), else `None`.
 pub fn redirect_uri(cfg: &Config, host: Option<&str>, path: &str) -> Option<String> {
     let base = match cfg.mode {
-        DeployMode::Split => cfg.admin_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Single => cfg.public_host.as_deref().map(|h| format!("https://{h}")),
+        DeployMode::Split | DeployMode::Single => cfg.admin_origin(),
         DeployMode::Local => host
             .filter(|h| is_loopback_host(h))
             .map(|h| format!("http://{h}")),

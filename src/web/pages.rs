@@ -67,10 +67,8 @@ pub const fn base_path(mode: DeployMode) -> &'static str {
 /// Where page URLs start: `https://{PAGES_HOST}` in `split` mode, `/p`
 /// otherwise.
 fn origin(cfg: &Config) -> String {
-    match (cfg.mode, cfg.pages_host.as_deref()) {
-        (DeployMode::Split, Some(host)) => format!("https://{host}"),
-        (mode, _) => base_path(mode).to_string(),
-    }
+    cfg.pages_origin()
+        .unwrap_or_else(|| base_path(cfg.mode).to_string())
 }
 
 /// The public URL of file `entry` of version `version` of post `post_id`:

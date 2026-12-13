@@ -11,7 +11,6 @@ use minijinja::{Value, context};
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::security::permissions::Perm;
 use crate::security::preview;
@@ -156,10 +155,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
 /// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
 /// links stay relative.
 pub(crate) fn public_base(state: &AppState) -> String {
-    match (state.cfg.mode, state.cfg.public_host.as_deref()) {
-        (DeployMode::Split, Some(host)) => format!("https://{host}"),
-        _ => String::new(),
-    }
+    state.cfg.separate_public_origin().unwrap_or_default()
 }
 
 /// `POST /admin/posts/{id}/preview`: sign a short-lived link and send the

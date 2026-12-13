@@ -339,9 +339,9 @@ fn url(text: String) -> Value {
 /// when it starts with a letter, a digit or `[` and holds nothing but
 /// letters, digits and `. : - [ ]`; otherwise the base is `http://localhost`.
 pub(crate) fn base_url(cfg: &Config, host: Option<&str>) -> String {
-    match (cfg.mode, cfg.public_host.as_deref()) {
-        (DeployMode::Split | DeployMode::Single, Some(public)) => format!("https://{public}"),
-        _ => {
+    match cfg.public_origin() {
+        Some(origin) => origin,
+        None => {
             let host = host
                 .map(|h| h.trim().to_ascii_lowercase())
                 .filter(|h| {
