@@ -16,6 +16,7 @@ Engineering documentation for Featherpost. Start with the system design, then re
 | [Benchmarks](benchmarks.md) | Performance targets, methodology, results |
 | [Decision log](decisions.md) | Key decisions with dates and reasons |
 | [Releasing](releasing.md) | Release checklist |
+| [Operations](operations.md) | Runbooks: monitoring, a full disk, a damaged database, alerts that stopped, changing a host or a secret |
 
 ## Status
 

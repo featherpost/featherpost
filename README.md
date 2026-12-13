@@ -201,6 +201,9 @@ Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` 
 
 ## Upgrade and roll back
 
+For a full disk, a damaged database, alerts that stopped, a host or secret change and monitoring, see [operations](docs/operations.md).
+
+
 Pin a version in `.env` (`FEATHERPOST_VERSION=0.3`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. `0.3` follows the bug-fix releases `0.3.x`; a new minor version (`0.4`) can change the database.
 
 **Upgrade.**

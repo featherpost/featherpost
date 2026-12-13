@@ -1,0 +1,153 @@
+# Operations runbooks
+
+What to do when something goes wrong on a running blog, and routine changes
+that touch secrets or hosts. Commands assume the Docker Compose setup of the
+README (data folder `/srv/featherpost/data`, the `DATA_PATH` of `.env`, seen
+as `/data` in the container). Upgrade and roll back:
+[README](../README.md#upgrade-and-roll-back). Moving to a new server:
+[README](../README.md#move-the-blog-to-another-server).
+
+## 1. Watching the blog
+
+`/healthz` answers `200` while the database answers and the data disk takes a
+write, `503` with a `reason` (`database` or `disk`) otherwise. Docker's own
+health check calls it every 30 s (`docker ps` shows `unhealthy`), but Docker
+does not restart an unhealthy container and nobody is told. Watch it from
+outside as well:
+
+- **An uptime monitor** (any external HTTP check) on
+  `https://<public host>/healthz` and on the home page, every few minutes.
+  It also catches what the app cannot see: DNS, certificates, the proxy, the
+  machine itself.
+- **Metrics** (optional): set `METRICS_ADDR=127.0.0.1:9100` (or an address on
+  a private network) and scrape `/metrics` with Prometheus or a compatible
+  agent. Useful alerts: `featherpost_http_responses_total{class="5xx"}`
+  rising; `featherpost_disk_free_bytes` under 10 % of
+  `featherpost_disk_total_bytes`; `time() -
+  featherpost_last_backup_success_timestamp_seconds` over twice the backup
+  interval; `featherpost_notification_deliveries_pending` staying above 0
+  for an hour.
+- **The admin's notices** (the bell): disk levels, failed backups, a failed
+  database check, a theme that fails on a page, alerts that could not be sent.
+  Settings › Alerts sends the important ones by email or Telegram.
+
+Logs: `docker compose logs --since 1h featherpost`. Every answer carries an
+`X-Request-Id`; the log lines of that request carry the same `id`, so an
+error a visitor reports with the id can be found with
+`docker compose logs featherpost | grep <id>`.
+
+## 2. The disk is full
+
+Symptoms: uploads answer `507` (`disk_full`), the dashboard shows the disk
+level in red, `/healthz` answers `503` with `"reason":"disk"`, backups fail.
+
+1. See what takes the room: Storage (Lưu trữ) in the admin shows the parts
+   (images, HTML posts, trash, revisions, database, other). On the server:
+
+   ```bash
+   sudo du -sh /srv/featherpost/data/* | sort -h
+   df -h /srv/featherpost/data
+   ```
+
+2. Safe to delete while the blog runs:
+   - `backups/pre-migrate-*.db`, once the version that made them has run well
+     (each is a full copy of the database);
+   - `pre-restore-*/` folders left by a `restore --force`, once the restored
+     blog is checked (they hold the old blog);
+   - a `featherpost-*.zip` copy you downloaded or restored from;
+   - Docker's own leftovers: `docker image prune` (old images), and the
+     container logs if their rotation was changed.
+3. Free room from inside the admin (Storage › cleanup tools): empty the
+   trash, remove old revisions, delete unused images, orphan files, then
+   compact the database (`VACUUM`, which needs free space about the size of
+   the database, so run it last).
+4. **Never** delete `featherpost.db`, `featherpost.db-wal`,
+   `featherpost.db-shm`, `media/`, `pages/`, `themes/` or `secrets/` by hand.
+   `tmp/` holds only work in progress: stop the blog before clearing it.
+5. If the disk is still too small, grow it (or move `DATA_PATH` to a larger
+   one: stop the blog, copy the whole folder keeping owners, point
+   `DATA_PATH` at it, start).
+
+## 3. The database is damaged
+
+Symptoms: a critical notice "database check failed" (`db.integrity_failed`,
+from the weekly `PRAGMA integrity_check`), errors such as "database disk image
+is malformed" in the logs, `/healthz` answering `503` with
+`"reason":"database"`.
+
+1. Stop writing to it: `docker compose stop featherpost`.
+2. Keep the damaged files for later: copy `featherpost.db*` to another folder.
+3. Check whether the last backup is good before trusting it:
+
+   ```bash
+   docker compose run --rm -it featherpost restore --list
+   docker compose run --rm -it featherpost restore --snapshot <stamp> --check
+   ```
+
+   Backups keep the newest 14 snapshots by default (Settings › Backup): pick
+   the newest one made before the first sign of damage.
+4. Restore it (the damaged data is moved to `pre-restore-<stamp>/`, never
+   deleted):
+
+   ```bash
+   docker compose run --rm -it featherpost restore --snapshot <stamp> --force
+   docker compose up -d
+   ```
+
+5. With no backup, try SQLite's own recovery on the copy from step 2 with the
+   `sqlite3` tool (`sqlite3 broken.db ".recover" | sqlite3 recovered.db`),
+   check it with `PRAGMA integrity_check`, and put it in place as
+   `featherpost.db` (owner `65532:65532`) with the blog stopped.
+
+Changes made after the restored snapshot are lost. Images and HTML posts
+added after it stay in the `pre-restore-*` folder.
+
+## 4. Alerts stopped arriving
+
+1. Settings › Alerts: is the channel on, with a recipient? "Send a test"
+   sends one at once and shows the error if it fails.
+2. A notice "alerts could not be sent" (`alerts.delivery_failed`) in the bell
+   means every retry failed; its text names the channel.
+3. Email: `SMTP_URL` and `SMTP_FROM` must both be set; the log names the
+   SMTP error (`docker compose logs featherpost | grep -i smtp`). Many
+   providers need an app password, and the sender must be one the account may
+   use.
+4. Telegram: `TELEGRAM_BOT_TOKEN` must be set and the chat ID (or
+   `@channel`) in Settings › Alerts right. A bot can only write to a person
+   who has started it (send it `/start`), and to a group or channel it is a
+   member (for a channel, an administrator) of.
+5. With metrics on, `featherpost_notification_deliveries_pending` staying
+   above 0 shows messages waiting for a retry.
+
+## 5. Changing a host name
+
+The admin's cookies are tied to its host (`__Host-` cookies), so everyone
+signs in again after the admin host changes. To change `PUBLIC_HOST`,
+`ADMIN_HOST` or `PAGES_HOST`:
+
+1. Create the DNS record for the new name, pointing to the server.
+2. If Google sign-in or Drive is used, add the new redirect URIs to the
+   Google OAuth client (`https://<new admin host>/admin/auth/google/callback`
+   and `https://<new admin host>/admin/settings/backup/drive/callback`) before
+   switching; remove the old ones afterwards.
+3. Change the name in `.env` and restart both containers:
+   `docker compose up -d` (Caddy gets a certificate for the new name on its
+   first request).
+4. Old links: Caddy can send the old name to the new one. Add a site block to
+   the Caddyfile for the old name with
+   `redir https://<new host>{uri} permanent`, and keep its DNS record.
+5. Feeds and search engines follow the redirect; the blog's own links use the
+   new name at once.
+
+## 6. Changing a secret
+
+| Secret | What a change does | How |
+|--------|--------------------|-----|
+| `SESSION_SECRET` | Signs preview links and the short-lived Google sign-in, invite and Drive-connect states: open previews and a sign-in in progress stop working. Sessions are not signed by it and stay valid. | Set the new value (`openssl rand -hex 32`), `docker compose up -d`. To also end every session, use "Sign out every device" in Settings › Sessions (or per member). |
+| `BACKUP_PASSPHRASE` | The next backup starts a new chain encrypted with the new phrase (every file sent once more). Older backups still need the old phrase: keep it until they have aged out of retention. | Set the new value, restart, "Back up now", check the run succeeded. |
+| `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | None for the data; the next run uses the new key. | Create the new key with the provider, set it, restart, "Back up now", then revoke the old key. |
+| `GOOGLE_CLIENT_SECRET` | Google sign-in and the Drive connection use the new secret; the Drive refresh token stays valid. | Add a new secret in the Google console, set it, restart, check sign-in and a backup, then delete the old secret. |
+| `SMTP_URL` password, `TELEGRAM_BOT_TOKEN` | Only the next messages. | Set it, restart, Settings › Alerts › "Send a test". |
+
+Keep `.env` readable only by its owner (`chmod 600 .env`), or move secrets to
+files with the `<NAME>_FILE` variables.
