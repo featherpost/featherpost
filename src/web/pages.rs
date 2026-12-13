@@ -22,7 +22,7 @@ use std::io;
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::Bytes;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, HeaderValue, header};
@@ -299,10 +299,6 @@ fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
-/// Most HTML pages read whole into memory (to inject the resize script) at
-/// once; other files are streamed.
-static HTML_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-
 /// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
 /// are always sent whole (`Accept-Ranges: none`).
 async fn serve(
@@ -330,26 +326,18 @@ async fn serve(
             Err(err) => read_failed(&file, err),
         };
     }
-    // Up to 10 MiB each, read whole: a few at a time.
-    let body = {
-        let _read = HTML_READS
-            .acquire()
-            .await
-            .expect("HTML read semaphore is never closed");
-        match tokio::fs::read(&file).await {
-            Ok(html) => Body::from(inject(html, &script_tag(state.cfg.mode))),
-            Err(err) => return read_failed(&file, err),
-        }
+    // Streamed like the others, with the resize script before the last
+    // `</body>`: an HTML file is never held in memory whole.
+    let body = match FileBody::open(&file).await {
+        Ok(body) => body,
+        Err(err) => return read_failed(&file, err),
     };
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, cache_control),
-            (header::ACCEPT_RANGES, "none"),
-        ],
-        body,
-    )
-        .into_response()
+    let at = match last_body_end(&file, body.len()).await {
+        Ok(at) => at.unwrap_or(body.len()),
+        Err(err) => return read_failed(&file, err),
+    };
+    body.insert(at, Bytes::from(script_tag(state.cfg.mode)))
+        .into_response(content_type, cache_control)
 }
 
 /// The canonical path of `relative` inside `dir`, when it is a regular file
@@ -373,16 +361,33 @@ fn script_tag(mode: DeployMode) -> String {
     format!("<script src=\"{}{RESIZE_PATH}\"></script>", base_path(mode))
 }
 
-/// `html` with `tag` right before its last `</body>` (any case), or at the
-/// end when there is none.
-fn inject(mut html: Vec<u8>, tag: &str) -> Vec<u8> {
+/// Where the last `</body>` (any case) of the file at `path`, `len` bytes
+/// long, starts; `None` when it has none. Read backwards a window at a
+/// time, so only the end of a page is usually read.
+async fn last_body_end(path: &FsPath, len: u64) -> std::io::Result<Option<u64>> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
     const END: &[u8] = b"</body>";
-    let at = html
-        .windows(END.len())
-        .rposition(|w| w.eq_ignore_ascii_case(END))
-        .unwrap_or(html.len());
-    html.splice(at..at, tag.bytes());
-    html
+    const STEP: u64 = 64 * 1024;
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut buf = vec![0; STEP as usize + END.len()];
+    // Windows from the end backwards; each also takes the first bytes of
+    // the one after it, so a match across two windows is found.
+    let mut end = len;
+    while end > 0 {
+        let start = end.saturating_sub(STEP);
+        let upto = (end + END.len() as u64 - 1).min(len);
+        let window = &mut buf[..usize::try_from(upto - start).unwrap_or(0)];
+        file.seek(std::io::SeekFrom::Start(start)).await?;
+        file.read_exact(window).await?;
+        if let Some(i) = window
+            .windows(END.len())
+            .rposition(|w| w.eq_ignore_ascii_case(END))
+        {
+            return Ok(Some(start + i as u64));
+        }
+        end = start;
+    }
+    Ok(None)
 }
 
 /// The `Content-Type` of a file by its lowercase extension.
@@ -449,18 +454,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn injects_before_the_last_body_end() {
-        let tag = "<s>";
-        let html = |s: &str| String::from_utf8(inject(s.as_bytes().to_vec(), tag)).unwrap();
-        assert_eq!(html("<p>x</p></body>"), "<p>x</p><s></body>");
-        assert_eq!(html("a</body>b</BoDy>c"), "a</body>b<s></BoDy>c");
-        assert_eq!(html("<p>no end"), "<p>no end<s>");
-        assert_eq!(html(""), "<s>");
-        assert_eq!(html("</body"), "</body<s>");
+    #[tokio::test]
+    async fn injects_before_the_last_body_end() {
+        use http_body_util::BodyExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.html");
+        let html = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            let path = path.clone();
+            async move {
+                let body = FileBody::open(&path).await.unwrap();
+                let at = last_body_end(&path, body.len()).await.unwrap();
+                let at = at.unwrap_or(body.len());
+                let res = body
+                    .insert(at, Bytes::from_static(b"<s>"))
+                    .into_response("text/html", "no-store");
+                res.into_body().collect().await.unwrap().to_bytes().to_vec()
+            }
+        };
+        assert_eq!(html(b"<p>x</p></body>").await, b"<p>x</p><s></body>");
+        assert_eq!(html(b"a</body>b</BoDy>c").await, b"a</body>b<s></BoDy>c");
+        assert_eq!(html(b"<p>no end").await, b"<p>no end<s>");
+        assert_eq!(html(b"").await, b"<s>");
+        assert_eq!(html(b"</body").await, b"</body<s>");
         // Bytes that are not UTF-8 are kept as they are.
-        let raw = inject(vec![0xff, b'<', b'/', b'b', b'o', b'd', b'y', b'>'], tag);
-        assert_eq!(raw, b"\xff<s></body>");
+        assert_eq!(html(b"\xff</body>").await, b"\xff<s></body>");
+        // A page longer than one window, with the end across two windows
+        // and the last one far from the end.
+        for pad in [64 * 1024 - 3, 64 * 1024, 3 * 64 * 1024 + 1] {
+            let mut page = vec![b'a'; pad];
+            page.extend_from_slice(b"</body>");
+            page.extend(vec![b'z'; 70 * 1024]);
+            let mut want = vec![b'a'; pad];
+            want.extend_from_slice(b"<s></body>");
+            want.extend(vec![b'z'; 70 * 1024]);
+            assert!(html(&page).await == want, "pad {pad}");
+        }
     }
 
     #[test]

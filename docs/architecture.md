@@ -72,7 +72,7 @@ src/
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
-    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
+    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards), isolation headers, path checks
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
     └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
