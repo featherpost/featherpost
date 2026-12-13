@@ -502,7 +502,13 @@ async fn link_dialog(
     let site = services::settings::site(&state.db).await?;
     let open = accounts::open_link(&state.db, shown.kind, shown.token, now).await?;
     let base = super::csp::admin_origin(state, headers).unwrap_or_default();
-    // Built from the admin origin (a checked host) and a hex token.
+    // Built from the admin origin (a checked host) and a hex token; it
+    // goes into markup unescaped, so the token's shape is checked.
+    if !crate::security::tokens::is_token(shown.token) {
+        return Err(AppError::Internal(anyhow::anyhow!(
+            "a link token of the wrong shape"
+        )));
+    }
     let url = format!("{base}/admin/{}/{}", shown.kind.code(), shown.token);
     let (email_sent, email_error, email_to) = match mail {
         Mail::None => (false, None, ""),
