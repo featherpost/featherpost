@@ -519,7 +519,12 @@ fn logged_uri(uri: &axum::http::Uri) -> String {
     if path == "/admin/setup" {
         return path.to_string();
     }
-    if path == "/admin/auth/google/callback" && uri.query().is_some() {
+    // Both OAuth callbacks carry a one-time code in the query.
+    let callbacks = [
+        "/admin/auth/google/callback",
+        crate::services::backup::connect::CALLBACK_PATH,
+    ];
+    if callbacks.contains(&path) && uri.query().is_some() {
         return format!("{path}?…");
     }
     uri.to_string()
@@ -653,6 +658,10 @@ mod trace_tests {
         assert_eq!(
             logged("/admin/auth/google/callback"),
             "/admin/auth/google/callback"
+        );
+        assert_eq!(
+            logged("/admin/settings/backup/drive/callback?code=x&state=y"),
+            "/admin/settings/backup/drive/callback?…"
         );
     }
 }
