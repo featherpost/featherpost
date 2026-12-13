@@ -21,7 +21,7 @@ Goals: small memory footprint, no external database, safe defaults, no telemetry
 ## Quick start (local, for trying it out)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.1
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.3
 # open http://localhost:3000 and http://localhost:3000/admin
 ```
 
@@ -123,7 +123,7 @@ In Docker: `docker compose exec featherpost fpost create-admin --username you`, 
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
-`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
+`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.3 theme check /theme`.
 
 ## Google sign-in and Drive
 
@@ -195,7 +195,39 @@ docker compose run --rm -it featherpost restore --file /data/featherpost-<stamp>
 docker compose up -d
 ```
 
-Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once.
+Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once. The container runs as uid 65532, so the file must be readable by it (`sudo chown 65532:65532 /srv/featherpost/data/featherpost-<stamp>.zip`); delete it from the data folder once the blog is back, since an unencrypted copy holds password hashes.
+
+## Upgrade and roll back
+
+Pin a version in `.env` (`FEATHERPOST_VERSION=0.3`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. `0.3` follows the bug-fix releases `0.3.x`; a new minor version (`0.4`) can change the database.
+
+**Upgrade.**
+
+1. Read the [changelog](CHANGELOG.md) for the versions in between, and note the version you run now (`curl -s https://<admin host>/healthz` shows it).
+2. Set the new `FEATHERPOST_VERSION` in `.env`, then:
+
+```bash
+docker compose pull featherpost
+docker compose up -d
+docker compose logs -f featherpost     # wait for "listening"; Ctrl-C to stop following
+```
+
+When the new version changes the database, it first saves a copy of the old one as `backups/pre-migrate-<from>-to-<to>-<time>.db` in the data folder. An older image cannot open a database a newer one has changed: it stops with "database migration failed". To go back, use that copy.
+
+**Roll back** (changes made since the upgrade are lost; files added since stay on disk and are harmless):
+
+```bash
+docker compose stop featherpost
+cd /srv/featherpost/data                          # your DATA_PATH
+ls backups/pre-migrate-*                          # the newest is the one the upgrade made
+sudo mkdir failed-upgrade && sudo mv featherpost.db featherpost.db-wal featherpost.db-shm failed-upgrade/ 2>/dev/null
+sudo cp backups/pre-migrate-<from>-to-<to>-<time>.db featherpost.db
+sudo chown 65532:65532 featherpost.db
+# set FEATHERPOST_VERSION back to the version you noted, then:
+docker compose up -d
+```
+
+If the pre-migrate copy is missing or damaged, restore the last backup made before the upgrade with the old version (`restore --list`, then `restore --snapshot <stamp> --force`; see [Backups](#backups)). A backup made by a newer version is refused by an older one. Delete old `pre-migrate-*` copies once the new version has run well for a while: each is a full copy of the database.
 
 ## Theme kit
 
