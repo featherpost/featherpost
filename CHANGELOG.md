@@ -76,6 +76,14 @@ All notable changes to this project are documented here. The format follows [Kee
 - The import report no longer warns about JPEGs that carry a GPS location: it lists them and says the location is removed when they are stored. The upload screen says Markdown images have their camera data removed (HTML post files are kept as they are).
 
 ### Fixed
+- `fpost create-admin` on an existing account says when it is still an editor or author, or locked, instead of reporting a plain reset.
+- An invite for a Gmail address accepts the Google account however the dots or a `+tag` are written (`a.b@gmail.com`, `ab+x@googlemail.com`); other providers still compare the whole address.
+- Shutdown waits at most 5 s in all for the background jobs (it waited up to 5 s for each of eight, longer than `docker stop` allows) and then closes the database.
+- Reading a notice, saving alert, system or backup settings, running a backup or an export, the import steps before confirm and storing a new image no longer empty the public page cache.
+- The audit log no longer grows for ever: sign-in failures are removed after 90 days and the rest after two years (daily maintenance).
+- A `--force` restore with `DATABASE_PATH` on another disk than `DATA_DIR` is refused before anything is downloaded, instead of stopping half-way through moving the old data aside.
+- The Orphan files tool also lists theme folders no installed theme uses (an install cut off before it finished, a delete whose folder removal failed).
+- A failed step that puts back an image an import replaced is logged instead of ignored.
 - Activating a theme ends a theme preview started before it, so the browser that previewed another theme sees the theme just activated instead of the preview for up to 30 minutes.
 - A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
@@ -115,6 +123,9 @@ All notable changes to this project are documented here. The format follows [Kee
 - Releases: the tag must match `Cargo.toml`, every Rust check runs on the tagged commit, each architecture's image is smoke-tested before it is pushed, and a build without the editor bundle stops instead of shipping a stub. CI also runs on `main` and watches `web/schema.json` and `web/src/editor.css`, which Rust tests read.
 
 ### Security
+- A full sign-in rate limiter drops address keys and unlocked keys first, so failures from many addresses (an IPv6 range) can no longer push out the lock on the account they target.
+- The one-time code of the Google Drive callback is hidden in request logs, like the sign-in callback's.
+- Every GitHub Action in the workflows is pinned to a commit instead of a movable tag or `@master`.
 - Permissions are checked in two layers: every service checks the acting user (role and ownership) and answers `404` for anything that user may not see or do, and the administrator-only screens are also refused by a route layer before the request body is read, so a refused upload never holds the upload slot. Refusals are `404`, never `403`, except an author's HTML import, which is refused with a `422` message saying why. A test walks every admin and API route as each role.
 - Admin pages load scripts only from `/admin/assets/` (`script-src` on every admin policy, the editor's and error pages included), so the files of an HTML post, served on the same origin under `/p/` in `single` and `local` mode, cannot run in an admin page.
 - Invite and reset tokens are 256-bit random values stored only as SHA-256; the link pages send `Referrer-Policy: same-origin` so the token never reaches another site, are never cached, share the sign-in rate limit and show the same page for any dead link; tokens are left out of request logs. A role change, a lock, a password reset and "sign out every device" end every session of that account; locking or demoting an administrator also revokes the links they made. Nobody changes their own role or locks themselves, and the last active administrator can never be demoted or locked. Used, revoked or expired links are deleted after 90 days.
