@@ -49,7 +49,7 @@ src/
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)
 ├── render/
-│   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
+│   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`, which checks every file against `assets/fonts/SHA256SUMS`; `tests/toolchain.rs` checks the committed files too), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
 │   ├── doc.rs         TipTap JSON → HTML from an allow-list
 │   ├── markdown.rs    Markdown → editor JSON (pulldown-cmark event stream, mapping table in its docs, bounded size and depth)
