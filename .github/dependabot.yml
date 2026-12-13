@@ -22,3 +22,10 @@ updates:
     groups:
       docker-images:
         patterns: ["*"]
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: monthly
+    groups:
+      compose-images:
+        patterns: ["*"]

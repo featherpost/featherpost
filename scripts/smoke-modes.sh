@@ -82,7 +82,11 @@ start_server() {
             set -- "$@" -e "$var"
             count=$((count - 1))
         done
+        # As the compose files run it: read-only root, a small /tmp in
+        # memory, no capability, no privilege gain.
         docker run -d --name "$CONTAINER" -p "127.0.0.1:$PORT:3000" \
+            --read-only --tmpfs /tmp:size=16m --cap-drop ALL \
+            --security-opt no-new-privileges:true \
             -e "DEPLOY_MODE=$mode" -e "SESSION_SECRET=$SECRET" "$@" \
             "$VALUE" >/dev/null
     else

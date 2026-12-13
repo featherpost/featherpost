@@ -24,6 +24,14 @@ services:
     volumes:
       - ${DATA_PATH:-/srv/featherpost/data}:/data
     read_only: true
+    # The app needs no Linux capability (it runs as an unprivileged user
+    # on port 3000) and never gains one.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Shutdown gives requests and background jobs 5 s each, then closes
+    # the database; Docker's default of 10 s is too tight for both.
+    stop_grace_period: 30s
     tmpfs:
       # Small on purpose: it counts against the memory limit. SQLite writes
       # its temporary files under /data/tmp (SQLITE_TMPDIR in the image).
@@ -32,6 +40,7 @@ services:
       resources:
         limits:
           memory: 256m
+          pids: 256
     logging:
       driver: json-file
       options:
@@ -39,8 +48,15 @@ services:
         max-file: "3"
 
   caddy:
-    image: caddy:2-alpine
+    # A minor version, updated by Dependabot: a new major or minor Caddy
+    # is a change to review, not something a restart picks up.
+    image: caddy:2.11-alpine
     restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     # Only what the Caddyfiles read, from .env: never the app's secrets.
     environment:
       ACME_EMAIL: ${ACME_EMAIL:-}

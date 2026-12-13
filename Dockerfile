@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- 0. Editor bundle (JavaScript and CSS embedded into the binary) ----
-FROM node:24-bookworm-slim AS web
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -9,8 +9,8 @@ COPY web/ ./
 RUN npm run licenses && npm run build
 
 # ---- 1. Dependency recipe (cargo-chef caches compiled dependencies) ----
-FROM rust:1.100-bookworm AS chef
-RUN cargo install cargo-chef --locked
+FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS chef
+RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /app
 
 FROM chef AS planner
@@ -30,11 +30,16 @@ RUN FPOST_REQUIRE_WEB_BUNDLE=1 cargo build --release --locked -p featherpost --b
     && cp target/release/fpost /out/fpost
 
 # ---- 3. Runtime: distroless, no shell, runs as non-root (uid 65532) ----
-FROM gcr.io/distroless/cc-debian12:nonroot
+FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+# Set by the release workflow (the tag and the commit); empty in a local build.
+ARG VERSION=""
+ARG REVISION=""
 LABEL org.opencontainers.image.title="Featherpost" \
       org.opencontainers.image.description="A lightweight, self-hosted blog engine" \
       org.opencontainers.image.source="https://github.com/featherpost/featherpost" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0"
+      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
 
 COPY --from=builder /out/fpost /usr/local/bin/fpost
 COPY --from=builder --chown=65532:65532 /out/data /data

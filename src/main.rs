@@ -594,17 +594,37 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     // Scheduled and manual backups, the weekly restore check, backup alerts.
     let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
+    let mut stopping = stop_rx.clone();
     let maintenance =
         featherpost::jobs::maintenance::spawn(database.clone(), dirs, state.clone(), stop_rx);
-    let served = axum::serve(
+    // The jobs get the stop signal with the server, not after its
+    // connections drained, so both wind down at once.
+    let stop_tx = std::sync::Arc::new(stop_tx);
+    let stop_on_signal = stop_tx.clone();
+    let serving = axum::serve(
         listener,
         app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .context("server error");
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // An error only means every job already stopped (no receiver left).
+        let _ = stop_on_signal.send(true);
+    })
+    .into_future();
+    // A slow client (a large upload) must not hold the drain open until
+    // the container is killed: open requests get SHUTDOWN_WAIT.
+    let served = tokio::select! {
+        served = serving => served.context("server error"),
+        () = async {
+            let _ = stopping.wait_for(|stop| *stop).await;
+            tokio::time::sleep(SHUTDOWN_WAIT).await;
+        } => {
+            tracing::warn!(wait_s = SHUTDOWN_WAIT.as_secs(), "open requests cut off at shutdown");
+            Ok(())
+        }
+    };
 
-    // An error only means every job already stopped (no receiver left).
+    // Already sent on a signal; this covers a server that stopped on its own.
     let _ = stop_tx.send(true);
     // One deadline for every job together, not 5 s each: `docker stop`
     // kills the process 10 s after its signal, and the database must be
