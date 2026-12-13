@@ -66,10 +66,14 @@ pub fn spawn(
             if *stop.borrow() {
                 break;
             }
-            let retry = match step(&db, &media_dir, budget, pages.as_ref()).await {
-                Step::Worked => continue,
-                Step::Idle => None,
-                Step::Failed => Some(RETRY_AFTER),
+            // A panic counts as a failed step: the attempt was counted
+            // before the work, so a picture that always panics is closed
+            // after its last attempt.
+            let turn = step(&db, &media_dir, budget, pages.as_ref());
+            let retry = match super::guarded("media_variants", turn).await {
+                Some(Step::Worked) => continue,
+                Some(Step::Idle) => None,
+                Some(Step::Failed) | None => Some(RETRY_AFTER),
             };
             let backoff = async {
                 match retry {

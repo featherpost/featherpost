@@ -170,8 +170,11 @@ async fn install_waits_while_an_image_is_decoded() {
     let user = admin(&app).await;
     let zip = theme_zip("paper", "1.0.0");
     let parts = app.state.theme_parts();
+    // The app's order: the upload slot first, then the image slot. The
+    // other way round waits on the installs of the tests running beside.
+    let uploading = staging::upload_permit().await;
     let decoding = staging::image_work_permit().await;
-    let install = themes::install(&parts, &user, &zip, staging::upload_permit().await);
+    let install = themes::install(&parts, &user, &zip, uploading);
     tokio::pin!(install);
     let waited = tokio::time::timeout(std::time::Duration::from_millis(300), &mut install).await;
     assert!(
@@ -672,6 +675,28 @@ async fn a_template_failing_on_real_data_falls_back_to_the_builtin_render() {
     }
     // Other pages still use the active theme.
     assert!(home(&app).await.contains("theme-marker paper 1.0.0"));
+
+    // The administrators are told once (the second failing page added none).
+    let mut found = Vec::new();
+    for _ in 0..50 {
+        found = sqlx::query_as::<_, (String, String)>(
+            "SELECT severity, params FROM notifications WHERE kind = 'theme.render_failed'",
+        )
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "warning");
+    assert!(
+        found[0].1.contains("paper") && found[0].1.contains("tags.html"),
+        "{}",
+        found[0].1
+    );
 }
 
 // ---- Theme preview on the public site ----

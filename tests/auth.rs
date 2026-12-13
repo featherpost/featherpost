@@ -1041,3 +1041,46 @@ async fn sign_in_page_without_a_browser_language_uses_the_blog_language() {
     .await;
     assert!(body.contains("Sign in to the admin"), "{body}");
 }
+
+#[tokio::test]
+async fn admin_pages_load_while_a_long_write_holds_the_database() {
+    // A backup snapshot, an import or a vacuum can hold the one write
+    // connection for minutes: signed-in pages must not wait for it.
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    async fn open(app: &TestApp, cookie: &str) -> Reply {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            get_with(app, "localhost", "/admin", &[("cookie", cookie.as_bytes())]),
+        )
+        .await
+        .expect("the page waited for the write connection")
+    }
+    // Recent session: no write at all. Then a session whose idle timer is
+    // due: the reset is skipped after a short wait.
+    for due in [false, true] {
+        if due {
+            sqlx::query(
+                "UPDATE sessions SET last_seen_at = \
+                 strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes')",
+            )
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+        }
+        let held = app.db.write.acquire().await.unwrap();
+        let (status, _, body) = open(&app, &cookie).await;
+        assert_eq!(status, StatusCode::OK, "due={due}: {body}");
+        drop(held);
+    }
+    // Free again: the due reset is done by the next request.
+    let (status, _, _) = open(&app, &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    let stale: bool = sqlx::query_scalar(
+        "SELECT last_seen_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 minutes') FROM sessions",
+    )
+    .fetch_one(&app.db.read)
+    .await
+    .unwrap();
+    assert!(!stale, "the idle timer was not reset");
+}

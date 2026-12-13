@@ -31,6 +31,25 @@ pub async fn find_valid(db: impl SqliteExecutor<'_>, id_hash: &str) -> anyhow::R
     .await?)
 }
 
+/// Like [`find_valid`], with whether the idle timer is due for a reset
+/// (last reset 5 minutes ago or more), so the caller asks for the write
+/// connection only then.
+pub async fn find_valid_due(
+    db: impl SqliteExecutor<'_>,
+    id_hash: &str,
+) -> anyhow::Result<Option<(i64, bool)>> {
+    Ok(sqlx::query_as(
+        "SELECT user_id, \
+         last_seen_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-5 minutes') \
+         FROM sessions WHERE id = ? \
+         AND expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         AND last_seen_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-7 days')",
+    )
+    .bind(id_hash)
+    .fetch_optional(db)
+    .await?)
+}
+
 /// Reset the idle timer; skipped when it was reset less than 5 minutes ago.
 pub async fn touch(db: impl SqliteExecutor<'_>, id_hash: &str) -> anyhow::Result<()> {
     sqlx::query(
@@ -128,6 +147,22 @@ mod tests {
         assert_eq!(find_valid(&db.read, "h1").await.unwrap(), None);
         let now = crate::db::timestamp(jiff::Timestamp::now());
         assert_eq!(delete_expired(&db.write, &now).await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn find_valid_due_says_when_a_reset_is_due() {
+        let (_dir, db, user) = setup().await;
+        insert(&db.write, "h1", user).await.unwrap();
+        assert_eq!(
+            find_valid_due(&db.read, "h1").await.unwrap(),
+            Some((user, false))
+        );
+        shift(&db, "last_seen_at", "h1", "'-10 minutes'").await;
+        assert_eq!(
+            find_valid_due(&db.read, "h1").await.unwrap(),
+            Some((user, true))
+        );
+        assert_eq!(find_valid_due(&db.read, "nope").await.unwrap(), None);
     }
 
     #[tokio::test]

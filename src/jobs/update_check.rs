@@ -44,8 +44,8 @@ pub fn spawn<S: NotifySource + Send + Sync + 'static>(
                 }
             }
             tokio::select! {
-                result = tick(&state, jiff::Timestamp::now()) => {
-                    if let Err(err) = result {
+                result = super::guarded("update_check", tick(&state, jiff::Timestamp::now())) => {
+                    if let Some(Err(err)) = result {
                         tracing::warn!(error = %format!("{err:#}"), "update check: failed");
                     }
                 }

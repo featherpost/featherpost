@@ -67,6 +67,15 @@ impl ApiError {
         )
     }
 
+    /// Another upload holds the app-wide upload slot (503).
+    pub fn upload_busy() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "upload_busy",
+            "Another upload is in progress. Try again in a moment.",
+        )
+    }
+
     pub fn too_large() -> Self {
         Self::new(
             StatusCode::PAYLOAD_TOO_LARGE,

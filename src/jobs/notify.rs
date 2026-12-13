@@ -44,8 +44,8 @@ pub fn spawn<S: NotifySource + Send + Sync + 'static>(
                 }
             }
             tokio::select! {
-                result = deliver_due(&state, jiff::Timestamp::now()) => {
-                    if let Err(err) = result {
+                result = super::guarded("notify", deliver_due(&state, jiff::Timestamp::now())) => {
+                    if let Some(Err(err)) = result {
                         tracing::warn!(error = %format!("{err:#}"), "notifications: delivery failed");
                     }
                 }

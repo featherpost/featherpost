@@ -102,6 +102,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - Docker: SQLite's temporary files go to `/data/tmp` (`SQLITE_TMPDIR`), and the compose files cap the in-memory `/tmp` at 16m, so a backup's VACUUM of a large database no longer counts against the 256m memory limit.
 - HTML post uploads are streamed to `DATA_DIR/tmp/upload/` and unpacked from there instead of being held whole in memory; a theme check holds the image work slot, so neither adds to an image decode's peak in a 256 MiB container.
 - README: an "Upgrade and roll back" section; the compose files and `.env.example` pin `FEATHERPOST_VERSION=0.3` instead of `latest`.
+- Uploads wait at most 30 s for the app-wide upload slot, then answer 503 (API: `upload_busy`); an upload body that sends nothing for 60 s is dropped, so a slow or stalled client no longer holds every other upload.
+- Admin pages and autosave keep working during a long write (a backup snapshot, an import, a vacuum): the session is checked on the read pool, and its idle timer is reset at most every 5 minutes, skipped when the database is busy.
+- Backups need room for the snapshot and its sealed copy to start, and check again before each pack, stopping with `disk_full` instead of filling the disk.
+- A failing upgrade that restarts again and again writes its `pre-migrate` copy once; start-up stops if there is no room for it, and only the three newest copies are kept.
+- A panic in one turn of a background job (scheduler, maintenance, media, notifications, storage, update check, cleanup) no longer ends that job for good.
+- New admin notices for what was only logged: a failed weekly database check (critical, also by email and Telegram), an uploaded theme failing on a real page, and an alert that could not be sent after every attempt.
 
 ### Security
 - Permissions are checked in two layers: every service checks the acting user (role and ownership) and answers `404` for anything that user may not see or do, and the administrator-only screens are also refused by a route layer before the request body is read, so a refused upload never holds the upload slot. Refusals are `404`, never `403`, except an author's HTML import, which is refused with a `422` message saying why. A test walks every admin and API route as each role.

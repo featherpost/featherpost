@@ -70,6 +70,27 @@ pub async fn insert(
     Ok(id)
 }
 
+/// Whether a notification of `kind` whose param `name` is `value` was
+/// recorded at or after `since`.
+pub async fn raised_since(
+    db: impl SqliteExecutor<'_>,
+    kind: &str,
+    name: &str,
+    value: &str,
+    since: &str,
+) -> anyhow::Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM notifications WHERE kind = ? \
+         AND json_extract(params, '$.' || ?) = ? AND created_at >= ?)",
+    )
+    .bind(kind)
+    .bind(name)
+    .bind(value)
+    .bind(since)
+    .fetch_one(db)
+    .await?)
+}
+
 /// Queue one delivery of a notification on `channel` (`email`, `telegram`).
 pub async fn insert_delivery(
     db: impl SqliteExecutor<'_>,

@@ -10,6 +10,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
 use crate::db::Db;
 use crate::services;
+use crate::services::notifications::{self, NotifyParts, NotifySource};
 
 /// Time between runs.
 const PERIOD: Duration = Duration::from_secs(3600);
@@ -172,11 +173,29 @@ pub async fn run(
     report
 }
 
+/// Tell the administrators what a run found that needs a person: a failed
+/// database check raises a critical notice, sent by email and Telegram
+/// too, since a damaged database only gets worse while the blog runs.
+pub async fn alert(parts: &NotifyParts<'_>, report: &Report) -> anyhow::Result<()> {
+    if report.integrity_ok == Some(false) {
+        notifications::raise_system(
+            parts,
+            notifications::INTEGRITY_KIND,
+            notifications::Severity::Critical,
+            &serde_json::json!({}),
+            true,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Run hourly, the first time 60 s after start, until `shutdown` turns true
 /// (or its sender is dropped).
-pub fn spawn(
+pub fn spawn<S: NotifySource + Send + Sync + 'static>(
     db: Db,
     dirs: DataDirs,
+    notify: S,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -186,7 +205,13 @@ pub fn spawn(
         loop {
             tokio::select! {
                 _ = timer.tick() => {
-                    run(&db, &dirs, jiff::Timestamp::now(), &mut schedule).await;
+                    let turn = async {
+                        let report = run(&db, &dirs, jiff::Timestamp::now(), &mut schedule).await;
+                        alert(&notify.notify_parts(), &report).await
+                    };
+                    if let Some(Err(err)) = super::guarded("maintenance", turn).await {
+                        tracing::error!(error = %format!("{err:#}"), "maintenance: the alert failed");
+                    }
                 }
                 changed = shutdown.changed() => {
                     if changed.is_err() || *shutdown.borrow() { break; }

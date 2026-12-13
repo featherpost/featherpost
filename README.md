@@ -212,7 +212,7 @@ docker compose up -d
 docker compose logs -f featherpost     # wait for "listening"; Ctrl-C to stop following
 ```
 
-When the new version changes the database, it first saves a copy of the old one as `backups/pre-migrate-<from>-to-<to>-<time>.db` in the data folder. An older image cannot open a database a newer one has changed: it stops with "database migration failed". To go back, use that copy.
+When the new version changes the database, it first saves a copy of the old one as `backups/pre-migrate-<from>-to-<to>-<time>.db` in the data folder (once per upgrade, even when a failing upgrade restarts again and again; the three newest copies are kept, and the upgrade stops if the disk has no room for the copy). An older image cannot open a database a newer one has changed: it stops with "database migration failed". To go back, use that copy.
 
 **Roll back** (changes made since the upgrade are lost; files added since stay on disk and are harmless):
 

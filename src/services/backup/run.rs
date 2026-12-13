@@ -423,10 +423,11 @@ async fn steps(
     // 1. Preconditions.
     let passphrase = passphrase(cfg)?;
     let encrypted = passphrase.is_some();
+    // The snapshot's peak: the copy and its sealed file side by side (the
+    // sealed one is gzipped, so at most as large). Each pack is checked
+    // again before it is built, once the snapshot is on disk.
     let db_size = std::fs::metadata(&cfg.database_path)?.len();
-    if free_bytes(&cfg.data_dir)? < db_size.saturating_add(DISK_MARGIN) {
-        return Err(BackupError::DiskFull);
-    }
+    need_room(&cfg.data_dir, db_size.saturating_mul(2))?;
 
     // 2. Chain: a new one when the destination, the place there (another
     // Drive folder, S3 bucket, prefix or endpoint) or the key changed since
@@ -526,6 +527,16 @@ async fn steps(
     while !todo.is_empty() {
         n += 1;
         let zip = work.join(format!("pack-{n}.zip"));
+        // The zip, plus its sealed copy until the zip is removed.
+        let pack = pack_bytes(&todo, PACK_LIMIT);
+        need_room(
+            &cfg.data_dir,
+            if encrypted {
+                pack.saturating_mul(2)
+            } else {
+                pack
+            },
+        )?;
         let (data_dir, work_dir, dst) = (cfg.data_dir.clone(), work.to_path_buf(), zip.clone());
         let built =
             file_work(move || build_pack(&data_dir, &work_dir, &dst, todo, PACK_LIMIT)).await?;
@@ -752,6 +763,29 @@ pub(super) fn passphrase(cfg: &crate::config::Config) -> Result<Option<String>, 
 }
 
 /// Free bytes on the data disk (a test may set them).
+/// [`BackupError::DiskFull`] unless the data disk has `bytes` free and
+/// [`DISK_MARGIN`] more, so a run never fills the disk the blog writes to.
+pub(super) fn need_room(data_dir: &Path, bytes: u64) -> Result<(), BackupError> {
+    if free_bytes(data_dir)? < bytes.saturating_add(DISK_MARGIN) {
+        return Err(BackupError::DiskFull);
+    }
+    Ok(())
+}
+
+/// The bytes of files the next pack takes from the head of `todo`, the way
+/// [`build_pack`] picks them: files until `limit` is reached, the last one
+/// whole (zip headers are small next to [`DISK_MARGIN`]).
+pub(super) fn pack_bytes(todo: &[WalkedFile], limit: u64) -> u64 {
+    let mut total: u64 = 0;
+    for file in todo {
+        if total >= limit {
+            break;
+        }
+        total = total.saturating_add(file.size);
+    }
+    total
+}
+
 pub(super) fn free_bytes(data_dir: &Path) -> Result<u64, BackupError> {
     #[cfg(test)]
     if let Some(free) = tests::FAKE_FREE.with(std::cell::Cell::get) {
@@ -1379,7 +1413,7 @@ pub(super) mod tests {
         let f = Fixture::new().await;
         base_files(&f);
         let db_size = std::fs::metadata(&f.state.cfg.database_path).unwrap().len();
-        FAKE_FREE.with(|c| c.set(Some(db_size + DISK_MARGIN - 1)));
+        FAKE_FREE.with(|c| c.set(Some(2 * db_size + DISK_MARGIN - 1)));
         let outcome = f.run(RunKind::Manual, 0).await;
         FAKE_FREE.with(|c| c.set(None));
         let RunOutcome::Failed { code, .. } = outcome else {
@@ -1393,6 +1427,39 @@ pub(super) mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(row.error.as_deref(), Some("disk_full"));
+    }
+
+    #[tokio::test]
+    async fn run_stops_before_a_pack_without_room() {
+        // Room for the snapshot, then the disk fills before the files are
+        // packed: nothing is built or sent, and the working folder is gone.
+        let f = Fixture::new().await;
+        base_files(&f);
+        AFTER_WALK.set(Some(Box::new(|| {
+            FAKE_FREE.with(|c| c.set(Some(DISK_MARGIN)));
+        })));
+        let outcome = f.run(RunKind::Manual, 0).await;
+        FAKE_FREE.with(|c| c.set(None));
+        let RunOutcome::Failed { code, .. } = outcome else {
+            panic!("expected a failure, got {outcome:?}");
+        };
+        assert_eq!(code, "disk_full");
+        assert!(f.objects("pack").await.is_empty());
+        assert!(f.objects("snapshot").await.is_empty());
+        assert!(tmp_backup_empty(&f));
+    }
+
+    #[test]
+    fn pack_bytes_follows_the_pack_limit() {
+        let file = |size| WalkedFile {
+            path: "media/a.png".into(),
+            size,
+            mtime_ns: 0,
+        };
+        assert_eq!(pack_bytes(&[], 10), 0);
+        assert_eq!(pack_bytes(&[file(4), file(4), file(4)], 10), 12);
+        assert_eq!(pack_bytes(&[file(4), file(7), file(4)], 10), 11);
+        assert_eq!(pack_bytes(&[file(30), file(4)], 10), 30);
     }
 
     #[tokio::test]

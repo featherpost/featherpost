@@ -89,7 +89,10 @@ fn source_and_action(kind: &str) -> (&'static str, &'static str) {
     match kind {
         "disk.level" | "cleanup.finished" => ("notif.source_storage", "notif.action_storage"),
         "post.scheduled_published" => ("notif.source_schedule", "notif.action_post"),
-        "theme.installed" => ("notif.source_theme", "notif.action_theme"),
+        "theme.installed" | notifications::THEME_FAILED_KIND => {
+            ("notif.source_theme", "notif.action_theme")
+        }
+        notifications::DELIVERY_FAILED_KIND => ("notif.source_system", "notif.action_alerts"),
         kind if kind.starts_with("backup.") => ("notif.source_backup", "notif.action_backup"),
         _ => ("notif.source_system", "notif.action_update"),
     }

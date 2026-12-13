@@ -129,14 +129,30 @@ pub async fn purge_expired_sessions(db: &Db, now: jiff::Timestamp) -> Result<u64
     Ok(repo::sessions::delete_expired(&db.write, &crate::db::timestamp(now)).await?)
 }
 
+/// How long a request waits for the write connection to reset its
+/// session's idle timer before it goes on without.
+const TOUCH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// The signed-in user of a session cookie value, if the session is valid.
-/// Resets the session's idle timer.
+/// Resets the session's idle timer when it is due (every 5 minutes).
+///
+/// The check reads only; the write connection is asked for only when the
+/// reset is due, and for at most [`TOUCH_WAIT`]. During a long write (a
+/// backup's snapshot, an import, a vacuum) the admin keeps working: the
+/// reset is skipped and done by a later request, well within the 7 days.
 pub async fn current_user(db: &Db, token: &str) -> Result<Option<User>, ServiceError> {
-    let user = peek_user(db, token).await?;
-    if user.is_some() {
-        repo::sessions::touch(&db.write, &tokens::sha256_hex(token)).await?;
+    let id_hash = tokens::sha256_hex(token);
+    let Some((user_id, due)) = repo::sessions::find_valid_due(&db.read, &id_hash).await? else {
+        return Ok(None);
+    };
+    if due {
+        match tokio::time::timeout(TOUCH_WAIT, repo::sessions::touch(&db.write, &id_hash)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => tracing::warn!(error = %format!("{err:#}"), "session not touched"),
+            Err(_) => tracing::debug!("session not touched: the database is busy writing"),
+        }
     }
-    Ok(user)
+    user_of(db, user_id).await
 }
 
 /// Like [`current_user`] but read-only: the idle timer stays as it is. For
@@ -146,6 +162,11 @@ pub async fn peek_user(db: &Db, token: &str) -> Result<Option<User>, ServiceErro
     let Some(user_id) = repo::sessions::find_valid(&db.read, &id_hash).await? else {
         return Ok(None);
     };
+    user_of(db, user_id).await
+}
+
+/// The account of a valid session, unless it is disabled.
+async fn user_of(db: &Db, user_id: i64) -> Result<Option<User>, ServiceError> {
     Ok(repo::users::find_by_id(&db.read, user_id)
         .await?
         .filter(|u| u.disabled_at.is_none()))

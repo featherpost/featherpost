@@ -22,7 +22,7 @@ On shutdown the app runs `PRAGMA wal_checkpoint(TRUNCATE)` and closes both pools
 - Files in `migrations/`, named `NNNN_description.sql` (four digits, increasing), embedded at compile time with `sqlx::migrate!`.
 - Applied automatically at startup and by `fpost migrate`.
 - **Released migrations are never edited.** Fix mistakes with a new migration.
-- Migrations only move forward; there are no down migrations. Instead, before applying pending migrations to an existing database, the app writes a consistent copy with `VACUUM INTO` to `$DATA_DIR/backups/pre-migrate-<applied>-to-<known>-<unix-time>.db`.
+- Migrations only move forward; there are no down migrations. Instead, before applying pending migrations to an existing database, the app writes a consistent copy with `VACUUM INTO` to `$DATA_DIR/backups/pre-migrate-<applied>-to-<known>-<unix-time>.db` (written as `.partial`, then renamed). A copy for the same `<applied>-to-<known>` is written once, so a failing migration in a restart loop does not fill the disk; start-up stops if the disk lacks the database size plus 64 MiB; after a new copy only the three newest are kept, and a leftover `.partial` is removed.
 - CI runs an upgrade test (`tests/upgrade.rs`): every database in `tests/fixtures/upgrade/`, one per release, is copied, migrated to the current version and checked (content renders, counts match); the fixture file itself must stay byte for byte unchanged. Each release adds its fixture with `cargo run --example upgrade_fixture`; existing fixtures are never edited (see the README there).
 
 ## 3. Naming and style rules
@@ -158,7 +158,7 @@ ALTER TABLE posts ADD COLUMN cover_media_id INTEGER REFERENCES media(id) ON DELE
 -- Telegram deliveries, storage cleanup runs, and the recompression mark.
 CREATE TABLE notifications (
     id         INTEGER PRIMARY KEY,
-    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available, backup.failed, backup.check_ok, backup.check_failed, backup.stale, backup.unconfigured
+    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available, backup.failed, backup.check_ok, backup.check_failed, backup.stale, backup.unconfigured, account.google_linked, db.integrity_failed, theme.render_failed, alerts.delivery_failed
     severity   TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
     params     TEXT NOT NULL DEFAULT '{}',   -- JSON for the catalog strings and the link
     read_at    TEXT,
