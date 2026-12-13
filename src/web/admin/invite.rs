@@ -154,7 +154,7 @@ async fn render(
         View::Dead => context! { dead => true },
         // The service found the link by this token, so it has the token's
         // shape; checked again here because it goes into markup unescaped.
-        View::Form { ref token, .. } if !crate::security::tokens::is_token(token) => {
+        View::Form { token, .. } if !crate::security::tokens::is_token(token) => {
             context! { dead => true }
         }
         View::Locked(minutes) => context! { locked_minutes => minutes },
