@@ -124,6 +124,25 @@ pub(crate) async fn start_session(
     Ok(NewSession { token, user_id })
 }
 
+/// How long sign-in failures stay in the audit log: they are most of its
+/// rows (one per wrong password) and only matter for recent attacks.
+pub const AUDIT_FAILED_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 90);
+
+/// How long every other audit row stays.
+pub const AUDIT_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 730);
+
+/// Delete sign-in failures older than [`AUDIT_FAILED_KEEP`] and other
+/// audit rows older than [`AUDIT_KEEP`]; returns how many.
+pub async fn purge_old_audit(db: &Db, now: jiff::Timestamp) -> Result<u64, ServiceError> {
+    Ok(repo::audit::delete_old(
+        &db.write,
+        "auth.login_failed",
+        &crate::db::timestamp(now - AUDIT_FAILED_KEEP),
+        &crate::db::timestamp(now - AUDIT_KEEP),
+    )
+    .await?)
+}
+
 /// Delete the sessions that are expired or idle at `now`; returns how many.
 pub async fn purge_expired_sessions(db: &Db, now: jiff::Timestamp) -> Result<u64, ServiceError> {
     Ok(repo::sessions::delete_expired(&db.write, &crate::db::timestamp(now)).await?)

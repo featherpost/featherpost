@@ -99,10 +99,10 @@ async fn maintenance_step_failure_does_not_stop_the_run() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
     let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
-    // The session, notification, account-link and backup-run purges,
-    // checkpoint and optimize need the write pool; the integrity check
-    // reads, so it still ran.
-    assert_eq!(report.failures, 6, "{report:?}");
+    // The session, notification, account-link, backup-run and audit
+    // purges, checkpoint and optimize need the write pool; the integrity
+    // check reads, so it still ran.
+    assert_eq!(report.failures, 7, "{report:?}");
     assert!(report.integrity_ok.is_some());
 }
 
@@ -230,5 +230,40 @@ async fn a_damaged_database_raises_a_critical_notice() {
     assert_eq!(
         kinds().await,
         [("db.integrity_failed".to_string(), "critical".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn old_audit_rows_are_removed_daily() {
+    let app = app_with(&[]).await;
+    let at = |days: i64| {
+        featherpost::db::timestamp(base() - jiff::SignedDuration::from_hours(24 * days))
+    };
+    for (action, days) in [
+        ("auth.login_failed", 10),
+        ("auth.login_failed", 100),
+        ("user.invited", 100),
+        ("user.invited", 800),
+    ] {
+        sqlx::query("INSERT INTO audit_log (action, created_at) VALUES (?, ?)")
+            .bind(action)
+            .bind(at(days))
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+    }
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
+    assert_eq!(report.audit_removed, 2, "{report:?}");
+    let left: Vec<(String, String)> =
+        sqlx::query_as("SELECT action, created_at FROM audit_log ORDER BY created_at DESC")
+            .fetch_all(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(
+        left,
+        [
+            ("auth.login_failed".to_string(), at(10)),
+            ("user.invited".to_string(), at(100))
+        ]
     );
 }
