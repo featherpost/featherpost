@@ -238,6 +238,7 @@ The server makes outbound requests only for: Google OIDC (sign-in and invites), 
 ### 4.15 Supply chain
 
 - `cargo-deny` checks licences, advisories (RustSec) and banned crates in CI (impl.).
+- Known and accepted: `basic-toml` is unmaintained (RUSTSEC-2026-0374). It comes only through `age`'s build-time translation macros (`i18n-embed-fl`), parses the TOML files inside the `age` crate at compile time and never runs in the server; it goes when `age` drops it.
 - Dependabot updates Cargo, GitHub Actions and Docker base images monthly, one grouped PR each (impl.); cargo-deny also runs weekly on `main` for new advisories.
 - The Rust toolchain is pinned ([decision 16](decisions.md)); `Cargo.lock` is committed.
 - Admin JavaScript dependencies are installed with a lockfile (`npm ci`) in CI and Docker only; the runtime image has no Node.
