@@ -24,11 +24,12 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 ## 3. Health
 
 ### `GET /healthz` (impl.)
-Checks that the database answers.
+Checks that the database answers and that the data disk takes a write (a 2-byte file in `DATA_DIR/tmp/`, removed at once), so a full or read-only disk shows as unhealthy. The version is given on the admin host (and the one host of `single` and `local` mode) only.
 
 ```json
 200 {"status": "ok", "version": "0.3.0"}
-503 {"status": "error", "version": "0.3.0"}
+503 {"status": "error", "reason": "database" | "disk", "version": "0.3.0"}
+200 {"status": "ok"}   (public and pages hosts)
 ```
 
 ## 4. Public routes

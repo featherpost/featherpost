@@ -346,3 +346,29 @@ async fn every_answer_names_its_request() {
     }
     assert_ne!(a, b);
 }
+
+#[tokio::test]
+async fn healthz_tells_the_version_only_on_the_admin_host() {
+    let app = split_app().await;
+    let (_, _, admin) = get(&app, "admin.example.com", "/healthz").await;
+    assert!(admin.contains(env!("CARGO_PKG_VERSION")), "{admin}");
+    let (_, _, public) = get(&app, "blog.example.com", "/healthz").await;
+    assert_eq!(public, r#"{"status":"ok"}"#);
+}
+
+#[tokio::test]
+async fn healthz_fails_when_the_data_disk_takes_no_write() {
+    let app = split_app().await;
+    let tmp = common::data_dir(&app).join("tmp");
+    let _ = std::fs::remove_dir_all(&tmp);
+    // A file where the folder should be: nothing can be written there.
+    std::fs::write(&tmp, b"").unwrap();
+    let (status, _, body) = get(&app, "admin.example.com", "/healthz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains(r#""reason":"disk""#), "{body}");
+    std::fs::remove_file(&tmp).unwrap();
+    assert_eq!(
+        get(&app, "admin.example.com", "/healthz").await.0,
+        StatusCode::OK
+    );
+}
