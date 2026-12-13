@@ -171,6 +171,17 @@ start_server local
 check local localhost / 200
 check local localhost /admin/login 200
 check local localhost /healthz 200
+# An image must carry the real editor bundle, never the stub a build
+# without Node embeds (a binary built locally may have the stub).
+if [ "$TARGET" = "--image" ]; then
+    for asset in admin.js editor.js editor.css import.js; do
+        body=$(curl -fsS -H 'Host: localhost' "http://127.0.0.1:$PORT/admin/assets/$asset") ||
+            fail_with_logs "local" "cannot fetch /admin/assets/$asset"
+        if [ "${#body}" -lt 1000 ] || printf '%s' "$body" | grep -q 'bundle not built'; then
+            fail_with_logs "local" "/admin/assets/$asset is the stub, not the built bundle"
+        fi
+    done
+fi
 stop_server
 
 echo "all deployment modes OK"

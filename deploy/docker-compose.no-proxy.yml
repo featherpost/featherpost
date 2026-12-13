@@ -9,7 +9,15 @@
 #   - forward PAGES_HOST (split) or /p/ (single) to the app like the other routes: the app
 #     serves HTML posts itself, with their isolation headers (no static serving for pages);
 #   - forward /media/ to the app like the rest: it serves stored images with their headers
-#     (no static file serving from $DATA_PATH).
+#     (no static file serving from $DATA_PATH);
+#   - accept request bodies up to 110 MB and stream them, with time to send them: an HTML
+#     post can be a 100 MiB zip, an import a folder of images. Nginx (its default is 1m):
+#       client_max_body_size 110m;
+#       proxy_request_buffering off;
+#       proxy_read_timeout 300s;
+#       proxy_send_timeout 300s;
+#     Cloudflare's free plan (its proxy and Tunnel alike) stops bodies at 100 MB: keep HTML
+#     post zips under that, or set the admin host's DNS record to "DNS only".
 
 services:
   featherpost:

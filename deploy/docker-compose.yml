@@ -41,7 +41,12 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    env_file: .env
+    # Only what the Caddyfiles read, from .env: never the app's secrets.
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:-}
+      PUBLIC_HOST: ${PUBLIC_HOST:-}
+      ADMIN_HOST: ${ADMIN_HOST:-}
+      PAGES_HOST: ${PAGES_HOST:-}
     ports:
       - "80:80"
       - "443:443"

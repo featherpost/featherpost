@@ -690,4 +690,23 @@ mod tests {
         .collect();
         assert!(plan.iter().any(|d| d.contains("media_pending")), "{plan:?}");
     }
+
+    #[tokio::test]
+    async fn cover_lookups_read_the_cover_index() {
+        let (_dir, db) = test_db().await;
+        use sqlx::Row;
+        for condition in [USED, TRASHED_ONLY] {
+            let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "EXPLAIN QUERY PLAN SELECT m.id FROM media m WHERE {condition}"
+            )))
+            .fetch_all(&db.read)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get::<String, _>("detail"))
+            .collect();
+            assert!(plan.iter().any(|d| d.contains("posts_cover")), "{plan:?}");
+            assert!(!plan.iter().any(|d| d == "SCAN p"), "{plan:?}");
+        }
+    }
 }

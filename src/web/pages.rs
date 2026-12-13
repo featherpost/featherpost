@@ -50,8 +50,10 @@ const SANDBOX: &str = "sandbox allow-scripts allow-popups allow-forms";
 /// the theme library).
 pub(crate) use fp_theme::csp::SANDBOX_CSP;
 
-/// A published current version never changes: a new upload is a new `v{n}`.
-const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// A version's files never change (a new upload is a new `v{n}`), but the
+/// post can be unpublished, trashed or purged, or roll back to another
+/// version: browsers and CDNs keep a file at most 5 minutes after that.
+const PUBLISHED: &str = "public, max-age=300";
 
 /// The path prefix of the pages routes: none on the pages host (`split`),
 /// `/p` on the one host otherwise.
@@ -213,7 +215,7 @@ async fn public(state: &AppState, post_id: &str, version: &str, path: &str) -> R
         return not_found();
     };
     match html_posts::public_version(&state.db, post_id, version).await {
-        Ok(Some(found)) => serve(state, &found, path, IMMUTABLE).await,
+        Ok(Some(found)) => serve(state, &found, path, PUBLISHED).await,
         Ok(None) => not_found(),
         Err(err) => AppError::from(err).into_response(),
     }

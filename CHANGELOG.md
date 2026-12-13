@@ -108,6 +108,11 @@ All notable changes to this project are documented here. The format follows [Kee
 - A failing upgrade that restarts again and again writes its `pre-migrate` copy once; start-up stops if there is no room for it, and only the three newest copies are kept.
 - A panic in one turn of a background job (scheduler, maintenance, media, notifications, storage, update check, cleanup) no longer ends that job for good.
 - New admin notices for what was only logged: a failed weekly database check (critical, also by email and Telegram), an uploaded theme failing on a real page, and an alert that could not be sent after every attempt.
+- The files of a published HTML post are cached for 5 minutes instead of a year, so an unpublished, trashed or rolled-back post leaves browser and CDN caches quickly.
+- An index on `posts.cover_media_id` (migration `0016_posts_cover_index.sql`) for the library's checks and the storage monitor.
+- Start-up warns when `DEPLOY_MODE=local` (the image's default) listens on every address.
+- `deploy/docker-compose.no-proxy.yml` lists the body size and timeouts a proxy needs for uploads (Nginx accepts 1 MB by default).
+- Releases: the tag must match `Cargo.toml`, every Rust check runs on the tagged commit, each architecture's image is smoke-tested before it is pushed, and a build without the editor bundle stops instead of shipping a stub. CI also runs on `main` and watches `web/schema.json` and `web/src/editor.css`, which Rust tests read.
 
 ### Security
 - Permissions are checked in two layers: every service checks the acting user (role and ownership) and answers `404` for anything that user may not see or do, and the administrator-only screens are also refused by a route layer before the request body is read, so a refused upload never holds the upload slot. Refusals are `404`, never `403`, except an author's HTML import, which is refused with a `422` message saying why. A test walks every admin and API route as each role.
@@ -119,6 +124,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Image decoding has a budget: only one image is decoded at a time in the whole app, pictures over 40 megapixels (or a smaller one whose pixels would take more than 180 MiB, such as a 40 megapixel PNG with transparency; every 40 megapixel photo fits, landscape or portrait up to 9:16) get no smaller sizes, so making the sizes of a large photo stays inside a 256 MiB container. The 180 MiB can be changed with the new `MEDIA_DECODE_BUDGET_MIB` setting (64 to 4096; about 300 for a 512 MiB container); the 40 megapixel limit stays. An image upload (library, editor or import, including the import's check of each image) now waits while a large image's sizes are being made, usually a few seconds, instead of running at the same time; after 30 seconds it asks to try again in a moment (the API answers `503` with the code `image_busy`).
 - Linking or unlinking a Google account in Settings › Account asks for the current password (limited per account like the password form), and each new link raises a warning notice for administrators and for the account. A Google link signs in without the password and survives a password change or reset, so a borrowed session could otherwise keep a way back in.
 - Themes: a page is at most 4 MiB, and uploaded themes render on blocking threads, two pages at a time; a page that waits more than 2 s or renders for more than 5 s gets the built-in theme. Fuel alone counted instructions, not their work, so a hostile theme could stall every worker through uncached 404 pages.
+- The Caddy container gets only the four values its Caddyfile reads instead of the whole `.env` (session secret, SMTP, Google and S3 keys, backup passphrase).
 
 ## [0.1.0] - UNRELEASED-DATE
 

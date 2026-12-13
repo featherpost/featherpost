@@ -1,4 +1,5 @@
-//! The JSON API. Every endpoint lives under `/api/v1/` (docs/api.md §6).
+//! The JSON API. Every endpoint lives under `/api/v1/` (docs/api.md §6),
+//! except the status reads an admin page polls for itself.
 
 use axum::Router;
 use axum::extract::Request;
@@ -14,15 +15,23 @@ use crate::web::middleware::{SameOriginRejected, no_store, require_same_origin};
 pub(crate) mod v1;
 
 /// The API routes, with the same cache and same-origin rules as the admin.
+/// Each version is nested with its own layers, so a later `/api/v2` gets
+/// its own `API-Version` and error shape without changing v1's.
 pub fn routes(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .nest("/api/v1", v1::routes(state))
+    Router::new().nest("/api/v1", versioned(v1::routes(state), "1"))
+}
+
+/// The layers of one API version: no caching, same origin only (its
+/// rejection in that version's JSON) and `API-Version` on every answer,
+/// errors and unknown paths under the version included.
+fn versioned(router: Router<AppState>, version: &'static str) -> Router<AppState> {
+    router
         .layer(from_fn(no_store))
         .layer(from_fn(require_same_origin))
         .layer(from_fn(json_forbidden))
         .layer(SetResponseHeaderLayer::overriding(
             HeaderName::from_static("api-version"),
-            HeaderValue::from_static("1"),
+            HeaderValue::from_static(version),
         ))
 }
 

@@ -540,6 +540,19 @@ pub fn normalize_host(host: &str) -> String {
     without_port.trim_end_matches('.').to_string()
 }
 
+impl Config {
+    /// A warning for start-up when the app runs in `local` mode (the
+    /// image's default) on an address other machines can reach: local mode
+    /// has no HTTPS-only cookies and no separate origin for HTML posts, so
+    /// it is meant for one's own machine, not for a server.
+    pub fn exposure_warning(&self) -> Option<&'static str> {
+        (self.mode == DeployMode::Local && !self.bind_addr.ip().is_loopback()).then_some(
+            "DEPLOY_MODE is local (the image's default) and the app listens on every address: \
+             fine for trying it on your own machine; on a server set DEPLOY_MODE=split or single",
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -561,6 +574,17 @@ mod tests {
         ("ADMIN_HOST", "admin.example.com"),
         ("PAGES_HOST", "pages.example.com"),
     ];
+
+    #[test]
+    fn local_mode_on_every_address_is_warned() {
+        let warned = |vars: &[(&str, &str)]| cfg(vars).unwrap().exposure_warning().is_some();
+        assert!(warned(&[("BIND_ADDR", "0.0.0.0:3000")]));
+        assert!(!warned(&[("BIND_ADDR", "127.0.0.1:3000")]));
+        let mut split = SPLIT.to_vec();
+        split.push(("SESSION_SECRET", SECRET));
+        split.push(("BIND_ADDR", "0.0.0.0:3000"));
+        assert!(!warned(&split));
+    }
 
     fn split() -> Config {
         let mut vars = SPLIT.to_vec();

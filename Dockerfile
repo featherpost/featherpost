@@ -24,7 +24,8 @@ COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --recipe-path recipe.json -p featherpost
 COPY . .
 COPY --from=web /web/dist web/dist
-RUN cargo build --release --locked -p featherpost --bin fpost \
+# The real editor bundle or no image: never the stub of a build without Node.
+RUN FPOST_REQUIRE_WEB_BUNDLE=1 cargo build --release --locked -p featherpost --bin fpost \
     && mkdir -p /out/data/tmp \
     && cp target/release/fpost /out/fpost
 
