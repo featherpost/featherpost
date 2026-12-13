@@ -47,7 +47,7 @@ Mở link đó trên domain admin (chạy trên máy: `http://localhost:3000/adm
 
 ### Thêm người cùng viết
 
-Quản trị viên mời người khác ở mục **Thành viên** trong admin: nhập địa chỉ email, chọn vai trò, và nhận một link dùng một lần, còn hạn 48 giờ. Link chỉ dùng được với tài khoản Google có đúng địa chỉ email đã xác nhận đó: người được mời mở link, chọn "Tiếp tục với Google", rồi đặt tên hiển thị, tên đăng nhập và mật khẩu (mật khẩu dùng khi không đăng nhập được bằng Google). Người khác mở link thì không nhận được gì. Mời người cần có client Google nêu ở [Google sign-in and Drive](README.md#google-sign-in-and-drive). Có ba vai trò:
+Quản trị viên mời người khác ở mục **Thành viên** trong admin: nhập địa chỉ email, chọn vai trò, và nhận một link dùng một lần, còn hạn 48 giờ. Link chỉ dùng được với tài khoản Google có đúng địa chỉ email đã xác nhận đó: người được mời mở link, chọn "Tiếp tục với Google", rồi đặt tên hiển thị, tên đăng nhập và mật khẩu (mật khẩu dùng khi không đăng nhập được bằng Google). Người khác mở link thì không nhận được gì. Mời người cần có client Google nêu ở [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Có ba vai trò:
 
 | Vai trò | Làm được gì |
 |---------|-------------|
@@ -103,13 +103,25 @@ Trước khi áp dụng migration cho một database đã có, Featherpost lưu 
 
 `fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`.
 
+## Đăng nhập Google và Drive
+
+**Client OAuth của Google.** Đăng nhập bằng Google (và vì thế cả việc mời người) và nơi sao lưu Google Drive dùng chung một client. Bạn tự tạo client này, mất khoảng năm phút và không tốn phí. Chỉ cần bật Drive API nếu bạn sao lưu lên Drive:
+
+1. Trong [Google Cloud console](https://console.cloud.google.com/), tạo một project. Nếu sẽ sao lưu lên Drive, bật **Google Drive API** cho project đó.
+2. Cấu hình màn hình đồng ý OAuth (user type External) bằng tài khoản sở hữu Drive. Đăng nhập chỉ xin quyền `openid email profile`.
+3. **Xuất bản ứng dụng: đặt trạng thái "In production".** Nếu để ở "Testing", Google thu hồi quyền truy cập Drive sau 7 ngày nên sao lưu bắt đầu lỗi (admin sẽ hiện cảnh báo), và chỉ những test user trong danh sách mới đăng nhập được.
+4. Tạo credentials: OAuth client ID, loại **Web application**. Thêm các authorized redirect URI `https://<ADMIN_HOST của bạn>/admin/auth/google/callback` (đăng nhập và lời mời), `https://<ADMIN_HOST của bạn>/admin/settings/backup/drive/callback` (Drive) và `http://localhost` (dùng cho `fpost restore` trên máy mới). Ở chế độ `single`, `<ADMIN_HOST của bạn>` là host công khai duy nhất.
+5. Đặt client ID và secret vào `.env` dưới tên `GOOGLE_CLIENT_ID` và `GOOGLE_CLIENT_SECRET`, khởi động lại, rồi kết nối Drive trong Cài đặt › Backup nếu dùng. Với `DEPLOY_MODE=local`, đăng nhập Google và kết nối Drive chỉ chạy khi mở admin bằng host loopback (`localhost`, `127.0.0.1` hoặc `[::1]`; bản thân Google chỉ chấp nhận redirect `http` về `localhost` và `127.0.0.1`). Ngoài trường hợp đó, cần một `ADMIN_HOST` chạy `https`.
+
+Refresh token của Drive được lưu trong `DATA_DIR/secrets/drive.json` (chỉ ứng dụng đọc được), không nằm trong cơ sở dữ liệu.
+
 ## Sao lưu và chuyển máy chủ
 
 Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đặt › Backup; đặt `BACKUP_PASSPHRASE` để mã hóa. Nút "Tải bản export (.zip)" ở trang Lưu trữ tải về một bản sao đầy đủ của blog (cần nhập lại mật khẩu).
 
 Để chuyển sang máy chủ mới: cài Featherpost với cùng file `.env` và thư mục dữ liệu trống, chép file `.zip` vào thư mục dữ liệu, rồi chạy `docker compose run --rm -it featherpost fpost restore --file /data/<tên file>` trước khi khởi động blog.
 
-Cách tạo client Google (dùng chung cho đăng nhập và Drive, thêm redirect URI `https://<ADMIN_HOST>/admin/auth/google/callback`): [Google sign-in and Drive](README.md#google-sign-in-and-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
+Cách tạo client Google (dùng chung cho đăng nhập và Drive): xem [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 
 ## Bộ công cụ theme
 

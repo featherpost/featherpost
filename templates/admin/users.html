@@ -20,7 +20,7 @@
 </div>
 </div>
 {%- if not google_available %}
-<p class="hint members-invite-hint" id="invite-needs-google">{{ t("members.invite_needs_google") }} <a href="{{ google_guide }}" rel="noopener">{{ t("members.install_guide") }}</a></p>
+<p class="hint members-invite-hint" id="invite-needs-google">{{ t("members.invite_needs_https" if google_unavailable == "https" else "members.invite_needs_google") }} <a href="{{ google_guide }}" rel="noopener">{{ t("members.install_guide") }}</a></p>
 {%- endif %}
 {%- if notice is defined and notice %}
 <p class="notice" role="status">{{ t(notice) }}</p>

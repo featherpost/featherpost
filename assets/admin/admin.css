@@ -3336,10 +3336,12 @@ code.system-note { background: transparent; padding: 0; }
 .role-form { display: flex; align-items: center; gap: 8px; margin: 0; }
 .role-form select {
   min-height: 32px;
-  padding: 0 8px;
+  /* Only the colour: the shorthand would reset the shared arrow. */
+  padding: 0 30px 0 8px;
   border: 1px solid var(--button-border);
   border-radius: 8px;
-  background: var(--surface);
+  background-color: var(--surface);
+  background-position: right 8px center;
   color: var(--text);
   font: inherit;
   font-size: 14px;
@@ -3603,3 +3605,7 @@ body.has-sheet { overflow: hidden; }
 }
 /* The row menu may reach past the last row: the card must not clip it. */
 .members-card { overflow: visible; }
+/* A flex cell stops being a table cell, so its border would follow its own
+   height, not the row's: keep it a cell and line its controls up inline. */
+.members-table .cell-actions { display: table-cell; text-align: right; }
+.members-table .cell-actions > * { display: inline-block; vertical-align: middle; }

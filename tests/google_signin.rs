@@ -1226,3 +1226,36 @@ async fn the_invite_page_explains_when_google_is_not_available() {
     .await;
     assert!(page.2.contains("Tiếp tục với Google"), "{}", page.2);
 }
+
+#[tokio::test]
+async fn the_members_hint_names_the_missing_piece() {
+    // Local mode opened on a host that is not loopback: the client is set,
+    // only https is missing, so the hint must not ask for GOOGLE_CLIENT_ID.
+    let local = local_google_app().await;
+    let admin = account(&local, "boss", "admin").await;
+    let cookie = session_of(&local, &admin).await;
+    let page = get_with(
+        &local,
+        "blog.lan:3000",
+        "/admin/users",
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(page.2.contains("Google cần https"), "{}", page.2);
+    assert!(!page.2.contains("GOOGLE_CLIENT_ID"), "{}", page.2);
+
+    // No client at all: the hint names the setting.
+    let plain = split_app().await;
+    let admin = account(&plain, "boss", "admin").await;
+    let cookie = session_of(&plain, &admin).await;
+    let page = get_with(
+        &plain,
+        ADMIN,
+        "/admin/users",
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert_eq!(page.0, 200, "{}", page.2);
+    assert!(page.2.contains("GOOGLE_CLIENT_ID"), "{}", page.2);
+}

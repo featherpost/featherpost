@@ -260,6 +260,7 @@ async fn members_page_of(
             roles => roles,
             // Invites are accepted only with Google: without it, none is made.
             google_available => super::google::available(state, headers),
+            google_unavailable => super::google::unavailable(state, headers),
             google_guide => GOOGLE_GUIDE_URL,
             ..extra
         },

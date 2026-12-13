@@ -1087,6 +1087,7 @@
 "members.invites_one" = "{n} pending invite"
 "members.invite" = "Invite a member"
 "members.invite_needs_google" = "Google must be set up (GOOGLE_CLIENT_ID) to invite members."
+"members.invite_needs_https" = "Inviting members needs Google sign-in, which needs https. In local mode, open the admin on localhost or 127.0.0.1."
 "members.install_guide" = "See the install guide"
 "members.google_unlink" = "Unlink Google"
 "members.google_linked" = "Google linked: {email}"

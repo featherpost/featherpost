@@ -1087,6 +1087,7 @@
 "members.invites_one" = "{n} lời mời đang chờ"
 "members.invite" = "Mời thành viên"
 "members.invite_needs_google" = "Cần cấu hình Google (GOOGLE_CLIENT_ID) để mời thành viên."
+"members.invite_needs_https" = "Mời thành viên cần đăng nhập Google, mà Google cần https. Ở chế độ local, hãy mở trang quản trị bằng localhost hoặc 127.0.0.1."
 "members.install_guide" = "Xem hướng dẫn cài đặt"
 "members.google_unlink" = "Gỡ liên kết Google"
 "members.google_linked" = "Đã liên kết Google: {email}"

@@ -79,6 +79,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Activating a theme ends a theme preview started before it, so the browser that previewed another theme sees the theme just activated instead of the preview for up to 30 minutes.
 - A zip holding both a file and a folder of the same path (`a` and `a/b`) is refused with a clear message instead of failing with a server error.
 - A purge could remove an image file that an import was storing again at the same moment; the check and the removal now run under the database's write lock.
+- Members: the role picker shows its arrow once (it repeated in dark mode and was missing in light mode), and the row lines run straight across every column.
+- Members: when Google is set up but the admin is opened over plain `http` in local mode, the invite hint says https is missing instead of asking for `GOOGLE_CLIENT_ID`.
 
 ### Security
 - Permissions are checked in two layers: every service checks the acting user (role and ownership) and answers `404` for anything that user may not see or do, and the administrator-only screens are also refused by a route layer before the request body is read, so a refused upload never holds the upload slot. Refusals are `404`, never `403`, except an author's HTML import, which is refused with a `422` message saying why. A test walks every admin and API route as each role.
