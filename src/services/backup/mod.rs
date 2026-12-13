@@ -11,6 +11,7 @@ mod destinations;
 mod due;
 mod error;
 pub mod export;
+mod export_zip;
 mod history;
 pub mod manifest;
 pub mod pack;
