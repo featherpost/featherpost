@@ -168,7 +168,7 @@ pub(super) struct Messages {
     /// The Backup form's error (a catalog key).
     pub(super) backup_error: Option<&'static str>,
     /// The Backup form as typed, after an error.
-    pub(super) backup_values: Option<super::backup::FormValues>,
+    pub(super) backup_values: Option<super::backup_status::FormValues>,
 }
 
 async fn show_index(
@@ -378,7 +378,7 @@ pub(super) async fn render(
     // Only Settings › Backup needs the backup status; elsewhere a failure
     // to read it leaves its line in the phone list empty.
     let backup_context = if may(Perm::BackupManage) {
-        super::backup::section_context(state, headers, locale, messages.backup_values).await
+        super::backup_status::section_context(state, headers, locale, messages.backup_values).await
     } else {
         Ok((Value::from(()), String::new()))
     };
@@ -390,7 +390,7 @@ pub(super) async fn render(
         }
         Err(err) => return Err(err),
     };
-    let backup_message = super::backup::message(
+    let backup_message = super::backup_status::message(
         locale,
         messages.backup_error_code.as_deref(),
         messages.backup_notice_code.as_deref(),

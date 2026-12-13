@@ -21,6 +21,8 @@ use crate::web::middleware::{
 mod assets;
 mod auth;
 mod backup;
+mod backup_history;
+mod backup_status;
 mod blog;
 mod csp;
 pub(crate) mod dashboard;

@@ -60,7 +60,7 @@ async fn show_dashboard(
     };
     let backup = match backup_tile {
         None => None,
-        Some(Ok(tile)) => Some(super::backup::tile_context(
+        Some(Ok(tile)) => Some(super::backup_status::tile_context(
             locale,
             &site.timezone,
             &tile,
@@ -71,7 +71,7 @@ async fn show_dashboard(
             None
         }
     };
-    let backup_message = super::backup::message(locale, None, query.notice.as_deref())
+    let backup_message = super::backup_status::message(locale, None, query.notice.as_deref())
         .map(|(is_error, text)| context! { is_error => is_error, text => text });
     let storage = overview.storage.map(|tile| {
         context! {

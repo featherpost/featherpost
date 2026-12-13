@@ -179,7 +179,7 @@ pub(super) async fn save_backup(
             let key = super::form_error_key(&err).ok_or(err)?;
             let messages = Messages {
                 backup_error: Some(key),
-                backup_values: Some(super::backup::FormValues {
+                backup_values: Some(super::backup_status::FormValues {
                     destination: form.destination,
                     every_hours: form.every_hours,
                     start: form.start,
@@ -264,7 +264,7 @@ pub(super) async fn system_context(
         Status::Failed => context! { kind => "failed" },
         Status::UpToDate { checked_at } => {
             let site = services::settings::site(&state.db).await?;
-            let time = super::backup::local_time(locale, &site.timezone, checked_at);
+            let time = super::backup_status::local_time(locale, &site.timezone, checked_at);
             context! { kind => "latest", time => time }
         }
         Status::Available { version, url } => {
