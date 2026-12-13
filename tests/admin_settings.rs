@@ -1171,7 +1171,10 @@ async fn unlink_says_unlinked_only_when_a_link_was_removed() {
     let app = app_with(&GOOGLE_VARS).await;
     let cookie = signed_in_as(&app, "author").await;
     let path = "/admin/settings/account/google/unlink";
-    let body = format!("_csrf={CSRF}");
+    let body = format!(
+        "_csrf={CSRF}&current_password={}",
+        PASSWORD.replace(' ', "+")
+    );
     let origin = Some("http://localhost");
     // Nothing linked: back to the page, no "unlinked" message.
     let reply = post_form(&app, HOST, path, &cookie, &body, origin).await;

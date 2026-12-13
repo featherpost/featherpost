@@ -248,6 +248,8 @@ pub fn link(kind: &str, params: &Value) -> Option<String> {
         }
         "backup.stale" => Some("/admin/storage".to_string()),
         "backup.unconfigured" => Some("/admin/settings/backup".to_string()),
+        // No link: administrators act in Members, the account itself in
+        // Settings › Account, and one link cannot fit both readers.
         _ => None,
     }
 }
@@ -273,6 +275,7 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "backup.check_ok" => "notif.backup.check_ok",
         "backup.stale" => "notif.backup.stale",
         "backup.unconfigured" => "notif.backup.unconfigured",
+        crate::services::google_accounts::LINKED_KIND => "notif.google_linked",
         _ => "notif.unknown",
     }
 }

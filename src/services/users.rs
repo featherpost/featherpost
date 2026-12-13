@@ -99,24 +99,22 @@ pub async fn change_password(
     Ok(())
 }
 
-/// Check the account's password before a full copy is downloaded:
-/// `InvalidCredentials` on a mismatch, audited as
-/// `account.export_password_failed`.
-pub async fn verify_password(db: &Db, user_id: i64, password: &str) -> Result<(), ServiceError> {
+/// Check the account's password before a sensitive step (downloading a
+/// full copy, linking or unlinking Google): `InvalidCredentials` on a
+/// mismatch, audited as `failed_action`.
+pub async fn verify_password(
+    db: &Db,
+    user_id: i64,
+    password: &str,
+    failed_action: &str,
+) -> Result<(), ServiceError> {
     let user = repo::users::find_by_id(&db.read, user_id)
         .await?
         .ok_or(ServiceError::NotFound)?;
     if passwords::verify(password.to_string(), user.password_hash).await? {
         return Ok(());
     }
-    repo::audit::insert(
-        &db.write,
-        Some(user_id),
-        "account.export_password_failed",
-        None,
-        &json!({}),
-    )
-    .await?;
+    repo::audit::insert(&db.write, Some(user_id), failed_action, None, &json!({})).await?;
     Err(ServiceError::InvalidCredentials)
 }
 
@@ -233,8 +231,9 @@ mod tests {
         let a = auth::setup_admin(&db, "a@b.test", "A", PW, "Blog")
             .await
             .unwrap();
-        verify_password(&db, a.user_id, PW).await.unwrap();
-        let wrong = verify_password(&db, a.user_id, "not the password").await;
+        let action = "account.export_password_failed";
+        verify_password(&db, a.user_id, PW, action).await.unwrap();
+        let wrong = verify_password(&db, a.user_id, "not the password", action).await;
         assert!(matches!(wrong, Err(ServiceError::InvalidCredentials)));
         let failed: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM audit_log WHERE action = 'account.export_password_failed'",

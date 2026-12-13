@@ -669,28 +669,118 @@ async fn revoke_sessions(
     Ok(Redirect::to("/admin/settings/account?saved=sessions").into_response())
 }
 
-/// `POST …/account/google/link`: Google's sign-in page, to link the Google
-/// account chosen there to this account.
+#[derive(Deserialize)]
+struct GooglePasswordForm {
+    current_password: String,
+}
+
+/// Check the current password before the Google link changes, limited like
+/// the password form. A Google link signs in without the password and
+/// outlives a password change, so a borrowed session must not be enough to
+/// add one. `Err` is the Account page with the error.
+async fn confirm_for_google(
+    state: &AppState,
+    current: &CurrentUser,
+    csrf: &CsrfToken,
+    headers: &HeaderMap,
+    password: &str,
+    failed_action: &str,
+) -> Result<(), Result<Response, AppError>> {
+    let keys = [format!("user:{}", current.user.id)];
+    if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {
+        let messages = Messages {
+            google_error: Some("login.locked"),
+            locked_minutes: Some(remaining.as_secs().div_ceil(60).max(1)),
+            ..Messages::default()
+        };
+        let page = render(
+            state,
+            headers,
+            current,
+            csrf,
+            StatusCode::TOO_MANY_REQUESTS,
+            Section::Account,
+            false,
+            messages,
+        );
+        return Err(page.await);
+    }
+    let checked =
+        services::users::verify_password(&state.db, current.user.id, password, failed_action).await;
+    if !matches!(checked, Err(ServiceError::InvalidCredentials)) {
+        state.limiter.succeed(&keys);
+    }
+    let key = match checked {
+        Ok(()) => return Ok(()),
+        Err(ServiceError::InvalidCredentials) => "error.current_password",
+        Err(err) => return Err(Err(err.into())),
+    };
+    let messages = Messages {
+        google_error: Some(key),
+        ..Messages::default()
+    };
+    let page = render(
+        state,
+        headers,
+        current,
+        csrf,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Section::Account,
+        false,
+        messages,
+    );
+    Err(page.await)
+}
+
+/// `POST …/account/google/link`: after the current password, Google's
+/// sign-in page, to link the Google account chosen there to this account.
 async fn link_google(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
     PeerAddr(peer): PeerAddr,
+    csrf: CsrfToken,
     headers: HeaderMap,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<GooglePasswordForm>,
 ) -> Result<Response, AppError> {
+    if let Err(page) = confirm_for_google(
+        &state,
+        &current,
+        &csrf,
+        &headers,
+        &form.current_password,
+        "user.google_link_password_failed",
+    )
+    .await
+    {
+        return page;
+    }
     let purpose = FlowPurpose::Link {
         user_id: current.user.id,
     };
     super::google::start_unless_locked(&state, peer, &headers, purpose, false).await
 }
 
-/// `POST …/account/google/unlink`: remove this account's Google link; its
-/// sessions stay.
+/// `POST …/account/google/unlink`: after the current password, remove this
+/// account's Google link; its sessions stay.
 async fn unlink_google(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<GooglePasswordForm>,
 ) -> Result<Response, AppError> {
+    if let Err(page) = confirm_for_google(
+        &state,
+        &current,
+        &csrf,
+        &headers,
+        &form.current_password,
+        "user.google_unlink_password_failed",
+    )
+    .await
+    {
+        return page;
+    }
     let to = match google_accounts::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
         Ok(()) => "/admin/settings/account?saved=google_unlinked",
         // Nothing linked (a second click): nothing was removed, nothing to say.
@@ -846,6 +936,7 @@ async fn render(
             unavailable => super::google::unavailable(state, headers),
             email => identity.map(|i| i.email),
             error => messages.google_error,
+            locked_minutes => messages.google_error.and(messages.locked_minutes),
         }
     } else {
         Value::from(())

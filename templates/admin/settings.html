@@ -69,18 +69,19 @@
 <span class="muted">{{ t("settings.google_setup_before") }} <code>GOOGLE_CLIENT_ID</code> {{ t("settings.google_setup_and") }} <code>GOOGLE_CLIENT_SECRET</code> {{ t("settings.google_setup_after") }}</span>
 {%- endif %}
 </span>
+{%- if google.email or not google.unavailable %}
+<form class="google-form" method="post" action="/admin/settings/account/google/{{ 'unlink' if google.email else 'link' }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="google-password"><span class="visually-hidden">{{ t("settings.current_password") }}</span><input type="password" name="current_password" required autocomplete="current-password" placeholder="{{ t("settings.current_password") }}" aria-describedby="google-password-hint"></label>
 {%- if google.email %}
-<form method="post" action="/admin/settings/account/google/unlink">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button" type="submit">{{ t("settings.google_unlink") }}</button>
-</form>
-{%- elif not google.unavailable %}
-<form method="post" action="/admin/settings/account/google/link">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- else %}
 <button class="button button-google" type="submit">{{ google_mark(18) }}{{ t("settings.google_link") }}</button>
+{%- endif %}
+<span class="hint" id="google-password-hint">{{ t("settings.google_password_hint") }}</span>
 </form>
 {%- endif %}
-{% if google.error %}<p class="alert google-error" role="alert">{{ t(google.error) }}</p>{% endif %}
+{% if google.error %}<p class="alert google-error" role="alert">{% if google.locked_minutes %}{{ t(google.error, minutes=google.locked_minutes) }}{% else %}{{ t(google.error) }}{% endif %}</p>{% endif %}
 </div>
 <div class="section-split section-buttons">
 <form method="post" action="/admin/settings/sessions">

@@ -440,7 +440,7 @@ async fn a_locked_ip_cannot_start_any_google_flow() {
         (
             "/admin/settings/account/google/link".to_string(),
             session.clone(),
-            body.clone(),
+            format!("{body}&current_password={}", urlencoding(PASSWORD)),
         ),
     ] {
         let reply = post(&app, &path, &cookie, &body).await;
@@ -738,7 +738,7 @@ async fn settings_links_and_unlinks_google() {
     let mut app = google_app().await;
     let lan = account(&app, "lan", "author").await;
     let cookie = session_of(&app, &lan).await;
-    let body = format!("_csrf={CSRF}");
+    let body = format!("_csrf={CSRF}&current_password={}", urlencoding(PASSWORD));
     let flow = start(&app, "/admin/settings/account/google/link", &cookie, &body).await;
     google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
     let with = format!("{cookie}; {}", flow.cookie);
@@ -803,6 +803,56 @@ async fn settings_links_and_unlinks_google() {
 }
 
 #[tokio::test]
+async fn linking_or_unlinking_google_needs_the_current_password() {
+    let mut app = google_app().await;
+    let lan = account(&app, "lan", "author").await;
+    let cookie = session_of(&app, &lan).await;
+    for path in [
+        "/admin/settings/account/google/link",
+        "/admin/settings/account/google/unlink",
+    ] {
+        let body = format!("_csrf={CSRF}&current_password=wrong");
+        let reply = post(&app, path, &cookie, &body).await;
+        assert_eq!(reply.0, 422, "{path}: {}", reply.2);
+        assert!(set_cookie(&reply.1, "fp_google_flow").is_none(), "{path}");
+        assert!(reply.2.contains("google-error"), "{path}: {}", reply.2);
+    }
+    let failed: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE action LIKE 'user.google_%password_failed' ORDER BY id",
+    )
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
+    assert_eq!(
+        failed,
+        [
+            "user.google_link_password_failed",
+            "user.google_unlink_password_failed"
+        ]
+    );
+
+    // With the password the link goes through, and administrators and the
+    // account itself are told.
+    let body = format!("_csrf={CSRF}&current_password={}", urlencoding(PASSWORD));
+    let flow = start(&app, "/admin/settings/account/google/link", &cookie, &body).await;
+    google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
+    let reply = callback(&app, &flow.state, &format!("{cookie}; {}", flow.cookie)).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let notices: Vec<(Option<i64>, String)> = sqlx::query_as(
+        "SELECT user_id, params FROM notifications WHERE kind = 'account.google_linked' \
+         ORDER BY id",
+    )
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
+    assert_eq!(notices.len(), 2, "{notices:?}");
+    assert_eq!(notices[0].0, None);
+    assert_eq!(notices[1].0, Some(lan.id));
+    let params: serde_json::Value = serde_json::from_str(&notices[0].1).unwrap();
+    assert_eq!(params, json!({"email": "lan@gmail.com", "username": "lan"}));
+}
+
+#[tokio::test]
 async fn linking_a_google_account_of_someone_else_is_refused_and_audited() {
     let mut app = google_app().await;
     let lan = account(&app, "lan", "author").await;
@@ -813,7 +863,7 @@ async fn linking_a_google_account_of_someone_else_is_refused_and_audited() {
         &app,
         "/admin/settings/account/google/link",
         &cookie,
-        &format!("_csrf={CSRF}"),
+        &format!("_csrf={CSRF}&current_password={}", urlencoding(PASSWORD)),
     )
     .await;
     google_answers(&mut app, &flow, "sub-minh", "minh@gmail.com");
@@ -848,7 +898,7 @@ async fn a_link_flow_finishes_only_for_the_account_that_started_it() {
         &app,
         "/admin/settings/account/google/link",
         &cookie,
-        &format!("_csrf={CSRF}"),
+        &format!("_csrf={CSRF}&current_password={}", urlencoding(PASSWORD)),
     )
     .await;
     google_answers(&mut app, &flow, "sub-x", "x@gmail.com");

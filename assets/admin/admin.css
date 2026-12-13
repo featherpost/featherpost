@@ -3597,6 +3597,9 @@ body.has-sheet { overflow: hidden; }
 .google-text .muted { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .google-text code { font-size: 12px; }
 .google-error { flex-basis: 100%; }
+.google-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.google-password input { width: 13rem; max-width: 100%; }
+.google-form .hint { flex-basis: 100%; }
 
 /* Members: the Google mark, the unlink item, no invites without Google. */
 .member-google { display: inline-flex; align-items: center; gap: 4px; }
