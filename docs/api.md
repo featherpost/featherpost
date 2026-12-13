@@ -19,7 +19,7 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 | Security headers (impl.) | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` on all responses; admin adds `X-Robots-Tag: noindex, nofollow` and a strict CSP |
 | Forms (planned) | `application/x-www-form-urlencoded` or `multipart/form-data`; every state-changing request needs a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx) |
 | JSON endpoints (planned) | Only under a versioned prefix `/api/v{N}/` (see [§6](#6-json-api-versioned)); `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
-| Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` bad CSRF or origin, `404` not found or not allowed for the role (never `403`, [security §4.4](security.md#44-authorization)), `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` disk full (`disk_full`), `503` unhealthy |
+| Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` bad CSRF or origin, `404` not found or not allowed for the role (never `403`, [security §4.4](security.md#44-authorization)), `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` disk full (`disk_full`), `503` unhealthy or another upload in progress |
 
 ## 3. Health
 
@@ -226,6 +226,7 @@ Errors use `{"error": {"code": "<snake_case>", "message": "<English sentence>"}}
 | 507 | `disk_full` | The data disk is at the blocked level (95 % used or under 500 MB free): the image upload is refused before the file is read, and the error object also carries `percent`, the used percent of the disk; text saves and autosave are not affected |
 | 409 | `in_trash` | The post is in the trash |
 | 409 | `conflict` | Any other change that does not fit the post's current state ("reload and try again"); the editor stops autosave with its own message |
+| 503 | `upload_busy` | Another upload (an image, an HTML post, a theme or an import) kept the app-wide upload slot for 30 s; the body is read and dropped. Try again in a moment |
 | 413 | `too_large` | Body over 3 MiB, or `content_json` over 2 MiB (the document limit of `render::doc`); an image over 20 MiB (or an upload body over 21 MiB) |
 | 422 | `unsupported_type` | The upload is not a PNG, JPEG, GIF or WebP image by its name |
 | 422 | `invalid` | The upload is not the image its name says, cannot be cleaned, or is over the dimension caps |

@@ -27,6 +27,63 @@ pub async fn upload_permit() -> SemaphorePermit<'static> {
         .expect("upload semaphore is never closed")
 }
 
+/// How long an upload waits for the heavy upload slot before it is
+/// answered "busy, try again" instead of waiting without end.
+pub const UPLOAD_WAIT: Duration = Duration::from_secs(30);
+
+/// The wait in use, in milliseconds: [`UPLOAD_WAIT`] unless a test
+/// binary shortened it with [`set_upload_wait`].
+static UPLOAD_WAIT_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(UPLOAD_WAIT.as_millis() as u64);
+
+/// The wait an upload extractor gives the heavy upload slot.
+pub fn upload_wait() -> Duration {
+    Duration::from_millis(UPLOAD_WAIT_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// For tests only: shorten the wait for the whole process. Use it in a
+/// test binary of its own, since it changes every test running beside it.
+#[doc(hidden)]
+pub fn set_upload_wait(wait: Duration) {
+    let ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+    UPLOAD_WAIT_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// An upload body that sends nothing for this long is dropped, so a
+/// stalled client cannot keep the upload slot.
+pub const UPLOAD_IDLE: Duration = Duration::from_secs(60);
+
+static UPLOAD_IDLE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(UPLOAD_IDLE.as_millis() as u64);
+
+/// The idle limit in use: [`UPLOAD_IDLE`] unless a test binary shortened
+/// it with [`set_upload_idle`].
+pub fn upload_idle() -> Duration {
+    Duration::from_millis(UPLOAD_IDLE_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// For tests only, like [`set_upload_wait`].
+#[doc(hidden)]
+pub fn set_upload_idle(idle: Duration) {
+    let ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+    UPLOAD_IDLE_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The heavy upload slot within `wait`, else `None` (another upload holds
+/// it: one at a time, app-wide).
+pub async fn upload_permit_within(wait: Duration) -> Option<SemaphorePermit<'static>> {
+    match tokio::time::timeout(wait, upload_permit()).await {
+        Ok(permit) => Some(permit),
+        Err(_) => {
+            tracing::warn!(
+                wait_s = wait.as_secs(),
+                "upload slot still busy: refused for now"
+            );
+            None
+        }
+    }
+}
+
 /// The heavy upload slot if it is free now, else `None`.
 pub fn try_upload_permit() -> Option<SemaphorePermit<'static>> {
     UPLOADS.try_acquire().ok()

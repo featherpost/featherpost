@@ -16,6 +16,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::SemaphorePermit;
 
 use crate::app::AppState;
+use crate::error::AppError;
 use crate::security::tokens;
 use crate::services::users::User;
 use crate::services::{DISK_FULL_KEY, ServiceError, staging, storage};
@@ -171,6 +172,19 @@ pub(crate) trait UploadKind {
     const ONE_FILE: &'static str = "error.upload_one_file";
 }
 
+/// Another upload kept the heavy upload slot for [`staging::upload_wait`]:
+/// the body is read and dropped (answering mid-upload makes browsers show
+/// a reset connection), then "busy, try again" (503).
+async fn busy(req: Request, state: &AppState) -> Response {
+    match multipart_with_token(req, state).await {
+        Ok((mut form, _)) => {
+            drain(&mut form).await;
+            AppError::Busy.into_response()
+        }
+        Err(rejection) => rejection,
+    }
+}
+
 /// The upload gate for kind `K`: the used percent when the disk is full
 /// and `K` is gated, else `None`.
 async fn disk_full<K: UploadKind>(state: &AppState) -> Option<u8> {
@@ -292,7 +306,10 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUpload<K> {
             return Ok(upload);
         }
         let permit = if K::HEAVY {
-            Some(staging::upload_permit().await)
+            match staging::upload_permit_within(staging::upload_wait()).await {
+                Some(permit) => Some(permit),
+                None => return Err(busy(req, state).await),
+            }
         } else {
             None
         };
@@ -382,6 +399,69 @@ enum Token {
     BodyTooLarge,
 }
 
+/// `req` with a body that fails once the client sends nothing for
+/// [`staging::upload_idle`]: the read ends as a broken upload and the
+/// upload slot is let go, instead of a stalled client keeping it.
+fn idle_limited(req: Request) -> Request {
+    let idle = staging::upload_idle();
+    req.map(|body| axum::body::Body::new(IdleBody::new(body, idle)))
+}
+
+/// A request body with an idle limit: see [`idle_limited`].
+struct IdleBody {
+    inner: axum::body::Body,
+    idle: std::time::Duration,
+    timer: std::pin::Pin<Box<tokio::time::Sleep>>,
+}
+
+impl IdleBody {
+    fn new(inner: axum::body::Body, idle: std::time::Duration) -> Self {
+        Self {
+            inner,
+            idle,
+            timer: Box::pin(tokio::time::sleep(idle)),
+        }
+    }
+}
+
+impl http_body::Body for IdleBody {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        use std::task::Poll;
+        let this = &mut *self;
+        match std::pin::Pin::new(&mut this.inner).poll_frame(cx) {
+            Poll::Ready(frame) => {
+                let deadline = tokio::time::Instant::now() + this.idle;
+                this.timer.as_mut().reset(deadline);
+                Poll::Ready(frame)
+            }
+            Poll::Pending => match this.timer.as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    tracing::warn!(idle_s = this.idle.as_secs(), "upload stalled: dropped");
+                    Poll::Ready(Some(Err(axum::Error::new(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the upload stalled",
+                    )))))
+                }
+                Poll::Pending => Poll::Pending,
+            },
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
 /// The multipart form of `req` after its first field, `_csrf`, matched the
 /// CSRF cookie: so nothing of a file is read without the token. A missing or
 /// wrong token is the 403 response.
@@ -390,7 +470,7 @@ async fn multipart_with_token(
     state: &AppState,
 ) -> Result<(Multipart, Token), Response> {
     let cookie = cookies::read(req.headers(), cookies::names(state.cfg.mode).csrf);
-    let mut form = Multipart::from_request(req, state)
+    let mut form = Multipart::from_request(idle_limited(req), state)
         .await
         .map_err(|_| forbidden())?;
     let sent = match form.next_field().await {
@@ -504,7 +584,10 @@ impl<K: UploadKind> FromRequest<AppState> for CsrfUploadToFile<K> {
             });
         }
         let permit = if K::HEAVY {
-            Some(staging::upload_permit().await)
+            match staging::upload_permit_within(staging::upload_wait()).await {
+                Some(permit) => Some(permit),
+                None => return Err(busy(req, state).await),
+            }
         } else {
             None
         };
@@ -538,11 +621,19 @@ impl<K: UploadKind> FromRequest<AppState> for ApiUploadToFile<K> {
             return Err(crate::web::api::v1::ApiError::disk_full(percent));
         }
         let permit = if K::HEAVY {
-            Some(staging::upload_permit().await)
+            match staging::upload_permit_within(staging::upload_wait()).await {
+                Some(permit) => Some(permit),
+                None => {
+                    if let Ok(mut form) = Multipart::from_request(req, state).await {
+                        drain(&mut form).await;
+                    }
+                    return Err(crate::web::api::v1::ApiError::upload_busy());
+                }
+            }
         } else {
             None
         };
-        let form = Multipart::from_request(req, state)
+        let form = Multipart::from_request(idle_limited(req), state)
             .await
             .map_err(|_| crate::web::api::v1::ApiError::bad_request())?;
         Ok(Self(CsrfUploadToFile {
