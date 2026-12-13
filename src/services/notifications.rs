@@ -63,6 +63,18 @@ pub struct Channels {
 /// The kind of the message "Send test alert" sends (never stored).
 pub const TEST_KIND: &str = "alerts.test";
 
+/// The weekly database check found damage (critical, sent by email and
+/// Telegram too).
+pub const INTEGRITY_KIND: &str = "db.integrity_failed";
+
+/// An uploaded theme failed on a real page, which got the built-in theme
+/// (once per theme and template while the process runs).
+pub const THEME_FAILED_KIND: &str = "theme.render_failed";
+
+/// An email or Telegram alert could not be sent after every attempt
+/// (shown in the admin only, at most once a day per channel).
+pub const DELIVERY_FAILED_KIND: &str = "alerts.delivery_failed";
+
 /// One outside channel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -174,6 +186,25 @@ pub async fn raise(
     Ok(id)
 }
 
+/// Record a system notice in its own transaction and wake the sender when
+/// deliveries were queued (`external`).
+pub async fn raise_system(
+    parts: &NotifyParts<'_>,
+    kind: &str,
+    severity: Severity,
+    params: &Value,
+    external: bool,
+) -> anyhow::Result<()> {
+    let channels = channels(parts.db, parts.senders).await?;
+    let mut tx = parts.db.write.begin().await?;
+    raise(&mut tx, kind, severity, params, None, external, &channels).await?;
+    tx.commit().await?;
+    if external {
+        parts.wake.notify_one();
+    }
+    Ok(())
+}
+
 /// The tabs of the notification page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -232,7 +263,8 @@ pub fn link(kind: &str, params: &Value) -> Option<String> {
             .map(|id| format!("/admin/posts/{id}/edit")),
         "theme.installed" => Some("/admin/blog/theme".to_string()),
         "update.available" => Some("/admin/settings/system".to_string()),
-        TEST_KIND => Some("/admin/settings/alerts".to_string()),
+        TEST_KIND | DELIVERY_FAILED_KIND => Some("/admin/settings/alerts".to_string()),
+        THEME_FAILED_KIND => Some("/admin/blog/theme".to_string()),
         "backup.failed"
             if params
                 .get("code")
@@ -276,6 +308,9 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "backup.stale" => "notif.backup.stale",
         "backup.unconfigured" => "notif.backup.unconfigured",
         crate::services::google_accounts::LINKED_KIND => "notif.google_linked",
+        INTEGRITY_KIND => "notif.integrity_failed",
+        THEME_FAILED_KIND => "notif.theme_render_failed",
+        DELIVERY_FAILED_KIND => "notif.delivery_failed",
         _ => "notif.unknown",
     }
 }
@@ -359,7 +394,11 @@ pub fn message(
 }
 
 /// Every key [`text_key`] can return.
-pub const TEXT_KEYS: [&str; 15] = [
+pub const TEXT_KEYS: [&str; 19] = [
+    "notif.google_linked",
+    "notif.integrity_failed",
+    "notif.theme_render_failed",
+    "notif.delivery_failed",
     "notif.disk.warning",
     "notif.disk.ok",
     "notif.post_published",
@@ -505,9 +544,42 @@ pub async fn deliver_next(parts: &NotifyParts<'_>, now: jiff::Timestamp) -> anyh
                 &db::timestamp(next),
             )
             .await?;
+            // A channel switched off or without a recipient was the
+            // reader's own choice: only real send failures are reported.
+            if status == "failed" && retry {
+                given_up(parts, &due.channel, &error).await?;
+            }
         }
     }
     Ok(true)
+}
+
+/// A delivery was given up: say so in the admin, since nobody reads the
+/// log, at most once a day per channel. Never sent out itself, so a broken
+/// channel cannot feed on its own failures.
+async fn given_up(parts: &NotifyParts<'_>, channel: &str, error: &str) -> anyhow::Result<()> {
+    // The clock `created_at` is stamped with.
+    let since = db::timestamp(jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24));
+    if repo::notifications::raised_since(
+        &parts.db.read,
+        DELIVERY_FAILED_KIND,
+        "channel",
+        channel,
+        &since,
+    )
+    .await?
+    {
+        return Ok(());
+    }
+    let params = serde_json::json!({ "channel": channel, "error": error });
+    raise_system(
+        parts,
+        DELIVERY_FAILED_KIND,
+        Severity::Warning,
+        &params,
+        false,
+    )
+    .await
 }
 
 /// Why a delivery was not sent.
@@ -674,6 +746,19 @@ mod tests {
             ("backup.check_ok", json!({})),
             ("backup.stale", json!({})),
             ("backup.unconfigured", json!({})),
+            (INTEGRITY_KIND, json!({})),
+            (
+                THEME_FAILED_KIND,
+                json!({"theme": "paper 1.0.0", "template": "post.html"}),
+            ),
+            (
+                DELIVERY_FAILED_KIND,
+                json!({"channel": "email", "error": "timed out"}),
+            ),
+            (
+                crate::services::google_accounts::LINKED_KIND,
+                json!({"email": "a@b.c", "username": "kei"}),
+            ),
         ];
         for locale in [Locale::En, Locale::Vi] {
             for (kind, params) in &kinds {

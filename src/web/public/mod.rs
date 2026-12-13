@@ -249,6 +249,22 @@ async fn render(
             error = %format!("{err:#}"),
             "theme template failed on a real page; rendering it with the built-in theme"
         );
+        // Nobody reads the log: tell the administrators, off this request.
+        let (state, theme_name, template) = (state.clone(), key.clone(), template.to_string());
+        tokio::spawn(async move {
+            let params = serde_json::json!({ "theme": theme_name, "template": template });
+            let raised = crate::services::notifications::raise_system(
+                &state.notify_parts(),
+                crate::services::notifications::THEME_FAILED_KIND,
+                crate::services::notifications::Severity::Warning,
+                &params,
+                false,
+            )
+            .await;
+            if let Err(err) = raised {
+                tracing::warn!(error = %format!("{err:#}"), "cannot record the theme failure");
+            }
+        });
     }
     let builtin = &state.builtin_theme;
     let ctx = context! {

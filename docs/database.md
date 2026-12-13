@@ -158,7 +158,7 @@ ALTER TABLE posts ADD COLUMN cover_media_id INTEGER REFERENCES media(id) ON DELE
 -- Telegram deliveries, storage cleanup runs, and the recompression mark.
 CREATE TABLE notifications (
     id         INTEGER PRIMARY KEY,
-    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available, backup.failed, backup.check_ok, backup.check_failed, backup.stale, backup.unconfigured
+    kind       TEXT NOT NULL,   -- disk.level, post.scheduled_published, theme.installed, cleanup.finished, update.available, backup.failed, backup.check_ok, backup.check_failed, backup.stale, backup.unconfigured, account.google_linked, db.integrity_failed, theme.render_failed, alerts.delivery_failed
     severity   TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'critical')),
     params     TEXT NOT NULL DEFAULT '{}',   -- JSON for the catalog strings and the link
     read_at    TEXT,

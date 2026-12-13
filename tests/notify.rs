@@ -244,6 +244,36 @@ async fn retries_then_fails_after_six_attempts() {
     assert_eq!(fake.calls.load(Ordering::SeqCst), 6);
     let (_, _, body) = get_signed_in(&app, HOST, "/admin/notifications", &[]).await;
     assert!(body.contains("91%"), "the in-admin notice is still there");
+    // The give-up is told in the admin, never sent out itself.
+    assert!(
+        body.contains("An alert could not be sent by email: connection refused"),
+        "{body}"
+    );
+    assert_eq!(given_up(&app).await, 1);
+
+    // Another alert failing the same day adds no second notice.
+    let again = raise_external(&app).await;
+    for _ in 0..6 {
+        now += SignedDuration::from_hours(7);
+        deliver_due(&app.state, now).await.unwrap();
+    }
+    assert_eq!(deliveries(&app, again).await[0].status, "failed");
+    assert_eq!(given_up(&app).await, 1);
+}
+
+/// The `alerts.delivery_failed` notices recorded, none of them sent out.
+async fn given_up(app: &TestApp) -> i64 {
+    let (count, queued): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), (SELECT COUNT(*) FROM notification_deliveries d \
+         JOIN notifications n ON n.id = d.notification_id \
+         WHERE n.kind = 'alerts.delivery_failed') \
+         FROM notifications WHERE kind = 'alerts.delivery_failed'",
+    )
+    .fetch_one(&app.db.read)
+    .await
+    .unwrap();
+    assert_eq!(queued, 0);
+    count
 }
 
 #[tokio::test]
@@ -280,6 +310,8 @@ async fn a_channel_switched_off_or_without_recipient_fails_at_once() {
     let later = now + SignedDuration::from_hours(1);
     assert_eq!(deliver_due(&app.state, later).await.unwrap(), 0);
     assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
+    // Switched off on purpose: not reported as a failure.
+    assert_eq!(given_up(&app).await, 0);
 }
 
 #[tokio::test]

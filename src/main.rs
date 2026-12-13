@@ -565,7 +565,8 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     // Scheduled and manual backups, the weekly restore check, backup alerts.
     let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
     let dirs = state.data_dirs();
-    let maintenance = featherpost::jobs::maintenance::spawn(database.clone(), dirs, stop_rx);
+    let maintenance =
+        featherpost::jobs::maintenance::spawn(database.clone(), dirs, state.clone(), stop_rx);
     let served = axum::serve(
         listener,
         app::router(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),

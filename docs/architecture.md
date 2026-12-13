@@ -210,6 +210,8 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 
 Every turn of every job runs inside `jobs::guarded` (the backup job uses the same `catch_panic`): a panic is logged as an error with the job's name and that turn counts as failed, and the loop goes on at its next turn, so one bad row cannot stop scheduled posts or notices for good while `/healthz` still answers ok.
 
+What needs a person is never only logged: a failed weekly database check raises a critical notice (`db.integrity_failed`, sent by email and Telegram too); an uploaded theme failing on a real page raises `theme.render_failed` once per theme and template while the process runs; an alert that could not be sent after every attempt raises `alerts.delivery_failed` in the admin only, at most once a day per channel (a channel switched off or without a recipient is not reported).
+
 ## 8. Errors and logging
 
 - `anyhow` at the edges (CLI, startup); typed errors (`thiserror`) in services once they exist; handlers map errors to status codes and never leak internals.

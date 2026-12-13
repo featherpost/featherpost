@@ -128,7 +128,8 @@ async fn finishes(handle: tokio::task::JoinHandle<()>) -> bool {
 async fn spawn_stops_on_signal() {
     let app = app_with(&[]).await;
     let (tx, rx) = tokio::sync::watch::channel(false);
-    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), rx);
+    let handle =
+        featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), app.state.clone(), rx);
     tx.send(true).unwrap();
     assert!(finishes(handle).await);
 }
@@ -137,7 +138,8 @@ async fn spawn_stops_on_signal() {
 async fn spawn_stops_when_sender_dropped() {
     let app = app_with(&[]).await;
     let (tx, rx) = tokio::sync::watch::channel(false);
-    let handle = featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), rx);
+    let handle =
+        featherpost::jobs::maintenance::spawn(app.db.clone(), dirs(&app), app.state.clone(), rx);
     drop(tx);
     assert!(finishes(handle).await);
 }
@@ -198,4 +200,35 @@ async fn maintenance_removes_expired_import_sessions() {
     assert!(!old.exists());
     assert!(fresh.join("meta.json").exists());
     assert_eq!(report.failures, 0);
+}
+
+#[tokio::test]
+async fn a_damaged_database_raises_a_critical_notice() {
+    use featherpost::jobs::maintenance::{Report, alert};
+    let app = app_with(&[]).await;
+    let kinds = || async {
+        sqlx::query_as::<_, (String, String)>("SELECT kind, severity FROM notifications")
+            .fetch_all(&app.db.read)
+            .await
+            .unwrap()
+    };
+    let healthy = Report {
+        integrity_ok: Some(true),
+        ..Report::default()
+    };
+    alert(&app.state.notify_parts(), &healthy).await.unwrap();
+    alert(&app.state.notify_parts(), &Report::default())
+        .await
+        .unwrap();
+    assert!(kinds().await.is_empty());
+
+    let damaged = Report {
+        integrity_ok: Some(false),
+        ..Report::default()
+    };
+    alert(&app.state.notify_parts(), &damaged).await.unwrap();
+    assert_eq!(
+        kinds().await,
+        [("db.integrity_failed".to_string(), "critical".to_string())]
+    );
 }

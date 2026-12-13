@@ -675,6 +675,28 @@ async fn a_template_failing_on_real_data_falls_back_to_the_builtin_render() {
     }
     // Other pages still use the active theme.
     assert!(home(&app).await.contains("theme-marker paper 1.0.0"));
+
+    // The administrators are told once (the second failing page added none).
+    let mut found = Vec::new();
+    for _ in 0..50 {
+        found = sqlx::query_as::<_, (String, String)>(
+            "SELECT severity, params FROM notifications WHERE kind = 'theme.render_failed'",
+        )
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+        if !found.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "warning");
+    assert!(
+        found[0].1.contains("paper") && found[0].1.contains("tags.html"),
+        "{}",
+        found[0].1
+    );
 }
 
 // ---- Theme preview on the public site ----
