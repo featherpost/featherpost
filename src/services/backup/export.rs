@@ -423,7 +423,11 @@ async fn steps(
         export: true,
     };
     let json = work.join(format!("{stamp}.json"));
-    std::fs::write(&json, serde_json::to_vec(&doc).map_err(internal)?)?;
+    // Written as it is serialised, never whole in memory.
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&json)?);
+    serde_json::to_writer(&mut out, &doc).map_err(internal)?;
+    std::io::Write::flush(&mut out)?;
+    drop(out);
     let manifest_file = work.join(format!("{stamp}.json.gz.sealed"));
     run::seal(json, manifest_file.clone(), true, passphrase).await?;
     let name = manifest::manifest_name(stamp, encrypted);

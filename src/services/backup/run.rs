@@ -632,11 +632,13 @@ async fn steps(
         pack_ids.push(*id);
         packs.push(obj.clone());
     }
-    let mut files = Vec::new();
-    for f in &walked {
+    // The listing is not needed after this: its paths move into the
+    // manifest rather than being copied (tens of thousands of them).
+    let mut files = Vec::with_capacity(walked.len());
+    for f in walked {
         let pack = match sent_now_paths.get(f.path.as_str()) {
             Some(i) => (first_new + i + 1) as u32,
-            None if !is_new(f) => match index_of.get(&sent[&f.path].pack_id) {
+            None if !is_new(&f) => match index_of.get(&sent[&f.path].pack_id) {
                 Some(i) => *i,
                 None => continue,
             },
@@ -644,7 +646,7 @@ async fn steps(
             None => continue,
         };
         files.push(FileEntry {
-            path: f.path.clone(),
+            path: f.path,
             size: f.size,
             mtime_ns: f.mtime_ns,
             pack,
@@ -662,8 +664,11 @@ async fn steps(
         export: false,
     };
     let json = work.join(format!("{stamp}.json"));
-    let body = serde_json::to_vec(&doc).map_err(internal)?;
-    std::fs::write(&json, body)?;
+    // Written as it is serialised, never whole in memory.
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&json)?);
+    serde_json::to_writer(&mut out, &doc).map_err(internal)?;
+    std::io::Write::flush(&mut out)?;
+    drop(out);
     let manifest_file = work.join(format!("{stamp}.json.gz.sealed"));
     seal(json, manifest_file.clone(), true, passphrase.clone()).await?;
     let (manifest_id, _) = upload(
@@ -687,14 +692,15 @@ async fn steps(
         .filter(|p| !in_manifest.contains(p.as_str()))
         .cloned()
         .collect();
+    drop(sent_now_paths);
     let rows: Vec<(String, i64, i64, i64)> = sent_now
-        .iter()
+        .into_iter()
         .map(|(f, i)| {
             (
-                f.path.clone(),
+                f.path,
                 i64::try_from(f.size).unwrap_or(i64::MAX),
                 f.mtime_ns,
-                new_packs[*i].0,
+                new_packs[i].0,
             )
         })
         .collect();
