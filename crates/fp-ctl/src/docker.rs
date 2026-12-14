@@ -98,8 +98,11 @@ impl<'a> Compose<'a> {
         self.run_ok(&["start", service]).map(drop)
     }
 
-    pub fn restart(&self, service: &str) -> Result<()> {
-        self.run_ok(&["restart", service]).map(drop)
+    /// `up -d --force-recreate <service>`: unlike `compose restart`, the new container reads
+    /// the current `.env` and Compose file.
+    pub fn recreate(&self, service: &str) -> Result<()> {
+        self.run_ok(&["up", "-d", "--force-recreate", service])
+            .map(drop)
     }
 
     /// `--all` so a container that exited shows as such instead of as missing.
@@ -264,7 +267,7 @@ mod tests {
         c.up().unwrap();
         c.stop(APP).unwrap();
         c.start(APP).unwrap();
-        c.restart("caddy").unwrap();
+        c.recreate("caddy").unwrap();
         c.exec(APP, &["fpost", "version"]).unwrap();
         c.run_attached(&["fpost".into(), "check".into()]).unwrap();
         c.logs_attached(&["-f".into(), APP.into()]).unwrap();
@@ -277,7 +280,7 @@ mod tests {
                 format!("{p} up -d"),
                 format!("{p} stop featherpost"),
                 format!("{p} start featherpost"),
-                format!("{p} restart caddy"),
+                format!("{p} up -d --force-recreate caddy"),
                 format!("{p} exec -T featherpost fpost version"),
                 format!("{p} run --rm featherpost fpost check"),
                 format!("{p} logs -f featherpost"),

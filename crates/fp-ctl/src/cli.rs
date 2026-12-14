@@ -89,7 +89,7 @@ pub enum Command {
     Start,
     /// Stop the server.
     Stop,
-    /// Restart the server.
+    /// Restart the server in a new container, so changes to .env apply.
     Restart,
     /// Run a server command in the container, such as `run -- create-admin`.
     Run {

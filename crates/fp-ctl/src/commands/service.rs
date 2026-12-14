@@ -15,6 +15,8 @@ use crate::ui::Mode;
 const SNAPSHOT_HEADROOM: u64 = 1024 * 1024 * 1024;
 /// How many log lines `logs` starts from.
 const LOG_TAIL: &str = "200";
+/// What `restart` runs before the service name: a new container, so `.env` changes apply.
+const RECREATE: &[&str] = &["up", "-d", "--force-recreate"];
 /// The reason of a snapshot taken by hand.
 const MANUAL: &str = "manual";
 
@@ -30,18 +32,17 @@ fn plan(ctx: &mut Ctx, lines: &[String]) {
     }
 }
 
-fn restart_plan(c: &Compose, verb: &str) -> Vec<String> {
-    vec![
-        c.cmd(&[verb, APP]).line(),
-        format!("wait until {APP} is healthy"),
-    ]
+fn restart_plan(c: &Compose, verb: &[&str]) -> Vec<String> {
+    let mut rest = verb.to_vec();
+    rest.push(APP);
+    vec![c.cmd(&rest).line(), format!("wait until {APP} is healthy")]
 }
 
 pub fn start(ctx: &mut Ctx) -> Result<()> {
     load(ctx)?;
     let c = Compose::new(ctx.r, &ctx.dir);
     if ctx.dry_run {
-        plan(ctx, &restart_plan(&c, "start"));
+        plan(ctx, &restart_plan(&c, &["start"]));
         return Ok(());
     }
     c.start(APP)?;
@@ -73,10 +74,10 @@ pub fn restart(ctx: &mut Ctx) -> Result<()> {
     load(ctx)?;
     let c = Compose::new(ctx.r, &ctx.dir);
     if ctx.dry_run {
-        plan(ctx, &restart_plan(&c, "restart"));
+        plan(ctx, &restart_plan(&c, RECREATE));
         return Ok(());
     }
-    c.restart(APP)?;
+    c.recreate(APP)?;
     c.wait_healthy(APP, ctx.ui)?;
     ctx.ui.outro_ok("The server is running");
     Ok(())
@@ -441,7 +442,11 @@ mod tests {
         })
         .unwrap();
         let calls = r.calls();
-        assert!(calls[0].ends_with("restart featherpost"), "{calls:?}");
+        // Recreated, not `compose restart`: a changed `.env` takes effect.
+        assert!(
+            calls[0].ends_with(" up -d --force-recreate featherpost"),
+            "{calls:?}"
+        );
         assert!(calls[1].contains(" ps "), "{calls:?}");
     }
 
@@ -460,7 +465,7 @@ mod tests {
         assert!(r.calls().is_empty(), "{:?}", r.calls());
         assert!(
             cap.out().contains(&format!(
-                "docker compose --project-directory {} restart featherpost",
+                "docker compose --project-directory {} up -d --force-recreate featherpost",
                 dir.display()
             )),
             "{}",

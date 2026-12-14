@@ -74,7 +74,7 @@ These match `fpostctl --help`.
 | `versions` | List the versions that can be installed. |
 | `status` | Show the state of the server. |
 | `logs` | Show the server's logs. `-f` follows; `--errors` shows errors only; `--since <TIME>` (such as `1h`); `--caddy` shows the proxy's logs instead. |
-| `start`, `stop`, `restart` | Start, stop or restart the server. |
+| `start`, `stop`, `restart` | Start, stop or restart the server. `restart` starts a new container, so changes to `.env` apply. |
 | `run` | Run a server command in the container, such as `fpostctl run -- create-admin`. |
 | `snapshot` | Copy the data folder to a snapshot. |
 | `snapshots` | List the snapshots. |

@@ -176,7 +176,7 @@ the same work as the docker commands above. Add `--dir` if the folder is not
 | Is the blog up? | `fpostctl status` |
 | Logs, errors only, the last hour | `fpostctl logs --errors --since 1h` (`-f` follows, `--caddy` shows the proxy) |
 | Check `.env` and the Compose file (5, 6) | `fpostctl config check` |
-| Restart after changing `.env` (5, 6) | `fpostctl restart` |
+| Restart after changing `.env` (5, 6) | `fpostctl restart` (a new container, so the new values apply) |
 | Stop and start the blog (3) | `fpostctl stop`, `fpostctl start` |
 | Look for a new version | `fpostctl update --check` (exit 10 when there is one) |
 | Upgrade | `fpostctl update` |
