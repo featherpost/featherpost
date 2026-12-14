@@ -13,12 +13,12 @@ use minijinja::{Environment, Error, ErrorKind, State, UndefinedBehavior, Value};
 use serde::Deserialize;
 
 #[cfg(any(test, feature = "builtin"))]
-use super::BUILTIN;
+use super::builtin::BUILTIN;
+use super::filters::{date_filter, iso_filter};
 use super::options::{self, OptionDecl};
-use super::{
-    CONTRACT_TEMPLATES, CONTRACT_VERSION, Catalogs, FUEL_PER_RENDER, Theme, ThemeAsset,
-    date_filter, iso_filter,
-};
+use super::render::{FUEL_PER_RENDER, Theme, ThemeAsset};
+use super::strings::Catalogs;
+use super::{CONTRACT_TEMPLATES, CONTRACT_VERSION};
 
 /// The name of the built-in theme, reserved: no uploaded theme may use it.
 pub const BUILTIN_NAME: &str = "default";
