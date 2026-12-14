@@ -38,6 +38,7 @@
 <a class="icon-button search-link" href="{{ nav.search }}"{% if section == "search" %} aria-current="page"{% endif %} aria-label="{{ t('nav.search') }}"><svg class="icon" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></a>
 </div>
 </header>
+{% block hero %}{% endblock %}
 <main class="wrap">
 {% block content %}{% endblock %}
 </main>

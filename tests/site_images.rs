@@ -1,4 +1,5 @@
-//! `GET /site-image/{kind}-{hash16}.{ext}`: the blog's logo and page icon.
+//! `GET /site-image/{kind}-{hash16}.{ext}`: the blog's logo, page icon and
+//! cover.
 
 mod common;
 
@@ -19,6 +20,21 @@ async fn serves_logo_by_hash() {
     );
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert_eq!(body, data);
+}
+
+#[tokio::test]
+async fn serves_cover_by_hash() {
+    let app = app_with(&[]).await;
+    let data = png(2400, 1200);
+    let url = save_site_image(&app, "cover", &data).await;
+    assert!(url.starts_with("/site-image/cover-"), "{url}");
+    let (status, headers, body) = get_raw(&app, "localhost", &url).await;
+    assert_eq!(status, StatusCode::OK, "{url}");
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(body, data);
+    let logo = url.replacen("/cover-", "/logo-", 1);
+    let (status, _, _) = get_raw(&app, "localhost", &logo).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

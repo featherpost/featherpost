@@ -7,6 +7,10 @@ published; versions follow semver for the code that depends on it.
 
 ### Added
 
+- Contract v1 gains optional `site.cover`
+  (`{ url, width, height, position, share_url }`): the blog's cover image,
+  for the front page. The samples give it to the site together with the
+  logo and icon (the sample cover, 1200 × 675, at `/site/cover-….jpg`).
 - Contract v1 gains optional `post.cover` and `PostItem.cover`
   (`{ url, width, height, alt, srcset, share_url }`). The samples give the
   sample post and the lead post a cover with a `srcset`, the post on page 2

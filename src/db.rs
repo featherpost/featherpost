@@ -268,14 +268,16 @@ mod tests {
         names
     }
 
-    /// Forget the last migration, so the next open runs it again; it fails,
-    /// since its tables exist, like a broken upgrade.
-    async fn forget_last_migration(path: &Path) {
+    /// Mark the last migration as failed, like a broken upgrade: the next
+    /// open sees it pending (and copies the database), then sqlx refuses
+    /// the dirty migration. This does not depend on whether the last
+    /// migration could run twice.
+    async fn break_last_migration(path: &Path) {
         let pool = SqlitePoolOptions::new()
             .connect_with(base_options(path))
             .await
             .unwrap();
-        sqlx::query("DELETE FROM _sqlx_migrations WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)")
+        sqlx::query("UPDATE _sqlx_migrations SET success = 0 WHERE version = (SELECT MAX(version) FROM _sqlx_migrations)")
             .execute(&pool)
             .await
             .unwrap();
@@ -292,7 +294,7 @@ mod tests {
             copies(&backups).is_empty(),
             "a fresh database is not copied"
         );
-        forget_last_migration(&path).await;
+        break_last_migration(&path).await;
 
         // A start-up loop: every start fails, one copy only.
         for _ in 0..3 {
@@ -310,7 +312,7 @@ mod tests {
         let path = dir.path().join("blog.db");
         let backups = dir.path().join("backups");
         open(&path, &backups).await.unwrap().write.close().await;
-        forget_last_migration(&path).await;
+        break_last_migration(&path).await;
         // Copies from earlier upgrades, oldest first, and a half copy.
         std::fs::create_dir_all(&backups).unwrap();
         for n in 1..=4 {

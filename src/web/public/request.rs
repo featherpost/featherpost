@@ -68,6 +68,13 @@ pub fn base_ctx(
                 // A server constant (`image/png`…): safe, so `/` is not escaped.
                 type => Value::from_safe_string(icon.format.content_type().to_string()),
             }),
+            cover => branding.cover.as_ref().map(|cover| context! {
+                url => url(cover.url()),
+                width => cover.width,
+                height => cover.height,
+                position => branding.cover_position.as_str(),
+                share_url => url(format!("{base_url}{}", cover.url())),
+            }),
         },
         nav => context! {
             home => url("/".to_string()),

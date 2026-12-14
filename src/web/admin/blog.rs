@@ -1,10 +1,10 @@
 //! Blog: what readers see of the blog, one section at a time. Blog info
-//! (name, description, language, time zone), Logo and icon, Theme (see
+//! (name, description, language, time zone), Logo, icon and cover, Theme (see
 //! `themes.rs`) and Fonts. The info and image forms keep posting to their
 //! `/admin/settings/…` addresses.
 //!
 //! This file holds the routes, the sections and the page; the forms of
-//! Logo and icon are in `blog_logo.rs`, those of Fonts in `blog_fonts.rs`,
+//! Logo, icon and cover are in `blog_logo.rs`, those of Fonts in `blog_fonts.rs`,
 //! and the Theme section in `themes.rs` and `themes_section.rs`.
 
 use axum::extract::{DefaultBodyLimit, Query, State};
@@ -16,7 +16,10 @@ use minijinja::{Value, context};
 use serde::Deserialize;
 
 use super::blog_fonts::{fonts_context, save_fonts};
-use super::blog_logo::{ImageError, image_ctx, remove_icon, remove_logo, upload_icon, upload_logo};
+use super::blog_logo::{
+    ImageError, image_ctx, remove_cover, remove_icon, remove_logo, save_cover_position,
+    upload_cover, upload_icon, upload_logo,
+};
 use super::themes;
 use super::themes_section;
 use crate::app::AppState;
@@ -54,10 +57,24 @@ pub(crate) fn routes() -> Router<AppState> {
             "/admin/settings/icon/remove",
             get(to_logo).post(remove_icon),
         )
+        .route(
+            "/admin/settings/cover",
+            get(to_logo)
+                .post(upload_cover)
+                .layer(DefaultBodyLimit::max(UPLOAD_LIMIT)),
+        )
+        .route(
+            "/admin/settings/cover/remove",
+            get(to_logo).post(remove_cover),
+        )
+        .route(
+            "/admin/settings/cover/position",
+            get(to_logo).post(save_cover_position),
+        )
 }
 
 /// Request body limit of an image upload. Files over
-/// [`site_images::MAX_BYTES`] are refused, but the rest of the body is read
+/// [`ImageKind::max_bytes`](site_images::ImageKind::max_bytes) are refused, but the rest of the body is read
 /// and dropped up to this limit before the answer, so the browser shows the
 /// size message rather than a reset connection.
 const UPLOAD_LIMIT: usize = 16 * 1024 * 1024;
@@ -201,6 +218,9 @@ async fn show(
         Some("icon") => Some("settings.saved_icon"),
         Some("logo_removed") => Some("settings.saved_logo_removed"),
         Some("icon_removed") => Some("settings.saved_icon_removed"),
+        Some("cover") => Some("settings.saved_cover"),
+        Some("cover_removed") => Some("settings.saved_cover_removed"),
+        Some("cover_position") => Some("settings.saved_cover_position"),
         Some("fonts") => Some("fonts.saved"),
         _ => None,
     };
@@ -289,7 +309,12 @@ pub(super) async fn render(
 ) -> Result<Response, AppError> {
     let locale = super::locale_for(headers, Some(current));
     let site = services::settings::site(&state.db).await?;
-    let Branding { logo, icon } = site_images::branding(&state.db).await?;
+    let Branding {
+        logo,
+        icon,
+        cover,
+        cover_position,
+    } = site_images::branding(&state.db).await?;
     let installed = services::themes::list(&state.theme_parts()).await?;
     let fonts = services::fonts::choice(&state.db).await?;
 
@@ -320,7 +345,18 @@ pub(super) async fn render(
             super::language_name(site.language.code()),
             site.timezone_name
         ),
-        super::text(locale, logo_summary),
+        format!(
+            "{} · {}",
+            super::text(locale, logo_summary),
+            super::text(
+                locale,
+                if cover.is_some() {
+                    "blog.cover_summary_set"
+                } else {
+                    "blog.cover_summary_none"
+                }
+            )
+        ),
         themes_section::summary(locale, &installed),
         format!("{heading} · {scale}"),
     ];
@@ -361,6 +397,9 @@ pub(super) async fn render(
                 },
                 site_logo => logo.as_ref().map(image_ctx),
                 site_icon => icon.as_ref().map(image_ctx),
+                site_cover => cover.as_ref().map(image_ctx),
+                cover_position => cover_position.as_str(),
+                cover_positions => site_images::CoverPosition::ALL.map(|p| p.as_str()),
                 image_error => image_error,
             }
         }

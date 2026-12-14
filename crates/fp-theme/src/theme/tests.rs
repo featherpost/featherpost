@@ -18,6 +18,7 @@ fn site(language: &str) -> Value {
         base_url => "https://blog.example.com",
         logo => Value::from(()),
         icon => Value::from(()),
+        cover => Value::from(()),
     }
 }
 

@@ -215,7 +215,7 @@ pub fn kit_page(
     );
     let _ = writeln!(
         body,
-        "<label for=\"branding\">Site logo and icon</label>\n<select id=\"branding\" name=\"branding\">{}{}</select>",
+        "<label for=\"branding\">Site logo, icon and cover</label>\n<select id=\"branding\" name=\"branding\">{}{}</select>",
         option_tag("on", "on", settings.branding),
         option_tag("off", "off", !settings.branding),
     );

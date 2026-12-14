@@ -120,7 +120,7 @@ here too. Theme assets are served from memory at their hashed addresses, as
 the blog serves them.
 
 **Settings.** The `/_kit` form sets the site language (`en` or `vi`),
-whether the site has a logo and icon (placeholders), and a value for each
+whether the site has a logo, an icon and a cover (placeholders), and a value for each
 of the theme's options. A bad value gets an error naming the option, using
 the admin's own validation. Settings live in memory only. They survive
 reloads and are lost when `fpost-theme dev` stops. `--lang vi` starts in

@@ -94,7 +94,7 @@ Ctrl+C.
 | `/tags`, `/tags/ha-noi` | all tags; a tag |
 | `/search?q=ha+noi`, `/search` | search with and without a query |
 | anything else | the 404 page |
-| `/_kit` | links to every sample page, and a form for the language, the site logo and icon, and the theme's options |
+| `/_kit` | links to every sample page, and a form for the language, the site logo, icon and cover, and the theme's options |
 
 - The pages show sample data only: no database, nothing is written.
 - Save a file and reload the page: the folder is checked again, with the
@@ -111,7 +111,7 @@ Ctrl+C.
   preview from a phone, bind the machine's LAN address
   (`--bind 192.168.1.20:4000`) and open that address on the phone.
 - The `/_kit` form is a `GET` to `/_kit/set`. It changes only the in-memory
-  preview settings (language, logo and icon, option values), never a file.
+  preview settings (language, logo, icon and cover, option values), never a file.
 
 ## Exit codes
 

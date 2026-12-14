@@ -52,7 +52,7 @@
 <section class="card section" id="logo">
 <div class="section-head"><h2 class="section-title">{{ t("blog.section_logo") }}</h2><span class="muted">{{ t("blog.logo_desc") }}</span></div>
 <div class="image-rows">
-{% if image_error %}<p class="alert" role="alert">{{ t("settings." ~ image_error.kind ~ "_failed") }} {% if image_error.width is not none %}{{ t(image_error.key, name=image_error.name, width=image_error.width, height=image_error.height) }}{% elif image_error.key in ["error.image_missing", "error.upload_too_large"] %}{{ t(image_error.key) }}{% else %}{{ t(image_error.key, name=image_error.name) }}{% endif %}</p>{% endif %}
+{% if image_error %}<p class="alert" role="alert">{{ t("settings." ~ image_error.kind ~ "_failed") }} {% if image_error.width is not none %}{{ t(image_error.key, name=image_error.name, width=image_error.width, height=image_error.height) }}{% elif image_error.key in ["error.image_missing", "error.upload_too_large", "error.cover_upload_too_large"] %}{{ t(image_error.key) }}{% else %}{{ t(image_error.key, name=image_error.name) }}{% endif %}</p>{% endif %}
 <div class="image-row">
 <span class="image-label" id="logo-label">{{ t("settings.logo") }}</span>
 <span class="image-box{% if not site_logo %} is-empty{% endif %}">
@@ -88,7 +88,39 @@
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 </form>
 </div>
-<p class="hint">{{ t("settings.images_hint") }}</p>
+<div class="image-row" id="cover">
+<span class="image-label" id="cover-label">{{ t("settings.cover") }}</span>
+<span class="image-box image-cover{% if not site_cover %} is-empty{% endif %}">
+{%- if site_cover %}<img class="cover-{{ cover_position }}" src="{{ site_cover.url }}" alt="">
+<form method="post" action="/admin/settings/cover/remove" class="image-remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button type="submit" aria-label="{{ t('settings.remove_cover') }}" title="{{ t('settings.remove_cover') }}">{{ icon("close", 12) }}</button>
+</form>
+{%- else %}{{ icon("media", 22) }}{% endif -%}
+</span>
+<span class="image-text">{% if site_cover %}<strong>{{ site_cover.name }}</strong><span class="muted">{{ t("settings.cover_meta", width=site_cover.width, height=site_cover.height, size=site_cover.size) }}</span>{% else %}<strong>{{ t("settings.cover_none") }}</strong><span class="muted">{{ t("settings.cover_none_hint") }}</span>{% endif %}</span>
+<form class="image-upload" method="post" action="/admin/settings/cover" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button{% if not site_cover %} button-primary{% endif %}">{{ icon("upload", 16) }}{% if site_cover %}{{ t("settings.change_image") }}{% else %}{{ t("settings.upload_image") }}{% endif %}<input class="visually-hidden" type="file" name="file" accept="image/png,image/jpeg,image/webp" required data-auto-submit data-max-bytes="5242880" data-too-large="{{ t('error.cover_upload_too_large') }}" aria-labelledby="cover-label"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+{% if site_cover %}<form class="cover-panel" method="post" action="/admin/settings/cover/position">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="cover-position">
+<strong id="cover-position-label">{{ t("settings.cover_position") }}</strong>
+<span class="muted">{{ t("settings.cover_position_hint") }}</span>
+<div class="segmented" role="radiogroup" aria-labelledby="cover-position-label">
+{%- for position in cover_positions %}
+<label class="segment"><input type="radio" name="position" value="{{ position }}" data-auto-submit{% if position == cover_position %} checked{% endif %}><span>{{ t("settings.cover_position_" ~ position) }}</span></label>
+{%- endfor %}
+</div>
+<button class="button" type="submit">{{ t("settings.save") }}</button>
+</div>
+<div class="site-cover-preview site-cover-preview-wide"><span class="muted">{{ t("settings.cover_preview_desktop") }}</span><span class="cover-frame"><img class="cover-{{ cover_position }}" src="{{ site_cover.url }}" alt=""></span></div>
+<div class="site-cover-preview site-cover-preview-phone"><span class="muted">{{ t("settings.cover_preview_phone") }}</span><span class="cover-frame"><img class="cover-{{ cover_position }}" src="{{ site_cover.url }}" alt=""></span></div>
+</form>
+{% endif %}<p class="hint">{{ t("settings.images_hint") }}</p>
 </div>
 </section>
 {%- elif current == "theme" %}

@@ -128,6 +128,10 @@ h1 { font-size: 2.1rem; margin: 0 0 1rem; }
 .entry-cover { aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 0.75rem; }
 .post-cover, .lead-cover { margin-bottom: 1.5rem; }
 .lead-cover { aspect-ratio: 16 / 9; object-fit: cover; }
+/* The blog's cover: a wide strip; the owner picks the part in view. */
+.site-cover { display: block; width: 100%; height: 14rem; object-fit: cover; object-position: center; margin-bottom: 2rem; border-radius: 6px; }
+.site-cover-top { object-position: center top; }
+.site-cover-bottom { object-position: center bottom; }
 .empty { color: var(--muted); }
 
 .lead { background: var(--tint); padding: 1.5rem; border-radius: 6px; }

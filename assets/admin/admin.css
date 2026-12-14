@@ -930,6 +930,78 @@ button.button { cursor: pointer; font-family: inherit; }
 .image-upload label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .image-upload.is-auto button[type=submit] { display: none; }
 
+/* The cover: a wide thumbnail, and the panel that picks the part of it
+   kept in view, with how the blog's frames crop it. */
+.image-box.image-cover {
+  width: 160px;
+  height: 64px;
+  padding: 0;
+}
+
+.image-box.image-cover img,
+.cover-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.image-box.image-cover img { border-radius: 7px; }
+
+.image-box.image-cover img.cover-top,
+.cover-frame img.cover-top { object-position: center top; }
+.image-box.image-cover img.cover-bottom,
+.cover-frame img.cover-bottom { object-position: center bottom; }
+
+.cover-panel {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-areas: "position wide" "position phone";
+  align-items: start;
+  gap: 16px 20px;
+  margin: 0;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.cover-position {
+  grid-area: position;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.cover-position .muted { font-size: 12px; line-height: 1.5; }
+.cover-position .segment span { min-height: 40px; }
+.cover-panel.is-auto button[type=submit] { display: none; }
+
+.site-cover-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.site-cover-preview-wide { grid-area: wide; }
+.site-cover-preview-phone { grid-area: phone; width: 160px; }
+
+.cover-frame {
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+/* The default theme's frames: full width × 300 px on a computer,
+   390 × 180 px on a phone. */
+.site-cover-preview-wide .cover-frame { aspect-ratio: 4 / 1; }
+.site-cover-preview-phone .cover-frame { aspect-ratio: 13 / 6; }
+
+.cover-frame img { display: block; }
+
 @media (max-width: 640px) {
   .image-row {
     grid-template-columns: auto minmax(0, 1fr);
@@ -943,6 +1015,10 @@ button.button { cursor: pointer; font-family: inherit; }
   .image-upload .button { min-height: 44px; }
   .image-box { width: 88px; height: 48px; }
   .image-tab { width: 128px; }
+  .image-box.image-cover { width: 128px; height: 52px; }
+  .cover-panel { grid-template-columns: minmax(0, 1fr); grid-template-areas: "position" "phone"; }
+  .site-cover-preview-wide { display: none; }
+  .site-cover-preview-phone { width: auto; }
   .image-remove button { width: 28px; height: 28px; }
 }
 

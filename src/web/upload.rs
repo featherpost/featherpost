@@ -81,6 +81,19 @@ impl UploadKind for ImageUpload {
     const GATED: bool = false;
 }
 
+/// A blog cover image: at most
+/// [`site_images::COVER_MAX_BYTES`](crate::services::site_images::COVER_MAX_BYTES).
+pub(crate) struct CoverUpload;
+
+impl UploadKind for CoverUpload {
+    const MAX_BYTES: usize = crate::services::site_images::COVER_MAX_BYTES;
+    const MISSING: &'static str = "error.image_missing";
+    const TOO_LARGE: &'static str = "error.cover_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.cover_upload_too_large";
+    const HEAVY: bool = false;
+    const GATED: bool = false;
+}
+
 /// A theme zip: at most
 /// [`THEME_ZIP_MAX`](crate::services::themes::THEME_ZIP_MAX).
 pub(crate) struct ThemeUpload;

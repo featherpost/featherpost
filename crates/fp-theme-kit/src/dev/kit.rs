@@ -20,7 +20,7 @@ const KIT_CSP: &str =
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub language: SiteLanguage,
-    /// Whether the sample site has a logo and an icon.
+    /// Whether the sample site has a logo, an icon and a cover.
     pub branding: bool,
     /// Option values; resolved against the theme before each render.
     pub options: serde_json::Value,

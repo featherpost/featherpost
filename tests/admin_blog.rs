@@ -20,7 +20,7 @@ async fn index_lists_the_sections_and_shows_blog_info() {
     assert!(body.contains("<title>Blog · Featherpost</title>"), "{body}");
     assert!(body.contains(r#"data-index="true""#));
     // The phone list and the wide-screen nav both name the four sections.
-    for title in ["Blog info", "Logo and icon", "Theme", "Fonts"] {
+    for title in ["Blog info", "Logo, icon and cover", "Theme", "Fonts"] {
         assert!(body.matches(title).count() >= 2, "{title}");
     }
     assert!(body.contains(r#"class="list section-list""#));
@@ -95,7 +95,7 @@ async fn vietnamese_copy() {
     let (_, body) = page(&app, &cookie, "/admin/blog/theme").await;
     for text in [
         "Thông tin blog",
-        "Logo và icon",
+        "Logo, icon, ảnh bìa",
         "Phông chữ",
         "Quay lại Blog",
         "Phông chữ chỉnh ở Blog › Phông chữ, dùng chung cho mọi theme.",

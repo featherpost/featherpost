@@ -1,4 +1,4 @@
-//! Blog › Blog info and Blog › Logo and icon (their forms still post to
+//! Blog › Blog info and Blog › Logo, icon and cover (their forms still post to
 //! `/admin/settings/…`), and the Settings sections.
 mod common;
 
@@ -372,6 +372,195 @@ async fn logo_section_without_images() {
     assert!(page.contains(r#"accept="image/png,image/jpeg,image/webp""#));
     assert!(page.contains(r#"accept="image/png,image/jpeg,image/webp,image/x-icon""#));
     assert!(!page.contains("Remove logo"));
+}
+
+#[tokio::test]
+async fn upload_cover_shows_it_with_the_position_picker() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let page = logo_page(&app, &cookie, "").await;
+    assert!(page.contains("No cover"), "{page}");
+    assert!(page.contains(r#"action="/admin/settings/cover""#));
+    assert!(page.contains(r#"data-max-bytes="5242880""#));
+    assert!(!page.contains("/admin/settings/cover/position"));
+
+    let (status, headers, body) = post_multipart(
+        &app,
+        HOST,
+        "/admin/settings/cover",
+        &cookie,
+        Some(CSRF),
+        "doi-thong.png",
+        &png(2400, 1200),
+    )
+    .await;
+    assert_eq!(status, 303, "{body}");
+    assert_eq!(headers["location"], "/admin/blog/logo?saved=cover#cover");
+    let page = logo_page(&app, &cookie, "?saved=cover").await;
+    assert!(page.contains("Cover changed. The front page shows it now."));
+    assert!(page.contains(r#"src="/site-image/cover-"#), "{page}");
+    assert!(page.contains("doi-thong.png"));
+    assert!(page.contains("2400 × 1200"));
+    assert!(page.contains(r#"aria-label="Remove cover""#));
+    assert!(page.contains(r#"action="/admin/settings/cover/position""#));
+    assert!(
+        page.contains(
+            r#"<input type="radio" name="position" value="center" data-auto-submit checked>"#
+        ),
+        "{page}"
+    );
+    assert!(page.contains("Preview on a computer"));
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_log WHERE action = 'settings.cover'")
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(rows, 1);
+}
+
+#[tokio::test]
+async fn cover_position_saves_and_refuses_unknown_values() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (status, headers, _) = post_form(
+        &app,
+        HOST,
+        "/admin/settings/cover/position",
+        &cookie,
+        &format!("_csrf={CSRF}&position=top"),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        "/admin/blog/logo?saved=cover_position#cover"
+    );
+    let saved = featherpost::services::site_images::cover_position(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(saved.as_str(), "top");
+    let (status, _, _) = post_form(
+        &app,
+        HOST,
+        "/admin/settings/cover/position",
+        &cookie,
+        &format!("_csrf={CSRF}&position=left"),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, 400);
+    let (status, _, _) = post_form(
+        &app,
+        HOST,
+        "/admin/settings/cover/position",
+        &cookie,
+        "position=bottom",
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let saved = featherpost::services::site_images::cover_position(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(saved.as_str(), "top");
+}
+
+#[tokio::test]
+async fn cover_refusals_name_the_reason() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for (name, bytes, message) in [
+        (
+            "narrow.png",
+            png(1000, 400),
+            "“narrow.png” is 1000 × 400; the cover must be at least 1200 px wide and at most 8192 px a side.",
+        ),
+        (
+            "tall.png",
+            png(1600, 2000),
+            "“tall.png” is 1600 × 2000; the cover must be landscape (wider than tall).",
+        ),
+    ] {
+        let (status, _, body) = post_multipart(
+            &app,
+            HOST,
+            "/admin/settings/cover",
+            &cookie,
+            Some(CSRF),
+            name,
+            &bytes,
+        )
+        .await;
+        assert_eq!(status, 422, "{name}");
+        assert!(body.contains("Could not change the cover:"), "{body}");
+        assert!(body.contains(message), "{body}");
+    }
+    // Up to 5 MB is read; more is refused with the cover's own limit.
+    let mut big = png(2400, 1200);
+    big.resize(5 * 1024 * 1024 + 10, 0);
+    let (status, _, body) = post_multipart(
+        &app,
+        HOST,
+        "/admin/settings/cover",
+        &cookie,
+        Some(CSRF),
+        "big.png",
+        &big,
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert!(body.contains("“big.png” is larger than 5 MB."), "{body}");
+    let mut fits = png(2400, 1200);
+    fits.resize(3 * 1024 * 1024, 0);
+    let (status, _, body) = post_multipart(
+        &app,
+        HOST,
+        "/admin/settings/cover",
+        &cookie,
+        Some(CSRF),
+        "fits.png",
+        &fits,
+    )
+    .await;
+    assert_eq!(status, 303, "{body}");
+}
+
+#[tokio::test]
+async fn remove_cover() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    post_multipart(
+        &app,
+        HOST,
+        "/admin/settings/cover",
+        &cookie,
+        Some(CSRF),
+        "c.png",
+        &png(2400, 1200),
+    )
+    .await;
+    get(&app, HOST, "/").await;
+    let (status, headers, _) = post_form(
+        &app,
+        HOST,
+        "/admin/settings/cover/remove",
+        &cookie,
+        &format!("_csrf={CSRF}"),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, 303);
+    assert_eq!(
+        headers["location"],
+        "/admin/blog/logo?saved=cover_removed#cover"
+    );
+    let page = logo_page(&app, &cookie, "?saved=cover_removed").await;
+    assert!(page.contains("Cover removed. The front page has no image at the top."));
+    assert!(page.contains("No cover"));
+    // The remove cleared the cached front page.
+    let (_, _, home) = get(&app, HOST, "/").await;
+    assert!(!home.contains("site-cover"), "{home}");
 }
 
 // ---- Settings: one section at a time ----
@@ -1003,6 +1192,8 @@ async fn editor_cannot_post_admin_only_forms() {
         "/admin/themes/paper@1.0.0/activate",
         "/admin/storage/largest",
         "/admin/settings/backup/drive/disconnect",
+        "/admin/settings/cover/position",
+        "/admin/settings/cover/remove",
     ] {
         let (status, _, _) = post_form_from(&app, HOST, path, &cookie, &body, &[], None).await;
         assert_eq!(status, 404, "{path}");

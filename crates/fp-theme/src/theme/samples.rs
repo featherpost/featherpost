@@ -142,7 +142,8 @@ pub(super) struct Sample {
 
 impl Sample {
     /// The full render context: the variables every template receives,
-    /// then the sample's own. `branding` gives the site a logo and icon;
+    /// then the sample's own. `branding` gives the site a logo, an icon
+    /// and a cover;
     /// `options` is the resolved `options` map.
     pub(super) fn ctx(
         &self,
@@ -154,6 +155,15 @@ impl Sample {
             .then(|| context! { url => "/site/logo-1a2b3c4d.png", width => 160, height => 32 });
         let icon =
             branding.then(|| context! { url => "/site/icon-5e6f7a8b.png", type => "image/png" });
+        let cover = branding.then(|| {
+            context! {
+                url => "/site/cover-9c0d1e2f.jpg",
+                width => 1200,
+                height => 675,
+                position => "center",
+                share_url => "https://blog.example.com/site/cover-9c0d1e2f.jpg",
+            }
+        });
         let base = context! {
             site => context! {
                 title => "Sổ tay <Featherpost>",
@@ -164,6 +174,7 @@ impl Sample {
                 fonts => context! { heading => Value::from(()), body => Value::from(()), scale => "normal" },
                 logo => logo,
                 icon => icon,
+                cover => cover,
             },
             nav => context! {
                 home => "/",
@@ -226,7 +237,7 @@ impl Theme {
     }
 
     /// Render the sample page `id` in `language`, with or without a site
-    /// logo and icon, with the resolved `options`; HTML post frames point at
+    /// logo, icon and cover, with the resolved `options`; HTML post frames point at
     /// `frame_base` ([`CHECK_FRAME_BASE`] for the check). A failure names
     /// the template, the line and the sample (`<label>, <lang>`).
     pub fn render_sample(
@@ -275,7 +286,7 @@ impl Theme {
     }
 
     /// Render every sample page in both site languages, with and without a
-    /// site logo and icon, with every set of [`Theme::sample_option_sets`].
+    /// site logo, icon and cover, with every set of [`Theme::sample_option_sets`].
     /// The first failure names the template at fault, the line and the
     /// sample.
     pub fn check_samples(&self) -> Result<(), ThemeLoadError> {
@@ -520,7 +531,8 @@ mod tests {
                     "base_url",
                     "fonts",
                     "logo",
-                    "icon"
+                    "icon",
+                    "cover"
                 ])
             );
             assert_eq!(
@@ -528,12 +540,17 @@ mod tests {
                 set(&["url", "width", "height"])
             );
             assert_eq!(keys(&site.get_attr("icon").unwrap()), set(&["url", "type"]));
+            assert_eq!(
+                keys(&site.get_attr("cover").unwrap()),
+                set(&["url", "width", "height", "position", "share_url"])
+            );
             let plain = sample
                 .ctx(SiteLanguage::Vi, false, &defaults())
                 .get_attr("site")
                 .unwrap();
             assert!(plain.get_attr("logo").unwrap().is_none());
             assert!(plain.get_attr("icon").unwrap().is_none());
+            assert!(plain.get_attr("cover").unwrap().is_none());
             assert_eq!(
                 keys(&ctx.get_attr("nav").unwrap()),
                 set(&["home", "posts", "tags", "search", "feed"])

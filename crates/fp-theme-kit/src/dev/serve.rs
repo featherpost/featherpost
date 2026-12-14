@@ -149,18 +149,21 @@ pub(super) async fn asset(
     }
 }
 
-/// `/site/logo-{x}.png` and `/site/icon-{x}.png`: the placeholders the
-/// sample site's logo and icon point at.
+/// `/site/logo-{x}.png`, `/site/icon-{x}.png` and `/site/cover-{x}.jpg`:
+/// the placeholders the sample site's logo, icon and cover point at (the
+/// cover is the sample post cover).
 pub(super) async fn site_image(Path(file): Path<String>) -> Response {
-    let named = |prefix: &str| {
+    let named = |prefix: &str, ext: &str| {
         file.strip_prefix(prefix)
-            .and_then(|rest| rest.strip_suffix(".png"))
+            .and_then(|rest| rest.strip_suffix(ext))
             .is_some_and(|x| !x.is_empty())
     };
-    if named("logo-") {
+    if named("logo-", ".png") {
         asset_response("image/png", Bytes::from_static(LOGO_PNG))
-    } else if named("icon-") {
+    } else if named("icon-", ".png") {
         asset_response("image/png", Bytes::from_static(ICON_PNG))
+    } else if named("cover-", ".jpg") {
+        asset_response("image/jpeg", Bytes::from_static(COVER_JPG))
     } else {
         not_found()
     }

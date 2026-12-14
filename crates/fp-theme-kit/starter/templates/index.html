@@ -7,11 +7,18 @@
       page    number, total_pages, newer_url?, older_url? (_paging.html)
       tags    every tag with its post count: name, url, count -#}
 {% extends "base.html" %}
+{#- site.cover: the blog's cover (url, width, height, position, share_url),
+    for the front page only. It is also the front page's share image. #}
+{% block meta %}{{ super() }}{% if site.cover and section == "home" %}
+<meta property="og:image" content="{{ site.cover.share_url }}">{% endif %}{% endblock %}
 {% block content %}
 {#- One h1 per page. The masthead already shows the title, so this one is
     for screen readers and search engines only. #}
 <h1 class="visually-hidden">{{ site.title }}</h1>
-{% if lead %}
+{#- position is top, center or bottom: the part kept in view when the
+    frame crops the image (style.css). #}
+{% if site.cover and section == "home" %}<img class="site-cover site-cover-{{ site.cover.position }}" src="{{ site.cover.url }}" alt="" width="{{ site.cover.width }}" height="{{ site.cover.height }}" fetchpriority="high" decoding="async">
+{% endif %}{% if lead %}
 <article class="lead">
 {#- Above the fold: loaded first, not lazily. #}
 {% if lead.cover %}<img class="lead-cover" src="{{ lead.cover.url }}" alt="" width="{{ lead.cover.width }}" height="{{ lead.cover.height }}"{% if lead.cover.srcset %} srcset="{{ lead.cover.srcset }}" sizes="(max-width: 760px) 100vw, 760px"{% endif %} fetchpriority="high" decoding="async">

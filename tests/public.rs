@@ -1446,6 +1446,61 @@ async fn no_logo_keeps_header() {
 }
 
 #[tokio::test]
+async fn front_page_shows_the_cover_and_shares_it() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(!body.contains("site-cover"), "{body}");
+    assert!(!body.contains("og:image"), "{body}");
+
+    let url = save_site_image(&app, "cover", &png(2400, 1200)).await;
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(
+        body.contains(&format!(
+            r#"<div class="site-cover"><img class="site-cover-image site-cover-center" src="{url}" alt="" width="2400" height="1200""#
+        )),
+        "{body}"
+    );
+    // The cover sits between the header and the main column.
+    let header_end = body.find("</header>").unwrap();
+    let cover = body.find("site-cover").unwrap();
+    assert!(header_end < cover && cover < body.find("<main").unwrap());
+    assert!(
+        body.contains(&format!(
+            r#"<meta property="og:image" content="http://localhost{url}">"#
+        )),
+        "{body}"
+    );
+
+    // Only the front page: the post list and the tag index have none.
+    for path in ["/posts", "/tags"] {
+        let (status, _, body) = get(&app, "localhost", path).await;
+        assert_eq!(status, 200, "{path}");
+        assert!(!body.contains("site-cover"), "{path}");
+        assert!(!body.contains("og:image"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn cover_position_reaches_the_theme() {
+    use featherpost::services::site_images::{CoverPosition, set_cover_position};
+    let app = app_with(&[]).await;
+    save_site_image(&app, "cover", &png(2400, 1200)).await;
+    let user = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    set_cover_position(&app.db, &user, CoverPosition::Bottom)
+        .await
+        .unwrap();
+    app.state.pages.clear();
+    let (_, _, body) = get(&app, "localhost", "/").await;
+    assert!(
+        body.contains(r#"class="site-cover-image site-cover-bottom""#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn icon_links() {
     let app = app_with(&[]).await;
     // A square logo alone is not the icon: the theme's default stays.

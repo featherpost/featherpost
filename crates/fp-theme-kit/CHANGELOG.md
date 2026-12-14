@@ -7,6 +7,10 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ### Added
 
+- `fpost-theme dev` serves the sample site cover at `/site/cover-….jpg`;
+  the "Site logo and icon" setting is now "Site logo, icon and cover".
+- The starter theme shows `site.cover` on the front page (and in
+  `og:image`), keeping its `position` in view.
 - `fpost-theme dev` serves the sample cover image (a 12 KiB JPEG and its
   640 px WebP) at the `/media/…` paths the samples name.
 - The starter theme shows a post's cover above its title (and in
