@@ -2,6 +2,10 @@
 //! (name, description, language, time zone), Logo and icon, Theme (see
 //! `themes.rs`) and Fonts. The info and image forms keep posting to their
 //! `/admin/settings/…` addresses.
+//!
+//! This file holds the routes, the sections and the page; the forms of
+//! Logo and icon are in `blog_logo.rs`, those of Fonts in `blog_fonts.rs`,
+//! and the Theme section in `themes.rs` and `themes_section.rs`.
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -11,16 +15,15 @@ use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
+use super::blog_fonts::{fonts_context, save_fonts};
+use super::blog_logo::{ImageError, image_ctx, remove_icon, remove_logo, upload_icon, upload_logo};
 use super::themes;
+use super::themes_section;
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::render::fonts;
-use crate::render::i18n::Locale;
 use crate::services;
-use crate::services::ServiceError;
-use crate::services::site_images::{self, Branding, ImageKind, SiteImage};
+use crate::services::site_images::{self, Branding};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
-use crate::web::upload::CsrfUpload;
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -71,7 +74,7 @@ pub(super) enum Section {
 impl Section {
     const ALL: [Section; 4] = [Section::Info, Section::Logo, Section::Theme, Section::Fonts];
 
-    fn id(self) -> &'static str {
+    pub(super) fn id(self) -> &'static str {
         match self {
             Section::Info => "info",
             Section::Logo => "logo",
@@ -100,29 +103,19 @@ struct SiteForm {
     timezone: String,
 }
 
-#[derive(Deserialize)]
-struct FontsForm {
-    heading: String,
-    body: String,
-    scale: String,
-}
-
-#[derive(Deserialize)]
-struct Empty {}
-
 /// Notices and errors of the page; each section reads its own.
 #[derive(Default)]
 pub(super) struct Messages {
     /// Catalog key of the notice of the info or logo section.
-    saved: Option<&'static str>,
-    site_error: Option<&'static str>,
+    pub(super) saved: Option<&'static str>,
+    pub(super) site_error: Option<&'static str>,
     /// The values typed in the info form; the stored ones when `None`.
-    site_values: Option<SiteValues>,
-    image_error: Option<ImageError>,
-    fonts_error: Option<&'static str>,
+    pub(super) site_values: Option<SiteValues>,
+    pub(super) image_error: Option<ImageError>,
+    pub(super) fonts_error: Option<&'static str>,
     /// The (heading, body, scale) typed in the fonts form.
-    fonts_values: Option<(String, String, String)>,
-    theme: themes::Messages,
+    pub(super) fonts_values: Option<(String, String, String)>,
+    pub(super) theme: themes::Messages,
 }
 
 impl Messages {
@@ -135,16 +128,7 @@ impl Messages {
     }
 }
 
-/// Why a logo or icon upload was refused, ready for the message.
-struct ImageError {
-    kind: ImageKind,
-    /// Catalog key; `{name}`, and `{width}`/`{height}` when `size` is set.
-    key: &'static str,
-    name: String,
-    size: Option<(u32, u32)>,
-}
-
-struct SiteValues {
+pub(super) struct SiteValues {
     title: String,
     description: String,
     language: String,
@@ -290,156 +274,6 @@ async fn save_site(
     }
 }
 
-async fn save_fonts(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<FontsForm>,
-) -> Result<Response, AppError> {
-    let input = services::fonts::FontsInput {
-        heading: &form.heading,
-        body: &form.body,
-        scale: &form.scale,
-    };
-    match services::fonts::save(&state.db, &current.user, &input).await {
-        Ok(()) => Ok(Redirect::to("/admin/blog/fonts?saved=fonts").into_response()),
-        Err(err) => {
-            let key = super::form_error_key(&err).ok_or(err)?;
-            let messages = Messages {
-                fonts_error: Some(key),
-                fonts_values: Some((form.heading, form.body, form.scale)),
-                ..Messages::default()
-            };
-            let status = StatusCode::UNPROCESSABLE_ENTITY;
-            render(
-                &state,
-                &headers,
-                &current,
-                &csrf,
-                status,
-                Section::Fonts,
-                false,
-                messages,
-            )
-            .await
-        }
-    }
-}
-
-async fn upload_logo(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    upload_image(&state, &current, &csrf, &headers, ImageKind::Logo, upload).await
-}
-
-async fn upload_icon(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    upload_image(&state, &current, &csrf, &headers, ImageKind::Icon, upload).await
-}
-
-async fn upload_image(
-    state: &AppState,
-    current: &CurrentUser,
-    csrf: &CsrfToken,
-    headers: &HeaderMap,
-    kind: ImageKind,
-    upload: CsrfUpload,
-) -> Result<Response, AppError> {
-    let refused = match &upload.bytes {
-        Err(key) => Some(*key),
-        Ok(bytes) => {
-            match site_images::save(&state.db, &current.user, kind, &upload.name, bytes).await {
-                Ok(_) => None,
-                Err(ServiceError::InvalidInput(key)) => Some(key),
-                Err(err) => return Err(err.into()),
-            }
-        }
-    };
-    let Some(key) = refused else {
-        let to = format!("/admin/blog/logo?saved={}", kind.as_str());
-        return Ok(Redirect::to(&to).into_response());
-    };
-    let bytes = upload.bytes.as_deref().unwrap_or_default();
-    let messages = Messages {
-        image_error: Some(image_error(kind, key, &upload.name, bytes)),
-        ..Messages::default()
-    };
-    let status = StatusCode::UNPROCESSABLE_ENTITY;
-    render(
-        state,
-        headers,
-        current,
-        csrf,
-        status,
-        Section::Logo,
-        false,
-        messages,
-    )
-    .await
-}
-
-/// The message for a refused upload: the service key made specific to the
-/// image kind, with the file's size when the reason is about its size.
-fn image_error(kind: ImageKind, key: &'static str, name: &str, bytes: &[u8]) -> ImageError {
-    let (key, with_size) = match (key, kind) {
-        ("error.image_type", ImageKind::Logo) => ("error.logo_type", false),
-        ("error.image_type", ImageKind::Icon) => ("error.icon_type", false),
-        ("error.image_dimensions", ImageKind::Logo) => ("error.logo_dimensions", true),
-        ("error.image_dimensions", ImageKind::Icon) => ("error.icon_dimensions", true),
-        ("error.icon_not_square" | "error.icon_too_small", _) => (key, true),
-        _ => (key, false),
-    };
-    let size = if with_size {
-        site_images::dimensions(bytes)
-    } else {
-        None
-    };
-    // A size key without a readable size cannot fill its placeholders.
-    let key = if with_size && size.is_none() {
-        match kind {
-            ImageKind::Logo => "error.logo_type",
-            ImageKind::Icon => "error.icon_type",
-        }
-    } else {
-        key
-    };
-    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    ImageError {
-        kind,
-        key,
-        name: name.chars().take(80).collect(),
-        size,
-    }
-}
-
-async fn remove_logo(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
-) -> Result<Response, AppError> {
-    site_images::remove(&state.db, &current.user, ImageKind::Logo).await?;
-    Ok(Redirect::to("/admin/blog/logo?saved=logo_removed").into_response())
-}
-
-async fn remove_icon(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
-) -> Result<Response, AppError> {
-    site_images::remove(&state.db, &current.user, ImageKind::Icon).await?;
-    Ok(Redirect::to("/admin/blog/logo?saved=icon_removed").into_response())
-}
-
 /// The Blog page with `section` shown. `index` is the bare `/admin/blog`,
 /// where phones show the list of sections instead.
 #[allow(clippy::too_many_arguments)]
@@ -487,7 +321,7 @@ pub(super) async fn render(
             site.timezone_name
         ),
         super::text(locale, logo_summary),
-        themes::summary(locale, &installed),
+        themes_section::summary(locale, &installed),
         format!("{heading} · {scale}"),
     ];
     let sections: Vec<Value> = Section::ALL
@@ -530,7 +364,9 @@ pub(super) async fn render(
                 image_error => image_error,
             }
         }
-        Section::Theme => themes::section(state, locale, &installed, messages.theme).await?,
+        Section::Theme => {
+            themes_section::section(state, locale, &installed, messages.theme).await?
+        }
         Section::Fonts => fonts_context(&fonts, locale, &messages),
     };
 
@@ -554,81 +390,6 @@ pub(super) async fn render(
     Ok(csrf.attach((status, html).into_response()))
 }
 
-/// What the Fonts section shows: the selects, the size and the preview.
-/// A refused form keeps what was typed; the preview follows the selection.
-fn fonts_context(saved: &fonts::FontChoice, locale: Locale, messages: &Messages) -> Value {
-    let (heading, body, scale) = match &messages.fonts_values {
-        Some((h, b, s)) => (h.clone(), b.clone(), s.clone()),
-        None => (
-            saved.heading.map_or(String::new(), |f| f.name.to_string()),
-            saved.body.map_or(String::new(), |f| f.name.to_string()),
-            saved.scale.code().to_string(),
-        ),
-    };
-    let groups: Vec<Value> = [
-        (fonts::Category::Serif, "fonts.serif"),
-        (fonts::Category::Sans, "fonts.sans"),
-    ]
-    .into_iter()
-    .map(|(category, label)| {
-        let families: Vec<Value> = fonts::CATALOG
-            .iter()
-            .filter(|f| f.category == category)
-            .map(|f| context! { name => f.name })
-            .collect();
-        context! { label => super::text(locale, label), families => families }
-    })
-    .collect();
-    let catalog: Vec<serde_json::Value> = fonts::CATALOG
-        .iter()
-        .map(|f| {
-            serde_json::json!({
-                "name": f.name,
-                "class": f.class,
-                "italic": f.faces.iter().any(|face| face.italic),
-            })
-        })
-        .collect();
-    let role = |name: &str| {
-        let family = fonts::family(name);
-        // The theme's own font is previewed as Literata.
-        let shown = family.or_else(|| fonts::family("Literata"));
-        context! {
-            name => shown.map_or("", |f| f.name),
-            class => shown.map_or("", |f| f.class),
-            italic => shown.is_some_and(|f| f.faces.iter().any(|face| face.italic)),
-            default => family.is_none(),
-        }
-    };
-    let scale = fonts::Scale::from_code(&scale).unwrap_or_default();
-    context! {
-        // Built from a fixed path and a hex hash: nothing to escape.
-        fonts_css_url => Value::from_safe_string(saved.stylesheet_url()),
-        fonts_error => messages.fonts_error,
-        saved => messages.saved,
-        fonts_groups => groups,
-        fonts_data => serde_json::Value::Array(catalog).to_string(),
-        fonts_heading => heading.clone(),
-        fonts_body => body.clone(),
-        fonts_scale => scale.code(),
-        fonts_scales => ["small", "normal", "large"],
-        preview_heading => role(&heading),
-        preview_body => role(&body),
-    }
-}
-
-/// A stored image for the logo section.
-fn image_ctx(image: &SiteImage) -> Value {
-    context! {
-        // Built by the server from the kind and a hex hash: nothing to escape.
-        url => Value::from_safe_string(image.url()),
-        name => image.original_name.as_str(),
-        width => image.width,
-        height => image.height,
-        size => super::settings::size_label(image.size),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,19 +401,5 @@ mod tests {
         }
         assert_eq!(Section::from_id("nope"), None);
         assert_eq!(Section::from_id("Info"), None);
-    }
-
-    #[test]
-    fn image_errors_name_the_kind_and_size() {
-        let e = image_error(ImageKind::Icon, "error.image_type", "dir/a.svg", b"<svg/>");
-        assert_eq!(
-            (e.key, e.name.as_str(), e.size),
-            ("error.icon_type", "a.svg", None)
-        );
-        let e = image_error(ImageKind::Logo, "error.image_too_large", "big.png", b"");
-        assert_eq!((e.key, e.size), ("error.image_too_large", None));
-        // A size reason whose size cannot be read falls back to the type one.
-        let e = image_error(ImageKind::Icon, "error.icon_not_square", "x.png", b"junk");
-        assert_eq!((e.key, e.size), ("error.icon_type", None));
     }
 }

@@ -1,0 +1,245 @@
+//! The pages of the import: step 1 (the upload form and the open
+//! sessions), step 2 (the report) and the import's 404. The handlers are
+//! in `import.rs`.
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use minijinja::value::Serde;
+use minijinja::{Value, context};
+
+use crate::app::AppState;
+use crate::error::AppError;
+use crate::render::i18n::Locale;
+use crate::services::import::{self, ImportParts, Kind, Report, ReportState};
+use crate::services::{ServiceError, html_posts, media, settings};
+use crate::web::admin::settings::size_label;
+use crate::web::admin::{Page, locale_for, render_page};
+use crate::web::extract::{CsrfToken, CurrentUser};
+
+/// What the plain file input of step 1 accepts.
+const ACCEPT: &str = ".md,.markdown,.html,.htm,.zip";
+/// What the "Choose files" input accepts (several files, zipped by the
+/// browser): posts, zips and images.
+const ACCEPT_FILES: &str = ".md,.markdown,.html,.htm,.zip,.png,.jpg,.jpeg,.gif,.webp";
+/// What the add-missing-images input accepts.
+const ACCEPT_IMAGES: &str = ".png,.jpg,.jpeg,.gif,.webp,.zip";
+/// Image types checked against the image size limit in the browser.
+const IMAGE_EXTENSIONS: &str = "png jpg jpeg gif webp";
+/// Most files the browser puts in one zip (the zip limit).
+const MAX_FILES: usize = 2000;
+
+/// What every handler passes along to render a page.
+pub(super) struct Ctx<'a> {
+    pub state: &'a AppState,
+    pub headers: &'a HeaderMap,
+    pub current: &'a CurrentUser,
+    pub csrf: &'a CsrfToken,
+}
+
+impl Ctx<'_> {
+    pub(super) fn locale(&self) -> Locale {
+        locale_for(self.headers, Some(self.current))
+    }
+}
+
+/// The import service's parts, with the site's time zone for dates in
+/// front matter.
+pub(super) async fn parts(state: &AppState) -> Result<ImportParts<'_>, AppError> {
+    let site = settings::site(&state.db).await?;
+    Ok(state.import_parts(site.timezone))
+}
+pub(super) fn report_url(id: &str) -> String {
+    format!("/admin/import/{id}")
+}
+
+pub(super) async fn render_upload(
+    ctx: &Ctx<'_>,
+    status: StatusCode,
+    error: Option<String>,
+    notice: Option<&'static str>,
+    disk_full: bool,
+) -> Result<Response, AppError> {
+    let parts = parts(ctx.state).await?;
+    let sessions: Vec<Value> = import::open_sessions(&parts, &ctx.current.user)
+        .await?
+        .into_iter()
+        .map(|s| {
+            context! {
+                url => report_url(&s.id),
+                cancel_url => format!("{}/cancel", report_url(&s.id)),
+                name => s.name,
+                fallback => fallback_time(&s.created_at),
+                created_at => s.created_at,
+            }
+        })
+        .collect();
+    let mut keep: Vec<&str> = import::MARKDOWN_BUNDLE_EXTENSIONS.to_vec();
+    keep.extend(
+        html_posts::ALLOWED_EXTENSIONS
+            .iter()
+            .filter(|e| !import::MARKDOWN_BUNDLE_EXTENSIONS.contains(e)),
+    );
+    let page = Page {
+        template: "import_upload.html",
+        active: "posts",
+        user: Some(ctx.current),
+        csrf: Some(&ctx.csrf.value),
+        extra: context! {
+            error => error,
+            disk_full => disk_full,
+            notice => notice,
+            sessions => sessions,
+            accept => ACCEPT,
+            accept_files => ACCEPT_FILES,
+            keep => keep.join(" "),
+            accepted => import::ACCEPTED_EXTENSIONS.join(" "),
+            images => IMAGE_EXTENSIONS,
+            max_bytes => import::IMPORT_UPLOAD_MAX,
+            max_image => media::IMAGE_MAX,
+            max_files => MAX_FILES,
+            max_session => import::MAX_OPEN_SESSIONS,
+        },
+    };
+    let html = render_page(ctx.state, ctx.headers, page).await?;
+    Ok(ctx.csrf.attach((status, html).into_response()))
+}
+
+/// `YYYY-MM-DD HH:MM` (UTC), shown until the browser formats the time.
+fn fallback_time(rfc3339: &str) -> String {
+    rfc3339
+        .chars()
+        .take(16)
+        .collect::<String>()
+        .replace('T', " ")
+}
+
+/// The import's 404 page: unknown, expired, cancelled or another user's
+/// session, with a way back to step 1.
+pub(super) async fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
+    let page = Page {
+        template: "error.html",
+        active: "posts",
+        user: Some(ctx.current),
+        csrf: None,
+        extra: context! {
+            status => 404,
+            signed_in => true,
+            title_key => "import.gone_title",
+            body_key => "import.gone_body",
+            back_href => "/admin/import",
+            back_key => "import.start_new",
+        },
+    };
+    let html = render_page(ctx.state, ctx.headers, page).await?;
+    Ok((StatusCode::NOT_FOUND, html).into_response())
+}
+
+/// The draft an import made: the editor, or the HTML post's page.
+pub(super) fn post_url(created: &import::Created) -> String {
+    match created.kind {
+        Kind::Markdown => format!("/admin/posts/{}/edit", created.post_id),
+        Kind::Html => format!("/admin/posts/{}/html", created.post_id),
+    }
+}
+
+/// Step 2 for session `id` with `status` and an optional message about
+/// added images; the post when confirmed; the import 404 page when gone.
+pub(super) async fn show_report(
+    ctx: &Ctx<'_>,
+    id: &str,
+    status: StatusCode,
+    error: Option<String>,
+    disk_full: bool,
+) -> Result<Response, AppError> {
+    let parts = parts(ctx.state).await?;
+    match import::report(&parts, &ctx.current.user, id).await {
+        Ok(ReportState::Open(report)) => {
+            render_report(ctx, id, &report, status, error, disk_full).await
+        }
+        Ok(ReportState::Confirmed(created)) => {
+            Ok(Redirect::to(&post_url(&created)).into_response())
+        }
+        Err(ServiceError::NotFound) => not_found(ctx).await,
+        Err(err) => Err(err.into()),
+    }
+}
+
+async fn render_report(
+    ctx: &Ctx<'_>,
+    id: &str,
+    report: &Report,
+    status: StatusCode,
+    error: Option<String>,
+    disk_full: bool,
+) -> Result<Response, AppError> {
+    let rows: Vec<Value> = report
+        .images
+        .iter()
+        .map(|row| {
+            context! {
+                reference => &row.reference,
+                found => &row.found,
+                result_key => row.outcome.key(),
+                tone => if row.outcome.found() {
+                    "found"
+                } else if row.outcome.boxed() {
+                    "missing"
+                } else {
+                    "other"
+                },
+            }
+        })
+        .collect();
+    // Where each missing image was looked for, once each.
+    // Images that can be added: missing ones, and files whose check
+    // failed (an added file of the same name replaces them).
+    let (mut missing, mut unusable): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for row in &report.images {
+        let (list, path) = match row.outcome {
+            import::Outcome::Missing => (
+                &mut missing,
+                row.resolved.as_deref().unwrap_or(&row.reference),
+            ),
+            import::Outcome::Invalid | import::Outcome::TooLarge => match &row.found {
+                Some(found) => (&mut unusable, found.as_str()),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if !list.iter().any(|m| m == path) {
+            list.push(path.to_string());
+        }
+    }
+    let base = report_url(id);
+    let page = Page {
+        template: "import_report.html",
+        active: "posts",
+        user: Some(ctx.current),
+        csrf: Some(&ctx.csrf.value),
+        extra: context! {
+            report => Value::from(Serde(report)),
+            kind_key => match report.kind {
+                Kind::Markdown => "import.kind_markdown",
+                Kind::Html => "import.kind_html",
+            },
+            size => size_label(report.size_bytes),
+            rows => rows,
+            missing => missing,
+            unusable => unusable,
+            error => error,
+            disk_full => disk_full,
+            entry_url => format!("{base}/entry"),
+            files_url => format!("{base}/files"),
+            confirm_url => format!("{base}/confirm"),
+            cancel_url => format!("{base}/cancel"),
+            accept_images => ACCEPT_IMAGES,
+            keep => import::ADD_EXTENSIONS.join(" "),
+            images => IMAGE_EXTENSIONS,
+            max_bytes => import::IMPORT_UPLOAD_MAX,
+            max_image => media::IMAGE_MAX,
+            max_files => MAX_FILES,
+        },
+    };
+    let html = render_page(ctx.state, ctx.headers, page).await?;
+    Ok(ctx.csrf.attach((status, html).into_response()))
+}

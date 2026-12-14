@@ -11,6 +11,7 @@ pub mod media;
 pub mod metrics;
 pub(crate) mod middleware;
 pub mod pages;
+mod pages_file;
 pub mod preview;
 pub mod public;
 pub(crate) mod site_images;

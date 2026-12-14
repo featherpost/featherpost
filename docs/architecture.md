@@ -97,18 +97,20 @@ src/
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
-    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards), isolation headers, path checks
+    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), page and preview URLs, isolation headers
+    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards)
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
+    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page, info) + blog_logo.rs (logo and icon) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
                        posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
                        post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
-                       themes.rs (list, upload, activate, preview, delete, options, screenshot),
-                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
-                       media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick),
+                       themes.rs (upload, activate, preview, delete, options, screenshot) + themes_section.rs (Blog › Theme: cards, options form, summary),
+                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel) + import_pages.rs (step 1, the step 2 report, the import's 404),
+                       media.rs (images library: upload, alt text, delete with confirmation) + media_library.rs (the page: grid, filters, search, details, cover pick),
                        users.rs (Members: list, person sheet, role, lock, unlock, sign out) + user_links.rs (invite, renew, revoke, reset link, send by email),
-                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages),
-                       google.rs (Google sign-in and invite acceptance), notifications.rs, storage.rs (Lưu trữ: usage and cleanup tools),
+                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages) + invite_setup.rs (after Google: the invite page again, the first-time setup),
+                       google.rs (Google sign-in and invite acceptance: starting a flow) + google_callback.rs (the callback for every purpose), notifications.rs,
+                       storage.rs (Lưu trữ: usage, backup history, run progress) + storage_tools.rs (a cleanup tool's preview and confirm),
                        backup.rs (run now, progress, Drive connect) + backup_status.rs (Settings › Backup, Storage card, dashboard tile) + backup_history.rs (Storage › Backup history),
                        export.rs, errors.rs
 (planned)
@@ -124,13 +126,15 @@ build.rs               embeds web/dist (or a stub plus a cargo:warning when the 
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 crates/
 ├── fp-theme/          library `fp_theme` (0.1.0): the theme core, no HTTP, database or runtime
-│   ├── src/           theme/ (mod.rs: render, t(), asset_url(), date and iso filters, fuel limit, hashed assets; load.rs: themes from entries or a folder,
-│   │                  manifest and source checks; options.rs; samples.rs: sample pages, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
+│   ├── src/           theme/ (render.rs: the Theme value, render, fuel and output limits; strings.rs: catalogs and t(); filters.rs: date and iso;
+│   │                  load.rs: themes from entries or a folder, with error.rs, manifest.rs, layout.rs (allowed files, no scripts) and assets.rs (hashed
+│   │                  assets, stylesheet URLs); builtin.rs: the embedded default theme; options.rs; samples.rs: sample pages and their render,
+│   │                  sample_data.rs: the sample site, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
 │   │                  archive.rs (safe zip reading), check.rs (`check_zip`, the upload limits), csp.rs (public, asset and sandbox policies), folder.rs (walk, skip list,
-│   │                  fingerprint), pack.rs (deterministic zip), report.rs (check of a folder or zip, text and JSON)
+│   │                  fingerprint), pack.rs (deterministic zip), report/ (check of a folder or zip: input.rs, verdict.rs, output.rs for text and JSON)
 │   └── tests/         dependency allowlist, folder, pack, report goldens (shared by both binaries' CLI tests), fixtures/minimal
 └── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
-    ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: routes, reload by polling, host check; pages.rs: kit and error pages)
+    ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: server.rs routes, state and host check; reload.rs reload by polling; serve.rs theme pages and assets; kit.rs the kit page and settings; pages.rs: kit and error page HTML)
     ├── starter/       the starter theme (MIT-0), embedded in the binary
     ├── assets/        logo and icon placeholders for `fpost-theme dev`
     └── tests/         cli, pack, starter, dev
