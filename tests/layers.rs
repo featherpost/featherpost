@@ -1,7 +1,8 @@
 //! Checks the layer rules of docs/conventions.md §2.2 on `src/`:
 //! which `crate::` modules each layer may import, and that HTTP types and
 //! SQL stay in their own layers. Items marked `#[cfg(test)]` are not
-//! checked; the code around them is.
+//! checked; the code around them is. Neither is a file that is test code
+//! as a whole (`#![cfg(test)]`, such as a module's shared test setup).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -50,9 +51,13 @@ fn src_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The file without its test-only items.
+/// The file without its test-only items; nothing for a test-only file.
 fn production_code(path: &Path) -> String {
-    without_test_items(&std::fs::read_to_string(path).unwrap())
+    let text = std::fs::read_to_string(path).unwrap();
+    if text.lines().any(|line| line.trim() == "#![cfg(test)]") {
+        return String::new();
+    }
+    without_test_items(&text)
 }
 
 /// `text` without each item marked `#[cfg(test)]`: the item after the

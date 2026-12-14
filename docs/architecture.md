@@ -28,18 +28,23 @@ src/
 ├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, remote objects, packs), cleanup (cleanup runs and items), site_images, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
-│                      accounts (Members: invite links 48 h, reset links 1 h, accept, reset, role change, lock and unlock, sign out everywhere, link email, last-admin rule, 90-day link purge),
-│                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
+│                      accounts/ (Members: links.rs: link kinds, reset links 1 h, link email, 90-day link purge; invites.rs: invite links 48 h,
+│                      accept with a password or Google; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
+│                      posts/ (edit.rs drafts and revisions, fields.rs revision and field checks, preview.rs, lifecycle.rs, listing.rs admin
+│                      list and paging, public.rs public read side, checks.rs permissions and audit), tags, slugs, search (FTS5 query building),
 │                      themes (install through `fp_theme::check::check_zip`, list, activate, delete, options, preview, startup load, catalog keys for the library's error codes; takes `ThemeParts`, not `AppState`),
-│                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
+│                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
+│                      rollback, display mode, edit.rs details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
 │                      media (image checks, content-addressed store with metadata removal, references, purge cleanup under the write lock),
-│                      image_clean (byte-level metadata removal per format, orientation kept), variants (WebP variants under the decode budget),
+│                      image_clean/ (byte-level metadata removal: jpeg.rs, png.rs, webp.rs, gif.rs, exif.rs orientation kept),
+│                      variants (WebP variants under the decode budget),
 │                      media_html (adds width, height, srcset and sizes to a text post's images at page build),
 │                      library (the images library: list, filters, upload, alt text, delete when unused; takes `LibraryParts`),
-│                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
-│                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`,
+│                      import/ (upload.rs, review.rs, confirm.rs: the three steps; lifecycle.rs list, cancel, sweep; report.rs report types;
+│                      session.rs sessions on disk, owner, cap; entry.rs entry and kind; resolve.rs image resolution; images.rs image checks,
+│                      GPS note; analyse.rs report and draft fields; html_refs.rs report-only scan of an HTML entry page); takes `ImportParts`,
 │                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
 │                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
 │                      digest (SHA-256 of files and streams), part_file (a file moved into place only when whole),
@@ -52,7 +57,8 @@ src/
 │                      lock, moving aside) and restore_state; export with export_zip; connect (Drive, also from the terminal); alerts),
 │                      remote/ (the backup destinations: the `Remote` trait and retry, archive, s3 with sigv4, drive (client) with
 │                      drive_connect (OAuth, `drive.json`) and drive_api (shared HTTP side), stub and test_support for tests),
-│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans, largest, recompress, vacuum)
+│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans, largest, recompress, vacuum;
+│                      tool.rs, preview.rs, run.rs and failure.rs drive them)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
 │                      oauth_state.rs (signed OAuth state cookies: Drive connect, Google sign-in flow, invite setup and retry),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)

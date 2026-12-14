@@ -19,9 +19,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-// Still named here by `services::accounts`; the items live in `oauth_state`.
-pub use super::oauth_state::{INVITE_SETUP_TTL_SECS, InviteSetup};
-
 type HmacSha256 = Hmac<Sha256>;
 
 /// How long a preview link stays valid, in seconds (30 minutes).
