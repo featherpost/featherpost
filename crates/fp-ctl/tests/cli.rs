@@ -159,3 +159,16 @@ fn status_without_a_deployment_is_usage() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("fpostctl init"));
 }
+
+#[test]
+fn init_without_a_terminal_is_usage_and_writes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
+        .args(["init", "--dir"])
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("init needs a terminal"));
+    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+}

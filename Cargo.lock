@@ -1030,6 +1030,7 @@ dependencies = [
  "clap",
  "cliclack",
  "console",
+ "getrandom 0.4.4",
  "indicatif",
  "jiff",
  "rustls",

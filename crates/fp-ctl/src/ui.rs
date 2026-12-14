@@ -112,6 +112,11 @@ impl Ui {
         self.mode == Mode::Pretty && self.live
     }
 
+    /// Whether `select`, `input` and `confirm` can ask the operator.
+    pub fn can_prompt(&self) -> bool {
+        self.interactive()
+    }
+
     /// Where messages go: stdout, except in JSON mode where stdout is for `json()` only.
     fn line(&mut self, text: &str) {
         let w = if self.mode == Mode::Json {

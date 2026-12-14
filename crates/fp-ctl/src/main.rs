@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
 use fp_ctl::cli::{Cli, Command, ConfigCmd};
-use fp_ctl::commands::{Ctx, config, restore, service, status};
+use fp_ctl::commands::{Ctx, config, init, restore, service, status};
 use fp_ctl::error::{CtlError, Result, exit_code};
 use fp_ctl::runner::SystemRunner;
 use fp_ctl::ui::{Mode, Ui};
@@ -32,10 +32,7 @@ fn run(cli: Cli) -> Result<u8> {
             | Command::Snapshots
             | Command::Restore { .. }
             | Command::Config(_)
-            | Command::Init {
-                print_proxy_config: true,
-                ..
-            }
+            | Command::Init { .. }
     ) {
         return Err(CtlError::Failed("not implemented yet".into()));
     }
@@ -73,7 +70,11 @@ fn run(cli: Cli) -> Result<u8> {
             from,
         } => restore::run(&mut ctx, snapshot, file, from)?,
         Command::Config(ConfigCmd::Check) => config::check(&mut ctx)?,
-        Command::Init { .. } => config::print_proxy_config(&mut ctx)?,
+        Command::Init {
+            print_proxy_config: true,
+            ..
+        } => config::print_proxy_config(&mut ctx)?,
+        Command::Init { force, .. } => init::run(&mut ctx, force)?,
         _ => unreachable!("filtered above"),
     }
     Ok(0)
