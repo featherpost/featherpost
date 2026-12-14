@@ -31,6 +31,7 @@ pub(crate) mod dashboard;
 mod errors;
 mod export;
 mod google;
+mod google_callback;
 mod import;
 mod import_pages;
 mod invite;
