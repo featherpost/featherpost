@@ -115,7 +115,9 @@ It records the new version only once the server runs. `status` and
 `versions` warn when an update did not finish. Until it is settled, `update`
 refuses anything but `fpostctl update --to <that version>`, which finishes it
 without a new snapshot, and `fpostctl rollback` puts back the snapshot taken
-before it.
+before it. If finishing fails, nothing is put back on its own: that snapshot
+may be old, and putting it back loses everything written since. `update` says
+which snapshot `fpostctl rollback` would put back and when it was taken.
 
 `fpostctl rollback` does the same by hand for the last update, and waits up to
 60 s for `/healthz` too. `fpostctl restore <snapshot>` puts back any snapshot

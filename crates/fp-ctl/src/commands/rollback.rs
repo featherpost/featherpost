@@ -36,7 +36,7 @@ pub(crate) fn custom_image(dir: &Path) -> Option<String> {
 }
 
 /// `2026-12-14 10:00:00 UTC` from `20261214-100000-update`.
-fn taken_at(name: &str) -> String {
+pub(crate) fn taken_at(name: &str) -> String {
     let pretty = pretty_time(name);
     match pretty.split_once(" (") {
         Some((time, _)) => time.to_string(),

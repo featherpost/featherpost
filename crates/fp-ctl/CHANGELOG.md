@@ -32,7 +32,8 @@ First release.
 - `restart` starts a new container, so changes to `.env` apply.
 - `status` and `versions` warn when an update did not finish; `update` then
   only finishes it (`--to` that version, no new snapshot), and `rollback` puts
-  back the snapshot taken before it.
+  back the snapshot taken before it. A failed finish puts nothing back on its
+  own; it names the snapshot and its time for `rollback`.
 - Exit codes: `0` ok, `1` failed, `2` wrong usage, `10` `update --check` found
   an update.
 - Snapshots under `snapshots/`; the newest 5 are kept. The blog is down only

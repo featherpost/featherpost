@@ -174,7 +174,13 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
             },
             c.cmd(&["up", "-d"]).line(),
             format!("wait until {APP} is healthy, then /healthz on every host"),
-            "on failure: roll back to the snapshot".to_string(),
+            match &st.last_update_snapshot {
+                Some(name) if finishing => format!(
+                    "on failure after the restart: nothing is put back (`fpostctl rollback` \
+                     puts back {name})"
+                ),
+                _ => "on failure: roll back to the snapshot".to_string(),
+            },
         ]);
         for l in steps {
             ui.info(&format!("  {l}"));
@@ -182,7 +188,13 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
         return Ok(Available(t.label));
     }
     let question = if finishing {
-        format!("Finish the update to {} now?", t.label)
+        let name = st.last_update_snapshot.as_deref().unwrap_or_default();
+        format!(
+            "Finish the update to {} now? If it fails, nothing is put back automatically; \
+             `fpostctl rollback` would put back snapshot {name} from {}.",
+            t.label,
+            rollback::taken_at(name)
+        )
     } else if downgrade.is_some() {
         format!("Go back to {} now?", t.label)
     } else {
@@ -306,6 +318,10 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
                 .outro_ok(&format!("{} is running · {detail}", t.label));
             Ok(Updated(t.label))
         }
+        // Finishing: the snapshot may be old, so putting it back is the operator's call.
+        Err((err, Stage::Started { logs_shown })) if finishing => Err(left_unfinished(
+            ctx, &c, &t.label, &st, &snap, err, logs_shown,
+        )),
         Err((err, Stage::Started { logs_shown })) => Err(roll_back(
             ctx,
             &c,
@@ -535,16 +551,7 @@ fn roll_back(
 ) -> CtlError {
     ctx.ui.warn(&format!("The update to {label} failed: {err}"));
     if !logs_shown {
-        match c.logs(APP, LOG_LINES) {
-            Ok(text) => {
-                ctx.ui
-                    .info(&format!("Last {LOG_LINES} log lines of {APP}:"));
-                for l in text.trim_end().lines() {
-                    ctx.ui.raw(l);
-                }
-            }
-            Err(e) => ctx.ui.warn(&format!("logs unavailable: {e}")),
-        }
+        show_logs(ctx, c);
     }
     ctx.ui.info(&format!(
         "Rolling back to {old} with snapshot {}, without asking: it was taken seconds ago.",
@@ -570,4 +577,50 @@ fn roll_back(
             snap.path.display()
         )),
     }
+}
+
+/// The last log lines of the app, for an update that failed.
+fn show_logs(ctx: &mut Ctx, c: &Compose) {
+    match c.logs(APP, LOG_LINES) {
+        Ok(text) => {
+            ctx.ui
+                .info(&format!("Last {LOG_LINES} log lines of {APP}:"));
+            for l in text.trim_end().lines() {
+                ctx.ui.raw(l);
+            }
+        }
+        Err(e) => ctx.ui.warn(&format!("logs unavailable: {e}")),
+    }
+}
+
+/// Finishing an update failed after the new version started: show why and put nothing back.
+/// The snapshot dates from the first try, so whatever the blog took since would be lost; the
+/// state keeps pointing `fpostctl rollback` at it.
+fn left_unfinished(
+    ctx: &mut Ctx,
+    c: &Compose,
+    label: &str,
+    before: &RunState,
+    snap: &Snapshot,
+    err: CtlError,
+    logs_shown: bool,
+) -> CtlError {
+    ctx.ui
+        .warn(&format!("Finishing the update to {label} failed: {err}"));
+    if !logs_shown {
+        show_logs(ctx, c);
+    }
+    let msg = err.to_string();
+    let reason = msg.lines().next().unwrap_or_default();
+    let prev = before
+        .previous_version
+        .as_deref()
+        .unwrap_or(&before.version);
+    CtlError::Failed(format!(
+        "The update to {label} did not finish and the new version is not healthy: {reason}. \
+         Nothing was put back. To go back to {prev}, run `fpostctl rollback`: it puts back \
+         snapshot {} from {}; everything written since then is lost.",
+        snap.name,
+        rollback::taken_at(&snap.name)
+    ))
 }

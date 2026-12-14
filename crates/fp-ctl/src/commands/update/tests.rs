@@ -428,6 +428,10 @@ fn unhealthy_triggers_automatic_rollback() {
     let out = cap.out();
     assert!(out.contains("log line 2: migration failed"), "{out}");
     assert!(out.contains("update to 0.4.3 failed"), "{out}");
+    assert!(
+        out.contains("without asking: it was taken seconds ago"),
+        "{out}"
+    );
 
     let labels = s.rig.labels();
     assert!(
@@ -604,7 +608,13 @@ fn update_to_the_pending_version_finishes_it_without_a_new_snapshot() {
     )
     .unwrap();
     assert_eq!(got, UpdateOutcome::Updated("0.4.3".into()));
-    assert_eq!(question, "Finish the update to 0.4.3 now?");
+    assert_eq!(
+        question,
+        format!(
+            "Finish the update to 0.4.3 now? If it fails, nothing is put back automatically; \
+             `fpostctl rollback` would put back snapshot {FIRST} from 2026-12-14 09:00:00 UTC."
+        )
+    );
     let labels = s.rig.labels();
     assert!(
         !labels.contains(&"tar files"),
@@ -642,9 +652,10 @@ fn update_to_the_pending_version_finishes_it_without_a_new_snapshot() {
 }
 
 #[test]
-fn finishing_an_update_that_fails_rolls_back_to_the_first_snapshot() {
+fn finishing_an_update_that_fails_after_up_puts_nothing_back() {
     let s = interrupted(&[UNHEALTHY, HEALTHY]);
-    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let before = std::fs::read_to_string(s.dir.join("fpostctl.toml")).unwrap();
+    let (mut ui, cap) = Ui::capture(Mode::Plain, true);
     let err = go(
         &s,
         &mut ui,
@@ -653,29 +664,45 @@ fn finishing_an_update_that_fails_rolls_back_to_the_first_snapshot() {
         &mut yes,
     )
     .unwrap_err();
+    assert!(matches!(err, CtlError::Failed(_)), "{err}");
     let msg = err.to_string();
-    assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
-    assert!(msg.contains(&format!("snapshot {FIRST}")), "{msg}");
-    assert!(msg.contains("0.4.2 is running again"), "{msg}");
-    let labels = s.rig.labels();
-    assert!(!labels.contains(&"tar files"), "{labels:?}");
     assert!(
-        in_order(
-            &labels,
-            &["up", "health", "recreate", "move aside", "unpack"]
-        ),
-        "{labels:?}"
+        msg.contains("The update to 0.4.3 did not finish and the new version is not healthy"),
+        "{msg}"
     );
-    let unpack = s
-        .rig
-        .events()
-        .into_iter()
-        .find(|e| e.contains("tar -xzpf"))
-        .unwrap();
-    assert!(unpack.contains(FIRST), "{unpack}");
+    assert!(msg.contains("Nothing was put back."), "{msg}");
+    assert!(
+        msg.contains(&format!(
+            "To go back to 0.4.2, run `fpostctl rollback`: it puts back snapshot {FIRST} from \
+             2026-12-14 09:00:00 UTC; everything written since then is lost."
+        )),
+        "{msg}"
+    );
+    let out = cap.out();
+    assert!(out.contains("log line 2: migration failed"), "{out}");
+    assert!(!out.contains("without asking"), "{out}");
+    assert!(!out.contains("Rolling back"), "{out}");
+    // No data is touched: no snapshot, no move aside, no unpack.
+    let labels = s.rig.labels();
+    assert!(in_order(&labels, &["up", "health"]), "{labels:?}");
+    for l in ["tar files", "recreate", "stop", "move aside", "unpack"] {
+        assert!(!labels.contains(&l), "{labels:?}");
+    }
+    assert!(
+        !s.rig.events().iter().any(|e| e.contains("tar -xzpf")),
+        "{:?}",
+        s.rig.events()
+    );
+    // The state still points `rollback` at the first snapshot.
+    assert_eq!(
+        std::fs::read_to_string(s.dir.join("fpostctl.toml")).unwrap(),
+        before
+    );
     let st = state(&s.dir);
     assert_eq!(st.version, "0.4.2");
-    assert_eq!(st.pending_version, None);
+    assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
+    assert_eq!(st.last_update_snapshot.as_deref(), Some(FIRST));
+    assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
 }
 
 #[test]
