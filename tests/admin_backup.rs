@@ -7,8 +7,8 @@ use std::sync::atomic::Ordering;
 
 use common::*;
 use featherpost::config::Secret;
-use featherpost::services::backup::remote::drive::{self, DriveEndpoints, DriveToken};
-use featherpost::services::backup::remote::stub::{Recorded, Reply as StubReply, stub_replies};
+use featherpost::services::remote::drive_connect::{self, DriveEndpoints, DriveToken};
+use featherpost::services::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 
 const GOOGLE: &[(&str, &str)] = &[
     ("GOOGLE_CLIENT_ID", "cid.apps.googleusercontent.com"),
@@ -76,7 +76,7 @@ fn connect_drive(app: &TestApp) {
         folder_id: "folder-1".into(),
         connected_at: "2026-12-12T00:00:00Z".into(),
     };
-    drive::save_token(&app.state.cfg.secrets_dir(), &token).unwrap();
+    drive_connect::save_token(&app.state.cfg.secrets_dir(), &token).unwrap();
 }
 
 fn drive_json_exists(app: &TestApp) -> bool {
@@ -482,7 +482,7 @@ async fn callback_saves_token_and_audits() {
     );
     assert!(exchange.contains("code_verifier="), "{exchange}");
 
-    let token = drive::load_token(&app.state.cfg.secrets_dir())
+    let token = drive_connect::load_token(&app.state.cfg.secrets_dir())
         .unwrap()
         .unwrap();
     assert_eq!(token.email, "owner@gmail.com");

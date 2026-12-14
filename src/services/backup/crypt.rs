@@ -33,7 +33,7 @@ pub fn key_id(passphrase: Option<&str>) -> String {
     hex(&hash.finalize())[..16].to_string()
 }
 
-pub(super) fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     bytes.iter().fold(String::new(), |mut out, b| {
         // Writing to a String cannot fail.
@@ -56,7 +56,7 @@ pub struct Sealed {
 }
 
 /// Counts and hashes what passes through.
-pub(super) struct HashWriter<W> {
+pub(crate) struct HashWriter<W> {
     inner: W,
     hash: Sha256,
     size: u64,
@@ -65,7 +65,7 @@ pub(super) struct HashWriter<W> {
 impl HashWriter<io::Sink> {
     /// Counts and hashes, keeping nothing (a download checked as it
     /// streams).
-    pub(super) fn sink() -> Self {
+    pub(crate) fn sink() -> Self {
         Self {
             inner: io::sink(),
             hash: Sha256::new(),
@@ -74,7 +74,7 @@ impl HashWriter<io::Sink> {
     }
 
     /// The bytes written and their SHA-256 (lowercase hex).
-    pub(super) fn finish(self) -> (u64, String) {
+    pub(crate) fn finish(self) -> (u64, String) {
         (self.size, hex(&self.hash.finalize()))
     }
 }
@@ -111,7 +111,7 @@ pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
 
 /// A sibling file that becomes `dst` only on [`Part::commit`]; dropped
 /// otherwise, it is deleted, so a failure leaves nothing behind.
-pub(super) struct Part {
+pub(crate) struct Part {
     path: PathBuf,
     done: bool,
 }
@@ -124,19 +124,19 @@ impl Part {
     }
 
     /// A part file at an exact path.
-    pub(super) fn at(path: PathBuf) -> Self {
+    pub(crate) fn at(path: PathBuf) -> Self {
         Self { path, done: false }
     }
 
-    pub(super) fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         &self.path
     }
 
-    pub(super) fn create(&self) -> io::Result<File> {
+    pub(crate) fn create(&self) -> io::Result<File> {
         File::create(&self.path)
     }
 
-    pub(super) fn commit(mut self, dst: &Path) -> io::Result<()> {
+    pub(crate) fn commit(mut self, dst: &Path) -> io::Result<()> {
         std::fs::rename(&self.path, dst)?;
         self.done = true;
         Ok(())

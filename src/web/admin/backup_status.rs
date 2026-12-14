@@ -13,8 +13,8 @@ use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
 use crate::services;
 use crate::services::backup::connect;
-use crate::services::backup::remote::drive;
 use crate::services::backup::{self, Destination, schedule};
+use crate::services::remote::drive;
 
 /// The Settings › Backup form as typed, shown again after an error.
 pub(super) struct FormValues {

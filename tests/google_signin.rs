@@ -12,8 +12,8 @@ use common::*;
 use featherpost::repo::{user_identities as identities, users};
 use featherpost::security::permissions::Role;
 use featherpost::services::accounts;
-use featherpost::services::backup::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 use featherpost::services::google::GoogleEndpoints;
+use featherpost::services::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 use featherpost::services::users::User;
 use serde_json::json;
 

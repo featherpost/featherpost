@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
 use crate::config::{Config, DeployMode, GoogleClient};
-use crate::services::backup::is_loopback_host;
+use crate::services::http_client::{agent, is_loopback_host};
 
 /// An ID token whose `exp` passed less than this many seconds ago is accepted.
 const EXP_SKEW_SECS: i64 = 60;
@@ -186,7 +186,7 @@ pub fn exchange_for_claims(
         ("client_secret", &secret),
         ("redirect_uri", redirect),
     ];
-    let response = crate::services::backup::remote::agent()
+    let response = agent()
         .post(&ep.token)
         // ureq's own text names the cause (timeout, refused, TLS), never the form.
         .send_form(form)

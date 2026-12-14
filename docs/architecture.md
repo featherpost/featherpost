@@ -41,11 +41,16 @@ src/
 │                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
 │                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`,
 │                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
+│                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
 │                      notifications (the admin notice centre, deliveries), alerts (Settings › Alerts), senders (SMTP and Telegram),
 │                      storage (disk level and what the blog's files take), updates (the optional release check), fonts, dashboard,
-│                      backup/ (schedule, run, pack, crypt, manifest, retention, check, restore, export, connect, alerts; remote/: archive,
-│                      s3 with sigv4, drive), cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans,
-│                      largest, recompress, vacuum)
+│                      backup/ (mod.rs: shared keys and parts, re-exports; error, settings (Settings › Backup), destinations, due,
+│                      history, status; run, work (the turn, working folder, sealing, packs and disk room every run shares),
+│                      schedule, pack, crypt, manifest, retention, check; restore with restore_fetch, restore_data (data folder
+│                      lock, moving aside) and restore_state; export with export_zip; connect (Drive, also from the terminal); alerts),
+│                      remote/ (the backup destinations: the `Remote` trait and retry, archive, s3 with sigv4, drive (client) with
+│                      drive_connect (OAuth, `drive.json`) and drive_api (shared HTTP side), stub and test_support for tests),
+│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans, largest, recompress, vacuum)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
 │                      oauth_state.rs (signed OAuth state cookies: Drive connect, Google sign-in flow, invite setup and retry),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)

@@ -3,22 +3,22 @@
 //! bookkeeping and retention.
 
 use std::collections::{HashMap, HashSet};
-use std::future::Future;
-use std::panic::AssertUnwindSafe;
-use std::path::{Path, PathBuf};
-use std::pin::Pin;
+use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::task::{Context, Poll};
 
 use jiff::Timestamp;
 
 use super::manifest::{self, FileEntry, Manifest, ObjRef, WalkedFile};
-use super::pack::{PACK_LIMIT, PackBuilder};
-use super::remote::Remote;
+use super::pack::PACK_LIMIT;
+use super::work::{
+    CatchUnwind, Unfinished, blocking, build_pack, file_work, internal, need_room, pack_bytes,
+    passphrase, remove_work, seal, take_turn,
+};
 use super::{BackupError, BackupParts, Destination, LAST_SUCCESS_AT_KEY, crypt, retention};
 use crate::db::Db;
 use crate::repo;
 use crate::repo::backups::{NewObject, RunCounts, SentFile};
+use crate::services::remote::Remote;
 use crate::services::users::User;
 
 /// Who started a run.
@@ -49,9 +49,6 @@ pub enum RunOutcome {
     Failed { run_id: i64, code: &'static str },
 }
 
-/// Free disk a run needs beyond the size of the database.
-pub const DISK_MARGIN: u64 = 256 * 1024 * 1024;
-
 /// Change counter at the last good run.
 pub const LAST_SEQ_KEY: &str = "backup_last_seq";
 /// `<destination>:<place>:<key_id>:<stamp of the chain's first run>`; see
@@ -70,6 +67,12 @@ pub(super) fn place_prefix(destination: Destination, remote: &dyn Remote) -> Str
         destination.code(),
         crypt::short_hash(&remote.place())
     )
+}
+
+/// Count a change the content triggers cannot see, such as files removed
+/// without a row change (the skip test then backs up).
+pub async fn note_change(db: &Db) -> anyhow::Result<()> {
+    repo::backups::bump_content(&db.write).await
 }
 
 /// Run a backup to the active destination through `remote`.
@@ -159,125 +162,9 @@ pub async fn run(
     Ok(outcome)
 }
 
-/// Remove the working folder; one already gone is fine.
-pub(super) fn remove_work(work: &Path) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(work) {
-        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
-        _ => Ok(()),
-    }
-}
-
-/// Polls a future and turns a panic inside it into an `Err`.
-pub(super) struct CatchUnwind<'a, T>(pub(super) Pin<Box<dyn Future<Output = T> + Send + 'a>>);
-
-impl<T> Future for CatchUnwind<'_, T> {
-    type Output = std::thread::Result<T>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let inner = &mut self.get_mut().0;
-        match std::panic::catch_unwind(AssertUnwindSafe(|| inner.as_mut().poll(cx))) {
-            Ok(Poll::Pending) => Poll::Pending,
-            Ok(Poll::Ready(value)) => Poll::Ready(Ok(value)),
-            Err(panic) => Poll::Ready(Err(panic)),
-        }
-    }
-}
-
-/// Armed while a run row is `running`. Dropped armed (the run future was
-/// cancelled, or ending the row failed), it ends the row with `status` and
-/// `error` (a backup: `interrupted`) and empties the working folder in the
-/// background, so the next backup or cleanup is not refused until a
-/// restart.
-pub(super) struct Unfinished {
-    pub db: Db,
-    pub run_id: i64,
-    pub work: PathBuf,
-    pub armed: bool,
-    pub status: &'static str,
-    pub error: Option<&'static str>,
-}
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
-        let (db, run_id, work) = (self.db.clone(), self.run_id, self.work.clone());
-        let (status, error) = (self.status, self.error);
-        handle.spawn(async move {
-            if let Err(err) = tokio::task::spawn_blocking(move || remove_work(&work)).await {
-                tracing::warn!(%err, "cannot empty the backup working folder");
-            }
-            if let Err(err) = repo::backups::finish_run(
-                &db.write,
-                run_id,
-                status,
-                &RunCounts::default(),
-                None,
-                error,
-            )
-            .await
-            {
-                tracing::error!(run_id, error = %format!("{err:#}"), "cannot end a stopped backup run");
-            }
-        });
-    }
-}
-
 enum Done {
     Skipped,
     Success(String),
-}
-
-/// A database or task failure inside a run: logged in full, stored as `io`.
-pub(super) fn internal(err: impl std::fmt::Display) -> BackupError {
-    tracing::error!(error = %err, "backup run: internal error");
-    BackupError::Io(err.to_string())
-}
-
-/// Insert the `running` row unless a backup or a cleanup run is going. One
-/// transaction on the single write connection, so a cleanup start cannot
-/// slip in between the check and the insert.
-pub(super) async fn take_turn(
-    db: &Db,
-    kind: &str,
-    destination: &str,
-    actor: Option<&User>,
-) -> Result<i64, BackupError> {
-    let mut tx = db.write.begin().await.map_err(internal)?;
-    if repo::cleanup::running(&mut *tx)
-        .await
-        .map_err(internal)?
-        .is_some()
-    {
-        return Err(BackupError::Busy);
-    }
-    let id = repo::backups::insert_run(&mut *tx, kind, destination, actor.map(|u| u.id))
-        .await
-        .map_err(internal)?
-        .ok_or(BackupError::Busy)?;
-    tx.commit().await.map_err(internal)?;
-    Ok(id)
-}
-
-/// Run a remote call off the async workers where the runtime allows it
-/// (the server's multi-thread runtime); inline otherwise (unit tests).
-pub(super) fn blocking<T>(f: impl FnOnce() -> T) -> T {
-    use tokio::runtime::{Handle, RuntimeFlavor};
-    match Handle::try_current().map(|h| h.runtime_flavor()) {
-        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
-        _ => f(),
-    }
-}
-
-/// File work on the blocking pool.
-pub(super) async fn file_work<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
-) -> Result<T, BackupError> {
-    tokio::task::spawn_blocking(f).await.map_err(internal)?
 }
 
 /// The first stamp at or after `now` that no object of `destination` uses:
@@ -345,67 +232,6 @@ async fn upload(
             db_size: None,
         },
     ))
-}
-
-/// `src` sealed (gzip if asked, age when a passphrase is set) into `dst`.
-pub(super) async fn seal(
-    src: PathBuf,
-    dst: PathBuf,
-    gzip: bool,
-    passphrase: Option<String>,
-) -> Result<(), BackupError> {
-    file_work(move || {
-        crypt::seal_file(&src, &dst, gzip, passphrase.as_deref())?;
-        // The plain copy is sealed; a leftover goes when the working folder is emptied.
-        let _ = std::fs::remove_file(&src);
-        Ok(())
-    })
-    .await
-}
-
-/// One pack built from the head of `todo`: the files it holds, the files
-/// dropped (gone or changing while read), and the files left for the next
-/// pack.
-pub(super) struct Built {
-    pub added: Vec<WalkedFile>,
-    pub dropped: usize,
-    pub rest: Vec<WalkedFile>,
-}
-
-/// Fills a pack up to `limit` bytes of files (the last file may pass it).
-pub(super) fn build_pack(
-    data_dir: &Path,
-    work: &Path,
-    dst: &Path,
-    mut todo: Vec<WalkedFile>,
-    limit: u64,
-) -> Result<Built, BackupError> {
-    let mut builder = PackBuilder::new(data_dir, work)?;
-    let mut added = Vec::new();
-    let mut dropped = 0;
-    let mut taken = 0;
-    for file in &todo {
-        if builder.size() >= limit {
-            break;
-        }
-        taken += 1;
-        if builder.add_walked(&file.path, file.size)? {
-            added.push(file.clone());
-        } else {
-            dropped += 1;
-        }
-    }
-    let rest = todo.split_off(taken);
-    if added.is_empty() {
-        drop(builder);
-    } else {
-        builder.finish(dst)?;
-    }
-    Ok(Built {
-        added,
-        dropped,
-        rest,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -482,7 +308,7 @@ async fn steps(
         }
     }
     #[cfg(test)]
-    if let Some(hook) = tests::BEFORE_SNAPSHOT.take() {
+    if let Some(hook) = super::test_support::BEFORE_SNAPSHOT.take() {
         hook();
     }
 
@@ -516,7 +342,7 @@ async fn steps(
     let data_dir = cfg.data_dir.clone();
     let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
     #[cfg(test)]
-    if let Some(hook) = tests::AFTER_WALK.take() {
+    if let Some(hook) = super::test_support::AFTER_WALK.take() {
         hook();
     }
     let new_files: Vec<WalkedFile> = walked.iter().filter(|f| is_new(f)).cloned().collect();
@@ -758,188 +584,14 @@ async fn steps(
     Ok(Done::Success(stamp))
 }
 
-/// `BACKUP_PASSPHRASE` as text; `Err(Passphrase)` when it is not UTF-8.
-pub(super) fn passphrase(cfg: &crate::config::Config) -> Result<Option<String>, BackupError> {
-    match &cfg.backup.passphrase {
-        Some(secret) => Ok(Some(
-            std::str::from_utf8(secret.expose())
-                .map_err(|_| BackupError::Passphrase)?
-                .to_string(),
-        )),
-        None => Ok(None),
-    }
-}
-
-/// Free bytes on the data disk (a test may set them).
-/// [`BackupError::DiskFull`] unless the data disk has `bytes` free and
-/// [`DISK_MARGIN`] more, so a run never fills the disk the blog writes to.
-pub(super) fn need_room(data_dir: &Path, bytes: u64) -> Result<(), BackupError> {
-    if free_bytes(data_dir)? < bytes.saturating_add(DISK_MARGIN) {
-        return Err(BackupError::DiskFull);
-    }
-    Ok(())
-}
-
-/// The bytes of files the next pack takes from the head of `todo`, the way
-/// [`build_pack`] picks them: files until `limit` is reached, the last one
-/// whole (zip headers are small next to [`DISK_MARGIN`]).
-pub(super) fn pack_bytes(todo: &[WalkedFile], limit: u64) -> u64 {
-    let mut total: u64 = 0;
-    for file in todo {
-        if total >= limit {
-            break;
-        }
-        total = total.saturating_add(file.size);
-    }
-    total
-}
-
-pub(super) fn free_bytes(data_dir: &Path) -> Result<u64, BackupError> {
-    #[cfg(test)]
-    if let Some(free) = tests::FAKE_FREE.with(std::cell::Cell::get) {
-        return Ok(free);
-    }
-    Ok(crate::services::storage::disk_usage(data_dir)?.free)
-}
-
 #[cfg(test)]
-pub(super) mod tests {
-    use std::cell::Cell;
-
+mod tests {
     use super::*;
     use crate::app::AppState;
     use crate::config::{Config, Secret};
-    use crate::services::backup::KEEP_KEY;
-    use crate::services::backup::remote::test_support::FsRemote;
-
-    thread_local! {
-        /// Free disk bytes [`free_bytes`] reports instead of the real ones.
-        pub(in crate::services::backup) static FAKE_FREE: Cell<Option<u64>> =
-            const { Cell::new(None) };
-        /// Runs once, after the skip test and before the database snapshot.
-        pub(in crate::services::backup) static BEFORE_SNAPSHOT: Cell<Option<Box<dyn FnOnce()>>> =
-            const { Cell::new(None) };
-        /// Runs once, after the files are listed and before they are packed.
-        pub(in crate::services::backup) static AFTER_WALK: Cell<Option<Box<dyn FnOnce()>>> =
-            const { Cell::new(None) };
-    }
-
-    pub(in crate::services::backup) const S3_VARS: &[(&str, &str)] = &[
-        ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
-        ("BACKUP_S3_BUCKET", "b"),
-        ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
-        ("BACKUP_S3_SECRET_KEY", "secret-key"),
-    ];
-
-    /// A blog with S3 configured (no passphrase) and an `FsRemote`.
-    pub(in crate::services::backup) struct Fixture {
-        pub dir: tempfile::TempDir,
-        pub state: AppState,
-        pub remote: FsRemote,
-    }
-
-    impl Fixture {
-        pub async fn new() -> Self {
-            let dir = tempfile::tempdir().unwrap();
-            let data = dir.path().join("data").to_string_lossy().into_owned();
-            let cfg = Config::from_lookup(|key| {
-                if key == "DATA_DIR" {
-                    return Some(data.clone());
-                }
-                S3_VARS
-                    .iter()
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, v)| v.to_string())
-            })
-            .unwrap();
-            let db = crate::db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
-                .await
-                .unwrap();
-            let state = AppState::start(cfg, db).await.unwrap();
-            let remote = FsRemote::new(dir.path().join("remote"));
-            Self { dir, state, remote }
-        }
-
-        pub fn write(&self, rel: &str, body: &[u8]) {
-            let path = self.state.cfg.data_dir.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, body).unwrap();
-        }
-
-        pub fn remove(&self, rel: &str) {
-            std::fs::remove_file(self.state.cfg.data_dir.join(rel)).unwrap();
-        }
-
-        /// A run at `hours` after a fixed start.
-        pub async fn run_with(&self, cfg: &Config, kind: RunKind, hours: i64) -> RunOutcome {
-            let parts = BackupParts {
-                cfg,
-                ..self.state.backup_parts()
-            };
-            let now: Timestamp = "2026-12-12T09:00:00Z".parse().unwrap();
-            run(
-                &parts,
-                &self.remote,
-                kind,
-                None,
-                now + jiff::SignedDuration::from_hours(hours),
-            )
-            .await
-            .unwrap()
-        }
-
-        /// A run through `remote` (another place) at `hours`.
-        pub async fn run_on(&self, remote: &FsRemote, kind: RunKind, hours: i64) -> RunOutcome {
-            let now: Timestamp = "2026-12-12T09:00:00Z".parse().unwrap();
-            let at = now + jiff::SignedDuration::from_hours(hours);
-            run(&self.state.backup_parts(), remote, kind, None, at)
-                .await
-                .unwrap()
-        }
-
-        pub async fn run(&self, kind: RunKind, hours: i64) -> RunOutcome {
-            self.run_with(&self.state.cfg, kind, hours).await
-        }
-
-        pub fn remote_names(&self, prefix: &str) -> Vec<String> {
-            self.remote
-                .list(prefix)
-                .unwrap()
-                .into_iter()
-                .map(|e| e.name)
-                .collect()
-        }
-
-        pub async fn objects(&self, kind: &str) -> Vec<repo::backups::ObjectRow> {
-            repo::backups::objects_of_kind(&self.state.db.read, "s3", kind)
-                .await
-                .unwrap()
-        }
-
-        pub async fn set_keep(&self, keep: u16) {
-            repo::settings::set(&self.state.db.write, KEEP_KEY, &keep)
-                .await
-                .unwrap();
-        }
-
-        /// The manifest of `stamp`, read back from the remote.
-        pub fn manifest(&self, stamp: &str, passphrase: Option<&str>) -> Manifest {
-            let name = manifest::manifest_name(stamp, passphrase.is_some());
-            let got = self.dir.path().join("got.json");
-            crypt::open_file(
-                &self.dir.path().join("remote").join(name),
-                &got,
-                true,
-                passphrase,
-            )
-            .unwrap();
-            serde_json::from_slice(&std::fs::read(got).unwrap()).unwrap()
-        }
-
-        pub fn calls(&self) -> Vec<String> {
-            self.remote.calls.lock().unwrap().clone()
-        }
-    }
+    use crate::services::backup::test_support::{AFTER_WALK, BEFORE_SNAPSHOT, FAKE_FREE, Fixture};
+    use crate::services::backup::work::DISK_MARGIN;
+    use crate::services::remote::test_support::FsRemote;
 
     fn success(outcome: &RunOutcome) -> String {
         match outcome {
@@ -1455,19 +1107,6 @@ pub(super) mod tests {
         assert!(f.objects("pack").await.is_empty());
         assert!(f.objects("snapshot").await.is_empty());
         assert!(tmp_backup_empty(&f));
-    }
-
-    #[test]
-    fn pack_bytes_follows_the_pack_limit() {
-        let file = |size| WalkedFile {
-            path: "media/a.png".into(),
-            size,
-            mtime_ns: 0,
-        };
-        assert_eq!(pack_bytes(&[], 10), 0);
-        assert_eq!(pack_bytes(&[file(4), file(4), file(4)], 10), 12);
-        assert_eq!(pack_bytes(&[file(4), file(7), file(4)], 10), 11);
-        assert_eq!(pack_bytes(&[file(30), file(4)], 10), 30);
     }
 
     #[tokio::test]

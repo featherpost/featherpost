@@ -10,11 +10,10 @@
 
 use crate::security::permissions::Perm;
 use crate::services::access;
-use std::fs::File;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -22,14 +21,12 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body::{Body, Frame};
 use tokio::sync::mpsc;
-use tokio::sync::mpsc::error::SendTimeoutError;
-use zip::write::{SimpleFileOptions, StreamWriter};
-use zip::{CompressionMethod, ZipWriter};
 
+use super::export_zip::OuterZip;
 use super::manifest::{self, FileEntry, Manifest, ObjRef};
-use super::run::{
-    self, CatchUnwind, DISK_MARGIN, RunKind, RunOutcome, Unfinished, file_work, internal,
-    remove_work, take_turn,
+use super::run::{RunKind, RunOutcome};
+use super::work::{
+    self, CatchUnwind, DISK_MARGIN, Unfinished, file_work, internal, remove_work, take_turn,
 };
 use super::{BackupError, BackupParts, crypt};
 use crate::config::Config;
@@ -46,8 +43,6 @@ pub const STALL_LIMIT: Duration = Duration::from_secs(300);
 /// The `destination` of an export's run row.
 pub const DESTINATION: &str = "download";
 
-/// Bytes in one chunk sent to the reader.
-const CHUNK: usize = 64 * 1024;
 /// Chunks the channel holds before the writer waits for the reader.
 const CHANNEL_CHUNKS: usize = 4;
 
@@ -109,12 +104,12 @@ pub async fn begin(parts: &BackupParts<'_>, actor: &User) -> Result<ExportJob, B
         return Err(BackupError::NotFound);
     }
     let cfg = parts.cfg;
-    run::passphrase(cfg)?;
+    work::passphrase(cfg)?;
     let db_size = std::fs::metadata(&cfg.database_path)?.len();
     let need = db_size
         .saturating_add(EXPORT_PACK_LIMIT)
         .saturating_add(DISK_MARGIN);
-    if run::free_bytes(&cfg.data_dir)? < need {
+    if work::free_bytes(&cfg.data_dir)? < need {
         return Err(BackupError::DiskFull);
     }
     let run_id = take_turn(parts.db, RunKind::Export.code(), DESTINATION, Some(actor)).await?;
@@ -231,21 +226,7 @@ pub async fn run(
     let ExportSender { tx, failed } = out;
     let keep_open = tx.clone();
     let sent = Arc::new(AtomicU64::new(0));
-    let abort = Arc::new(AtomicBool::new(false));
-    let writer = ChannelWriter {
-        tx,
-        handle: tokio::runtime::Handle::current(),
-        stall,
-        buf: Vec::with_capacity(CHUNK),
-        sent: sent.clone(),
-        progress: parts.progress.clone(),
-        abort: abort.clone(),
-        failed: None,
-    };
-    let zip = OuterZip {
-        zip: Some(ZipWriter::new_stream(writer)),
-        abort,
-    };
+    let zip = OuterZip::new(tx, stall, sent.clone(), parts.progress.clone());
 
     let mut counts = RunCounts::default();
     let result = CatchUnwind(Box::pin(steps(
@@ -325,7 +306,7 @@ async fn steps(
     let cfg = &*parts.cfg;
 
     // 1. Preconditions: `begin` checked the disk; the passphrase as text.
-    let passphrase = run::passphrase(cfg)?;
+    let passphrase = work::passphrase(cfg)?;
     let encrypted = passphrase.is_some();
     let key_id = crypt::key_id(passphrase.as_deref());
 
@@ -348,13 +329,13 @@ async fn steps(
     }
     let snapshot_db_size = std::fs::metadata(&raw)?.len();
     let snapshot_file = work.join(format!("{stamp}.db.gz.sealed"));
-    run::seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
+    work::seal(raw, snapshot_file.clone(), true, passphrase.clone()).await?;
 
     // 3. Every file is new.
     let data_dir = cfg.data_dir.clone();
     let walked = file_work(move || Ok(manifest::walk(&data_dir)?)).await?;
     #[cfg(test)]
-    if let Some(hook) = run::tests::AFTER_WALK.take() {
+    if let Some(hook) = super::test_support::AFTER_WALK.take() {
         hook();
     }
 
@@ -367,7 +348,7 @@ async fn steps(
         let plain = work.join("pack.zip");
         let (data_dir, work_dir, dst) = (cfg.data_dir.clone(), work.to_path_buf(), plain.clone());
         let built =
-            file_work(move || run::build_pack(&data_dir, &work_dir, &dst, todo, pack_limit))
+            file_work(move || work::build_pack(&data_dir, &work_dir, &dst, todo, pack_limit))
                 .await?;
         todo = built.rest;
         if built.dropped > 0 {
@@ -383,7 +364,7 @@ async fn steps(
         let n = u32::try_from(packs.len() + 1).map_err(internal)?;
         let file = if encrypted {
             let sealed = work.join("pack.zip.sealed");
-            run::seal(plain, sealed.clone(), false, passphrase.clone()).await?;
+            work::seal(plain, sealed.clone(), false, passphrase.clone()).await?;
             sealed
         } else {
             plain
@@ -429,7 +410,7 @@ async fn steps(
     std::io::Write::flush(&mut out)?;
     drop(out);
     let manifest_file = work.join(format!("{stamp}.json.gz.sealed"));
-    run::seal(json, manifest_file.clone(), true, passphrase).await?;
+    work::seal(json, manifest_file.clone(), true, passphrase).await?;
     let name = manifest::manifest_name(stamp, encrypted);
     (zip, _) = zip_work(zip, move |z| z.add(name, &manifest_file)).await?;
 
@@ -449,143 +430,6 @@ async fn zip_work<T: Send + 'static>(
     .await
 }
 
-/// The outer zip. Dropped before [`OuterZip::finish`] (a failure, a
-/// cancel, a panic), it writes nothing more: the reader gets a zip without
-/// its central directory, which no unzip tool takes for a whole copy.
-struct OuterZip {
-    zip: Option<ZipWriter<StreamWriter<ChannelWriter>>>,
-    abort: Arc<AtomicBool>,
-}
-
-impl OuterZip {
-    /// Copy the finished object `file` in as entry `name` and remove it.
-    fn add(&mut self, name: String, file: &Path) -> Result<ObjRef, BackupError> {
-        let (size, sha256) = crypt::sha256_file(file)?;
-        let zip = self
-            .zip
-            .as_mut()
-            .ok_or_else(|| internal("the export zip is closed"))?;
-        let options = SimpleFileOptions::default()
-            .compression_method(CompressionMethod::Stored)
-            .large_file(size >= u64::from(u32::MAX));
-        zip.start_file(name.as_str(), options).map_err(zip_err)?;
-        let copied = io::copy(&mut File::open(file)?, zip).map_err(out_err)?;
-        if copied != size {
-            return Err(BackupError::Io(format!(
-                "{name} changed while it was copied"
-            )));
-        }
-        // Cleanup only: a file already gone, or one left behind, changes no result here.
-        let _ = std::fs::remove_file(file);
-        Ok(ObjRef {
-            name,
-            size,
-            sha256,
-            db_size: None,
-        })
-    }
-
-    /// Write the central directory and send what is left.
-    fn finish(mut self) -> Result<(), BackupError> {
-        let zip = self
-            .zip
-            .take()
-            .ok_or_else(|| internal("the export zip is closed"))?;
-        let mut writer = zip.finish().map_err(zip_err)?.into_inner();
-        writer.flush().map_err(out_err)
-    }
-}
-
-impl Drop for OuterZip {
-    fn drop(&mut self) {
-        if let Some(zip) = self.zip.take() {
-            // `ZipWriter` writes its central directory on drop: discard it.
-            self.abort.store(true, Ordering::Relaxed);
-            drop(zip);
-        }
-    }
-}
-
-/// A send that failed because the reader went away or stalled.
-fn out_err(err: io::Error) -> BackupError {
-    match err.kind() {
-        io::ErrorKind::BrokenPipe | io::ErrorKind::TimedOut => BackupError::Cancelled,
-        _ => err.into(),
-    }
-}
-
-fn zip_err(err: zip::result::ZipError) -> BackupError {
-    match err {
-        zip::result::ZipError::Io(err) => out_err(err),
-        other => BackupError::Io(other.to_string()),
-    }
-}
-
-/// Buffers 64 KiB and sends it into the channel; used on the blocking pool
-/// only. A closed channel is `BrokenPipe`, a reader that takes nothing for
-/// `stall` is `TimedOut`. After a failure or an abort it takes and drops
-/// every byte, so the zip writer's own clean-up never waits.
-struct ChannelWriter {
-    tx: mpsc::Sender<Bytes>,
-    handle: tokio::runtime::Handle,
-    stall: Duration,
-    buf: Vec<u8>,
-    /// Bytes the reader was handed.
-    sent: Arc<AtomicU64>,
-    progress: Arc<AtomicU64>,
-    abort: Arc<AtomicBool>,
-    failed: Option<io::ErrorKind>,
-}
-
-impl ChannelWriter {
-    fn dead(&self) -> bool {
-        self.failed.is_some() || self.abort.load(Ordering::Relaxed)
-    }
-
-    fn send(&mut self) -> io::Result<()> {
-        if let Some(kind) = self.failed {
-            return Err(kind.into());
-        }
-        if self.buf.is_empty() || self.abort.load(Ordering::Relaxed) {
-            return Ok(());
-        }
-        let chunk = Bytes::from(std::mem::replace(&mut self.buf, Vec::with_capacity(CHUNK)));
-        let len = chunk.len() as u64;
-        let kind = match self
-            .handle
-            .block_on(self.tx.send_timeout(chunk, self.stall))
-        {
-            Ok(()) => {
-                self.sent.fetch_add(len, Ordering::Relaxed);
-                self.progress.fetch_add(len, Ordering::Relaxed);
-                return Ok(());
-            }
-            Err(SendTimeoutError::Closed(_)) => io::ErrorKind::BrokenPipe,
-            Err(SendTimeoutError::Timeout(_)) => io::ErrorKind::TimedOut,
-        };
-        self.failed = Some(kind);
-        Err(kind.into())
-    }
-}
-
-impl Write for ChannelWriter {
-    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if self.dead() {
-            return Ok(data.len());
-        }
-        let n = data.len().min(CHUNK - self.buf.len());
-        self.buf.extend_from_slice(&data[..n]);
-        if self.buf.len() == CHUNK {
-            self.send()?;
-        }
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.send()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Read as _;
@@ -596,8 +440,9 @@ mod tests {
     use super::*;
     use crate::config::{Config, Secret};
     use crate::repo;
-    use crate::services::backup::run::tests::{AFTER_WALK, FAKE_FREE, Fixture};
-    use crate::services::backup::run::{DISK_MARGIN, RunKind, RunOutcome};
+    use crate::services::backup::run::{RunKind, RunOutcome};
+    use crate::services::backup::test_support::{AFTER_WALK, FAKE_FREE, Fixture};
+    use crate::services::backup::work::DISK_MARGIN;
     use crate::services::backup::{BackupParts, crypt, manifest};
     use crate::services::users::User;
 

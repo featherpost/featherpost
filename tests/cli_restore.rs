@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use featherpost::services::backup::export::{self, OwnedBackupParts};
-use featherpost::services::backup::remote::test_support::FsRemote;
-use featherpost::services::backup::restore::lock_for_restore;
+use featherpost::services::backup::restore_data::lock_for_restore;
 use featherpost::services::backup::run::{RunKind, RunOutcome, run};
+use featherpost::services::remote::test_support::FsRemote;
 use http_body_util::BodyExt;
 
 const S3: &[(&str, &str)] = &[
@@ -581,7 +581,7 @@ async fn encrypted_file_needs_passphrase() {
 fn a_second_server_on_the_same_data_folder_refuses() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("b");
-    let _held = featherpost::services::backup::restore::lock_single_server(&data).unwrap();
+    let _held = featherpost::services::backup::restore_data::lock_single_server(&data).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_fpost"))
         .arg("serve")
         .stdin(Stdio::null())
@@ -596,5 +596,5 @@ fn a_second_server_on_the_same_data_folder_refuses() {
     assert!(stderr.contains("another `fpost serve`"), "{stderr}");
     assert!(!data.join("featherpost.db").exists());
     // A second lock from this process is refused the same way.
-    assert!(featherpost::services::backup::restore::lock_single_server(&data).is_err());
+    assert!(featherpost::services::backup::restore_data::lock_single_server(&data).is_err());
 }

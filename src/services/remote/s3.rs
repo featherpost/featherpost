@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use percent_encoding::utf8_percent_encode;
 
-use super::super::crypt::HashWriter;
 use super::sigv4;
 use super::{BackupError, Remote, RemoteEntry, retry_with};
 use crate::config::S3Config;
+use crate::services::backup::crypt::HashWriter;
 
 /// The S3 client. Holds the secret key; it has no `Debug`.
 pub struct S3 {
@@ -35,7 +35,7 @@ const BUF: usize = 64 * 1024;
 
 impl S3 {
     pub fn new(cfg: &S3Config) -> Self {
-        let agent = super::agent();
+        let agent = crate::services::http_client::agent();
         Self {
             agent,
             endpoint: cfg.endpoint.clone(),

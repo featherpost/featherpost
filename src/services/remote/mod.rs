@@ -3,6 +3,8 @@
 
 pub mod archive;
 pub mod drive;
+mod drive_api;
+pub mod drive_connect;
 pub mod s3;
 pub mod sigv4;
 // A canned HTTP server: the clients' unit tests and the admin's HTTP
@@ -16,10 +18,9 @@ pub mod stub;
 pub mod test_support;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
-use super::BackupError;
+use crate::services::backup::BackupError;
 
 /// One object at the destination. `name` is relative to the backup root
 /// (the S3 prefix or the Drive folder).
@@ -93,29 +94,6 @@ pub fn retry_with<T>(
         }
     }
     f()
-}
-
-/// The HTTP client of the destinations: rustls with the ring provider and
-/// webpki roots (as for the alert senders; no aws-lc), the spec's timeouts,
-/// statuses returned rather than raised, and no redirect followed (a wrong
-/// S3 region is reported; a Drive upload answers `308` mid-way).
-pub(crate) fn agent() -> ureq::Agent {
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(Arc::new(provider))
-        .build();
-    ureq::Agent::config_builder()
-        .tls_config(tls)
-        .timeout_connect(Some(Duration::from_secs(30)))
-        // Idle limits per read or write; no overall limit on a big upload.
-        .timeout_per_read(Some(Duration::from_secs(120)))
-        .timeout_per_write(Some(Duration::from_secs(120)))
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .user_agent(concat!("featherpost/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
 }
 
 /// A ureq failure of a call to `service`: `network` (retried) for
