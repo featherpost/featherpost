@@ -71,7 +71,7 @@ Rules:
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
 - **Only `repo/` contains SQL.**
-- **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts/` → `repo/posts.rs` (a file or, once split, a directory of the same name). A service that spans several tables under one name keeps it (`services/accounts/` covers members, invites and reset links over `users` and `account_links`); its repo files stay one per table.
+- **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts/` → `repo/posts.rs` (a file or, once split, a directory of the same name; a file two levels down cannot become a directory, so `repo/posts.rs` splits into siblings named after it, `post_lists.rs` and `post_search.rs`, which it re-exports so every query stays `repo::posts::…`). A service that spans several tables under one name keeps it (`services/accounts/` covers members, invites and reset links over `users` and `account_links`); its repo files stay one per table.
 - **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`web::escape`) or give it a named module (`slug.rs`).
 
 ### 2.3 Files and directories
