@@ -14,7 +14,7 @@ use crate::state::{self, CtlFile, RunState};
 use crate::types::Proxy;
 use crate::ui::Mode;
 
-fn health_word(h: Health) -> &'static str {
+pub(super) fn health_word(h: Health) -> &'static str {
     match h {
         Health::Healthy => "healthy",
         Health::Starting => "starting",
@@ -34,7 +34,7 @@ fn deployed(ctx: &Ctx) -> Result<(CtlFile, RunState)> {
 }
 
 /// The warning for an update that recorded its target and never finished.
-fn unfinished(st: &RunState) -> Option<String> {
+pub(super) fn unfinished(st: &RunState) -> Option<String> {
     st.pending_version.as_ref().map(|v| {
         format!(
             "update to {v} did not finish \u{2014} run `fpostctl update` again or `fpostctl rollback`"

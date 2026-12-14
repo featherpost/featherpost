@@ -9,8 +9,11 @@ Releases are tagged `fpostctl-vX.Y.Z`.
 
 - The commands `init` (guided, can resume), `config check`, `update`,
   `rollback`, `versions`, `status`, `logs`, `start`, `stop`, `restart`, `run`,
-  `snapshot`, `snapshots` and `restore`. `--host` (run over SSH) is not
-  implemented yet.
+  `snapshot`, `snapshots` and `restore`.
+- `fpostctl` with no command on a terminal opens a menu (update, status, logs,
+  snapshot, restore, rollback, restart). Without a deployment it offers `init`.
+- `--host <ssh target>` runs the command with `fpostctl` on that server over
+  `ssh -t` and warns when the two versions differ.
 - `update` takes a snapshot, pulls the new image while the old version keeps
   serving, then restarts. It waits up to 180 s for the container to be healthy,
   then up to 60 s for `/healthz` to answer on every host. If either fails it

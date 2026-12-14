@@ -31,13 +31,22 @@ fn unknown_command_exits_2() {
 }
 
 #[test]
-fn unfinished_option_exits_1_with_error_on_stderr() {
+fn no_command_without_tty_prints_help_exit_2() {
     let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
-        .args(["--host", "me@h", "status"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Usage:"));
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("error: "));
+}
+
+#[test]
+fn host_starting_with_a_dash_is_usage() {
+    let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
+        .args(["--host=-oProxyCommand=x", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
 }
 
 #[test]

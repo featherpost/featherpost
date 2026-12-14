@@ -13,6 +13,8 @@ use crate::ui::Ui;
 
 pub mod config;
 pub mod init;
+pub mod menu;
+pub mod remote;
 pub mod restore;
 pub mod rollback;
 pub mod service;

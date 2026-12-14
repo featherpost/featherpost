@@ -9,21 +9,35 @@ use std::process::ExitCode;
 use clap::{CommandFactory, Parser};
 use fp_ctl::cli::{Cli, Command, ConfigCmd};
 use fp_ctl::commands::update::UpdateOutcome;
-use fp_ctl::commands::{Ctx, config, init, restore, rollback, service, status, update};
+use fp_ctl::commands::{
+    Ctx, config, init, menu, remote, restore, rollback, service, status, update,
+};
 use fp_ctl::error::{CtlError, Result, exit_code};
 use fp_ctl::runner::SystemRunner;
 use fp_ctl::ui::{Mode, Ui};
 
 /// Runs the command; the value is the process exit code.
 fn run(cli: Cli) -> Result<u8> {
-    let Some(command) = cli.command else {
-        let _ = Cli::command().print_help();
-        return Err(CtlError::Usage("no command given".into()));
-    };
-    if cli.host.is_some() {
-        return Err(CtlError::Failed("--host is not implemented yet".into()));
-    }
     let mut ui = Ui::new(Mode::detect(cli.json), cli.yes);
+    if let Some(host) = &cli.host {
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        let code = remote::forward(&SystemRunner, &mut ui, host, &argv)?;
+        return Ok(exit_byte(code));
+    }
+    let Some(command) = cli.command else {
+        if ui.mode != Mode::Pretty {
+            let _ = Cli::command().print_help();
+            return Err(CtlError::Usage("no command given".into()));
+        }
+        let mut ctx = Ctx {
+            dir: cli.dir,
+            r: &SystemRunner,
+            ui: &mut ui,
+            dry_run: cli.dry_run,
+        };
+        menu::run(&mut ctx)?;
+        return Ok(0);
+    };
     let mut ctx = Ctx {
         dir: cli.dir,
         r: &SystemRunner,
