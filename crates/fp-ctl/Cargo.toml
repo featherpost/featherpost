@@ -1,0 +1,22 @@
+[package]
+name = "fp-ctl"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "fpostctl: deploy and operate a Featherpost server with Docker Compose."
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "fp_ctl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fpostctl"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+thiserror.workspace = true

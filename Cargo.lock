@@ -982,6 +982,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fp-ctl"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fp-theme"
 version = "0.1.0"
 dependencies = [
