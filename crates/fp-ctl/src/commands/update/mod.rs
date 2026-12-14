@@ -1,0 +1,411 @@
+//! `update`: move the deployment to another version, with a snapshot first and an automatic
+//! rollback when the new version does not become healthy.
+
+use std::path::Path;
+use std::time::Duration;
+
+use semver::Version;
+use serde_json::json;
+
+use UpdateOutcome::{Available, UpToDate, Updated};
+use plan::{Prepared, prepare, semver_of, split_image, target};
+
+use super::rollback::{self, OFFICIAL_IMAGE};
+use super::{Ctx, config, data_path, hosts, human_bytes};
+use crate::docker::{APP, Compose};
+use crate::envfile::{self, EnvFile, Level};
+use crate::error::{CtlError, Result};
+use crate::health::check_hosts;
+use crate::release;
+use crate::runner::Cmd;
+use crate::snapshot::{self, Snapshot};
+use crate::state::{self, RunState};
+use crate::templates;
+use crate::types::{Channel, Proxy};
+use crate::ui::{Mode, Ui};
+
+mod plan;
+#[cfg(test)]
+mod tests;
+
+/// The reason in the name of the snapshot an update takes.
+const REASON: &str = "update";
+/// Free disk a snapshot must leave.
+const HEADROOM: u64 = 1024 * 1024 * 1024;
+/// Log lines shown when the new version fails.
+const LOG_LINES: u32 = 30;
+/// How long the hosts may take to answer once the app is healthy (the proxy reconnects).
+const HOST_WAIT: Duration = Duration::from_secs(60);
+const HOST_POLL: Duration = Duration::from_secs(2);
+
+/// What `update` found or did.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum UpdateOutcome {
+    /// Already on the target version; nothing ran.
+    UpToDate,
+    /// A newer version exists (`--check`, `--dry-run`, or the update was declined).
+    Available(String),
+    /// The deployment now runs this version.
+    Updated(String),
+}
+
+/// The command line of `update`.
+struct Args {
+    check: bool,
+    to: Option<String>,
+    channel: Option<Channel>,
+    image: Option<String>,
+}
+
+/// A question to the operator; injected so tests can count and answer them.
+type Confirm<'c> = dyn FnMut(&mut Ui, &str) -> Result<bool> + 'c;
+
+pub fn run(
+    ctx: &mut Ctx,
+    check: bool,
+    to: Option<String>,
+    channel: Option<Channel>,
+    image: Option<String>,
+) -> Result<UpdateOutcome> {
+    let args = Args {
+        check,
+        to,
+        channel,
+        image,
+    };
+    run_with(ctx, &args, &mut |ui, q| ui.confirm(q, false))
+}
+
+fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateOutcome> {
+    if args.check && (args.to.is_some() || args.image.is_some()) {
+        return Err(CtlError::Usage("--check takes no --to or --image".into()));
+    }
+    if args.image.is_some() && (args.to.is_some() || args.channel.is_some()) {
+        return Err(CtlError::Usage("--image takes no --to or --channel".into()));
+    }
+    let image = args.image.as_deref().map(split_image).transpose()?;
+    let file = state::require(&ctx.dir)?;
+    let st = file
+        .state
+        .clone()
+        .unwrap_or_else(|| unreachable!("require checks it"));
+    let channel = args.channel.unwrap_or(file.channel);
+    let current = semver_of(&st.version);
+    if args.check {
+        return check(ctx, &st.version, current.as_ref(), channel);
+    }
+    let Some(t) = target(ctx, &st.version, current.as_ref(), channel, args, image)? else {
+        ctx.ui.info(&format!(
+            "{} is running; there is nothing to update.",
+            st.version
+        ));
+        return Ok(UpToDate);
+    };
+    let old_env = std::fs::read_to_string(ctx.dir.join(".env"))?;
+    let prep = prepare(ctx, &file, &t, &old_env)?;
+    let env = EnvFile::parse(&old_env);
+    let downgrade = match (&current, &t.release) {
+        (Some(cur), Some((rel, _))) if rel.version < *cur => Some(cur.to_string()),
+        _ => None,
+    };
+
+    let ui = &mut *ctx.ui;
+    ui.intro(&format!(
+        "fpostctl update · {}",
+        env.get("PUBLIC_HOST").unwrap_or_default()
+    ));
+    ui.info(&format!("{} → {}", st.version, t.label));
+    for l in &prep.lines {
+        ui.info(l);
+    }
+    for d in &prep.diffs {
+        for l in d.lines() {
+            ui.raw(l);
+        }
+    }
+    if let Some(cur) = &downgrade {
+        ui.warn(&format!(
+            "{} is older than the running {cur}. An older server cannot read data that a newer \
+             one has migrated: the data must be restored from a snapshot taken on {} \
+             (`fpostctl restore`).",
+            t.label, t.label
+        ));
+    }
+
+    let data = data_path(&env, &ctx.dir);
+    let c = Compose::new(ctx.r, &ctx.dir);
+    if ctx.dry_run {
+        ui.info("dry run: nothing is changed. Would run:");
+        let mut steps = vec![
+            "pre-flight: free disk for a snapshot, fpostctl config check".to_string(),
+            format!("snapshot {} (reason {REASON})", data.display()),
+            format!("docker pull {}", t.image),
+            "write .env and the files shown above".to_string(),
+            c.cmd(&["up", "-d"]).line(),
+            format!("wait until {APP} is healthy, then /healthz on every host"),
+            "on failure: roll back to the snapshot".to_string(),
+        ];
+        if prep.files.is_none() {
+            steps[3] = "write .env".into();
+        }
+        for l in steps {
+            ui.info(&format!("  {l}"));
+        }
+        return Ok(Available(t.label));
+    }
+    let question = if downgrade.is_some() {
+        format!("Go back to {} now?", t.label)
+    } else {
+        format!("Update to {} now?", t.label)
+    };
+    let mut go = confirm(ui, &question)?;
+    if go && let Some(cur) = &downgrade {
+        go = confirm(
+            ui,
+            &format!(
+                "{} is older than {cur}: the data must come from a snapshot taken on {}. Continue anyway?",
+                t.label, t.label
+            ),
+        )?;
+    }
+    if !go {
+        ui.info("Nothing changed.");
+        return Ok(Available(t.label));
+    }
+
+    let step = ctx.ui.step_start("Pre-flight: disk, config");
+    if let Err(err) = preflight(ctx, &data) {
+        ctx.ui.step_fail(step, "");
+        return Err(err);
+    }
+    ctx.ui.step_ok(step, "");
+
+    let snap = snapshot::create(&c, &ctx.dir, &data, REASON, ctx.ui)
+        .map_err(|e| CtlError::Failed(format!("the snapshot failed: {e}; nothing was updated")))?;
+    ctx.ui.info(&format!(
+        "Snapshot {} ({})",
+        snap.name,
+        human_bytes(snap.bytes)
+    ));
+
+    // Download while the old version keeps serving.
+    let step = ctx.ui.step_start(&format!("Pull image {}", t.image));
+    let pull = Cmd {
+        program: "docker".into(),
+        args: vec!["pull".into(), t.image.clone()],
+    };
+    let said = match ctx.r.run(&pull) {
+        Ok(out) if out.code == 0 => None,
+        Ok(out) => Some(format!("exit {}: {}", out.code, out.stderr.trim())),
+        Err(e) => Some(e.to_string()),
+    };
+    if let Some(said) = said {
+        ctx.ui.step_fail(step, "");
+        return Err(CtlError::Failed(format!(
+            "could not pull {} ({said}); nothing was changed: {} is still running",
+            t.image, st.version
+        )));
+    }
+    ctx.ui.step_ok(step, "");
+
+    // Recorded before anything changes, so `fpostctl rollback` works even if this process dies.
+    let mut file = file;
+    file.state = Some(RunState {
+        version: t.label.clone(),
+        previous_version: Some(st.version.clone()),
+        last_update_snapshot: Some(snap.name.clone()),
+        image: t.repo.clone().filter(|r| r != OFFICIAL_IMAGE),
+    });
+    file.save(&ctx.dir).map_err(|e| {
+        CtlError::Failed(format!(
+            "cannot record the update in fpostctl.toml: {e}; nothing was changed: {} is still running",
+            st.version
+        ))
+    })?;
+
+    let names = hosts(&env, file.mode);
+    match switch(ctx, &c, &prep, &names, file.proxy) {
+        Ok(detail) => {
+            match snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &snap.name) {
+                Ok(removed) => {
+                    for n in removed {
+                        ctx.ui.info(&format!("Removed old snapshot {n}"));
+                    }
+                }
+                Err(e) => ctx.ui.warn(&format!("could not remove old snapshots: {e}")),
+            }
+            ctx.ui
+                .outro_ok(&format!("{} is running · {detail}", t.label));
+            Ok(Updated(t.label))
+        }
+        Err((err, logs_shown)) => Err(roll_back(
+            ctx,
+            &c,
+            &t.label,
+            &st.version,
+            &snap,
+            err,
+            logs_shown,
+        )),
+    }
+}
+
+/// `--check`: is there a newer release in the channel?
+fn check(
+    ctx: &mut Ctx,
+    running: &str,
+    current: Option<&Version>,
+    channel: Channel,
+) -> Result<UpdateOutcome> {
+    let releases = release::list(ctx.r)?;
+    let cur = current.ok_or_else(|| {
+        CtlError::Failed(format!(
+            "the running version {running} is not a release; --check cannot compare it"
+        ))
+    })?;
+    let newest = release::newer_than(&releases, cur, channel)
+        .first()
+        .map(|r| r.version.to_string());
+    if ctx.ui.mode == Mode::Json {
+        ctx.ui
+            .json(&json!({ "running": running, "available": newest }));
+    } else {
+        match &newest {
+            Some(v) => ctx
+                .ui
+                .info(&format!("{v} is available (running {running})")),
+            None => ctx.ui.info(&format!("{running} is the newest version")),
+        }
+    }
+    Ok(newest.map_or(UpToDate, Available))
+}
+
+/// Free disk for the snapshot and a configuration without errors.
+fn preflight(ctx: &Ctx, data: &Path) -> Result<()> {
+    let need = snapshot::bytes_to_copy(ctx.r, data)?;
+    let free = snapshot::free_bytes(ctx.r, &ctx.dir)?;
+    if free < need + HEADROOM {
+        return Err(CtlError::Failed(format!(
+            "not enough free disk space for the snapshot: {} free, it needs {} plus 1.0 GiB; \
+             nothing was changed",
+            human_bytes(free),
+            human_bytes(need)
+        )));
+    }
+    let errors: Vec<String> = config::findings(ctx)?
+        .into_iter()
+        .filter(|f| f.level == Level::Error)
+        .map(|f| format!("{}: {}", f.key, f.message))
+        .collect();
+    if !errors.is_empty() {
+        return Err(CtlError::Failed(format!(
+            "the configuration check failed, nothing was changed (`fpostctl config check` \
+             shows the details):\n  {}",
+            errors.join("\n  ")
+        )));
+    }
+    Ok(())
+}
+
+/// Write the configuration, restart and wait for health. On failure: the error and whether
+/// it already holds the log lines.
+fn switch(
+    ctx: &mut Ctx,
+    c: &Compose,
+    prep: &Prepared,
+    names: &[String],
+    proxy: Proxy,
+) -> std::result::Result<String, (CtlError, bool)> {
+    let step = ctx.ui.step_start("Write configuration");
+    let written = envfile::write_private(&ctx.dir.join(".env"), &prep.new_env).and_then(|()| {
+        match &prep.files {
+            Some(plan) => templates::apply(&ctx.dir, plan).map(drop),
+            None => Ok(()),
+        }
+    });
+    if let Err(err) = written {
+        ctx.ui.step_fail(step, "");
+        return Err((err, false));
+    }
+    ctx.ui.step_ok(step, "");
+
+    let step = ctx.ui.step_start("Restart");
+    if let Err(err) = c.up() {
+        ctx.ui.step_fail(step, "");
+        return Err((err, false));
+    }
+    ctx.ui.step_ok(step, "");
+    c.wait_healthy(APP, ctx.ui).map_err(|e| (e, true))?;
+
+    let step = ctx.ui.step_start("Check /healthz on every host");
+    let started = ctx.r.now();
+    loop {
+        let checks = check_hosts(ctx.r, names, proxy);
+        let bad: Vec<String> = checks
+            .iter()
+            .filter(|h| !h.ok)
+            .map(|h| format!("{}: {}", h.host, h.detail))
+            .collect();
+        if bad.is_empty() {
+            let detail = checks
+                .first()
+                .map(|h| format!("/healthz {}", h.detail))
+                .unwrap_or_default();
+            ctx.ui.step_ok(step, "");
+            return Ok(detail);
+        }
+        if ctx.r.now().duration_since(started).unsigned_abs() >= HOST_WAIT {
+            ctx.ui.step_fail(step, "");
+            return Err((
+                CtlError::Failed(format!("health check failed: {}", bad.join("; "))),
+                false,
+            ));
+        }
+        ctx.r.sleep(HOST_POLL);
+    }
+}
+
+/// The new version failed: show why, put the snapshot back without asking, and say what the
+/// blog runs now.
+fn roll_back(
+    ctx: &mut Ctx,
+    c: &Compose,
+    label: &str,
+    old: &str,
+    snap: &Snapshot,
+    err: CtlError,
+    logs_shown: bool,
+) -> CtlError {
+    ctx.ui.warn(&format!("The update to {label} failed: {err}"));
+    if !logs_shown {
+        match c.logs(APP, LOG_LINES) {
+            Ok(text) => {
+                ctx.ui
+                    .info(&format!("Last {LOG_LINES} log lines of {APP}:"));
+                for l in text.trim_end().lines() {
+                    ctx.ui.raw(l);
+                }
+            }
+            Err(e) => ctx.ui.warn(&format!("logs unavailable: {e}")),
+        }
+    }
+    ctx.ui.info(&format!(
+        "Rolling back to {old} with snapshot {}, without asking: it was taken seconds ago.",
+        snap.name
+    ));
+    let msg = err.to_string();
+    let reason = msg.lines().next().unwrap_or_default();
+    match rollback::restore_last(ctx, true) {
+        Ok(()) => CtlError::Failed(format!(
+            "the update to {label} failed ({reason}). It was rolled back: {old} is running again \
+             with the data and configuration of snapshot {}.",
+            snap.name
+        )),
+        Err(e) => CtlError::Failed(format!(
+            "the update to {label} failed ({reason}), and the automatic rollback failed too, so \
+             the blog may be down: {e}\nThe snapshot of {old} is in {}. Run `fpostctl rollback` \
+             to try again; `fpostctl status` shows what runs.",
+            snap.path.display()
+        )),
+    }
+}

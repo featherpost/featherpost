@@ -484,7 +484,7 @@ pub fn restore(
 
 /// Copy every file under `config/` back to the deployment folder (write then rename). Files
 /// the snapshot does not hold are left alone.
-fn put_back_config(src: &Path, dir: &Path, rel: &Path) -> Result<()> {
+pub(crate) fn put_back_config(src: &Path, dir: &Path, rel: &Path) -> Result<()> {
     let here = src.join(rel);
     if !here.exists() {
         return Ok(());

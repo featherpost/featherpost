@@ -8,7 +8,8 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
 use fp_ctl::cli::{Cli, Command, ConfigCmd};
-use fp_ctl::commands::{Ctx, config, init, restore, service, status};
+use fp_ctl::commands::update::UpdateOutcome;
+use fp_ctl::commands::{Ctx, config, init, restore, rollback, service, status, update};
 use fp_ctl::error::{CtlError, Result, exit_code};
 use fp_ctl::runner::SystemRunner;
 use fp_ctl::ui::{Mode, Ui};
@@ -19,23 +20,6 @@ fn run(cli: Cli) -> Result<u8> {
         let _ = Cli::command().print_help();
         return Err(CtlError::Usage("no command given".into()));
     };
-    if !matches!(
-        command,
-        Command::Status
-            | Command::Versions
-            | Command::Logs { .. }
-            | Command::Start
-            | Command::Stop
-            | Command::Restart
-            | Command::Run { .. }
-            | Command::Snapshot
-            | Command::Snapshots
-            | Command::Restore { .. }
-            | Command::Config(_)
-            | Command::Init { .. }
-    ) {
-        return Err(CtlError::Failed("not implemented yet".into()));
-    }
     if cli.host.is_some() {
         return Err(CtlError::Failed("--host is not implemented yet".into()));
     }
@@ -75,9 +59,26 @@ fn run(cli: Cli) -> Result<u8> {
             ..
         } => config::print_proxy_config(&mut ctx)?,
         Command::Init { force, .. } => init::run(&mut ctx, force)?,
-        _ => unreachable!("filtered above"),
+        Command::Update {
+            check,
+            to,
+            channel,
+            image,
+        } => {
+            let outcome = update::run(&mut ctx, check, to, channel, image)?;
+            return Ok(update_code(&outcome, check));
+        }
+        Command::Rollback => rollback::run(&mut ctx)?,
     }
     Ok(0)
+}
+
+/// `update --check` that finds a newer version exits 10; every other outcome is success.
+fn update_code(outcome: &UpdateOutcome, check: bool) -> u8 {
+    match outcome {
+        UpdateOutcome::Available(_) if check => 10,
+        _ => 0,
+    }
 }
 
 /// A child's exit code as a process exit code.
@@ -98,7 +99,19 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::exit_byte;
+    use super::{UpdateOutcome, exit_byte, update_code};
+
+    #[test]
+    fn update_check_with_a_newer_version_exits_10() {
+        let available = UpdateOutcome::Available("0.4.3".into());
+        assert_eq!(update_code(&available, true), 10);
+        assert_eq!(update_code(&available, false), 0);
+        assert_eq!(update_code(&UpdateOutcome::UpToDate, true), 0);
+        assert_eq!(
+            update_code(&UpdateOutcome::Updated("0.4.3".into()), false),
+            0
+        );
+    }
 
     #[test]
     fn child_codes_map_to_exit_bytes() {

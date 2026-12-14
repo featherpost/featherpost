@@ -11,8 +11,10 @@ use crate::ui::Ui;
 pub mod config;
 pub mod init;
 pub mod restore;
+pub mod rollback;
 pub mod service;
 pub mod status;
+pub mod update;
 
 /// What every command needs: the deployment folder, the way to touch the outside world and the
 /// output channel.
@@ -129,5 +131,162 @@ pub(crate) mod testutil {
         .unwrap();
         std::fs::create_dir_all(dir.join("data")).unwrap();
         (tmp, dir)
+    }
+
+    /// A [`FakeRunner`](crate::runner::fake::FakeRunner) that behaves enough like Docker for the
+    /// update and rollback flows: a successful archive command leaves its archive in the
+    /// snapshot folder, answers can be scripted by a substring of the command line, and every
+    /// change of `.env` is recorded among the calls as `write`, so tests can check the order of
+    /// files written against commands run.
+    pub struct Rig {
+        pub fake: crate::runner::fake::FakeRunner,
+        env: PathBuf,
+        last_env: std::cell::RefCell<Vec<u8>>,
+        events: std::cell::RefCell<Vec<String>>,
+        scripts: std::cell::RefCell<Vec<(String, Vec<crate::runner::Out>)>>,
+    }
+
+    impl Rig {
+        pub fn new(dir: &std::path::Path) -> Rig {
+            let env = dir.join(".env");
+            Rig {
+                fake: crate::runner::fake::FakeRunner::new(),
+                last_env: std::cell::RefCell::new(std::fs::read(&env).unwrap_or_default()),
+                env,
+                events: std::cell::RefCell::new(Vec::new()),
+                scripts: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        /// Answer commands whose line contains `part`; answers are used in order, the last one
+        /// repeats. Checked before the fake's own scripts.
+        pub fn on(&self, part: &str, out: crate::runner::Out) {
+            let mut s = self.scripts.borrow_mut();
+            match s.iter_mut().find(|(p, _)| p == part) {
+                Some((_, v)) => v.push(out),
+                None => s.push((part.to_string(), vec![out])),
+            }
+        }
+
+        /// Like [`Rig::on`], dropping the answers given so far for `part`.
+        pub fn replace(&self, part: &str, out: crate::runner::Out) {
+            self.scripts.borrow_mut().retain(|(p, _)| p != part);
+            self.on(part, out);
+        }
+
+        /// Every call (and `write`), one line each.
+        pub fn events(&self) -> Vec<String> {
+            self.events.borrow().clone()
+        }
+
+        /// The events as short labels, consecutive repeats merged.
+        pub fn labels(&self) -> Vec<&'static str> {
+            let mut out: Vec<&'static str> = Vec::new();
+            for e in self.events() {
+                let label = if e == "write" {
+                    "write"
+                } else if e.contains("tar -czf") && e.contains("files.tar.gz") {
+                    "tar files"
+                } else if e.contains("tar -czf") && e.contains("db.tar.gz") {
+                    "tar db"
+                } else if e.contains("tar -xzpf") {
+                    "unpack"
+                } else if e.starts_with("docker run") && e.contains("mv ") {
+                    "move aside"
+                } else if e.starts_with("docker pull ") {
+                    "pull"
+                } else if e.ends_with(" stop featherpost") {
+                    "stop"
+                } else if e.ends_with(" start featherpost") {
+                    "start"
+                } else if e.ends_with(" up --no-start featherpost") {
+                    "recreate"
+                } else if e.ends_with(" up -d") {
+                    "up"
+                } else if e.contains(" ps --all ") && e.ends_with(" featherpost") {
+                    "health"
+                } else if e.contains(" logs ") {
+                    "logs"
+                } else if e.starts_with("GET https://") && e.contains("/healthz") {
+                    "host"
+                } else {
+                    continue;
+                };
+                if out.last() != Some(&label) {
+                    out.push(label);
+                }
+            }
+            out
+        }
+
+        fn note_write(&self) {
+            let now = std::fs::read(&self.env).unwrap_or_default();
+            if now != *self.last_env.borrow() {
+                self.events.borrow_mut().push("write".into());
+                *self.last_env.borrow_mut() = now;
+            }
+        }
+
+        fn scripted(&self, line: &str) -> Option<crate::runner::Out> {
+            let mut s = self.scripts.borrow_mut();
+            let (_, v) = s.iter_mut().find(|(p, _)| line.contains(p.as_str()))?;
+            if v.len() > 1 {
+                Some(v.remove(0))
+            } else {
+                v.first().cloned()
+            }
+        }
+    }
+
+    impl crate::runner::Runner for Rig {
+        fn run(&self, cmd: &crate::runner::Cmd) -> std::io::Result<crate::runner::Out> {
+            self.note_write();
+            let line = cmd.line();
+            self.events.borrow_mut().push(line.clone());
+            let mut out = self.fake.run(cmd)?;
+            if let Some(o) = self.scripted(&line) {
+                out = o;
+            }
+            if out.code == 0 && line.contains("tar -czf") {
+                let at = cmd
+                    .args
+                    .iter()
+                    .find_map(|a| a.strip_suffix(":/out"))
+                    .expect("archive mount");
+                let name = if line.contains("files.tar.gz") {
+                    "files.tar.gz"
+                } else {
+                    "db.tar.gz"
+                };
+                std::fs::write(std::path::Path::new(at).join(name), "archive").unwrap();
+            }
+            Ok(out)
+        }
+
+        fn run_attached(&self, cmd: &crate::runner::Cmd) -> std::io::Result<i32> {
+            self.run(cmd).map(|o| o.code)
+        }
+
+        fn http_get(
+            &self,
+            url: &str,
+            host_header: Option<&str>,
+        ) -> std::result::Result<crate::runner::HttpResp, String> {
+            self.note_write();
+            self.events.borrow_mut().push(format!("GET {url}"));
+            self.fake.http_get(url, host_header)
+        }
+
+        fn resolve(&self, host: &str) -> Vec<std::net::IpAddr> {
+            self.fake.resolve(host)
+        }
+
+        fn now(&self) -> jiff::Timestamp {
+            self.fake.now()
+        }
+
+        fn sleep(&self, d: std::time::Duration) {
+            self.fake.sleep(d)
+        }
     }
 }

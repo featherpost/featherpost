@@ -31,13 +31,29 @@ fn unknown_command_exits_2() {
 }
 
 #[test]
-fn stub_command_exits_1_with_error_on_stderr() {
+fn unfinished_option_exits_1_with_error_on_stderr() {
     let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
-        .arg("rollback")
+        .args(["--host", "me@h", "status"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).starts_with("error: "));
+}
+
+#[test]
+fn rollback_and_update_without_a_deployment_are_usage() {
+    let dir = std::env::temp_dir().join(format!("fpostctl-none-{}", std::process::id()));
+    for args in [&["rollback"][..], &["update", "--check"][..]] {
+        let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
+            .arg("--dir")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("run fpostctl init"), "{err}");
+    }
 }
 
 #[test]

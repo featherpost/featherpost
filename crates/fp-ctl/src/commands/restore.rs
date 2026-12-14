@@ -130,7 +130,7 @@ fn choose(ctx: &mut Ctx) -> Result<Source> {
 }
 
 /// `2026-12-01 09:30:00` from `20261201-093000-manual`; the name itself if it does not parse.
-fn pretty_time(name: &str) -> String {
+pub(crate) fn pretty_time(name: &str) -> String {
     let b = name.as_bytes();
     let ok = name.len() >= 15
         && b[..8].iter().all(u8::is_ascii_digit)
