@@ -61,6 +61,26 @@ pub struct Finding {
     pub message: String,
 }
 
+/// Show a value safely: secret keys as `set`/`missing`, URL userinfo hidden.
+pub fn mask_value(key: &str, value: &str) -> String {
+    if EnvFile::is_secret(key) {
+        return if value.is_empty() { "missing" } else { "set" }.to_string();
+    }
+    if let Some(i) = value.find("://") {
+        let start = i + 3;
+        let rest = &value[start..];
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        if let Some(at) = authority.rfind('@') {
+            return format!(
+                "{}\u{2022}\u{2022}\u{2022}\u{2022}{}",
+                &value[..start],
+                &rest[at..]
+            );
+        }
+    }
+    value.to_string()
+}
+
 fn parse_line(raw: &str) -> Line {
     if raw.trim().is_empty() {
         return Line::Blank(raw.to_string());
@@ -87,6 +107,20 @@ fn parse_line(raw: &str) -> Line {
         }
     }
     Line::Comment(raw.to_string())
+}
+
+/// `KEY` of a comment shaped like `#<spaces>KEY=...`.
+fn commented_key(text: &str) -> Option<&str> {
+    let t = text.trim_start().strip_prefix('#')?.trim_start();
+    let key = t.split_once('=')?.0;
+    let ok = key
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'));
+    ok.then_some(key)
 }
 
 fn unquote(raw: &str) -> String {
@@ -221,8 +255,19 @@ impl EnvFile {
             self.trailing_newline = true;
             report.added.push(key.clone());
         }
+        let commented: Vec<&str> = example
+            .lines
+            .iter()
+            .filter_map(|l| match l {
+                Line::Comment(t) => commented_key(t),
+                _ => None,
+            })
+            .collect();
         for (k, _) in self.entries() {
-            if !example.has_key(k) && !report.obsolete.iter().any(|o| o == k) {
+            if !example.has_key(k)
+                && !commented.contains(&k)
+                && !report.obsolete.iter().any(|o| o == k)
+            {
                 report.obsolete.push(k.to_string());
             }
         }
@@ -247,12 +292,7 @@ impl EnvFile {
             }
             seen.push(k);
             let v = self.get(k).unwrap_or_default();
-            let shown = if Self::is_secret(k) {
-                if v.is_empty() { "missing" } else { "set" }.to_string()
-            } else {
-                v
-            };
-            out.push((k.to_string(), shown));
+            out.push((k.to_string(), mask_value(k, &v)));
         }
         out
     }
@@ -519,6 +559,37 @@ mod tests {
         let mut env = EnvFile::parse("OLD_KEY=1\n# GONE=2\nWORKER_THREADS=2\n");
         let report = env.merge_from_example(&EnvFile::parse(EXAMPLE), "2026-12-14");
         assert_eq!(report.obsolete, vec!["OLD_KEY".to_string()]);
+    }
+
+    #[test]
+    fn merge_skips_keys_the_example_only_comments_out() {
+        let mut env = EnvFile::parse("RUST_LOG=debug\nOLD_KEY=1\n");
+        let example = EnvFile::parse("# Log filter.\n# RUST_LOG=info\n#FEATHERPOST_IMAGE=x\nA=1\n");
+        let report = env.merge_from_example(&example, "2026-12-14");
+        assert_eq!(report.obsolete, vec!["OLD_KEY".to_string()]);
+    }
+
+    #[test]
+    fn mask_value_hides_secrets_and_url_userinfo() {
+        assert_eq!(mask_value("SESSION_SECRET", "abc"), "set");
+        assert_eq!(mask_value("SESSION_SECRET", ""), "missing");
+        assert_eq!(
+            mask_value("SMTP_URL", "smtps://user:password@smtp.example.com:465"),
+            "smtps://\u{2022}\u{2022}\u{2022}\u{2022}@smtp.example.com:465"
+        );
+        assert_eq!(
+            mask_value("SMTP_URL", "smtp://smtp.example.com:25"),
+            "smtp://smtp.example.com:25"
+        );
+        assert_eq!(
+            mask_value("PUBLIC_HOST", "blog.example.com"),
+            "blog.example.com"
+        );
+        let env = EnvFile::parse("SMTP_URL=smtps://u:pw@h:465\n");
+        assert_eq!(
+            env.masked()[0].1,
+            "smtps://\u{2022}\u{2022}\u{2022}\u{2022}@h:465"
+        );
     }
 
     #[test]
