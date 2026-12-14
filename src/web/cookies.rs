@@ -166,6 +166,33 @@ pub(crate) fn clear_invite_setup_cookie(mode: DeployMode) -> HeaderValue {
     )
 }
 
+/// The cookie holding a signed Google notice: what the Google callback
+/// redirects with, read once by the sign-in page or the invite page.
+/// `SameSite=Lax` for the same reason as the setup cookie.
+pub(crate) const GOOGLE_NOTICE: &str = "fp_google_notice";
+const GOOGLE_NOTICE_PATH: &str = "/admin/";
+
+/// The Google notice cookie holding `value`, kept for `max_age` seconds.
+pub(crate) fn google_notice_cookie(mode: DeployMode, value: &str, max_age: i64) -> HeaderValue {
+    build_at(
+        mode,
+        GOOGLE_NOTICE,
+        value,
+        GOOGLE_NOTICE_PATH,
+        &format!("SameSite=Lax; Max-Age={}", max_age.max(0)),
+    )
+}
+
+pub(crate) fn clear_google_notice_cookie(mode: DeployMode) -> HeaderValue {
+    build_at(
+        mode,
+        GOOGLE_NOTICE,
+        "",
+        GOOGLE_NOTICE_PATH,
+        "SameSite=Lax; Max-Age=0",
+    )
+}
+
 fn build(mode: DeployMode, name: &str, value: &str, extra: &str) -> HeaderValue {
     build_at(mode, name, value, "/", extra)
 }

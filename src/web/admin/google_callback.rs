@@ -14,14 +14,16 @@ use serde::Deserialize;
 use super::google::{SIGNIN_CALLBACK_PATH, failure_page, host, locked_page, unix_now};
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::security::oauth_state::{self, FlowPurpose, GoogleFlow, INVITE_SETUP_TTL_SECS};
+use crate::security::oauth_state::{
+    self, FlowPurpose, GOOGLE_NOTICE_TTL_SECS, GoogleFlow, GoogleNotice, INVITE_SETUP_TTL_SECS,
+};
 use crate::security::rate_limit::ip_key;
 use crate::security::tokens::constant_time_eq;
 use crate::services::google::{self, IdClaims};
 use crate::services::{self, ServiceError, accounts, user_identities};
 use crate::web::client_ip::client_ip;
 use crate::web::cookies;
-use crate::web::extract::{CsrfToken, PeerAddr};
+use crate::web::extract::PeerAddr;
 
 #[derive(Deserialize)]
 pub(super) struct CallbackQuery {
@@ -36,7 +38,6 @@ pub(super) struct CallbackQuery {
 struct Callback<'a> {
     state: &'a AppState,
     headers: &'a HeaderMap,
-    csrf: &'a CsrfToken,
     keys: [String; 1],
 }
 
@@ -78,13 +79,11 @@ pub(super) async fn callback(
     State(state): State<AppState>,
     PeerAddr(peer): PeerAddr,
     Query(query): Query<CallbackQuery>,
-    csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let cb = Callback {
         state: &state,
         headers: &headers,
-        csrf: &csrf,
         keys: [ip_key(client_ip(peer, &headers))],
     };
     if state.limiter.check(&cb.keys, Instant::now()).is_err() {
@@ -117,23 +116,58 @@ pub(super) async fn callback(
     }
 }
 
+/// The sign-in page, with `next` when it is not the dashboard.
+fn login_location(next: &str) -> String {
+    if next == "/admin" {
+        return "/admin/login".to_string();
+    }
+    let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+    format!("/admin/login?next={next}")
+}
+
+/// Where the invite page is shown again after Google: the callback knows
+/// the invite's row, not its token, so the notice names the row.
+const INVITE_AGAIN: &str = "/admin/invite/resume";
+
+/// A redirect to `to` with the Google notice cookie, so that nothing is
+/// shown at the callback's address (which holds `code` and `state`).
+fn with_notice(
+    state: &AppState,
+    to: &str,
+    code: Option<&str>,
+    email: Option<&str>,
+    link_id: Option<i64>,
+) -> Response {
+    let notice = GoogleNotice {
+        code: code.map(str::to_string),
+        email: email.map(str::to_string),
+        link_id,
+        expires_at: unix_now() + GOOGLE_NOTICE_TTL_SECS,
+    };
+    let value = oauth_state::sign_google_notice(&state.preview_key, &notice);
+    let mut res = Redirect::to(to).into_response();
+    res.headers_mut().append(
+        header::SET_COOKIE,
+        cookies::google_notice_cookie(state.cfg.mode, &value, GOOGLE_NOTICE_TTL_SECS),
+    );
+    res
+}
+
 /// The person pressed Cancel on Google's page: back where they started,
 /// without an error.
 async fn cancelled(cb: &Callback<'_>, purpose: &FlowPurpose) -> Result<Response, AppError> {
     let to = match purpose {
-        FlowPurpose::SignIn { next } if next == "/admin" => "/admin/login".to_string(),
-        FlowPurpose::SignIn { next } => {
-            let next: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
-            format!("/admin/login?next={next}")
-        }
+        FlowPurpose::SignIn { next } => login_location(next),
         FlowPurpose::Link { .. } => "/admin/settings/account".to_string(),
-        // The callback knows the invite's row, not its token: the invite
-        // page is shown here, its button restarting the flow.
+        // The invite page again, its button restarting the flow.
         FlowPurpose::Invite { link_id } => {
-            return super::invite_setup::after_google(
-                cb.state, cb.headers, cb.csrf, *link_id, None,
-            )
-            .await;
+            return Ok(with_notice(
+                cb.state,
+                INVITE_AGAIN,
+                None,
+                None,
+                Some(*link_id),
+            ));
         }
     };
     Ok(Redirect::to(&to).into_response())
@@ -170,14 +204,15 @@ async fn exchange(
     }
 }
 
-/// Sign in the account linked to the Google account; else the sign-in page
-/// says why (unlinked, with the Google address; or locked).
+/// Sign in the account linked to the Google account; else back to the
+/// sign-in page, which says why (unlinked, with the Google address; or
+/// locked).
 async fn sign_in(cb: &Callback<'_>, claims: &IdClaims, next: &str) -> Result<Response, AppError> {
     let state = cb.state;
     let old = cookies::read(cb.headers, cookies::names(state.cfg.mode).session);
     let result =
         user_identities::sign_in(&state.db, claims, old.as_deref(), Timestamp::now()).await;
-    let (error, email) = match result {
+    let (code, email) = match result {
         Ok(session) => {
             cb.succeed();
             let next = super::auth::safe_next(Some(next));
@@ -191,22 +226,20 @@ async fn sign_in(cb: &Callback<'_>, claims: &IdClaims, next: &str) -> Result<Res
                 .into_response());
         }
         Err(ServiceError::Conflict("google_unlinked")) => {
-            ("login.google_unlinked", Some(claims.email.as_str()))
+            ("google_unlinked", Some(claims.email.as_str()))
         }
-        Err(ServiceError::Conflict("disabled")) => ("login.google_disabled", None),
+        Err(ServiceError::Conflict("disabled")) => ("disabled", None),
         Err(err) => return Err(err.into()),
     };
     cb.fail();
-    let html = super::auth::login_page(state, cb.headers, cb.csrf, next, error, email).await?;
-    Ok(cb
-        .csrf
-        .attach((StatusCode::FORBIDDEN, html).into_response()))
+    let to = login_location(super::auth::safe_next(Some(next)));
+    Ok(with_notice(state, &to, Some(code), email, None))
 }
 
 /// Step 1 of accepting an invite: the Google address is the invite's and
 /// the Google account is free. Then the setup cookie and the setup form
-/// (wiping no failures, as the invite pages do); else the invite page with
-/// the reason.
+/// (wiping no failures, as the invite pages do); else the invite page
+/// again, with the reason.
 async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Response, AppError> {
     let state = cb.state;
     match accounts::check_invite_google(&state.db, link_id, claims, Timestamp::now()).await {
@@ -219,25 +252,22 @@ async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Re
             );
             Ok(res)
         }
+        // A dead invite: its page says so.
         Err(ServiceError::NotFound) => {
             cb.fail();
-            super::invite_setup::after_google(state, cb.headers, cb.csrf, link_id, None).await
+            Ok(with_notice(state, INVITE_AGAIN, None, None, Some(link_id)))
         }
-        Err(ServiceError::Conflict(code)) => {
-            let key = match code {
-                "google_wrong_account" => "invite.wrong_account",
-                "google_taken" => "invite.google_taken",
-                "invite_old" => "invite.old",
-                _ => return cb.refuse().await,
-            };
+        Err(ServiceError::Conflict(code)) if super::invite_setup::refusal_key(code).is_some() => {
             cb.fail();
-            let refusal = super::invite::Refusal {
-                key,
-                google_email: &claims.email,
-            };
-            super::invite_setup::after_google(state, cb.headers, cb.csrf, link_id, Some(refusal))
-                .await
+            Ok(with_notice(
+                state,
+                INVITE_AGAIN,
+                Some(code),
+                Some(&claims.email),
+                Some(link_id),
+            ))
         }
+        Err(ServiceError::Conflict(_)) => cb.refuse().await,
         Err(err) => Err(err.into()),
     }
 }

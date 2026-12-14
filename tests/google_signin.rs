@@ -223,6 +223,29 @@ fn cleared(headers: &HashMap<String, String>, name: &str) -> bool {
     set_cookie(headers, name).is_some_and(|c| c.contains("Max-Age=0"))
 }
 
+/// The callback answered with a redirect and the Google notice cookie, so
+/// nothing shows at its address: follow it with that cookie (in
+/// Vietnamese). The page the notice is shown on clears it.
+async fn follow(app: &TestApp, reply: &Reply) -> Reply {
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    let notice = set_cookie(&reply.1, "fp_google_notice")
+        .expect("the notice cookie")
+        .to_string();
+    assert!(notice.contains("HttpOnly"), "{notice}");
+    assert!(notice.contains("SameSite=Lax"), "{notice}");
+    assert!(notice.contains("Path=/admin/"), "{notice}");
+    let cookie = notice.split(';').next().unwrap().to_string();
+    let page = get_with(
+        app,
+        ADMIN,
+        &reply.1["location"],
+        &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+    )
+    .await;
+    assert!(cleared(&page.1, "fp_google_notice"), "{:?}", page.1);
+    page
+}
+
 #[tokio::test]
 async fn sign_in_start_sets_the_flow_cookie_and_goes_to_google() {
     let app = google_app().await;
@@ -483,6 +506,8 @@ async fn cancel_on_google_goes_back_without_a_banner() {
         ],
     )
     .await;
+    assert_eq!(reply.1["location"], "/admin/invite/resume");
+    let reply = follow(&app, &reply).await;
     assert_eq!(reply.0, 200, "{}", reply.2);
     assert!(reply.2.contains("Tiếp tục với Google"), "{}", reply.2);
     assert!(reply.2.contains("name=\"retry\""), "{}", reply.2);
@@ -496,6 +521,11 @@ async fn an_unlinked_google_account_is_told_so() {
     let flow = start_sign_in(&app, "/admin").await;
     google_answers(&mut app, &flow, "sub-ban", "ban@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
+    // Nothing is shown at the callback's address, which holds the code.
+    assert_eq!(reply.1["location"], "/admin/login");
+    assert!(set_cookie(&reply.1, session_name(&app)).is_none());
+    let reply = follow(&app, &reply).await;
+    assert_eq!(reply.0, 403, "{}", reply.2);
     assert!(reply.2.contains("chưa được liên kết"), "{}", reply.2);
     assert_eq!(reply.1["cache-control"], "no-store");
     assert!(reply.2.contains("ban@gmail.com"), "{}", reply.2);
@@ -515,9 +545,43 @@ async fn a_locked_linked_account_is_refused() {
     let flow = start_sign_in(&app, "/admin").await;
     google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
-    assert!(reply.2.contains("Tài khoản này đã bị khoá"), "{}", reply.2);
     assert!(set_cookie(&reply.1, session_name(&app)).is_none());
+    let reply = follow(&app, &reply).await;
+    assert!(reply.2.contains("Tài khoản này đã bị khoá"), "{}", reply.2);
     assert_eq!(session_count(&app, lan.id).await, 0);
+}
+
+#[tokio::test]
+async fn a_google_notice_is_shown_once_and_only_when_signed() {
+    let mut app = google_app().await;
+    let flow = start_sign_in(&app, "/admin/posts").await;
+    google_answers(&mut app, &flow, "sub-ban", "ban@gmail.com");
+    let reply = callback(&app, &flow.state, &flow.cookie).await;
+    assert_eq!(reply.1["location"], "/admin/login?next=%2Fadmin%2Fposts");
+    let page = follow(&app, &reply).await;
+    assert!(page.2.contains("ban@gmail.com"), "{}", page.2);
+    assert!(
+        page.2.contains("value=\"&#x2f;admin&#x2f;posts\""),
+        "{}",
+        page.2
+    );
+    // Without the cookie (it was cleared) the sign-in page is plain.
+    let plain = get_with(&app, ADMIN, "/admin/login", &[("accept-language", b"vi")]).await;
+    assert_eq!(plain.0, 200);
+    assert!(!plain.2.contains("role=\"alert\""), "{}", plain.2);
+    // A notice this blog did not sign shows nothing.
+    let forged = get_with(
+        &app,
+        ADMIN,
+        "/admin/login",
+        &[
+            ("cookie", b"fp_google_notice=e30.AAAA"),
+            ("accept-language", b"vi"),
+        ],
+    )
+    .await;
+    assert_eq!(forged.0, 200);
+    assert!(!forged.2.contains("role=\"alert\""), "{}", forged.2);
 }
 
 /// An invite for lan@gmail.com and its token.
@@ -663,6 +727,8 @@ async fn a_different_google_account_is_refused_with_a_way_to_switch() {
     let flow = start_invite(&app, &token).await;
     google_answers(&mut app, &flow, "sub-khac", "khac@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
+    assert!(set_cookie(&reply.1, "fp_invite_setup").is_none());
+    let reply = follow(&app, &reply).await;
     assert_eq!(reply.0, 403, "{}", reply.2);
     assert!(
         reply.2.contains(
@@ -1032,6 +1098,7 @@ async fn an_old_invite_without_an_address_starts_nothing() {
     let flow = start(&app, "/admin/auth/google/invite", &csrf_cookie(&app), &body).await;
     google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
+    let reply = follow(&app, &reply).await;
     assert_eq!(reply.0, 403, "{}", reply.2);
     assert!(reply.2.contains("Lời mời này đã cũ"), "{}", reply.2);
     assert_eq!(
@@ -1090,6 +1157,8 @@ async fn an_invite_for_a_google_account_linked_elsewhere_is_refused() {
     let flow = start_invite(&app, &token).await;
     google_answers(&mut app, &flow, "sub-lan", "lan@gmail.com");
     let reply = callback(&app, &flow.state, &flow.cookie).await;
+    assert!(set_cookie(&reply.1, "fp_invite_setup").is_none());
+    let reply = follow(&app, &reply).await;
     assert_eq!(reply.0, 403, "{}", reply.2);
     assert!(
         reply

@@ -606,7 +606,11 @@ async fn sheet_asks_once_more_before_locking() {
         confirm.contains(&format!(r#"href="/admin/users/{}">Huỷ</a>"#, target.id)),
         "{confirm}"
     );
-    assert!(!confirm.contains(&ask), "{confirm}");
+    // The sheet's actions give way to the question.
+    assert!(
+        !confirm.contains(r#"class="list sheet-actions""#),
+        "{confirm}"
+    );
     // Under the question the role is shown, not offered.
     assert!(!confirm.contains(r#"id="person-role""#), "{confirm}");
     assert!(
@@ -834,23 +838,46 @@ async fn linked_people_show_google_and_can_be_unlinked_by_others() {
     let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
     assert!(page.contains("minh.le@gmail.com"), "{page}");
     assert!(page.contains("class=\"google-mark\""), "{page}");
-    // "Gỡ liên kết Google" for a linked person only, never for yourself.
+    // "Gỡ liên kết Google" for a linked person only, never for yourself;
+    // it opens a question, as locking does.
+    let ask = |id: i64| format!("href=\"/admin/users/{id}?confirm=unlink\"");
     let unlink = |id: i64| format!("action=\"/admin/users/{id}/google/unlink\"");
-    assert!(page.contains(&unlink(editor.id)), "{page}");
-    assert!(!page.contains(&unlink(author.id)), "{page}");
-    assert!(!page.contains(&unlink(me.id)), "{page}");
-    assert_eq!(
-        page.matches("Gỡ liên kết Google</button>").count(),
-        1,
-        "{page}"
-    );
+    assert!(page.contains(&ask(editor.id)), "{page}");
+    assert!(!page.contains(&ask(author.id)), "{page}");
+    assert!(!page.contains(&ask(me.id)), "{page}");
+    assert!(!page.contains(&unlink(editor.id)), "{page}");
+    assert_eq!(page.matches("Gỡ liên kết Google</a>").count(), 1, "{page}");
+    let lock_now = format!("action=\"/admin/users/{}/lock\"", editor.id);
+    assert!(!page.contains(&lock_now), "{page}");
 
     // The person sheet (phones) names the address and offers the same.
     let (_, _, sheet) = get_as(&app, &format!("/admin/users/{}", editor.id), &admin).await;
     assert!(sheet.contains("minh.le@gmail.com"), "{sheet}");
-    assert!(sheet.contains(&unlink(editor.id)), "{sheet}");
+    assert!(sheet.contains(&ask(editor.id)), "{sheet}");
     let (_, _, sheet) = get_as(&app, &format!("/admin/users/{}", author.id), &admin).await;
-    assert!(!sheet.contains(&unlink(author.id)), "{sheet}");
+    assert!(!sheet.contains(&ask(author.id)), "{sheet}");
+
+    // The question names the address and posts the unlink; asking
+    // changes nothing.
+    let question = format!("/admin/users/{}?confirm=unlink", editor.id);
+    let (status, _, confirm) = get_as(&app, &question, &admin).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        confirm.contains("Gỡ liên kết Google của editor?"),
+        "{confirm}"
+    );
+    assert!(
+        confirm.contains("minh.le@gmail.com không đăng nhập"),
+        "{confirm}"
+    );
+    assert!(confirm.contains(&unlink(editor.id)), "{confirm}");
+    assert!(!confirm.contains(r#"id="person-role""#), "{confirm}");
+    // No question for someone without Google, or for yourself.
+    for id in [author.id, me.id] {
+        let (_, _, sheet) =
+            get_as(&app, &format!("/admin/users/{id}?confirm=unlink"), &admin).await;
+        assert!(!sheet.contains(&unlink(id)), "{sheet}");
+    }
 
     // Your own link is unlinked in Settings: a message that says so.
     let (status, headers, _) = post_as(&app, &unlink_path(me.id), &admin, "").await;

@@ -95,7 +95,9 @@ sequenceDiagram
         S->>I: find (google, sub)
         alt unlinked or locked
             S-->>W: refused (audited without the email)
-            W-->>P: sign-in page with the message
+            W-->>P: notice cookie (Lax, 60 s), 303 /admin/login
+            P->>W: GET /admin/login
+            W-->>P: sign-in page with the message, notice cleared
         else linked and active
             S-->>W: new session (as in §2)
             W-->>P: 303 next, Set-Cookie
@@ -103,7 +105,9 @@ sequenceDiagram
     else invite
         W->>S: check the invite is live, its email equals the token's, sub unlinked
         alt wrong Google account
-            W-->>P: invite page, try another account
+            W-->>P: notice cookie (Lax, 60 s), 303 /admin/invite/resume
+            P->>W: GET /admin/invite/resume
+            W-->>P: invite page, try another account, notice cleared
         else accepted
             W-->>P: setup cookie (Lax, 10 min), 303 /admin/invite/resume
             P->>W: POST /admin/invite/resume (name, username, password)

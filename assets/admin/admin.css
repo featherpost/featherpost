@@ -548,7 +548,8 @@ h1 {
 }
 
 .field input,
-.field select {
+.field select,
+.google-password input {
   height: 44px;
   padding: 0 12px;
   border: 1px solid var(--button-border);
@@ -3389,6 +3390,7 @@ code.system-note { background: transparent; padding: 0; }
   cursor: pointer;
 }
 .row-menu-item:hover { background: var(--selected); }
+a.row-menu-item { text-decoration: none; }
 .row-menu-item.action-danger { color: var(--danger); }
 .members-list { display: none; }
 .members-pending h2,
@@ -3598,7 +3600,7 @@ body.has-sheet { overflow: hidden; }
 .google-text code { font-size: 12px; }
 .google-error { flex-basis: 100%; }
 .google-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.google-password input { width: 13rem; max-width: 100%; }
+.google-password input { width: 13rem; max-width: 100%; height: 40px; }
 .google-form .hint { flex-basis: 100%; }
 
 /* Members: the Google mark, the unlink item, no invites without Google. */

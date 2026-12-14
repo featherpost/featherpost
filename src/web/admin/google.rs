@@ -30,7 +30,7 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::security::oauth_state::{self, FlowPurpose, GoogleFlow, OAUTH_TTL_SECS};
+use crate::security::oauth_state::{self, FlowPurpose, GoogleFlow, GoogleNotice, OAUTH_TTL_SECS};
 use crate::security::rate_limit::ip_key;
 use crate::services::google;
 use crate::web::client_ip::client_ip;
@@ -82,6 +82,13 @@ pub(super) fn host(headers: &HeaderMap) -> Option<&str> {
 
 pub(super) fn unix_now() -> i64 {
     Timestamp::now().as_second()
+}
+
+/// The Google notice the callback redirected with, when its cookie
+/// verifies.
+pub(super) fn read_notice(state: &AppState, headers: &HeaderMap) -> Option<GoogleNotice> {
+    let value = cookies::read(headers, cookies::GOOGLE_NOTICE)?;
+    oauth_state::verify_google_notice(&state.preview_key, &value, unix_now())
 }
 
 /// Whether Google sign-in can be offered on this request's host: the

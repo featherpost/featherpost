@@ -73,6 +73,17 @@ pub(super) async fn after_google(
     Ok(csrf.attach((status, html).into_response()))
 }
 
+/// The catalog key of an invite refusal code from the services, for the
+/// codes the invite page explains.
+pub(super) fn refusal_key(code: &str) -> Option<&'static str> {
+    match code {
+        "google_wrong_account" => Some("invite.wrong_account"),
+        "google_taken" => Some("invite.google_taken"),
+        "invite_old" => Some("invite.old"),
+        _ => None,
+    }
+}
+
 /// The setup of the setup cookie, when it verifies.
 fn setup_of(state: &AppState, headers: &HeaderMap) -> Option<InviteSetup> {
     let value = cookies::read(headers, cookies::INVITE_SETUP)?;
@@ -115,8 +126,10 @@ async fn setup_dead_end(
     Ok(csrf.attach(res))
 }
 
-/// `GET /admin/invite/resume`: the first-time setup form, while the setup
-/// cookie is valid and its invite live.
+/// `GET /admin/invite/resume`: after the Google callback redirected with a
+/// notice for an invite, that invite's page (once; the notice cookie is
+/// cleared); else the first-time setup form, while the setup cookie is
+/// valid and its invite live.
 pub(super) async fn show_setup(
     State(state): State<AppState>,
     PeerAddr(peer): PeerAddr,
@@ -128,6 +141,25 @@ pub(super) async fn show_setup(
         .check(&limiter_key(peer, &headers), Instant::now())
     {
         return setup_dead_end(&state, &headers, &csrf, Some(minutes(remaining))).await;
+    }
+    if let Some(notice) = super::google::read_notice(&state, &headers)
+        && let Some(link_id) = notice.link_id
+    {
+        let email = notice.email.as_deref().unwrap_or_default();
+        let refusal = notice
+            .code
+            .as_deref()
+            .and_then(refusal_key)
+            .map(|key| Refusal {
+                key,
+                google_email: email,
+            });
+        let mut res = after_google(&state, &headers, &csrf, link_id, refusal).await?;
+        res.headers_mut().append(
+            header::SET_COOKIE,
+            cookies::clear_google_notice_cookie(state.cfg.mode),
+        );
+        return Ok(res);
     }
     let Some(setup) = setup_of(&state, &headers) else {
         return setup_dead_end(&state, &headers, &csrf, None).await;

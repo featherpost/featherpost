@@ -18,7 +18,7 @@
 {%- endif %}
 </span>
 </div>
-{%- if person.can_change and not confirm_lock and not confirm_role %}
+{%- if person.can_change and not confirm_lock and not confirm_role and not confirm_unlink %}
 <form id="person-role" method="post" action="/admin/users/{{ person.id }}/role">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="mode-choices">
@@ -62,6 +62,18 @@
 </form>
 </div>
 </div>
+{%- elif confirm_unlink %}
+<div class="sheet-confirm" role="group" aria-labelledby="unlink-question">
+<p id="unlink-question"><strong>{{ t("members.unlink_question", name=person.display_name) }}</strong></p>
+<p class="hint">{{ t("members.unlink_question_text", name=person.display_name, email=person.google_email) }}</p>
+<div class="purge-actions">
+<a class="button" href="/admin/users/{{ person.id }}">{{ t("members.cancel") }}</a>
+<form class="sheet-confirm-form" method="post" action="/admin/users/{{ person.id }}/google/unlink">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-danger-solid" type="submit">{{ t("members.google_unlink") }}</button>
+</form>
+</div>
+</div>
 {%- elif person.can_change %}
 <div class="list sheet-actions">
 <form method="post" action="/admin/users/{{ person.id }}/reset-link">
@@ -73,10 +85,7 @@
 <button class="list-item row-menu-item" type="submit">{{ t("members.sign_out_all") }}</button>
 </form>
 {%- if person.google_email %}
-<form method="post" action="/admin/users/{{ person.id }}/google/unlink">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="list-item row-menu-item" type="submit">{{ google_mark(16) }}{{ t("members.google_unlink") }}</button>
-</form>
+<a class="list-item row-menu-item" href="/admin/users/{{ person.id }}?confirm=unlink">{{ google_mark(16) }}{{ t("members.google_unlink") }}</a>
 {%- endif %}
 <a class="list-item row-menu-item action-danger" href="/admin/users/{{ person.id }}?confirm=lock">{{ t("members.lock") }}</a>
 </div>
@@ -84,7 +93,7 @@
 {%- endif %}
 <div class="dialog-actions">
 <a class="button" href="/admin/users">{{ t("members.close") }}</a>
-{%- if person.can_change and not confirm_lock and not confirm_role %}
+{%- if person.can_change and not confirm_lock and not confirm_role and not confirm_unlink %}
 <button class="button button-primary" type="submit" form="person-role">{{ t("members.save_role") }}</button>
 {%- endif %}
 </div>
