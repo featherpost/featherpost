@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod envfile;
 pub mod error;
+pub mod release;
 pub mod runner;
 pub mod state;
 pub mod types;

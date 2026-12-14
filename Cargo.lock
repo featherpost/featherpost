@@ -1023,6 +1023,7 @@ dependencies = [
  "indicatif",
  "jiff",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
