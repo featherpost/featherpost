@@ -6,7 +6,7 @@ use super::restore::pretty_time;
 use super::{Ctx, data_path, hosts, read_env, wait_for_hosts};
 use crate::docker::{APP, Compose};
 use crate::error::{CtlError, Result};
-use crate::snapshot;
+use crate::snapshot::{self, Snapshot};
 use crate::state;
 use crate::ui::Ui;
 
@@ -45,8 +45,8 @@ fn taken_at(name: &str) -> String {
 }
 
 fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result<Option<String>> {
-    let mut file = state::require(&ctx.dir)?;
-    let mut st = file
+    let file = state::require(&ctx.dir)?;
+    let st = file
         .state
         .clone()
         .unwrap_or_else(|| unreachable!("require checks it"));
@@ -67,26 +67,12 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
                 ctx.dir.join("snapshots").display()
             ))
         })?;
-    let data = data_path(&read_env(&ctx.dir)?, &ctx.dir);
-    let c = Compose::new(ctx.r, &ctx.dir);
-    let recreate = c.cmd(&["up", "--no-start", APP]);
-
     if !auto {
+        let data = data_path(&read_env(&ctx.dir)?, &ctx.dir);
+        let c = Compose::new(ctx.r, &ctx.dir);
         if ctx.dry_run {
             ctx.ui.info("dry run: nothing is changed. Would run:");
-            for l in [
-                format!("put back the configuration saved in snapshot {name}"),
-                recreate.line(),
-                c.cmd(&["stop", APP]).line(),
-                format!(
-                    "move {} aside into snapshots/ and unpack snapshot {name}",
-                    data.display()
-                ),
-                c.cmd(&["start", APP]).line(),
-                format!("wait until {APP} is healthy"),
-                c.cmd(&["up", "-d"]).line(),
-                "check /healthz on every host".to_string(),
-            ] {
+            for l in put_back_plan(&c, &data, &name) {
                 ctx.ui.info(&format!("  {l}"));
             }
             return Ok(None);
@@ -107,15 +93,85 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
         }
     }
 
-    // The container must not run the newer image on the restored data: bring back the saved
-    // configuration and recreate the app's container from it, stopped, before the restore
-    // starts it.
+    match put_back_snapshot(ctx, &snap, &prev, After::Rollback(prev.clone()))? {
+        None => {
+            ctx.ui.outro_ok(&format!(
+                "Rolled back to {prev} (snapshot {name}): {prev} is running again"
+            ));
+            Ok(None)
+        }
+        Some(bad) => {
+            ctx.ui.warn(&format!("the app is healthy again, but {bad}"));
+            ctx.ui
+                .outro_ok(&format!("Rolled back to {prev} (snapshot {name})"));
+            Ok(Some(bad))
+        }
+    }
+}
+
+/// What [`put_back_snapshot`] runs, for a dry run.
+pub(crate) fn put_back_plan(c: &Compose, data: &Path, name: &str) -> Vec<String> {
+    vec![
+        format!("put back .env, docker-compose.yml and the Caddyfile saved in snapshot {name}"),
+        c.cmd(&["up", "--no-start", APP]).line(),
+        c.cmd(&["stop", APP]).line(),
+        format!(
+            "move {} aside into snapshots/ and unpack snapshot {name}",
+            data.display()
+        ),
+        c.cmd(&["start", APP]).line(),
+        format!("wait until {APP} is healthy"),
+        c.cmd(&["up", "-d"]).line(),
+        "check /healthz on every host".to_string(),
+        "record the version in fpostctl.toml".to_string(),
+    ]
+}
+
+/// How the state changes once a snapshot is back.
+pub(crate) enum After {
+    /// `rollback`: the version before the last update runs again.
+    Rollback(String),
+    /// `restore <snapshot>`: the version the restored `.env` names runs.
+    Restore,
+}
+
+/// The version a deployment's `.env` names: `FEATHERPOST_VERSION`, or `<image>:<tag>` with a
+/// custom `FEATHERPOST_IMAGE` (as `update --image` records it).
+pub(crate) fn env_version(dir: &Path) -> Option<String> {
+    let tag = read_env(dir)
+        .ok()?
+        .get("FEATHERPOST_VERSION")
+        .filter(|v| !v.is_empty())?;
+    Some(match custom_image(dir) {
+        Some(image) => format!("{image}:{tag}"),
+        None => tag,
+    })
+}
+
+/// Put a snapshot back, for `rollback` and `restore <snapshot>`. In order: the saved `.env`,
+/// Compose file and Caddyfile (never `caddy.d/`); the app's container recreated from them,
+/// stopped, so the image of the moment never starts on the restored data; the data swapped
+/// and the app started and waited for; `docker compose up -d` for the other services; the
+/// hosts' `/healthz`; then the state. `label` names what comes back in messages (`0.4.2`).
+/// `Ok(Some(problem))` when the app is healthy but a host does not answer.
+pub(crate) fn put_back_snapshot(
+    ctx: &mut Ctx,
+    snap: &Snapshot,
+    label: &str,
+    after: After,
+) -> Result<Option<String>> {
+    let what = match after {
+        After::Rollback(_) => "rollback",
+        After::Restore => "restore",
+    };
+    let data = data_path(&read_env(&ctx.dir)?, &ctx.dir);
+    let c = Compose::new(ctx.r, &ctx.dir);
     let step = ctx
         .ui
-        .step_start(&format!("Recreating the app container for {prev}"));
+        .step_start(&format!("Recreating the app container for {label}"));
     let recreated = snapshot::put_back_config(&snap.path.join("config"), &ctx.dir, Path::new(""))
         .and_then(|()| {
-            let out = ctx.r.run(&recreate)?;
+            let out = ctx.r.run(&c.cmd(&["up", "--no-start", APP]))?;
             if out.code == 0 {
                 Ok(())
             } else {
@@ -129,8 +185,8 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
     if let Err(err) = recreated {
         ctx.ui.step_fail(step, "");
         return Err(CtlError::Failed(format!(
-            "rollback failed while recreating the app container: {err}. The data was not \
-             touched; the configuration of {prev} is back in {}; the app may be stopped. \
+            "{what} failed while recreating the app container: {err}. The data was not \
+             touched; the configuration of {label} is back in {}; the app may be stopped. \
              The snapshot is in {}.",
             ctx.dir.display(),
             snap.path.display()
@@ -138,7 +194,7 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
     }
     ctx.ui.step_ok(step, "");
 
-    if let Err(err) = snapshot::restore(&c, &ctx.dir, &data, &snap, ctx.ui) {
+    if let Err(err) = snapshot::restore(&c, &ctx.dir, &data, snap, ctx.ui) {
         let msg = err.to_string();
         let said_stopped = msg.contains("left stopped") || msg.contains("did not start");
         let extra = if said_stopped {
@@ -152,35 +208,27 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
     // Bring the other services (the proxy) in line with the restored configuration.
     if let Err(err) = c.up() {
         ctx.ui.warn(&format!(
-            "the app runs {prev}, but `docker compose up -d` failed: {err}"
+            "the app runs {label}, but `docker compose up -d` failed: {err}"
         ));
     }
-    st.version = prev.clone();
+    let mut file = state::require(&ctx.dir)?;
+    let env = read_env(&ctx.dir)?;
+    let bad = wait_for_hosts(ctx.r, ctx.ui, &hosts(&env, file.mode), file.proxy).err();
+
+    let mut st = file
+        .state
+        .clone()
+        .unwrap_or_else(|| unreachable!("require checks it"));
+    st.version = match after {
+        After::Rollback(prev) => prev,
+        After::Restore => env_version(&ctx.dir).unwrap_or(st.version),
+    };
     st.previous_version = None;
     st.pending_version = None;
     st.image = custom_image(&ctx.dir);
-    let mode = file.mode;
-    let proxy = file.proxy;
     file.state = Some(st);
     file.save(&ctx.dir)?;
-
-    let names = read_env(&ctx.dir)
-        .map(|env| hosts(&env, mode))
-        .unwrap_or_default();
-    match wait_for_hosts(ctx.r, ctx.ui, &names, proxy) {
-        Ok(_) => {
-            ctx.ui.outro_ok(&format!(
-                "Rolled back to {prev} (snapshot {name}): {prev} is running again"
-            ));
-            Ok(None)
-        }
-        Err(bad) => {
-            ctx.ui.warn(&format!("the app is healthy again, but {bad}"));
-            ctx.ui
-                .outro_ok(&format!("Rolled back to {prev} (snapshot {name})"));
-            Ok(Some(bad))
-        }
-    }
+    Ok(bad)
 }
 
 #[cfg(test)]
@@ -223,6 +271,10 @@ mod tests {
         std::fs::write(p.join("db.tar.gz"), "x").unwrap();
         std::fs::write(p.join("config/.env"), SAVED_ENV).unwrap();
         std::fs::write(p.join("config/docker-compose.yml"), SAVED_COMPOSE).unwrap();
+        std::fs::create_dir_all(p.join("config/caddy.d")).unwrap();
+        std::fs::write(p.join("config/caddy.d/custom.caddy"), "# old\n").unwrap();
+        std::fs::create_dir_all(dir.join("caddy.d")).unwrap();
+        std::fs::write(dir.join("caddy.d/custom.caddy"), "# mine\n").unwrap();
     }
 
     fn rig(dir: &Path) -> Rig {
@@ -324,6 +376,11 @@ mod tests {
         assert_eq!(
             std::fs::read(dir.join("docker-compose.yml")).unwrap(),
             SAVED_COMPOSE
+        );
+        // The owner's caddy.d/ is never put back.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("caddy.d/custom.caddy")).unwrap(),
+            "# mine\n"
         );
         let labels = r.labels();
         assert_eq!(

@@ -2,8 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Ctx, data_path, read_env};
+use super::{Ctx, data_path, read_env, rollback};
 use crate::docker::{APP, Compose};
+use crate::envfile::EnvFile;
 use crate::error::{CtlError, Result};
 use crate::runner::Cmd;
 use crate::snapshot::{self, Snapshot};
@@ -152,34 +153,46 @@ pub(crate) fn pretty_time(name: &str) -> String {
 }
 
 fn local(ctx: &mut Ctx, snap: &Snapshot) -> Result<()> {
-    let env = read_env(&ctx.dir)?;
-    let data = data_path(&env, &ctx.dir);
-    let c = Compose::new(ctx.r, &ctx.dir);
+    local_with(ctx, snap, &mut |ui, q| ui.confirm(q, false))
+}
+
+/// `local` with the confirmation injected, so tests can read and answer it.
+fn local_with(
+    ctx: &mut Ctx,
+    snap: &Snapshot,
+    confirm: &mut dyn FnMut(&mut Ui, &str) -> Result<bool>,
+) -> Result<()> {
     if ctx.dry_run {
+        let data = data_path(&read_env(&ctx.dir)?, &ctx.dir);
         ctx.ui.info("dry run: nothing is changed. Would run:");
-        for l in [
-            c.cmd(&["stop", APP]).line(),
-            format!(
-                "move {} aside into snapshots/ and unpack snapshot {}",
-                data.display(),
-                snap.name
-            ),
-            c.cmd(&["start", APP]).line(),
-            format!("wait until {APP} is healthy"),
-        ] {
+        let c = Compose::new(ctx.r, &ctx.dir);
+        for l in rollback::put_back_plan(&c, &data, &snap.name) {
             ctx.ui.info(&format!("  {l}"));
         }
         return Ok(());
     }
+    let saved =
+        EnvFile::parse(&std::fs::read_to_string(snap.path.join("config/.env")).unwrap_or_default());
+    let version = saved.get("FEATHERPOST_VERSION").filter(|v| !v.is_empty());
+    let time = pretty_time(&snap.name);
+    let time = time.split_once(" (").map_or(time.as_str(), |(t, _)| t);
+    let label = version.clone().unwrap_or_else(|| snap.name.clone());
     let question = format!(
-        "Restore the snapshot of {}? Everything written since then (posts, images, settings) will be lost.",
-        pretty_time(&snap.name)
+        "Restore the snapshot of {time}? .env, docker-compose.yml and the Caddyfile go back to \
+         how they were at {time}{}. Everything written since then (posts, images, settings) \
+         will be lost.",
+        version
+            .map(|v| format!(" (version {v})"))
+            .unwrap_or_default()
     );
-    if !ctx.ui.confirm(&question, false)? {
+    if !confirm(ctx.ui, &question)? {
         ctx.ui.info("Nothing restored.");
         return Ok(());
     }
-    snapshot::restore(&c, &ctx.dir, &data, snap, ctx.ui)?;
+    let bad = rollback::put_back_snapshot(ctx, snap, &label, rollback::After::Restore)?;
+    if let Some(bad) = bad {
+        ctx.ui.warn(&format!("the app is healthy again, but {bad}"));
+    }
     ctx.ui.outro_ok(&format!("Restored snapshot {}", snap.name));
     Ok(())
 }
@@ -341,7 +354,7 @@ fn remote_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::testutil::deployment;
+    use crate::commands::testutil::{Rig, deployment};
     use crate::runner::Out;
     use crate::runner::fake::FakeRunner;
     use crate::ui::{Mode, Ui};
@@ -414,6 +427,191 @@ mod tests {
         assert!(has(" stop featherpost"), "{calls:?}");
         assert!(has("-before-rollback"), "{calls:?}");
         assert!(has(" start featherpost"), "{calls:?}");
+    }
+
+    const SNAP: &str = "20261201-093000-manual";
+
+    /// A snapshot taken on 0.4.1 with its configuration, while 0.4.2 runs with a newer one.
+    fn versioned_snapshot(dir: &Path) {
+        make_snapshot(dir, SNAP);
+        let cfg = dir.join("snapshots").join(SNAP).join("config");
+        std::fs::create_dir_all(cfg.join("caddy.d")).unwrap();
+        let env = format!(
+            "PUBLIC_HOST=blog.example\nADMIN_HOST=admin.example\nPAGES_HOST=pages.example\n\
+             SESSION_SECRET=old\r\nDATA_PATH={}/data\nFEATHERPOST_VERSION=0.4.1\n",
+            dir.display()
+        );
+        std::fs::write(cfg.join(".env"), env).unwrap();
+        std::fs::write(cfg.join("docker-compose.yml"), "compose 0.4.1\n").unwrap();
+        std::fs::write(cfg.join("Caddyfile.split"), "caddy 0.4.1\n").unwrap();
+        std::fs::write(cfg.join("caddy.d/custom.caddy"), "# old\n").unwrap();
+        let mut env = std::fs::read_to_string(dir.join(".env")).unwrap();
+        env.push_str("FEATHERPOST_VERSION=0.4.2\n");
+        std::fs::write(dir.join(".env"), env).unwrap();
+        std::fs::write(dir.join("docker-compose.yml"), "compose 0.4.2\n").unwrap();
+        std::fs::write(dir.join("Caddyfile.split"), "caddy 0.4.2\n").unwrap();
+        std::fs::create_dir_all(dir.join("caddy.d")).unwrap();
+        std::fs::write(dir.join("caddy.d/custom.caddy"), "# mine\n").unwrap();
+        let mut file = crate::state::CtlFile::load(dir).unwrap().unwrap();
+        let st = file.state.as_mut().unwrap();
+        st.previous_version = Some("0.4.1".into());
+        st.pending_version = Some("0.4.3".into());
+        file.save(dir).unwrap();
+    }
+
+    fn rig(dir: &Path) -> Rig {
+        let rig = Rig::new(dir);
+        rig.on(" ps --all --format json featherpost", ok(HEALTHY));
+        rig.fake.on("docker", ok(""));
+        for h in ["blog.example", "admin.example", "pages.example"] {
+            rig.fake.on_http(
+                &format!("https://{h}/healthz"),
+                Ok(crate::runner::HttpResp {
+                    status: 200,
+                    body: String::new(),
+                    millis: 9,
+                }),
+            );
+        }
+        rig
+    }
+
+    fn state(dir: &Path) -> crate::state::RunState {
+        crate::state::CtlFile::load(dir)
+            .unwrap()
+            .unwrap()
+            .state
+            .unwrap()
+    }
+
+    fn local_go(
+        dir: &Path,
+        r: &Rig,
+        confirm: &mut dyn FnMut(&mut Ui, &str) -> Result<bool>,
+    ) -> Result<()> {
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let snap = find_snapshot(dir, SNAP).unwrap();
+        let mut ctx = Ctx {
+            dir: dir.to_path_buf(),
+            r,
+            ui: &mut ui,
+            dry_run: false,
+        };
+        local_with(&mut ctx, &snap, confirm)
+    }
+
+    #[test]
+    fn local_restore_recreates_the_container_from_the_snapshot_and_records_its_version() {
+        let (_t, dir) = deployment(5);
+        versioned_snapshot(&dir);
+        let saved = dir.join("snapshots").join(SNAP).join("config");
+        let r = rig(&dir);
+        let mut question = String::new();
+        local_go(&dir, &r, &mut |_, q| {
+            question = q.to_string();
+            Ok(true)
+        })
+        .unwrap();
+        assert!(
+            question.contains(
+                ".env, docker-compose.yml and the Caddyfile go back to how they were at \
+                 2026-12-01 09:30:00 UTC (version 0.4.1)"
+            ),
+            "{question}"
+        );
+        assert!(question.contains("will be lost"), "{question}");
+        // The rollback sequence: configuration, container recreated stopped, data, start,
+        // the other services, the hosts.
+        let labels = r.labels();
+        assert_eq!(
+            labels,
+            [
+                "write",
+                "recreate",
+                "stop",
+                "move aside",
+                "unpack",
+                "start",
+                "health",
+                "up",
+                "host"
+            ],
+            "{labels:?}"
+        );
+        for f in [".env", "docker-compose.yml", "Caddyfile.split"] {
+            assert_eq!(
+                std::fs::read(dir.join(f)).unwrap(),
+                std::fs::read(saved.join(f)).unwrap(),
+                "{f}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.join("caddy.d/custom.caddy")).unwrap(),
+            "# mine\n"
+        );
+        let st = state(&dir);
+        assert_eq!(st.version, "0.4.1");
+        assert_eq!(st.previous_version, None);
+        assert_eq!(st.pending_version, None);
+    }
+
+    #[test]
+    fn declined_local_restore_changes_nothing() {
+        let (_t, dir) = deployment(5);
+        versioned_snapshot(&dir);
+        let before = std::fs::read(dir.join(".env")).unwrap();
+        let r = rig(&dir);
+        local_go(&dir, &r, &mut |_, _| Ok(false)).unwrap();
+        assert!(r.events().is_empty(), "{:?}", r.events());
+        assert_eq!(std::fs::read(dir.join(".env")).unwrap(), before);
+        assert_eq!(state(&dir).version, "0.4.2");
+    }
+
+    #[test]
+    fn local_restore_recreate_failure_leaves_data_and_state() {
+        let (_t, dir) = deployment(5);
+        versioned_snapshot(&dir);
+        let r = rig(&dir);
+        r.on(
+            " up --no-start featherpost",
+            Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "pull access denied".into(),
+            },
+        );
+        let err = local_go(&dir, &r, &mut |_, _| Ok(true)).unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)), "{err}");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("restore failed while recreating the app container"),
+            "{msg}"
+        );
+        assert!(msg.contains("data was not touched"), "{msg}");
+        let labels = r.labels();
+        assert!(!labels.contains(&"stop"), "{labels:?}");
+        assert!(!labels.contains(&"move aside"), "{labels:?}");
+        let st = state(&dir);
+        assert_eq!(st.version, "0.4.2");
+        assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
+    }
+
+    #[test]
+    fn local_restore_failing_health_keeps_the_state_and_names_both_folders() {
+        let (_t, dir) = deployment(5);
+        versioned_snapshot(&dir);
+        let r = rig(&dir);
+        r.replace(
+            " ps --all --format json featherpost",
+            ok("{\"Service\":\"featherpost\",\"State\":\"running\",\"Health\":\"unhealthy\"}\n"),
+        );
+        let err = local_go(&dir, &r, &mut |_, _| Ok(true)).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("Nothing was deleted"), "{msg}");
+        assert!(msg.contains("-before-rollback"), "{msg}");
+        let labels = r.labels();
+        assert!(!labels.contains(&"up"), "{labels:?}");
+        assert_eq!(state(&dir).version, "0.4.2");
     }
 
     #[test]

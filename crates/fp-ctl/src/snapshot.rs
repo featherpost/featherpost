@@ -369,10 +369,10 @@ pub fn prune(r: &dyn Runner, dir: &Path, keep: u32, protect: &[&str]) -> Result<
     Ok(removed)
 }
 
-/// Put a snapshot back: stop the app, move the current data aside into
-/// `snapshots/<stamp>-before-rollback/data/`, unpack, copy the configuration back byte for
-/// byte, start and wait for health. Once the data is moved nothing is ever deleted: a failure
-/// names both folders.
+/// Put a snapshot's data back: stop the app, move the current data aside into
+/// `snapshots/<stamp>-before-rollback/data/`, unpack, start and wait for health. Once the data
+/// is moved nothing is ever deleted: a failure names both folders. The configuration is the
+/// caller's (see `rollback::put_back_snapshot`), so the container can be recreated first.
 pub fn restore(
     c: &Compose,
     dir: &Path,
@@ -469,18 +469,6 @@ pub fn restore(
     }
     ui.step_ok(step, "");
 
-    let step = ui.step_start("Putting back the configuration");
-    if let Err(err) = put_back_config(&snap_path.join("config"), &dir, Path::new("")) {
-        ui.step_fail(step, "");
-        return Err(recover(
-            "putting back the configuration",
-            err,
-            false,
-            STOPPED,
-        ));
-    }
-    ui.step_ok(step, "");
-
     let step = ui.step_start("Starting the app");
     if let Err(err) = c.start(APP) {
         ui.step_fail(step, "");
@@ -492,8 +480,12 @@ pub fn restore(
         .map_err(|err| recover("waiting for the app", err, false, ""))
 }
 
-/// Copy every file under `config/` back to the deployment folder (write then rename). Files
-/// the snapshot does not hold are left alone.
+/// The owner's own Caddy snippets: copied into a snapshot, never put back.
+const OWNER_CADDY: &str = "caddy.d";
+
+/// Copy the files under `config/` back to the deployment folder (write then rename): `.env`,
+/// the Compose file and the Caddyfile. `caddy.d/` belongs to the owner and is left alone, as
+/// are files the snapshot does not hold.
 pub(crate) fn put_back_config(src: &Path, dir: &Path, rel: &Path) -> Result<()> {
     let here = src.join(rel);
     if !here.exists() {
@@ -501,6 +493,9 @@ pub(crate) fn put_back_config(src: &Path, dir: &Path, rel: &Path) -> Result<()> 
     }
     for e in fs::read_dir(&here)? {
         let e = e?;
+        if rel.as_os_str().is_empty() && e.file_name() == OWNER_CADDY {
+            continue;
+        }
         let rel = rel.join(e.file_name());
         if e.file_type()?.is_dir() {
             put_back_config(src, dir, &rel)?;
@@ -1007,16 +1002,45 @@ mod tests {
             unpack.contains("files.tar.gz") && unpack.contains("db.tar.gz"),
             "{unpack}"
         );
-        // Configuration back byte for byte; files the snapshot lacks stay.
+        // The configuration is the caller's: the data swap leaves it alone.
+        assert!(
+            fs::read_to_string(dir.join(".env"))
+                .unwrap()
+                .contains("CADDYFILE")
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("caddy.d/site.caddy")).unwrap(),
+            "# mine\n"
+        );
+    }
+
+    #[test]
+    fn put_back_config_restores_files_byte_for_byte_but_never_caddy_d() {
+        let (_tmp, dir, _data) = deployment();
+        let snap = saved(&dir);
+        let cfg = snap.path.join("config");
+        fs::write(cfg.join("docker-compose.yml"), b"old\r\ncompose").unwrap();
+        fs::create_dir_all(cfg.join("conf")).unwrap();
+        fs::write(cfg.join("conf/Caddyfile"), "old caddy\n").unwrap();
+        put_back_config(&cfg, &dir, Path::new("")).unwrap();
         assert_eq!(
             fs::read_to_string(dir.join(".env")).unwrap(),
             "FEATHERPOST_VERSION=0.4.2\n"
         );
         assert_eq!(
-            fs::read_to_string(dir.join("caddy.d/site.caddy")).unwrap(),
-            "# old\n"
+            fs::read(dir.join("docker-compose.yml")).unwrap(),
+            b"old\r\ncompose"
         );
-        assert!(dir.join("docker-compose.yml").is_file());
+        assert_eq!(
+            fs::read_to_string(dir.join("conf/Caddyfile")).unwrap(),
+            "old caddy\n"
+        );
+        // The owner's snippets stay as they are; files the snapshot lacks stay too.
+        assert_eq!(
+            fs::read_to_string(dir.join("caddy.d/site.caddy")).unwrap(),
+            "# mine\n"
+        );
+        assert!(dir.join("Caddyfile.split").is_file());
     }
 
     #[test]
@@ -1084,26 +1108,6 @@ mod tests {
             "{msg}"
         );
         assert!(msg.contains("The app is left stopped."), "{msg}");
-        nothing_deleted(&dir, &snap);
-    }
-
-    #[test]
-    fn restore_failure_putting_back_config_deletes_nothing() {
-        let (_tmp, dir, data) = deployment();
-        let snap = saved(&dir);
-        // `caddy.d` is a file now, so the saved `caddy.d/site.caddy` cannot go back.
-        fs::remove_dir_all(dir.join("caddy.d")).unwrap();
-        fs::write(dir.join("caddy.d"), "not a folder").unwrap();
-        let r = FakeRunner::new();
-        r.on("docker", ok(""));
-        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
-        let err = restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap_err();
-
-        assert_eq!(labels(&r), vec!["stop", "move aside", "unpack"]);
-        let msg = err.to_string();
-        assert!(msg.contains("putting back the configuration"), "{msg}");
-        assert!(msg.contains("The app is left stopped."), "{msg}");
-        names_both(&msg, &dir, &snap);
         nothing_deleted(&dir, &snap);
     }
 
