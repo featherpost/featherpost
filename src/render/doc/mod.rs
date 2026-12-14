@@ -772,7 +772,8 @@ mod tests {
     #[test]
     fn embeds_follow_the_shared_fixture() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/editor/embeds.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/fixtures/editor/embeds.json"))
+                .unwrap();
         for case in fixture["ids"].as_array().unwrap() {
             let attrs = serde_json::json!({"provider": case["provider"], "id": case["id"]});
             let html = node(&serde_json::json!({"type": "embed", "attrs": attrs}).to_string());
@@ -1039,8 +1040,8 @@ mod tests {
         assert_eq!(node(r#"{"type":"horizontalRule"}"#), "<hr>");
     }
 
-    const EDITOR_SCHEMA: &str = include_str!("../../web/schema.json");
-    const EDITOR_FIXTURE: &str = include_str!("../../tests/fixtures/editor/all-nodes.json");
+    const EDITOR_SCHEMA: &str = include_str!("../../../web/schema.json");
+    const EDITOR_FIXTURE: &str = include_str!("../../../tests/fixtures/editor/all-nodes.json");
 
     #[test]
     fn editor_schema_is_supported() {
