@@ -5,6 +5,10 @@ Releases are tagged `fpostctl-vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.1.0] - UNRELEASED-DATE
+
+First release.
+
 ### Added
 
 - The commands `init` (guided, can resume), `config check`, `update`,
@@ -23,3 +27,20 @@ Releases are tagged `fpostctl-vX.Y.Z`.
   60 s for `/healthz` on every host, as `update` does. Restoring includes the
   configuration, byte for byte.
 - `status` and `versions` warn when an update did not finish.
+- Exit codes: `0` ok, `1` failed, `2` wrong usage, `10` `update --check` found
+  an update.
+- Snapshots under `snapshots/`; the newest 5 are kept. The blog is down only
+  while the database is copied.
+- Secrets (`SESSION_SECRET` and every key that looks like one) show as `set` or
+  `missing`, never their value, also with `--json`.
+- Prebuilt binaries for Linux (x86_64 and aarch64, static) and Apple silicon
+  Macs, with `SHA256SUMS`, on the releases tagged `fpostctl-vX.Y.Z`.
+
+### Limits
+
+- `init` needs a terminal.
+- `--host` quotes arguments for a POSIX login shell on the server (sh, bash or
+  zsh).
+
+[Unreleased]: https://github.com/featherpost/featherpost/compare/fpostctl-v0.1.0...HEAD
+[0.1.0]: https://github.com/featherpost/featherpost/releases/tag/fpostctl-v0.1.0
