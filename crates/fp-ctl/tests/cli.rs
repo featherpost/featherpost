@@ -134,7 +134,16 @@ fn other_commands_parse() {
 
 #[test]
 fn enums_are_lowercase_in_serde() {
-    assert_eq!(Channel::Stable, Channel::Stable);
-    assert_ne!(DeployMode::Split, DeployMode::Single);
-    assert_ne!(Proxy::Caddy, Proxy::None);
+    use clap::ValueEnum;
+
+    fn names<T: ValueEnum + serde::Serialize>(items: &[(T, &str)]) {
+        for (value, want) in items {
+            let cli_name = value.to_possible_value().unwrap();
+            assert_eq!(cli_name.get_name(), *want);
+            assert_eq!(serde_json::to_string(value).unwrap(), format!("\"{want}\""));
+        }
+    }
+    names(&[(Channel::Stable, "stable"), (Channel::Rc, "rc")]);
+    names(&[(DeployMode::Split, "split"), (DeployMode::Single, "single")]);
+    names(&[(Proxy::Caddy, "caddy"), (Proxy::None, "none")]);
 }
