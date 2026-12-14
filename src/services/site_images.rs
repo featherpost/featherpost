@@ -643,6 +643,21 @@ mod store_tests {
     }
 
     #[tokio::test]
+    async fn only_blog_managers_change_the_cover() {
+        let (_dir, db) = db::test_db().await;
+        let mut editor = admin(&db).await;
+        editor.role = "editor".to_string();
+        let saved = save(&db, &editor, ImageKind::Cover, "c.jpg", &jpeg(2400, 1200)).await;
+        assert!(matches!(saved, Err(ServiceError::NotFound)), "{saved:?}");
+        let moved = set_cover_position(&db, &editor, CoverPosition::Top).await;
+        assert!(matches!(moved, Err(ServiceError::NotFound)), "{moved:?}");
+        let b = branding(&db).await.unwrap();
+        assert!(b.cover.is_none());
+        assert_eq!(b.cover_position, CoverPosition::Center);
+        assert!(audit_rows(&db, "settings.cover").await.is_empty());
+    }
+
+    #[tokio::test]
     async fn cover_is_reported_with_its_position() {
         let (_dir, db) = db::test_db().await;
         let user = admin(&db).await;
