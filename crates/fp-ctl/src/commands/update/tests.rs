@@ -532,25 +532,178 @@ fn recreate_failure_in_automatic_rollback_reports_manual_steps() {
     assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
 }
 
-#[test]
-fn interrupted_update_then_update_again_is_not_up_to_date() {
-    let s = setup(&[HEALTHY]);
-    // An update to 0.4.3 died after recording its intent.
+const FIRST: &str = "20261214-090000-update";
+
+/// An update to 0.4.3 died after recording its intent: the snapshot `FIRST` of 0.4.2 exists,
+/// with the configuration of 0.4.2.
+fn interrupted(health: &[&str]) -> Setup {
+    let s = setup(health);
     let mut file = CtlFile::load(&s.dir).unwrap().unwrap();
     let st = file.state.as_mut().unwrap();
     st.previous_version = Some("0.4.2".into());
-    st.last_update_snapshot = Some("20261214-090000-update".into());
+    st.last_update_snapshot = Some(FIRST.into());
     st.pending_version = Some("0.4.3".into());
     file.save(&s.dir).unwrap();
-    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
-    let got = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap();
+    let p = s.dir.join("snapshots").join(FIRST);
+    std::fs::create_dir_all(p.join("config")).unwrap();
+    std::fs::write(p.join("files.tar.gz"), "x").unwrap();
+    std::fs::write(p.join("db.tar.gz"), "x").unwrap();
+    std::fs::write(p.join("config/.env"), old_env(&s.dir)).unwrap();
+    std::fs::write(p.join("config/docker-compose.yml"), "old compose\n").unwrap();
+    s
+}
+
+#[test]
+fn interrupted_update_refuses_every_other_update() {
+    let want = format!(
+        "an update to 0.4.3 did not finish: run `fpostctl rollback` to put back snapshot \
+         {FIRST}, or `fpostctl update --to 0.4.3` to finish it"
+    );
+    let cases = [
+        (args(false, None, None), false),
+        (args(false, Some("0.4.1"), None), false),
+        (
+            args(false, None, Some("registry.example/me/fp:edge")),
+            false,
+        ),
+        (args(false, None, None), true),
+    ];
+    for (a, dry_run) in cases {
+        let s = interrupted(&[HEALTHY]);
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = go(&s, &mut ui, dry_run, &a, &mut never).unwrap_err();
+        assert!(matches!(err, CtlError::Usage(_)), "{err}");
+        assert_eq!(err.to_string(), want);
+        // Refused before GitHub or Docker is asked anything.
+        assert!(s.rig.events().is_empty(), "{:?}", s.rig.events());
+        let st = state(&s.dir);
+        assert_eq!(st.last_update_snapshot.as_deref(), Some(FIRST));
+        assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
+    }
+    // `--check` only looks: still allowed.
+    let s = interrupted(&[HEALTHY]);
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let got = go(&s, &mut ui, false, &args(true, None, None), &mut never).unwrap();
+    assert_eq!(got, UpdateOutcome::Available("0.4.3".into()));
+}
+
+#[test]
+fn update_to_the_pending_version_finishes_it_without_a_new_snapshot() {
+    let s = interrupted(&[HEALTHY]);
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let mut question = String::new();
+    let got = go(
+        &s,
+        &mut ui,
+        false,
+        &args(false, Some("0.4.3"), None),
+        &mut |_, q| {
+            question = q.to_string();
+            Ok(true)
+        },
+    )
+    .unwrap();
     assert_eq!(got, UpdateOutcome::Updated("0.4.3".into()));
-    assert!(s.rig.labels().contains(&"tar files"), "a new snapshot");
+    assert_eq!(question, "Finish the update to 0.4.3 now?");
+    let labels = s.rig.labels();
+    assert!(
+        !labels.contains(&"tar files"),
+        "no new snapshot: {labels:?}"
+    );
+    assert!(
+        in_order(&labels, &["pull", "write", "up", "health", "host"]),
+        "{labels:?}"
+    );
     let st = state(&s.dir);
     assert_eq!(st.version, "0.4.3");
     assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
-    assert_eq!(st.last_update_snapshot.as_deref(), Some(SNAP));
+    assert_eq!(st.last_update_snapshot.as_deref(), Some(FIRST));
     assert_eq!(st.pending_version, None);
+    assert_eq!(crate::snapshot::list(&s.dir).unwrap().len(), 1);
+
+    // A dry run of the same says so and runs nothing.
+    let s = interrupted(&[HEALTHY]);
+    let (mut ui, cap) = Ui::capture(Mode::Plain, true);
+    go(
+        &s,
+        &mut ui,
+        true,
+        &args(false, Some("0.4.3"), None),
+        &mut never,
+    )
+    .unwrap();
+    assert!(docker_calls(&s).is_empty(), "{:?}", s.rig.events());
+    let out = cap.out();
+    assert!(
+        out.contains(&format!("no new snapshot: {FIRST} is kept")),
+        "{out}"
+    );
+    assert!(!out.contains("pre-flight"), "{out}");
+}
+
+#[test]
+fn finishing_an_update_that_fails_rolls_back_to_the_first_snapshot() {
+    let s = interrupted(&[UNHEALTHY, HEALTHY]);
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let err = go(
+        &s,
+        &mut ui,
+        false,
+        &args(false, Some("0.4.3"), None),
+        &mut yes,
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
+    assert!(msg.contains(&format!("snapshot {FIRST}")), "{msg}");
+    assert!(msg.contains("0.4.2 is running again"), "{msg}");
+    let labels = s.rig.labels();
+    assert!(!labels.contains(&"tar files"), "{labels:?}");
+    assert!(
+        in_order(
+            &labels,
+            &["up", "health", "recreate", "move aside", "unpack"]
+        ),
+        "{labels:?}"
+    );
+    let unpack = s
+        .rig
+        .events()
+        .into_iter()
+        .find(|e| e.contains("tar -xzpf"))
+        .unwrap();
+    assert!(unpack.contains(FIRST), "{unpack}");
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.pending_version, None);
+}
+
+#[test]
+fn finishing_an_update_that_fails_before_up_changes_no_state() {
+    let s = interrupted(&[HEALTHY]);
+    std::fs::remove_dir_all(s.dir.join("caddy.d")).unwrap();
+    std::fs::write(s.dir.join("caddy.d"), "not a folder").unwrap();
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let err = go(
+        &s,
+        &mut ui,
+        false,
+        &args(false, Some("0.4.3"), None),
+        &mut yes,
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("update to 0.4.3 did not finish"), "{msg}");
+    assert!(msg.contains("`fpostctl update --to 0.4.3`"), "{msg}");
+    assert!(msg.contains(&format!("snapshot {FIRST}")), "{msg}");
+    let labels = s.rig.labels();
+    for l in ["up", "recreate", "move aside"] {
+        assert!(!labels.contains(&l), "{labels:?}");
+    }
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.last_update_snapshot.as_deref(), Some(FIRST));
+    assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
 }
 
 #[test]

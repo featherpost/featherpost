@@ -37,7 +37,8 @@ fn deployed(ctx: &Ctx) -> Result<(CtlFile, RunState)> {
 pub(super) fn unfinished(st: &RunState) -> Option<String> {
     st.pending_version.as_ref().map(|v| {
         format!(
-            "update to {v} did not finish \u{2014} run `fpostctl update` again or `fpostctl rollback`"
+            "update to {v} did not finish \u{2014} run `{}` to finish it or `fpostctl rollback`",
+            super::update::finish_command(v)
         )
     })
 }
@@ -387,7 +388,7 @@ mod tests {
 
     #[test]
     fn status_and_versions_show_an_unfinished_update() {
-        const LINE: &str = "update to 0.4.3 did not finish \u{2014} run `fpostctl update` again or `fpostctl rollback`";
+        const LINE: &str = "update to 0.4.3 did not finish \u{2014} run `fpostctl update --to 0.4.3` to finish it or `fpostctl rollback`";
         let (_t, dir) = deployment(5);
         let mut file = CtlFile::load(&dir).unwrap().unwrap();
         file.state.as_mut().unwrap().pending_version = Some("0.4.3".into());

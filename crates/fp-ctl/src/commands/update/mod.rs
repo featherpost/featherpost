@@ -89,6 +89,17 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     if args.check {
         return check(ctx, &st.version, current.as_ref(), channel);
     }
+    // An update that did not finish: only finishing it (or `rollback`) goes on from here.
+    let finishing = match &st.pending_version {
+        Some(pending) => {
+            let to = args.to.as_deref().or(args.image.as_deref());
+            match (to, &st.last_update_snapshot) {
+                (Some(to), Some(_)) if same_version(to, pending) => true,
+                _ => return Err(CtlError::Usage(unfinished(pending, &st))),
+            }
+        }
+        None => false,
+    };
     let Some(t) = target(ctx, &st.version, current.as_ref(), channel, args, image)? else {
         ctx.ui.info(&format!(
             "{} is running; there is nothing to update.",
@@ -131,24 +142,33 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     let c = Compose::new(ctx.r, &ctx.dir);
     if ctx.dry_run {
         ui.info("dry run: nothing is changed. Would run:");
-        let mut steps = vec![
-            "pre-flight: free disk for a snapshot, fpostctl config check".to_string(),
-            format!("docker pull {}", t.image),
-            format!("snapshot {} (reason {REASON})", data.display()),
-            "write .env and the files shown above".to_string(),
+        let mut steps = Vec::new();
+        if !finishing {
+            steps.push("pre-flight: free disk for a snapshot, fpostctl config check".to_string());
+        }
+        steps.push(format!("docker pull {}", t.image));
+        match &st.last_update_snapshot {
+            Some(name) if finishing => steps.push(format!("no new snapshot: {name} is kept")),
+            _ => steps.push(format!("snapshot {} (reason {REASON})", data.display())),
+        }
+        steps.extend([
+            if prep.files.is_none() {
+                "write .env".to_string()
+            } else {
+                "write .env and the files shown above".to_string()
+            },
             c.cmd(&["up", "-d"]).line(),
             format!("wait until {APP} is healthy, then /healthz on every host"),
             "on failure: roll back to the snapshot".to_string(),
-        ];
-        if prep.files.is_none() {
-            steps[3] = "write .env".into();
-        }
+        ]);
         for l in steps {
             ui.info(&format!("  {l}"));
         }
         return Ok(Available(t.label));
     }
-    let question = if downgrade.is_some() {
+    let question = if finishing {
+        format!("Finish the update to {} now?", t.label)
+    } else if downgrade.is_some() {
         format!("Go back to {} now?", t.label)
     } else {
         format!("Update to {} now?", t.label)
@@ -168,12 +188,15 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
         return Ok(Available(t.label));
     }
 
-    let step = ctx.ui.step_start("Pre-flight: disk, config");
-    if let Err(err) = preflight(ctx, &data) {
-        ctx.ui.step_fail(step, "");
-        return Err(err);
+    // Finishing takes no snapshot, and the half-updated blog may not answer the checks.
+    if !finishing {
+        let step = ctx.ui.step_start("Pre-flight: disk, config");
+        if let Err(err) = preflight(ctx, &data) {
+            ctx.ui.step_fail(step, "");
+            return Err(err);
+        }
+        ctx.ui.step_ok(step, "");
     }
-    ctx.ui.step_ok(step, "");
 
     // Download first, while the old version keeps serving: the snapshot comes after, so the
     // blog takes no writes it would miss while the image downloads.
@@ -196,37 +219,56 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     }
     ctx.ui.step_ok(step, "");
 
-    let snap = snapshot::create(&c, &ctx.dir, &data, REASON, ctx.ui)
-        .map_err(|e| CtlError::Failed(format!("the snapshot failed: {e}; nothing was updated")))?;
-    ctx.ui.info(&format!(
-        "Snapshot {} ({})",
-        snap.name,
-        human_bytes(snap.bytes)
-    ));
-
-    // Recorded before anything changes, so `fpostctl rollback` works even if this process dies.
-    // The running version stays the old one until the new one answers.
     let mut file = file;
-    file.state = Some(RunState {
-        version: st.version.clone(),
-        previous_version: Some(st.version.clone()),
-        last_update_snapshot: Some(snap.name.clone()),
-        image: st.image.clone(),
-        pending_version: Some(t.label.clone()),
-    });
-    file.save(&ctx.dir).map_err(|e| {
-        CtlError::Failed(format!(
-            "cannot record the update in fpostctl.toml: {e}; nothing was changed: {} is still running",
-            st.version
-        ))
-    })?;
+    let snap = if finishing {
+        // The snapshot of the update being finished, taken before its data could change.
+        let name = st.last_update_snapshot.clone().unwrap_or_default();
+        Snapshot {
+            path: ctx.dir.join("snapshots").join(&name),
+            name,
+            bytes: 0,
+            reason: REASON.into(),
+        }
+    } else {
+        let snap = snapshot::create(&c, &ctx.dir, &data, REASON, ctx.ui).map_err(|e| {
+            CtlError::Failed(format!("the snapshot failed: {e}; nothing was updated"))
+        })?;
+        ctx.ui.info(&format!(
+            "Snapshot {} ({})",
+            snap.name,
+            human_bytes(snap.bytes)
+        ));
+
+        // Recorded before anything changes, so `fpostctl rollback` works even if this process
+        // dies. The running version stays the old one until the new one answers.
+        file.state = Some(RunState {
+            version: st.version.clone(),
+            previous_version: Some(st.version.clone()),
+            last_update_snapshot: Some(snap.name.clone()),
+            image: st.image.clone(),
+            pending_version: Some(t.label.clone()),
+        });
+        file.save(&ctx.dir).map_err(|e| {
+            CtlError::Failed(format!(
+                "cannot record the update in fpostctl.toml: {e}; nothing was changed: {} is \
+                 still running",
+                st.version
+            ))
+        })?;
+        snap
+    };
 
     let names = hosts(&env, file.mode);
     match switch(ctx, &c, &prep, &names, file.proxy) {
         Ok(detail) => {
+            let previous = if finishing {
+                st.previous_version.clone()
+            } else {
+                Some(st.version.clone())
+            };
             file.state = Some(RunState {
                 version: t.label.clone(),
-                previous_version: Some(st.version.clone()),
+                previous_version: previous,
                 last_update_snapshot: Some(snap.name.clone()),
                 image: t.repo.clone().filter(|r| r != OFFICIAL_IMAGE),
                 pending_version: None,
@@ -258,9 +300,50 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
             err,
             logs_shown,
         )),
+        // The configuration before this run is not the one to go back to: leave it all.
+        Err((err, Stage::NotStarted { .. })) if finishing => {
+            let msg = err.to_string();
+            let reason = msg.lines().next().unwrap_or_default();
+            Err(CtlError::Failed(format!(
+                "finishing the update failed ({reason}): {}",
+                unfinished(&t.label, &st)
+            )))
+        }
         Err((err, Stage::NotStarted { up_ran })) => Err(put_back_config_only(
             ctx, file, &st, &t.label, &snap, err, up_ran,
         )),
+    }
+}
+
+/// Whether `--to`/`--image` names the version of an update that did not finish.
+fn same_version(to: &str, pending: &str) -> bool {
+    match (semver_of(to), semver_of(pending)) {
+        (Some(a), Some(b)) => a == b,
+        _ => to == pending,
+    }
+}
+
+/// The command that finishes an update to `pending`.
+pub(crate) fn finish_command(pending: &str) -> String {
+    if semver_of(pending).is_some() {
+        format!("fpostctl update --to {pending}")
+    } else {
+        format!("fpostctl update --image {pending}")
+    }
+}
+
+/// What to do about the update to `pending` that did not finish.
+fn unfinished(pending: &str, st: &RunState) -> String {
+    let finish = finish_command(pending);
+    match &st.last_update_snapshot {
+        Some(snap) => format!(
+            "an update to {pending} did not finish: run `fpostctl rollback` to put back \
+             snapshot {snap}, or `{finish}` to finish it"
+        ),
+        None => format!(
+            "an update to {pending} did not finish and no snapshot was recorded: \
+             `fpostctl restore` puts back a snapshot"
+        ),
     }
 }
 

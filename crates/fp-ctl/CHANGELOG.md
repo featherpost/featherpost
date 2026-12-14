@@ -27,7 +27,9 @@ First release.
 - `rollback` puts back the snapshot of the last update and then waits up to
   60 s for `/healthz` on every host, as `update` does. Restoring includes the
   configuration, byte for byte.
-- `status` and `versions` warn when an update did not finish.
+- `status` and `versions` warn when an update did not finish; `update` then
+  only finishes it (`--to` that version, no new snapshot), and `rollback` puts
+  back the snapshot taken before it.
 - Exit codes: `0` ok, `1` failed, `2` wrong usage, `10` `update --check` found
   an update.
 - Snapshots under `snapshots/`; the newest 5 are kept. The blog is down only

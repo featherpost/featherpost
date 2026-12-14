@@ -111,7 +111,10 @@ If the update fails before the new version starts (writing the files, or
 `docker compose up -d` itself), only the configuration goes back and the data
 is left as it is.
 It records the new version only once the server runs. `status` and
-`versions` warn when an update did not finish.
+`versions` warn when an update did not finish. Until it is settled, `update`
+refuses anything but `fpostctl update --to <that version>`, which finishes it
+without a new snapshot, and `fpostctl rollback` puts back the snapshot taken
+before it.
 
 `fpostctl rollback` does the same by hand for the last update, and waits up to
 60 s for `/healthz` too. Snapshots live in `snapshots/` in the deployment
