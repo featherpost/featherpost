@@ -30,6 +30,7 @@ mod errors;
 mod export;
 mod google;
 mod import;
+mod import_pages;
 mod invite;
 mod media;
 mod media_library;
