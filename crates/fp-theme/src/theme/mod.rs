@@ -24,6 +24,7 @@ mod load;
 mod manifest;
 mod options;
 mod render;
+mod sample_data;
 mod samples;
 mod strings;
 #[cfg(test)]
