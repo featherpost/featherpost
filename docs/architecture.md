@@ -42,6 +42,8 @@ src/
 │                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`,
 │                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
 │                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
+│                      digest (SHA-256 of files and streams), part_file (a file moved into place only when whole),
+│                      backup_error (why a backup step failed; shared by backup and remote so neither depends on the other),
 │                      notifications (the admin notice centre, deliveries), alerts (Settings › Alerts), senders (SMTP and Telegram),
 │                      storage (disk level and what the blog's files take), updates (the optional release check), fonts, dashboard,
 │                      backup/ (mod.rs: shared keys and parts, re-exports; error, settings (Settings › Backup), destinations, due,

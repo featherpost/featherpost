@@ -9,7 +9,6 @@ pub mod connect;
 pub mod crypt;
 mod destinations;
 mod due;
-mod error;
 pub mod export;
 mod export_zip;
 mod history;
@@ -37,9 +36,9 @@ use crate::db::Db;
 use crate::services::notifications::NotifyParts;
 use crate::services::remote::drive_connect::DriveEndpoints;
 
+pub use crate::services::backup_error::{BackupError, ERROR_CODES};
 pub use destinations::{Destination, active, open_remote, sync_configured_at, usable};
 pub use due::{CHECK_EVERY, check_due, record_scheduled_attempt, scheduled_due};
-pub use error::{BackupError, ERROR_CODES};
 pub use history::{HISTORY_PER_PAGE, HistoryRun, RUNS_KEEP, history, purge_old_runs, run_row};
 pub use run::note_change;
 pub use settings::{

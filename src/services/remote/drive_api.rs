@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::services::backup::BackupError;
+use crate::services::backup_error::BackupError;
 
 /// Longest error or JSON answer read into memory.
 const ERROR_BODY_MAX: u64 = 64 * 1024;

@@ -17,7 +17,7 @@ use super::drive_api::{FileItem, FileList, Reply, check, endpoint, escape_q, rea
 use super::drive_connect::{Access, DriveEndpoints, DriveToken, refresh_access};
 use super::{BackupError, Remote, RemoteEntry, retry_with};
 use crate::config::GoogleClient;
-use crate::services::backup::crypt::HashWriter;
+use crate::services::digest::HashWriter;
 
 /// The Drive folder every backup file goes into.
 pub const FOLDER_NAME: &str = "Featherpost backup";

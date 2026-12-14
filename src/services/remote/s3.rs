@@ -11,7 +11,7 @@ use percent_encoding::utf8_percent_encode;
 use super::sigv4;
 use super::{BackupError, Remote, RemoteEntry, retry_with};
 use crate::config::S3Config;
-use crate::services::backup::crypt::HashWriter;
+use crate::services::digest::HashWriter;
 
 /// The S3 client. Holds the secret key; it has no `Debug`.
 pub struct S3 {
@@ -452,7 +452,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("pack");
         std::fs::write(&file, b"pack bytes, really").unwrap();
-        let (size, sha) = crate::services::backup::crypt::sha256_file(&file).unwrap();
+        let (size, sha) = crate::services::digest::sha256_file(&file).unwrap();
 
         let id = client(endpoint.clone())
             .put("packs/a b.tar", &file, size, &sha)

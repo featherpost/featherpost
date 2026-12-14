@@ -4,7 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use age::secrecy::SecretString;
 use flate2::Compression;
@@ -13,6 +13,8 @@ use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 
 use super::BackupError;
+pub(crate) use crate::services::digest::{HashWriter, hex, sha256_file};
+pub(crate) use crate::services::part_file::Part;
 
 const BUF: usize = 64 * 1024;
 /// scrypt log2(N): 32 MiB per run, inside the container budget (age's own
@@ -33,15 +35,6 @@ pub fn key_id(passphrase: Option<&str>) -> String {
     hex(&hash.finalize())[..16].to_string()
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut out, b| {
-        // Writing to a String cannot fail.
-        let _ = write!(out, "{b:02x}");
-        out
-    })
-}
-
 /// The first 12 hex digits of the SHA-256 of `text`: a short name that
 /// tells two texts apart without showing them.
 pub(super) fn short_hash(text: &str) -> String {
@@ -53,103 +46,6 @@ pub(super) fn short_hash(text: &str) -> String {
 pub struct Sealed {
     pub size: u64,
     pub sha256: String,
-}
-
-/// Counts and hashes what passes through.
-pub(crate) struct HashWriter<W> {
-    inner: W,
-    hash: Sha256,
-    size: u64,
-}
-
-impl HashWriter<io::Sink> {
-    /// Counts and hashes, keeping nothing (a download checked as it
-    /// streams).
-    pub(crate) fn sink() -> Self {
-        Self {
-            inner: io::sink(),
-            hash: Sha256::new(),
-            size: 0,
-        }
-    }
-
-    /// The bytes written and their SHA-256 (lowercase hex).
-    pub(crate) fn finish(self) -> (u64, String) {
-        (self.size, hex(&self.hash.finalize()))
-    }
-}
-
-impl<W: Write> Write for HashWriter<W> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.inner.write(buf)?;
-        self.hash.update(&buf[..n]);
-        self.size += n as u64;
-        Ok(n)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-/// Size and SHA-256 of a file.
-pub fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
-    let mut file = File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut buf = vec![0u8; BUF];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&buf[..n]);
-        size += n as u64;
-    }
-    Ok((size, hex(&hash.finalize())))
-}
-
-/// A sibling file that becomes `dst` only on [`Part::commit`]; dropped
-/// otherwise, it is deleted, so a failure leaves nothing behind.
-pub(crate) struct Part {
-    path: PathBuf,
-    done: bool,
-}
-
-impl Part {
-    fn new(dst: &Path) -> Self {
-        let mut name = dst.as_os_str().to_owned();
-        name.push(".part");
-        Self::at(PathBuf::from(name))
-    }
-
-    /// A part file at an exact path.
-    pub(crate) fn at(path: PathBuf) -> Self {
-        Self { path, done: false }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub(crate) fn create(&self) -> io::Result<File> {
-        File::create(&self.path)
-    }
-
-    pub(crate) fn commit(mut self, dst: &Path) -> io::Result<()> {
-        std::fs::rename(&self.path, dst)?;
-        self.done = true;
-        Ok(())
-    }
-}
-
-impl Drop for Part {
-    fn drop(&mut self) {
-        if !self.done {
-            // Cleanup only: a file already gone, or one left behind, changes no result here.
-            let _ = std::fs::remove_file(&self.path);
-        }
-    }
 }
 
 /// `src` → gzip (if `gzip`) → age (if a passphrase) → `dst`. The returned
@@ -166,11 +62,7 @@ pub fn seal_file(
 ) -> Result<Sealed, BackupError> {
     let mut input = BufReader::with_capacity(BUF, File::open(src)?);
     let part = Part::new(dst);
-    let out = HashWriter {
-        inner: BufWriter::with_capacity(BUF, part.create()?),
-        hash: Sha256::new(),
-        size: 0,
-    };
+    let out = HashWriter::new(BufWriter::with_capacity(BUF, part.create()?));
 
     // Each stage is finished in order: gzip trailer, age final chunk, flush.
     let mut out = match passphrase {
@@ -186,10 +78,8 @@ pub fn seal_file(
     };
     out.flush()?;
     part.commit(dst)?;
-    Ok(Sealed {
-        size: out.size,
-        sha256: hex(&out.hash.finalize()),
-    })
+    let (size, sha256) = out.finish();
+    Ok(Sealed { size, sha256 })
 }
 
 /// Copies `input` into `sink`, gzipping on the way; returns the sink.

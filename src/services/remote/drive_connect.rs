@@ -16,7 +16,7 @@ use super::drive::{FOLDER_MIME, FOLDER_NAME};
 use super::drive_api::{FileItem, FileList, check, endpoint, escape_q, read_json, reply};
 use super::with_retry;
 use crate::config::{GoogleClient, Secret};
-use crate::services::backup::BackupError;
+use crate::services::backup_error::BackupError;
 pub use crate::services::google::Pkce;
 
 /// The OAuth scope: only files the app created, plus the account email.

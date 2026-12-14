@@ -20,7 +20,7 @@ pub mod test_support;
 use std::path::Path;
 use std::time::Duration;
 
-use crate::services::backup::BackupError;
+use crate::services::backup_error::BackupError;
 
 /// One object at the destination. `name` is relative to the backup root
 /// (the S3 prefix or the Drive folder).

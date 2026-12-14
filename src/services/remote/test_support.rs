@@ -96,7 +96,7 @@ impl Remote for FsRemote {
 
     fn get_hashed(&self, name: &str, _id: Option<&str>) -> Result<(u64, String), BackupError> {
         self.record(format!("hash {name}"))?;
-        match crate::services::backup::crypt::sha256_file(&self.path(name)) {
+        match crate::services::digest::sha256_file(&self.path(name)) {
             Ok(found) => Ok(found),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(BackupError::PackMissing),
             Err(e) => Err(e.into()),
