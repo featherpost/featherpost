@@ -87,6 +87,33 @@ async fn show_login(
     {
         return Ok(Redirect::to(next).into_response());
     }
+    // A refused Google sign-in redirected here: say why, once.
+    if let Some(notice) = super::google::read_notice(&state, &headers)
+        && notice.link_id.is_none()
+    {
+        let error = match notice.code.as_deref() {
+            Some("google_unlinked") => Some("login.google_unlinked"),
+            Some("disabled") => Some("login.google_disabled"),
+            _ => None,
+        };
+        if let Some(error) = error {
+            let html = login_page(
+                &state,
+                &headers,
+                &csrf,
+                next,
+                error,
+                notice.email.as_deref(),
+            )
+            .await?;
+            let mut res = (StatusCode::FORBIDDEN, html).into_response();
+            res.headers_mut().append(
+                header::SET_COOKIE,
+                cookies::clear_google_notice_cookie(state.cfg.mode),
+            );
+            return Ok(csrf.attach(res));
+        }
+    }
     let view = LoginView {
         next,
         username: None,

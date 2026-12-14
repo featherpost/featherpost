@@ -45,6 +45,12 @@ const GOOGLE_FLOW_KEY_LABEL: &[u8] = b"featherpost google flow v1";
 /// Domain separation of the invite retry value.
 const INVITE_RETRY_KEY_LABEL: &[u8] = b"featherpost invite retry v1";
 
+/// Key label for the Google notice cookie.
+const GOOGLE_NOTICE_KEY_LABEL: &[u8] = b"featherpost google notice v1";
+
+/// How long the Google notice cookie lives: the redirect that follows it.
+pub const GOOGLE_NOTICE_TTL_SECS: i64 = 60;
+
 /// The signed Drive connect cookie value for `state` and `verifier`
 /// (base64url or hex: no `.`), valid until `expires_at`.
 pub fn sign_oauth(key: &[u8; 32], state: &str, verifier: &str, expires_at: i64) -> String {
@@ -243,6 +249,63 @@ pub fn verify_invite_retry(key: &[u8; 32], value: &str, now: i64) -> Option<i64>
     Some(link_id)
 }
 
+/// What the Google callback leaves for the page it redirects to, so that
+/// the callback's `code` and `state` leave the address bar: a refusal
+/// `code` from the services (`google_unlinked`, `disabled`,
+/// `google_wrong_account`, ...) with the Google address it is about, and
+/// for an invite its row ID (the invite page is shown again). Kept in a
+/// signed cookie for [`GOOGLE_NOTICE_TTL_SECS`]. `Debug` hides the
+/// address.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GoogleNotice {
+    pub code: Option<String>,
+    pub email: Option<String>,
+    pub link_id: Option<i64>,
+    /// Unix seconds.
+    pub expires_at: i64,
+}
+
+impl std::fmt::Debug for GoogleNotice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GoogleNotice")
+            .field("code", &self.code)
+            .field("email", &self.email.as_ref().map(|_| "…"))
+            .field("link_id", &self.link_id)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// The signed Google notice cookie value for `notice`, valid until its
+/// `expires_at`.
+pub fn sign_google_notice(key: &[u8; 32], notice: &GoogleNotice) -> String {
+    // Strings and numbers only: serializing cannot fail.
+    let json = serde_json::to_vec(notice).expect("a Google notice serializes to JSON");
+    let payload = URL_SAFE_NO_PAD.encode(json);
+    let mut mac = new_mac(&labelled_key(key, GOOGLE_NOTICE_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    let tag = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    format!("{payload}.{tag}")
+}
+
+/// The [`GoogleNotice`] of a valid notice cookie: signed with the notice
+/// key derived from `key`, not expired at `now`, and not expiring more
+/// than [`GOOGLE_NOTICE_TTL_SECS`] ahead.
+pub fn verify_google_notice(key: &[u8; 32], value: &str, now: i64) -> Option<GoogleNotice> {
+    let (payload, tag) = value.split_once('.')?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let mut mac = new_mac(&labelled_key(key, GOOGLE_NOTICE_KEY_LABEL));
+    mac.update(payload.as_bytes());
+    // Constant-time comparison.
+    mac.verify_slice(&tag).ok()?;
+    let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    let notice: GoogleNotice = serde_json::from_slice(&json).ok()?;
+    if now > notice.expires_at || notice.expires_at > now.saturating_add(GOOGLE_NOTICE_TTL_SECS) {
+        return None;
+    }
+    Some(notice)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +405,42 @@ mod tests {
         // A post preview token of the same shape is not a retry value.
         assert_eq!(
             verify_invite_retry(&KEY, &sign(&KEY, 9, NOW + 60), NOW),
+            None
+        );
+    }
+
+    #[test]
+    fn google_notice_round_trips_and_refuses_tampering_and_age() {
+        let key = [7_u8; 32];
+        let notice = GoogleNotice {
+            code: Some("google_unlinked".into()),
+            email: Some("lan@gmail.com".into()),
+            link_id: None,
+            expires_at: 1_000 + GOOGLE_NOTICE_TTL_SECS,
+        };
+        let value = sign_google_notice(&key, &notice);
+        assert_eq!(
+            verify_google_notice(&key, &value, 1_000),
+            Some(notice.clone())
+        );
+        assert!(!format!("{notice:?}").contains("lan@"));
+        // Expired, too far ahead, another key, a changed payload.
+        assert_eq!(verify_google_notice(&key, &value, 1_061), None);
+        assert_eq!(verify_google_notice(&key, &value, 900), None);
+        assert_eq!(verify_google_notice(&[8_u8; 32], &value, 1_000), None);
+        let (payload, tag) = value.split_once('.').unwrap();
+        let forged = format!("{}A.{tag}", payload);
+        assert_eq!(verify_google_notice(&key, &forged, 1_000), None);
+        // Another cookie's signature does not pass as a notice.
+        let setup = InviteSetup {
+            link_id: 1,
+            subject: "s".into(),
+            email: "lan@gmail.com".into(),
+            name: None,
+            expires_at: 1_060,
+        };
+        assert_eq!(
+            verify_google_notice(&key, &sign_invite_setup(&key, &setup), 1_000),
             None
         );
     }

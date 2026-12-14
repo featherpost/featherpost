@@ -121,7 +121,8 @@ struct ListQuery {
 
 #[derive(Deserialize)]
 struct PersonQuery {
-    /// `lock`: the sheet asks once more before locking.
+    /// `lock` or `unlink`: the sheet asks once more before locking the
+    /// account or unlinking its Google account.
     confirm: Option<String>,
 }
 
@@ -142,6 +143,7 @@ struct RoleForm {
 enum Question {
     None,
     Lock,
+    Unlink,
     Role(Role),
 }
 
@@ -272,8 +274,9 @@ async fn list(
 
 /// `GET /admin/users/{id}`: one person's sheet over the list (the phone
 /// layout's bottom sheet; also the page without JavaScript).
-/// With `?confirm=lock` the sheet asks once more before locking (phones
-/// have no row menu to open first, and this works without JavaScript).
+/// With `?confirm=lock` or `?confirm=unlink` the sheet asks once more
+/// before locking or unlinking Google (the row menu and the phone sheet
+/// link here, and this works without JavaScript).
 async fn person(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -284,6 +287,7 @@ async fn person(
 ) -> Result<Response, AppError> {
     let question = match query.confirm.as_deref() {
         Some("lock") => Question::Lock,
+        Some("unlink") => Question::Unlink,
         _ => Question::None,
     };
     let html = person_sheet(&state, &headers, &current, &csrf.value, id, question).await?;
@@ -313,6 +317,10 @@ async fn person_sheet(
     let site = services::settings::site(&state.db).await?;
     let changeable = !member.is_self && !member.is_last_admin;
     let confirm_lock = matches!(question, Question::Lock) && changeable && !member.locked;
+    let confirm_unlink = matches!(question, Question::Unlink)
+        && changeable
+        && !member.locked
+        && member.google_email.is_some();
     let confirm_role = match question {
         Question::Role(role) if changeable && role != member.role => Some(context! {
             code => role.code(),
@@ -325,6 +333,7 @@ async fn person_sheet(
         joined => local_date(locale, &site.timezone, &facts.joined_at),
         post_count => facts.post_count,
         confirm_lock => confirm_lock,
+        confirm_unlink => confirm_unlink,
         confirm_role => confirm_role,
     };
     members_page_of(

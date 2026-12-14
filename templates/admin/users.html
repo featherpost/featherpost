@@ -87,15 +87,9 @@
 <button class="row-menu-item" type="submit">{{ t("members.sign_out_all") }}</button>
 </form>
 {%- if p.google_email %}
-<form method="post" action="/admin/users/{{ p.id }}/google/unlink">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="row-menu-item" type="submit">{{ google_mark(16) }}{{ t("members.google_unlink") }}</button>
-</form>
+<a class="row-menu-item" href="/admin/users/{{ p.id }}?confirm=unlink">{{ google_mark(16) }}{{ t("members.google_unlink") }}</a>
 {%- endif %}
-<form method="post" action="/admin/users/{{ p.id }}/lock">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="row-menu-item action-danger" type="submit">{{ t("members.lock") }}</button>
-</form>
+<a class="row-menu-item action-danger" href="/admin/users/{{ p.id }}?confirm=lock">{{ t("members.lock") }}</a>
 <p class="hint">{{ t("members.menu_note_google" if p.google_email else "members.menu_note", name=p.display_name) }}</p>
 </div>
 </details>
