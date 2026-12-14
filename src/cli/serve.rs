@@ -67,6 +67,18 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     );
     // Scheduled and manual backups, the weekly restore check, backup alerts.
     let backup_job = featherpost::jobs::backup::spawn(state.clone(), stop_rx.clone());
+    // Tells an outside monitor the server is alive, when HEARTBEAT_URL is set.
+    let heartbeat = state.cfg.heartbeat.as_ref().map(|config| {
+        let beat = featherpost::jobs::heartbeat::Heartbeat {
+            db: database.clone(),
+            tmp_dir: state.cfg.tmp_dir(),
+            url: String::from_utf8_lossy(config.url.expose()).into_owned(),
+            every: config.every,
+            pinger: std::sync::Arc::new(featherpost::services::heartbeat::HttpPinger::new()),
+        };
+        tracing::info!(every_s = config.every.as_secs(), "heartbeat on");
+        featherpost::jobs::heartbeat::spawn(beat, stop_rx.clone())
+    });
     let dirs = state.data_dirs();
     let mut stopping = stop_rx.clone();
     let metrics = metrics_listener.map(|listener| {
@@ -138,6 +150,7 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     ];
     let jobs = jobs
         .into_iter()
+        .chain(heartbeat.map(|h| ("heartbeat", h)))
         .chain(metrics.map(|m| ("metrics listener", m)));
     for (name, job) in jobs {
         if tokio::time::timeout_at(deadline, job).await.is_err() {

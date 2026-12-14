@@ -19,6 +19,19 @@ outside as well:
   `https://<public host>/healthz` and on the home page, every few minutes.
   It also catches what the app cannot see: DNS, certificates, the proxy, the
   machine itself.
+- **A heartbeat** ("dead man's switch", optional): set `HEARTBEAT_URL` to
+  the ping URL of a check at Healthchecks.io (or a monitor that takes the
+  same `<url>` and `<url>/fail` pings). The server pings it every
+  `HEARTBEAT_INTERVAL_MINUTES` (default 5) while the database answers and
+  the disk takes a write, and pings `<url>/fail` with the reason when they
+  do not. When the pings stop (the machine, the container or the app is
+  down), the check alerts you. Give the check a period equal to the
+  interval and a grace time of about twice the interval, so a restart or
+  an upgrade does not alert. Unlike the uptime monitor it needs nothing to
+  reach the blog from outside, but it cannot see DNS, certificate or
+  proxy failures: use both when the blog is public. A ping that does not
+  get through is logged once as a warning (`heartbeat: the monitor cannot
+  be reached`) and again when it gets through.
 - **Metrics** (optional): set `METRICS_ADDR=127.0.0.1:9100` (or an address on
   a private network) and scrape `/metrics` with Prometheus or a compatible
   agent. Useful alerts: `featherpost_http_responses_total{class="5xx"}`

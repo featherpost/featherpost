@@ -13,6 +13,8 @@ pub mod dashboard;
 pub mod digest;
 pub mod fonts;
 pub mod google;
+pub(crate) mod health;
+pub mod heartbeat;
 pub mod html_posts;
 pub(crate) mod http_client;
 pub mod image_clean;
