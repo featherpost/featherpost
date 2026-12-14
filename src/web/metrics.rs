@@ -107,6 +107,7 @@ async fn metrics(State(state): State<AppState>) -> Response {
          # TYPE featherpost_http_responses_total counter\n",
     );
     for (i, count) in RESPONSES.iter().enumerate() {
+        // Writing to a String cannot fail.
         let _ = writeln!(
             out,
             "featherpost_http_responses_total{{class=\"{}xx\"}} {}",

@@ -72,6 +72,7 @@ pub fn spawn<S: NotifySource + Send + Sync + 'static>(
                 // A send in progress gets SEND_GRACE to finish once the
                 // stop comes, inside the server's shutdown deadline.
                 () = async {
+                    // An error means the sender is gone: stopping either way.
                     let _ = stopping.wait_for(|stop| *stop).await;
                     tokio::time::sleep(SEND_GRACE).await;
                 } => {

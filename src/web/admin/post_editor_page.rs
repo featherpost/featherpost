@@ -233,9 +233,7 @@ pub(super) async fn render(
     // A cover no longer in the library (a form that came back) shows as
     // none, so sending the form again removes it.
     let cover = match view.cover {
-        Some(id) => library::get(&state.db, id)
-            .await
-            .map_err(AppError::Internal)?,
+        Some(id) => library::get(&state.db, id).await.map_err(AppError::from)?,
         None => None,
     };
     let content_json = if view.content_json.is_empty() {

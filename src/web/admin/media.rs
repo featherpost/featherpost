@@ -404,7 +404,7 @@ async fn render_delete(
     // An image the user may not delete has no delete page either.
     let row = library::get(&state.db, id)
         .await
-        .map_err(AppError::Internal)?
+        .map_err(AppError::from)?
         .filter(|row| library::may_manage(&current.user, row.uploaded_by))
         .ok_or(AppError::NotFound)?;
     let (used_by, more) = used_by(state, current, id).await?;
@@ -519,10 +519,8 @@ async fn render(
     };
     let result = library::list(&state.db, &filter)
         .await
-        .map_err(AppError::Internal)?;
-    let (count, bytes) = library::summary(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+        .map_err(AppError::from)?;
+    let (count, bytes) = library::summary(&state.db).await.map_err(AppError::from)?;
     let pages = result.pages();
     let current_page = result.page;
     let first = if result.total == 0 {
@@ -589,9 +587,7 @@ async fn render(
         }
     });
     let selected = match extras.id.filter(|_| pick.is_none()) {
-        Some(id) => library::get(&state.db, id)
-            .await
-            .map_err(AppError::Internal)?,
+        Some(id) => library::get(&state.db, id).await.map_err(AppError::from)?,
         None => None,
     };
     let details = match &selected {

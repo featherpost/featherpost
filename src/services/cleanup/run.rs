@@ -133,7 +133,7 @@ pub async fn run_one(
 }
 
 /// The running run, else the last one that finished within [`RECENT`].
-pub async fn current(db: &Db) -> anyhow::Result<Option<RunView>> {
+pub async fn current(db: &Db) -> Result<Option<RunView>, crate::services::ServiceError> {
     if let Some(run) = repo::cleanup::running(&db.read).await? {
         return Ok(Some(run.into()));
     }

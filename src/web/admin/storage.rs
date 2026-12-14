@@ -149,9 +149,7 @@ async fn show(
     };
     let parts = state.storage_parts();
     let snap = storage::cached(&parts).await;
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+    let run = cleanup::current(&state.db).await.map_err(AppError::from)?;
     let mut tools = Vec::new();
     for tool in Tool::BUILT {
         let frees = if tool.view_only() {
@@ -160,7 +158,7 @@ async fn show(
             Some(
                 cleanup::estimate(&state, tool)
                     .await
-                    .map_err(AppError::Internal)?,
+                    .map_err(AppError::from)?,
             )
         };
         tools.push(context! {
@@ -172,7 +170,7 @@ async fn show(
     }
     let alerts = notifications::alert_settings(&state.db)
         .await
-        .map_err(AppError::Internal)?;
+        .map_err(AppError::from)?;
     let page = Page {
         template: "storage.html",
         active: "storage",
@@ -235,9 +233,7 @@ async fn run_json(
     Extension(current): Extension<CurrentUser>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+    let run = cleanup::current(&state.db).await.map_err(AppError::from)?;
     let locale = locale_for(&headers, Some(&current));
     let body = match run {
         None => serde_json::Value::Null,
@@ -368,9 +364,7 @@ async fn render_tool(
     status: StatusCode,
 ) -> Result<Response, AppError> {
     let preview: Preview = cleanup::preview(state, &current.user, tool).await?;
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+    let run = cleanup::current(&state.db).await.map_err(AppError::from)?;
     let running = run.as_ref().is_some_and(|r| r.status == "running");
     let items: Vec<Value> = preview.items.iter().map(item_context).collect();
     // What the confirm acts on as the page opens: the ticked items, and a

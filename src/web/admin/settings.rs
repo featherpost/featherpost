@@ -24,7 +24,7 @@ use super::settings_admin::{
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::security::permissions::Perm;
-use crate::services::{self, ServiceError, google_accounts};
+use crate::services::{self, google_accounts};
 use crate::web::extract::{CsrfToken, CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -355,9 +355,7 @@ pub(super) async fn render(
     // them: a failure there must not take down an author's Account page.
     let may = |perm: Perm| services::access::can(&current.user, perm);
     let alerts = if may(Perm::SettingsManage) {
-        services::notifications::alert_settings(&state.db)
-            .await
-            .map_err(ServiceError::from)?
+        services::notifications::alert_settings(&state.db).await?
     } else {
         services::notifications::AlertSettings::default()
     };

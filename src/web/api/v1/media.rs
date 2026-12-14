@@ -117,9 +117,7 @@ async fn list(
         q: query.q,
         page: query.page.unwrap_or(1),
     };
-    let page = library::list(&state.db, &filter)
-        .await
-        .map_err(LibraryError::from)?;
+    let page = library::list(&state.db, &filter).await?;
     let has_more = page.page < page.pages();
     let items: Vec<MediaItem> = page.items.into_iter().map(MediaItem::from).collect();
     Ok(Json(serde_json::json!({
@@ -206,8 +204,7 @@ async fn set_alt(
     let parsed: AltBody = serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
     library::set_alt(&state.db, &user.user, id, &parsed.alt).await?;
     let row = library::get(&state.db, id)
-        .await
-        .map_err(LibraryError::from)?
+        .await?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(row.into()))
 }

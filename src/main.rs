@@ -617,6 +617,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         tokio::spawn(async move {
             let served = axum::serve(listener, router)
                 .with_graceful_shutdown(async move {
+                    // An error means the sender is gone: stopping either way.
                     let _ = stop.wait_for(|stop| *stop).await;
                 })
                 .await;
@@ -646,6 +647,7 @@ async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let served = tokio::select! {
         served = serving => served.context("server error"),
         () = async {
+            // An error means the sender is gone: stopping either way.
             let _ = stopping.wait_for(|stop| *stop).await;
             tokio::time::sleep(SHUTDOWN_WAIT).await;
         } => {

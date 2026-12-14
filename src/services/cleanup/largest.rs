@@ -16,7 +16,7 @@ pub const TOP: usize = 20;
 const USED_BY_MAX: i64 = 5;
 
 /// The 20 largest items, largest first.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let parts = state.cleanup_parts();
     let db = parts.db;
     let limit = TOP as i64;
@@ -69,7 +69,9 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
     }
 
     let path = parts.database_path.to_path_buf();
-    let db_bytes = tokio::task::spawn_blocking(move || database_bytes(&path)).await?;
+    let db_bytes = tokio::task::spawn_blocking(move || database_bytes(&path))
+        .await
+        .map_err(anyhow::Error::from)?;
     items.push(Item {
         key: "db".into(),
         label: parts

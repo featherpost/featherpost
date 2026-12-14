@@ -55,14 +55,17 @@ impl std::fmt::Debug for IdClaims {
 }
 
 /// Why Google sign-in failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GoogleError {
     /// The person said no on Google's page.
+    #[error("Google sign-in was declined")]
     Denied,
     /// Google could not be reached (or its answer could not be read).
+    #[error("Google could not be reached: {0}")]
     Transport(String),
     /// Google answered, but not with a usable, matching ID token; the text
     /// names the check that failed.
+    #[error("Google's answer was rejected ({0})")]
     Rejected(&'static str),
 }
 
@@ -77,18 +80,6 @@ impl GoogleError {
     }
 }
 
-impl std::fmt::Display for GoogleError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Denied => f.write_str("Google sign-in was declined"),
-            Self::Transport(text) => write!(f, "Google could not be reached: {text}"),
-            Self::Rejected(what) => write!(f, "Google's answer was rejected ({what})"),
-        }
-    }
-}
-
-impl std::error::Error for GoogleError {}
-
 /// A PKCE pair (RFC 7636, S256).
 pub struct Pkce {
     pub verifier: String,
@@ -97,7 +88,7 @@ pub struct Pkce {
 
 /// A fresh PKCE pair: a 64-character random verifier. Fails when the OS
 /// random number generator does.
-pub fn pkce() -> anyhow::Result<Pkce> {
+pub fn pkce() -> Result<Pkce, crate::services::ServiceError> {
     let mut bytes = [0_u8; 48];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("random number generator: {e}"))?;
     let verifier = URL_SAFE_NO_PAD.encode(bytes);

@@ -365,7 +365,7 @@ pub(crate) async fn totals(db: &Db, roots: Roots) -> anyhow::Result<Orphans> {
 }
 
 /// Every orphan, largest first, all ticked.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let items = walk(state)
         .await?
         .into_iter()
@@ -389,7 +389,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
 /// What removing every orphan frees, as the last storage measurement
 /// found it (0 before the first one): the Storage page asks on every
 /// load, so it does not walk the folders. The preview walks them live.
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     Ok(crate::services::storage::cached(&state.storage_parts())
         .await
         .and_then(|snap| snap.orphans)

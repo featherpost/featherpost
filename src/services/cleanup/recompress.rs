@@ -154,13 +154,13 @@ fn thumb(row: &Recompressible) -> String {
 
 /// Every image to recompress, by ≈ bytes saved (largest first), all
 /// ticked; those too large to decode last, not tickable.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let parts = state.cleanup_parts();
     let db = parts.db;
     let rows = repo::media::recompress_candidates(
         &db.read,
         i64::from(MAX_WIDTH),
-        i64::try_from(MIN_BYTES)?,
+        i64::try_from(MIN_BYTES).map_err(anyhow::Error::from)?,
     )
     .await?;
     let (rows, files): (Vec<Recompressible>, Vec<(PathBuf, ImageFormat)>) = rows
@@ -281,12 +281,12 @@ async fn sync_row(
 /// every load, so no file is read: animated images and those too large to
 /// decode, which the preview finds from each file's header, are counted
 /// here too.
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let rows = repo::media::recompress_candidates(
         &db.read,
         i64::from(MAX_WIDTH),
-        i64::try_from(MIN_BYTES)?,
+        i64::try_from(MIN_BYTES).map_err(anyhow::Error::from)?,
     )
     .await?;
     Ok(rows

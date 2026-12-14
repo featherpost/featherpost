@@ -112,7 +112,7 @@ pub struct AlertSettings {
 
 /// The stored alert settings; a missing or unreadable value reads as off
 /// or empty. A database failure is an error.
-pub async fn alert_settings(db: &Db) -> anyhow::Result<AlertSettings> {
+pub async fn alert_settings(db: &Db) -> Result<AlertSettings, crate::services::ServiceError> {
     let found: HashMap<String, Value> = repo::settings::get_many(
         &db.read,
         &[
@@ -448,21 +448,25 @@ pub async fn list(
 }
 
 /// How many notifications `actor` sees are unread.
-pub async fn unread_count(db: &Db, actor: &User) -> anyhow::Result<i64> {
-    repo::notifications::count(&db.read, reader(actor), Filter::Unread).await
+pub async fn unread_count(db: &Db, actor: &User) -> Result<i64, crate::services::ServiceError> {
+    Ok(repo::notifications::count(&db.read, reader(actor), Filter::Unread).await?)
 }
 
 /// Mark one notification read; returns its link (`None` when it has none,
 /// does not exist or is not one `actor` sees, which is left unchanged).
 /// The read state is on the notification, shared by everyone who sees it.
-pub async fn mark_read(db: &Db, actor: &User, id: i64) -> anyhow::Result<Option<String>> {
+pub async fn mark_read(
+    db: &Db,
+    actor: &User,
+    id: i64,
+) -> Result<Option<String>, crate::services::ServiceError> {
     let row = repo::notifications::mark_read(&db.write, reader(actor), id).await?;
     Ok(row.and_then(|row| NotificationView::from(row).link))
 }
 
 /// Mark every notification `actor` sees read; returns how many changed.
-pub async fn mark_all_read(db: &Db, actor: &User) -> anyhow::Result<u64> {
-    repo::notifications::mark_all_read(&db.write, reader(actor)).await
+pub async fn mark_all_read(db: &Db, actor: &User) -> Result<u64, crate::services::ServiceError> {
+    Ok(repo::notifications::mark_all_read(&db.write, reader(actor)).await?)
 }
 
 /// Delete notifications created before `cutoff`, with their deliveries.

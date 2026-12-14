@@ -207,7 +207,7 @@ fn like_pattern(text: &str) -> String {
 
 /// One page of images matching `filter`, newest first. A page past the end
 /// is the last page.
-pub async fn list(db: &Db, filter: &Filter) -> anyhow::Result<Page<MediaRow>> {
+pub async fn list(db: &Db, filter: &Filter) -> Result<Page<MediaRow>, LibraryError> {
     let pattern = filter
         .q
         .as_deref()
@@ -238,13 +238,13 @@ pub async fn list(db: &Db, filter: &Filter) -> anyhow::Result<Page<MediaRow>> {
 }
 
 /// How many images there are and their bytes on disk, variants included.
-pub async fn summary(db: &Db) -> anyhow::Result<(i64, u64)> {
+pub async fn summary(db: &Db) -> Result<(i64, u64), LibraryError> {
     let (count, bytes) = repo::media::totals(&db.read).await?;
     Ok((count, u64::try_from(bytes).unwrap_or_default()))
 }
 
 /// The image `id`, if any.
-pub async fn get(db: &Db, id: i64) -> anyhow::Result<Option<MediaRow>> {
+pub async fn get(db: &Db, id: i64) -> Result<Option<MediaRow>, LibraryError> {
     Ok(repo::media::library_row(&db.read, id)
         .await?
         .map(MediaRow::from))

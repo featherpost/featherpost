@@ -110,7 +110,10 @@ pub async fn preview(
 
 /// What `tool` would free now, counting every candidate (not only the
 /// first [`PREVIEW_MAX`]); 0 for a view-only tool or one not built yet.
-pub async fn estimate(state: &impl CleanupSource, tool: Tool) -> anyhow::Result<u64> {
+pub async fn estimate(
+    state: &impl CleanupSource,
+    tool: Tool,
+) -> Result<u64, crate::services::ServiceError> {
     match tool {
         Tool::UnusedImages => unused::estimate(state).await,
         Tool::Trash => trash::estimate(state).await,

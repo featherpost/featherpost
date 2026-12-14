@@ -252,12 +252,8 @@ pub(super) async fn system_context(
         }
         DeployMode::Local => {}
     }
-    let enabled = updates::enabled(&state.db)
-        .await
-        .map_err(ServiceError::from)?;
-    let status = updates::status(&state.db)
-        .await
-        .map_err(ServiceError::from)?;
+    let enabled = updates::enabled(&state.db).await?;
+    let status = updates::status(&state.db).await?;
     let mut summary = format!("{} · {mode}", updates::VERSION);
     let status = match status {
         Status::Unchecked => context! { kind => "unchecked" },

@@ -148,7 +148,7 @@ pub(super) async fn start_flow(
     let (Some(client), Some(redirect)) = (client, redirect) else {
         return failure_page(state, headers, StatusCode::BAD_REQUEST, "google.error_hint").await;
     };
-    let pkce = google::pkce().map_err(AppError::Internal)?;
+    let pkce = google::pkce().map_err(AppError::from)?;
     let flow = GoogleFlow {
         purpose,
         state: google::random_token(),
