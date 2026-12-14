@@ -100,6 +100,18 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
         }
         None => false,
     };
+    // `--image` works only through FEATHERPOST_IMAGE in the Compose file in place.
+    if args.image.is_some() {
+        let compose =
+            std::fs::read_to_string(ctx.dir.join("docker-compose.yml")).unwrap_or_default();
+        if !compose.contains("FEATHERPOST_IMAGE") {
+            return Err(CtlError::Usage(
+                "this deployment's docker-compose.yml predates custom images (it does not read \
+                 FEATHERPOST_IMAGE): update to a release that has it first"
+                    .into(),
+            ));
+        }
+    }
     let Some(t) = target(ctx, &st.version, current.as_ref(), channel, args, image)? else {
         ctx.ui.info(&format!(
             "{} is running; there is nothing to update.",
@@ -123,6 +135,9 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     ui.info(&format!("{} → {}", st.version, t.label));
     for l in &prep.lines {
         ui.info(l);
+    }
+    for w in &prep.warnings {
+        ui.warn(w);
     }
     for d in &prep.diffs {
         for l in d.lines() {

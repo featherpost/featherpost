@@ -31,7 +31,17 @@ pub(super) struct Prepared {
     pub(super) new_env: String,
     pub(super) files: Option<FilePlan>,
     pub(super) lines: Vec<String>,
+    /// Shown as warnings before the question.
+    pub(super) warnings: Vec<String>,
     pub(super) diffs: Vec<String>,
+}
+
+/// Whether the owner's `caddy.d/` holds rules (`*.caddy` files).
+fn has_caddy_rules(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir.join("caddy.d")).is_ok_and(|it| {
+        it.flatten()
+            .any(|e| e.path().extension().is_some_and(|x| x == "caddy"))
+    })
 }
 
 /// A recorded version as semver (`0.4.2` or `v0.4.2`); an image reference is none.
@@ -104,6 +114,7 @@ pub(super) fn prepare(ctx: &Ctx, file: &CtlFile, t: &Target, old_env: &str) -> R
     let r = ctx.r;
     let mut env = EnvFile::parse(old_env);
     let mut lines = Vec::new();
+    let mut warnings = Vec::new();
     let mut diffs = Vec::new();
     let mut files = None;
     match &t.release {
@@ -154,6 +165,18 @@ pub(super) fn prepare(ctx: &Ctx, file: &CtlFile, t: &Target, old_env: &str) -> R
                 env.set("FEATHERPOST_IMAGE", OFFICIAL_IMAGE);
             }
             let plan = templates::plan(r, &rel.tag, file.proxy, file.mode)?;
+            // Releases before the caddy.d/ mount ship a Caddyfile without the import line.
+            let ignores_rules = plan.files.iter().any(|f| {
+                f.path.to_string_lossy().starts_with("Caddyfile")
+                    && !templates::has_custom_import(&f.content)
+            });
+            if ignores_rules && has_caddy_rules(&ctx.dir) {
+                warnings.push(
+                    "this version's Caddyfile does not read caddy.d/; your custom rules are \
+                     ignored until a later release"
+                        .into(),
+                );
+            }
             for f in &plan.files {
                 let old = std::fs::read_to_string(ctx.dir.join(&f.path)).ok();
                 if f.kind == FileKind::CreateIfMissing && old.is_some() {
@@ -193,6 +216,7 @@ pub(super) fn prepare(ctx: &Ctx, file: &CtlFile, t: &Target, old_env: &str) -> R
         new_env,
         files,
         lines,
+        warnings,
         diffs,
     })
 }

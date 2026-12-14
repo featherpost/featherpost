@@ -69,7 +69,7 @@ These match `fpostctl --help`.
 |---------|--------------|
 | `init` | Write the deployment folder and start the server. `--force` replaces files that exist (never `.env` values); `--print-proxy-config` prints the reverse proxy configuration and exits. |
 | `config check` | Check `.env` and the Compose file. |
-| `update` | Move the server to a newer version. `--check` only looks (exit 10 when there is one); `--to <VERSION>` picks a version; `--channel stable\|rc` picks the release channel; `--image <IMAGE>` uses another image. |
+| `update` | Move the server to a newer version. `--check` only looks (exit 10 when there is one); `--to <VERSION>` picks a version; `--channel stable\|rc` picks the release channel; `--image <IMAGE>` uses another image (refused while the Compose file does not read `FEATHERPOST_IMAGE`). |
 | `rollback` | Go back to the version before the last update. |
 | `versions` | List the versions that can be installed. |
 | `status` | Show the state of the server. |

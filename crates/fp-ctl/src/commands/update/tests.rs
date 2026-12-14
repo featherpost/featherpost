@@ -857,9 +857,74 @@ fn failed_preflight_runs_nothing() {
     assert_eq!(state(&s.dir).version, "0.4.2");
 }
 
+const IMAGE_COMPOSE: &str = "services:\n  featherpost:\n    image: ${FEATHERPOST_IMAGE:-ghcr.io/featherpost/featherpost}:${FEATHERPOST_VERSION}\n";
+
+#[test]
+fn image_is_refused_when_the_compose_file_ignores_it() {
+    // Today's compose file of the setup has no FEATHERPOST_IMAGE.
+    let s = setup(&[HEALTHY]);
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+    let err = go(
+        &s,
+        &mut ui,
+        false,
+        &args(false, None, Some("registry.example/me/fp:edge")),
+        &mut never,
+    )
+    .unwrap_err();
+    assert!(matches!(err, CtlError::Usage(_)), "{err}");
+    let msg = err.to_string();
+    assert!(msg.contains("FEATHERPOST_IMAGE"), "{msg}");
+    assert!(msg.contains("predates custom images"), "{msg}");
+    assert!(s.rig.events().is_empty(), "{:?}", s.rig.events());
+}
+
+const IGNORED: &str = "warning: this version's Caddyfile does not read caddy.d/; your custom rules are ignored until a later release";
+
+#[test]
+fn target_caddyfile_without_the_import_warns_about_caddy_d() {
+    let old_caddy = |rig: &Rig| {
+        rig.fake.on_http(
+            &format!("{RAW}/v0.4.3/deploy/Caddyfile.split"),
+            resp(200, "new caddy v0.4.3\n"),
+        )
+    };
+    // caddy.d/ holds the owner's rules: warned before the question.
+    let s = setup_with(&[HEALTHY], old_caddy);
+    let (mut ui, cap) = Ui::capture(Mode::Plain, true);
+    let mut shown = String::new();
+    go(&s, &mut ui, false, &args(false, None, None), &mut |_, _| {
+        shown = cap.out();
+        Ok(false)
+    })
+    .unwrap();
+    assert!(shown.contains(IGNORED), "{shown}");
+
+    // No .caddy file in caddy.d/: nothing is ignored, no warning.
+    let s = setup_with(&[HEALTHY], old_caddy);
+    std::fs::remove_file(s.dir.join("caddy.d/custom.caddy")).unwrap();
+    std::fs::write(s.dir.join("caddy.d/notes.txt"), "x").unwrap();
+    let (mut ui, cap) = Ui::capture(Mode::Plain, true);
+    go(&s, &mut ui, false, &args(false, None, None), &mut |_, _| {
+        Ok(false)
+    })
+    .unwrap();
+    assert!(!cap.out().contains(IGNORED), "{}", cap.out());
+
+    // The target reads caddy.d/: no warning.
+    let s = setup(&[HEALTHY]);
+    let (mut ui, cap) = Ui::capture(Mode::Plain, true);
+    go(&s, &mut ui, false, &args(false, None, None), &mut |_, _| {
+        Ok(false)
+    })
+    .unwrap();
+    assert!(!cap.out().contains(IGNORED), "{}", cap.out());
+}
+
 #[test]
 fn image_sets_image_and_version_and_skips_templates() {
     let s = setup(&[HEALTHY]);
+    std::fs::write(s.dir.join("docker-compose.yml"), IMAGE_COMPOSE).unwrap();
     let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
     let img = "registry.example:5000/me/fp:edge";
     let got = go(&s, &mut ui, false, &args(false, None, Some(img)), &mut yes).unwrap();
@@ -873,7 +938,7 @@ fn image_sets_image_and_version_and_skips_templates() {
     assert!(!env.contains("WORKER_THREADS"), "{env}");
     assert_eq!(
         std::fs::read_to_string(s.dir.join("docker-compose.yml")).unwrap(),
-        "old compose\n"
+        IMAGE_COMPOSE
     );
     let events = s.rig.events();
     assert!(events.contains(&format!("docker pull {img}")), "{events:?}");
