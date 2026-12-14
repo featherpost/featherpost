@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- 0. Editor bundle (JavaScript and CSS embedded into the binary) ----
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
