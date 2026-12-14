@@ -57,7 +57,8 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 
 | Module | Role | May use |
 |--------|------|---------|
-| `main.rs`, `lib.rs`, `app.rs`, `config.rs`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
+| `main.rs`, `lib.rs`, `app.rs`, `config/`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
+| `cli/` (binary only: declared by `main.rs`, not by `lib.rs`) | the larger `fpost` subcommands (`serve`, `restore`, `create-admin`) and the log setup | the whole library as `featherpost::…`, like `main.rs`; never `main.rs` itself |
 | `web/` | HTTP: routes, handlers, extractors, middleware | `services`, `render`, `security`, and `app`, `config`, `error` |
 | `jobs/` | background tasks | `services` |
 | `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
@@ -66,7 +67,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `fp-theme` (crate) | the theme core: themes, rendering and samples, safe zip reading, the upload check, CSPs, folder walk, pack, check report; below `render` | nothing of the server. Its dependencies are on an allowlist (`crates/fp-theme/tests/deps.rs`): `bytes`, `jiff`, `minijinja`, `serde`, `serde_json`, `sha2`, `thiserror`, `toml`, `tracing`, `unicode-normalization`, `zip`; dev: `tempfile`. `tracing` is a logging facade with no runtime; never axum, tower, http, sqlx, tokio, ammonia, clap or anyhow |
 
 Rules:
-- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/`, SQL only in `repo/`; `fp_theme` may be named by `render`, `services`, `web`, `app.rs`, `error.rs` and `main.rs`, not by `repo`, `security`, `db.rs`, `jobs` or `page_cache`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
+- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/` and the wiring around it: `app.rs`, `error.rs`, `healthcheck.rs`, `main.rs`, `cli/`; SQL only in `repo/`; `fp_theme` may be named by `render`, `services`, `web`, `app.rs`, `error.rs` and `main.rs`, not by `repo`, `security`, `db.rs`, `jobs` or `page_cache`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
 - **Only `repo/` contains SQL.**
