@@ -33,7 +33,7 @@ fn unknown_command_exits_2() {
 #[test]
 fn stub_command_exits_1_with_error_on_stderr() {
     let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
-        .arg("status")
+        .arg("rollback")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
@@ -146,4 +146,16 @@ fn enums_are_lowercase_in_serde() {
     names(&[(Channel::Stable, "stable"), (Channel::Rc, "rc")]);
     names(&[(DeployMode::Split, "split"), (DeployMode::Single, "single")]);
     names(&[(Proxy::Caddy, "caddy"), (Proxy::None, "none")]);
+}
+
+#[test]
+fn status_without_a_deployment_is_usage() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = Process::new(env!("CARGO_BIN_EXE_fpostctl"))
+        .args(["status", "--dir"])
+        .arg(tmp.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("fpostctl init"));
 }

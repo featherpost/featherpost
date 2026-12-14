@@ -282,6 +282,11 @@ impl Ui {
         q.interact().map_err(prompt_error)
     }
 
+    /// One line of program output (log lines) exactly as given, without decoration.
+    pub fn raw(&mut self, text: &str) {
+        let _ = writeln!(self.out, "{text}");
+    }
+
     /// The one thing `--json` writes to stdout: a single line.
     pub fn json(&mut self, value: &serde_json::Value) {
         let _ = writeln!(self.out, "{value}");

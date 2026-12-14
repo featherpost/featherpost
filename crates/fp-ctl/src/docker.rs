@@ -37,7 +37,7 @@ impl<'a> Compose<'a> {
     }
 
     /// `docker compose --project-directory <dir> <rest…>`.
-    fn cmd(&self, rest: &[&str]) -> Cmd {
+    pub fn cmd(&self, rest: &[&str]) -> Cmd {
         let mut args = vec![
             "compose".to_string(),
             "--project-directory".to_string(),

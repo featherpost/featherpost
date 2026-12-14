@@ -7,23 +7,69 @@
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
-use fp_ctl::cli::Cli;
+use fp_ctl::cli::{Cli, Command};
+use fp_ctl::commands::{Ctx, service, status};
 use fp_ctl::error::{CtlError, Result, exit_code};
+use fp_ctl::runner::SystemRunner;
+use fp_ctl::ui::{Mode, Ui};
 
-fn run(cli: Cli) -> Result<()> {
-    match cli.command {
-        None => {
-            let _ = Cli::command().print_help();
-            Err(CtlError::Usage("no command given".into()))
-        }
-        Some(_) => Err(CtlError::Failed("not implemented yet".into())),
+/// Runs the command; the value is the process exit code.
+fn run(cli: Cli) -> Result<u8> {
+    let Some(command) = cli.command else {
+        let _ = Cli::command().print_help();
+        return Err(CtlError::Usage("no command given".into()));
+    };
+    if !matches!(
+        command,
+        Command::Status
+            | Command::Versions
+            | Command::Logs { .. }
+            | Command::Start
+            | Command::Stop
+            | Command::Restart
+            | Command::Run { .. }
+            | Command::Snapshot
+            | Command::Snapshots
+    ) {
+        return Err(CtlError::Failed("not implemented yet".into()));
     }
+    if cli.host.is_some() {
+        return Err(CtlError::Failed("--host is not implemented yet".into()));
+    }
+    let mut ui = Ui::new(Mode::detect(cli.json), cli.yes);
+    let mut ctx = Ctx {
+        dir: cli.dir,
+        r: &SystemRunner,
+        ui: &mut ui,
+        dry_run: cli.dry_run,
+    };
+    match command {
+        Command::Status => status::run(&mut ctx)?,
+        Command::Versions => status::versions(&mut ctx)?,
+        Command::Logs {
+            follow,
+            errors,
+            since,
+            caddy,
+        } => service::logs(&mut ctx, follow, errors, since.as_deref(), caddy)?,
+        Command::Start => service::start(&mut ctx)?,
+        Command::Stop => service::stop(&mut ctx)?,
+        Command::Restart => service::restart(&mut ctx)?,
+        Command::Run { args } => {
+            let code = service::run(&mut ctx, &args)?;
+            return Ok(code.clamp(0, 255) as u8);
+        }
+        Command::Snapshot => service::snapshot(&mut ctx)?,
+        Command::Snapshots => service::snapshots(&mut ctx)?,
+        _ => unreachable!("filtered above"),
+    }
+    Ok(0)
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
         Err(err) => {
             eprintln!("error: {err}");
             ExitCode::from(exit_code(&err))

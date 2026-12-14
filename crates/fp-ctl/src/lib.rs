@@ -1,6 +1,7 @@
 //! `fpostctl`: deploy and operate a Featherpost server with Docker Compose.
 
 pub mod cli;
+pub mod commands;
 pub mod docker;
 pub mod envfile;
 pub mod error;
