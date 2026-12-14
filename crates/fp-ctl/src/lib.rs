@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod error;
 pub mod types;
+pub mod ui;
 
 /// The version of the crate and of the `fpostctl` binary.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
