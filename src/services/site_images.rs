@@ -1,4 +1,5 @@
-//! The blog's logo and page icon: file checks, storage and lookup.
+//! The blog's logo, page icon and cover image: file checks, storage and
+//! lookup, and which part of the cover stays in view.
 //!
 //! Files are checked by their bytes (magic number and header dimensions),
 //! never by name or by the type the browser sent, and stored as uploaded:
@@ -17,14 +18,22 @@ use crate::services::users::User;
 
 pub use crate::services::images::{ImageFormat, dimensions};
 
-/// Largest accepted file, in bytes (2 MB).
+/// Largest accepted logo or icon, in bytes (2 MB).
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Largest accepted cover, in bytes (5 MB): a wide photo.
+pub const COVER_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// Smallest logo side, in pixels.
 const LOGO_MIN_SIDE: u32 = 16;
 /// Smallest icon side: Apple's home-screen icon is 180 × 180.
 const ICON_MIN_SIDE: u32 = 180;
-/// Largest side of either image, in pixels.
+/// Largest side of a logo or an icon, in pixels.
 const MAX_SIDE: u32 = 4096;
+/// Smallest cover width, in pixels.
+const COVER_MIN_WIDTH: u32 = 1200;
+/// Largest cover side, in pixels.
+const COVER_MAX_SIDE: u32 = 8192;
+/// The setting that holds [`CoverPosition`].
+const COVER_POSITION_KEY: &str = "site_cover_position";
 
 /// Which site image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +42,8 @@ pub enum ImageKind {
     Logo,
     /// The page icon: browser tab, bookmarks, home screen.
     Icon,
+    /// A wide image at the top of the front page, and its share image.
+    Cover,
 }
 
 impl ImageKind {
@@ -40,6 +51,15 @@ impl ImageKind {
         match self {
             Self::Logo => "logo",
             Self::Icon => "icon",
+            Self::Cover => "cover",
+        }
+    }
+
+    /// Largest accepted file of this kind, in bytes.
+    pub fn max_bytes(&self) -> usize {
+        match self {
+            Self::Logo | Self::Icon => MAX_BYTES,
+            Self::Cover => COVER_MAX_BYTES,
         }
     }
 
@@ -47,6 +67,7 @@ impl ImageKind {
         match s {
             "logo" => Some(Self::Logo),
             "icon" => Some(Self::Icon),
+            "cover" => Some(Self::Cover),
             _ => None,
         }
     }
@@ -64,10 +85,13 @@ pub struct Checked {
 /// catalog key of the reason.
 pub fn check(kind: ImageKind, bytes: &[u8]) -> Result<Checked, ServiceError> {
     let bad = ServiceError::InvalidInput;
-    if bytes.len() > MAX_BYTES {
-        return Err(bad("error.image_too_large"));
+    if bytes.len() > kind.max_bytes() {
+        return Err(bad(match kind {
+            ImageKind::Cover => "error.cover_too_large",
+            _ => "error.image_too_large",
+        }));
     }
-    // GIF is a media format only: never a logo or an icon.
+    // GIF is a media format only: never a logo, an icon or a cover.
     let format = match images::sniff(bytes) {
         Some(f @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Webp)) => f,
         Some(ImageFormat::Ico) if kind == ImageKind::Icon => ImageFormat::Ico,
@@ -90,6 +114,14 @@ pub fn check(kind: ImageKind, bytes: &[u8]) -> Result<Checked, ServiceError> {
             }
             if width > MAX_SIDE {
                 return Err(bad("error.image_dimensions"));
+            }
+        }
+        ImageKind::Cover => {
+            if !(COVER_MIN_WIDTH..=COVER_MAX_SIDE).contains(&width) || height > COVER_MAX_SIDE {
+                return Err(bad("error.image_dimensions"));
+            }
+            if height >= width {
+                return Err(bad("error.cover_not_landscape"));
             }
         }
     }
@@ -133,9 +165,38 @@ impl SiteImage {
 pub struct Branding {
     pub logo: Option<SiteImage>,
     pub icon: Option<SiteImage>,
+    pub cover: Option<SiteImage>,
+    /// Which part of the cover stays in view when its frame crops it.
+    pub cover_position: CoverPosition,
 }
 
-/// The stored logo and icon (metadata only).
+/// Which part of the cover stays in view when the frame it is shown in is
+/// lower than the image: the top, the middle or the bottom.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CoverPosition {
+    Top,
+    #[default]
+    Center,
+    Bottom,
+}
+
+impl CoverPosition {
+    pub const ALL: [CoverPosition; 3] = [Self::Top, Self::Center, Self::Bottom];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Center => "center",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<CoverPosition> {
+        Self::ALL.into_iter().find(|p| p.as_str() == s)
+    }
+}
+
+/// The stored logo, icon and cover (metadata only) and the cover position.
 pub async fn branding(db: &Db) -> Result<Branding, ServiceError> {
     let mut out = Branding::default();
     for meta in repo::site_images::all_meta(&db.read).await? {
@@ -145,9 +206,46 @@ pub async fn branding(db: &Db) -> Result<Branding, ServiceError> {
         match image.kind {
             ImageKind::Logo => out.logo = Some(image),
             ImageKind::Icon => out.icon = Some(image),
+            ImageKind::Cover => out.cover = Some(image),
         }
     }
+    out.cover_position = cover_position(db).await?;
     Ok(out)
+}
+
+/// The saved cover position; the middle when none is saved or the saved
+/// value is unknown.
+pub async fn cover_position(db: &Db) -> Result<CoverPosition, ServiceError> {
+    let saved: Option<String> = repo::settings::get(&db.read, COVER_POSITION_KEY).await?;
+    Ok(saved
+        .as_deref()
+        .and_then(CoverPosition::parse)
+        .unwrap_or_default())
+}
+
+/// Save which part of the cover stays in view; recorded in the audit log
+/// when it changes. Kept when the cover is replaced or removed.
+pub async fn set_cover_position(
+    db: &Db,
+    actor: &User,
+    position: CoverPosition,
+) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
+    if cover_position(db).await? == position {
+        return Ok(());
+    }
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    repo::settings::set(&mut *tx, COVER_POSITION_KEY, position.as_str()).await?;
+    repo::audit::insert(
+        &mut *tx,
+        Some(actor.id),
+        "settings.cover",
+        Some("site_image:cover"),
+        &json!({ "action": "position", "position": position.as_str() }),
+    )
+    .await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(())
 }
 
 fn from_meta(meta: repo::site_images::Meta) -> Option<SiteImage> {
@@ -264,6 +362,7 @@ fn audit_action(kind: ImageKind) -> &'static str {
     match kind {
         ImageKind::Logo => "settings.logo",
         ImageKind::Icon => "settings.icon",
+        ImageKind::Cover => "settings.cover",
     }
 }
 
@@ -351,6 +450,50 @@ mod tests {
             err(ImageKind::Icon, &png(4097, 4097)),
             "error.image_dimensions"
         );
+    }
+
+    #[test]
+    fn cover_must_be_wide_and_landscape() {
+        assert_eq!(
+            dims(ImageKind::Cover, &jpeg(2400, 1200)),
+            (ImageFormat::Jpeg, 2400, 1200)
+        );
+        assert_eq!(dims(ImageKind::Cover, &webp(1200, 400)).1, 1200);
+        assert_eq!(
+            err(ImageKind::Cover, &png(1199, 400)),
+            "error.image_dimensions"
+        );
+        assert_eq!(
+            err(ImageKind::Cover, &png(8193, 1000)),
+            "error.image_dimensions"
+        );
+        assert_eq!(
+            err(ImageKind::Cover, &png(1600, 1600)),
+            "error.cover_not_landscape"
+        );
+        assert_eq!(
+            err(ImageKind::Cover, &png(1600, 2000)),
+            "error.cover_not_landscape"
+        );
+        assert_eq!(err(ImageKind::Cover, &ico(&[256])), "error.image_type");
+    }
+
+    #[test]
+    fn cover_allows_five_megabytes() {
+        let mut big = jpeg(2400, 1200);
+        big.resize(COVER_MAX_BYTES, 0);
+        assert!(check(ImageKind::Cover, &big).is_ok());
+        big.push(0);
+        assert_eq!(err(ImageKind::Cover, &big), "error.cover_too_large");
+    }
+
+    #[test]
+    fn cover_positions_round_trip() {
+        for p in CoverPosition::ALL {
+            assert_eq!(CoverPosition::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(CoverPosition::parse("middle"), None);
+        assert_eq!(CoverPosition::default(), CoverPosition::Center);
     }
 
     #[test]
@@ -497,6 +640,41 @@ mod store_tests {
                 .is_none()
         );
         assert!(bytes(&db, ImageKind::Icon, hash16).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn cover_is_reported_with_its_position() {
+        let (_dir, db) = db::test_db().await;
+        let user = admin(&db).await;
+        assert_eq!(
+            branding(&db).await.unwrap().cover_position,
+            CoverPosition::Center
+        );
+        save(&db, &user, ImageKind::Cover, "c.jpg", &jpeg(2400, 1200))
+            .await
+            .unwrap();
+        set_cover_position(&db, &user, CoverPosition::Top)
+            .await
+            .unwrap();
+        let b = branding(&db).await.unwrap();
+        let cover = b.cover.unwrap();
+        assert!(cover.url().starts_with("/site-image/cover-"));
+        assert_eq!((cover.width, cover.height), (2400, 1200));
+        assert_eq!(b.cover_position, CoverPosition::Top);
+        assert!(b.logo.is_none() && b.icon.is_none());
+        let rows = audit_rows(&db, "settings.cover").await;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[1].contains(r#""position":"top""#), "{}", rows[1]);
+        // The same position again records nothing.
+        set_cover_position(&db, &user, CoverPosition::Top)
+            .await
+            .unwrap();
+        assert_eq!(audit_rows(&db, "settings.cover").await.len(), 2);
+        // Removing the cover keeps the position for the next one.
+        remove(&db, &user, ImageKind::Cover).await.unwrap();
+        let b = branding(&db).await.unwrap();
+        assert!(b.cover.is_none());
+        assert_eq!(b.cover_position, CoverPosition::Top);
     }
 
     #[tokio::test]

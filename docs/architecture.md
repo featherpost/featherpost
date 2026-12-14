@@ -41,7 +41,7 @@ src/
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
 │                      rollback, display mode, edit.rs details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
-│                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
+│                      images (shared magic-byte sniffing and dimensions), site_images (logo, icon and cover, and the cover position),
 │                      media/ (check.rs image checks; store.rs content-addressed store with metadata removal and the row; refs.rs post references;
 │                      files.rs purge cleanup under the write lock; jobs.rs the media job's view of the table),
 │                      image_clean/ (byte-level metadata removal: jpeg.rs, png.rs, webp.rs, gif.rs, exif.rs orientation kept),
@@ -105,7 +105,7 @@ src/
     ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards)
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page, info) + blog_logo.rs (logo and icon) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
+    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page, info) + blog_logo.rs (logo, icon and cover) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
                        posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
                        post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
                        themes.rs (upload, activate, preview, delete, options, screenshot) + themes_section.rs (Blog › Theme: cards, options form, summary),
@@ -140,7 +140,7 @@ crates/
 └── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
     ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: server.rs routes, state and host check; reload.rs reload by polling; serve.rs theme pages and assets; kit.rs the kit page and settings; pages.rs: kit and error page HTML)
     ├── starter/       the starter theme (MIT-0), embedded in the binary
-    ├── assets/        logo and icon placeholders for `fpost-theme dev`
+    ├── assets/        logo, icon and cover placeholders for `fpost-theme dev`
     └── tests/         cli, pack, starter, dev
 ```
 

@@ -14,6 +14,7 @@ const CONTENT_KEYS: &[&str] = &[
     "site_description",
     "site_language",
     "site_timezone",
+    "site_cover_position",
     "active_theme",
     "font_",
     "alert_email_",

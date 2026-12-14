@@ -1,4 +1,9 @@
 {% extends "base.html" %}
+{#- The blog's cover is on the front page only, and is its share image. #}
+{% block meta %}{{ super() }}{% if site.cover and section == "home" %}
+<meta property="og:image" content="{{ site.cover.share_url }}">{% endif %}{% endblock %}
+{% block hero %}{% if site.cover and section == "home" %}<div class="site-cover"><img class="site-cover-image site-cover-{{ site.cover.position }}" src="{{ site.cover.url }}" alt="" width="{{ site.cover.width }}" height="{{ site.cover.height }}" fetchpriority="high" decoding="async"></div>
+{% endif %}{% endblock %}
 {% block content %}
 <h1 class="visually-hidden">{{ site.title }}</h1>
 <div class="layout">

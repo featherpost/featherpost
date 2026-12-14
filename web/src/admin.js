@@ -24,10 +24,11 @@ import { initShare } from "./share.js";
   });
 })();
 
-// A <select data-auto-submit> sends its form when the choice changes; the
-// form's own button does the same without JavaScript.
+// A <select data-auto-submit> or <input type="radio" data-auto-submit>
+// sends its form when the choice changes; the form's own button does the
+// same without JavaScript.
 (function () {
-  var selects = document.querySelectorAll("select[data-auto-submit]");
+  var selects = document.querySelectorAll("select[data-auto-submit], input[type=radio][data-auto-submit]");
   Array.prototype.forEach.call(selects, function (select) {
     if (!select.form) return;
     select.form.classList.add("is-auto");

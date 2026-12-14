@@ -1,5 +1,6 @@
-//! Blog › Logo and icon: upload or remove the site's logo and icon, and
-//! the message of a refused upload. The section is drawn by `blog.rs`.
+//! Blog › Logo, icon and cover: upload or remove the site's logo, icon and
+//! cover, choose which part of the cover stays in view, and the message of
+//! a refused upload. The section is drawn by `blog.rs`.
 
 use axum::Extension;
 use axum::extract::State;
@@ -12,14 +13,20 @@ use super::blog::{Messages, Section, render};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services::ServiceError;
-use crate::services::site_images::{self, ImageKind, SiteImage};
+use crate::services::site_images::{self, CoverPosition, ImageKind, SiteImage};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
-use crate::web::upload::CsrfUpload;
+use crate::web::upload::{CoverUpload, CsrfUpload, UploadKind};
 
 #[derive(Deserialize)]
 pub(super) struct Empty {}
 
-/// Why a logo or icon upload was refused, ready for the message.
+/// The cover position form: `top`, `center` or `bottom`.
+#[derive(Deserialize)]
+pub(super) struct PositionForm {
+    position: String,
+}
+
+/// Why a logo, icon or cover upload was refused, ready for the message.
 pub(super) struct ImageError {
     pub(super) kind: ImageKind,
     /// Catalog key; `{name}`, and `{width}`/`{height}` when `size` is set.
@@ -48,13 +55,23 @@ pub(super) async fn upload_icon(
     upload_image(&state, &current, &csrf, &headers, ImageKind::Icon, upload).await
 }
 
-async fn upload_image(
+pub(super) async fn upload_cover(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    upload: CsrfUpload<CoverUpload>,
+) -> Result<Response, AppError> {
+    upload_image(&state, &current, &csrf, &headers, ImageKind::Cover, upload).await
+}
+
+async fn upload_image<K: UploadKind>(
     state: &AppState,
     current: &CurrentUser,
     csrf: &CsrfToken,
     headers: &HeaderMap,
     kind: ImageKind,
-    upload: CsrfUpload,
+    upload: CsrfUpload<K>,
 ) -> Result<Response, AppError> {
     let refused = match &upload.bytes {
         Err(key) => Some(*key),
@@ -67,7 +84,12 @@ async fn upload_image(
         }
     };
     let Some(key) = refused else {
-        let to = format!("/admin/blog/logo?saved={}", kind.as_str());
+        let anchor = if kind == ImageKind::Cover {
+            "#cover"
+        } else {
+            ""
+        };
+        let to = format!("/admin/blog/logo?saved={}{anchor}", kind.as_str());
         return Ok(Redirect::to(&to).into_response());
     };
     let bytes = upload.bytes.as_deref().unwrap_or_default();
@@ -95,9 +117,13 @@ fn image_error(kind: ImageKind, key: &'static str, name: &str, bytes: &[u8]) -> 
     let (key, with_size) = match (key, kind) {
         ("error.image_type", ImageKind::Logo) => ("error.logo_type", false),
         ("error.image_type", ImageKind::Icon) => ("error.icon_type", false),
+        ("error.image_type", ImageKind::Cover) => ("error.cover_type", false),
         ("error.image_dimensions", ImageKind::Logo) => ("error.logo_dimensions", true),
         ("error.image_dimensions", ImageKind::Icon) => ("error.icon_dimensions", true),
-        ("error.icon_not_square" | "error.icon_too_small", _) => (key, true),
+        ("error.image_dimensions", ImageKind::Cover) => ("error.cover_dimensions", true),
+        ("error.icon_not_square" | "error.icon_too_small" | "error.cover_not_landscape", _) => {
+            (key, true)
+        }
         _ => (key, false),
     };
     let size = if with_size {
@@ -110,6 +136,7 @@ fn image_error(kind: ImageKind, key: &'static str, name: &str, bytes: &[u8]) -> 
         match kind {
             ImageKind::Logo => "error.logo_type",
             ImageKind::Icon => "error.icon_type",
+            ImageKind::Cover => "error.cover_type",
         }
     } else {
         key
@@ -139,6 +166,27 @@ pub(super) async fn remove_icon(
 ) -> Result<Response, AppError> {
     site_images::remove(&state.db, &current.user, ImageKind::Icon).await?;
     Ok(Redirect::to("/admin/blog/logo?saved=icon_removed").into_response())
+}
+
+pub(super) async fn remove_cover(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    CsrfForm(_): CsrfForm<Empty>,
+) -> Result<Response, AppError> {
+    site_images::remove(&state.db, &current.user, ImageKind::Cover).await?;
+    Ok(Redirect::to("/admin/blog/logo?saved=cover_removed#cover").into_response())
+}
+
+/// Which part of the cover stays in view. An unknown value is a bad
+/// request: the form only offers the three positions.
+pub(super) async fn save_cover_position(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    CsrfForm(form): CsrfForm<PositionForm>,
+) -> Result<Response, AppError> {
+    let position = CoverPosition::parse(&form.position).ok_or(AppError::BadRequest)?;
+    site_images::set_cover_position(&state.db, &current.user, position).await?;
+    Ok(Redirect::to("/admin/blog/logo?saved=cover_position#cover").into_response())
 }
 
 /// A stored image for the logo section.

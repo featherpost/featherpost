@@ -278,9 +278,13 @@ async fn assets_come_from_the_loaded_theme() {
 }
 
 #[tokio::test]
-async fn the_site_logo_and_icon_are_placeholders() {
+async fn the_site_logo_icon_and_cover_are_placeholders() {
     let kit = kit();
-    for uri in ["/site/logo-1a2b3c4d.png", "/site/icon-5e6f7a8b.png"] {
+    for (uri, kind) in [
+        ("/site/logo-1a2b3c4d.png", "image/png"),
+        ("/site/icon-5e6f7a8b.png", "image/png"),
+        ("/site/cover-9c0d1e2f.jpg", "image/jpeg"),
+    ] {
         let response = kit
             .app
             .clone()
@@ -294,14 +298,26 @@ async fn the_site_logo_and_icon_are_placeholders() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(response.headers()[header::CONTENT_TYPE], kind);
         assert_eq!(
             response.headers()[header::CONTENT_SECURITY_POLICY],
             ASSET_CSP
         );
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{uri}");
-        assert!(bytes.len() < 2048, "{uri}");
+        if kind == "image/png" {
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{uri}");
+            assert!(bytes.len() < 2048, "{uri}");
+        } else {
+            assert!(bytes.starts_with(b"\xff\xd8\xff"), "{uri}");
+        }
+    }
+    for uri in [
+        "/site/banner-1.png",
+        "/site/cover-1.png",
+        "/site/cover-.jpg",
+    ] {
+        let got = get(&kit.app, uri).await;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{uri}");
     }
     let got = get(&kit.app, "/site/banner-1.png").await;
     assert_eq!(got.status, StatusCode::NOT_FOUND);
