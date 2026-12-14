@@ -52,6 +52,7 @@ mod settings_admin;
 mod setup;
 mod storage;
 mod themes;
+mod themes_section;
 mod user_links;
 mod users;
 

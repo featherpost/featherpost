@@ -18,6 +18,7 @@ use serde::Deserialize;
 use super::blog_fonts::{fonts_context, save_fonts};
 use super::blog_logo::{ImageError, image_ctx, remove_icon, remove_logo, upload_icon, upload_logo};
 use super::themes;
+use super::themes_section;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
@@ -320,7 +321,7 @@ pub(super) async fn render(
             site.timezone_name
         ),
         super::text(locale, logo_summary),
-        themes::summary(locale, &installed),
+        themes_section::summary(locale, &installed),
         format!("{heading} · {scale}"),
     ];
     let sections: Vec<Value> = Section::ALL
@@ -363,7 +364,9 @@ pub(super) async fn render(
                 image_error => image_error,
             }
         }
-        Section::Theme => themes::section(state, locale, &installed, messages.theme).await?,
+        Section::Theme => {
+            themes_section::section(state, locale, &installed, messages.theme).await?
+        }
         Section::Fonts => fonts_context(&fonts, locale, &messages),
     };
 
