@@ -186,7 +186,14 @@ pub fn snapshot(ctx: &mut Ctx) -> Result<()> {
         )));
     }
     let snap = snapshot::create(&c, &ctx.dir, &data, MANUAL, ctx.ui)?;
-    let removed = snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &snap.name)?;
+    // The last update's snapshot is what `rollback` needs: never pruned.
+    let mut protect = vec![snap.name.as_str()];
+    protect.extend(
+        file.state
+            .as_ref()
+            .and_then(|s| s.last_update_snapshot.as_deref()),
+    );
+    let removed = snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &protect)?;
     if ctx.ui.mode == Mode::Json {
         let value = json!({ "name": snap.name, "bytes": snap.bytes, "removed": removed });
         ctx.ui.json(&value);
@@ -514,6 +521,43 @@ mod tests {
             cap.out().contains("20261214-114500-manual"),
             "{}",
             cap.out()
+        );
+    }
+
+    #[test]
+    fn snapshot_command_never_prunes_the_rollback_snapshot() {
+        let (_t, dir) = deployment(1);
+        make_snapshot(&dir, "20261201-000000-update");
+        make_snapshot(&dir, "20261202-000000-manual");
+        make_snapshot(&dir, "20261203-000000-manual");
+        let mut file = CtlFile::load(&dir).unwrap().unwrap();
+        file.state.as_mut().unwrap().last_update_snapshot = Some("20261201-000000-update".into());
+        file.save(&dir).unwrap();
+        let r = FakeRunner::new();
+        r.on("docker run", ok("1024\n"));
+        r.on("docker run", ok("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/x 1 1 41943040 1% /s\n"));
+        r.on("docker run", ok(""));
+        r.on("docker compose", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        snapshot(&mut Ctx {
+            dir: dir.clone(),
+            r: &r,
+            ui: &mut ui,
+            dry_run: false,
+        })
+        .unwrap();
+        let removed: Vec<String> = r
+            .calls()
+            .into_iter()
+            .filter(|c| c.contains(" rm -rf "))
+            .collect();
+        // The new snapshot and the update's are protected; of the rest the newest one stays.
+        assert_eq!(
+            removed,
+            [format!(
+                "docker run --rm -v {}/snapshots:/s alpine:3 rm -rf /s/20261202-000000-manual",
+                dir.display()
+            )]
         );
     }
 

@@ -347,14 +347,14 @@ pub fn list_aside(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-/// Remove all but the `keep` newest snapshots, through the helper container; `protect` is
-/// never removed (and does not count toward `keep`), nor is any folder of [`list_aside`].
-/// Returns the names removed, newest first.
-pub fn prune(r: &dyn Runner, dir: &Path, keep: u32, protect: &str) -> Result<Vec<String>> {
+/// Remove all but the `keep` newest snapshots, through the helper container. The names in
+/// `protect` (the snapshot just made, the last update's) are never removed and do not count
+/// toward `keep`, nor is any folder of [`list_aside`]. Returns the names removed, newest first.
+pub fn prune(r: &dyn Runner, dir: &Path, keep: u32, protect: &[&str]) -> Result<Vec<String>> {
     let mut kept = 0;
     let mut removed = Vec::new();
     for s in list(dir)? {
-        if s.name == protect {
+        if protect.contains(&s.name.as_str()) {
             continue;
         }
         if kept < keep {
@@ -899,27 +899,24 @@ mod tests {
         fs::create_dir_all(dir.join("snapshots/20261130-000000-before-rollback/data")).unwrap();
         let r = FakeRunner::new();
         r.on("docker run", ok(""));
-        let removed = prune(&r, &dir, 2, "20261201-000000-manual").unwrap();
+        // The just-made snapshot and the last update's are both protected and not counted.
+        let protect = ["20261206-000000-manual", "20261201-000000-manual"];
+        let removed = prune(&r, &dir, 2, &protect).unwrap();
         assert_eq!(
             removed,
-            vec![
-                "20261204-000000-manual",
-                "20261203-000000-manual",
-                "20261202-000000-manual"
-            ]
+            vec!["20261203-000000-manual", "20261202-000000-manual"]
         );
         // Removed through the helper container; folders moved aside by a restore are never
         // touched.
         assert_eq!(
             r.calls(),
             vec![
-                rm_call(&dir, "20261204-000000-manual"),
                 rm_call(&dir, "20261203-000000-manual"),
                 rm_call(&dir, "20261202-000000-manual"),
             ]
         );
         let r = FakeRunner::new();
-        assert!(prune(&r, &dir, 10, "").unwrap().is_empty());
+        assert!(prune(&r, &dir, 10, &[]).unwrap().is_empty());
         assert!(r.calls().is_empty());
     }
 
@@ -930,7 +927,7 @@ mod tests {
         make(dir, "20261201-000000-manual");
         let r = FakeRunner::new();
         r.on("docker run", fail("rm: permission denied"));
-        let err = prune(&r, dir, 0, "").unwrap_err();
+        let err = prune(&r, dir, 0, &[]).unwrap_err();
         assert!(matches!(err, CtlError::Failed(_)));
         assert!(err.to_string().contains("20261201-000000-manual"), "{err}");
         assert!(err.to_string().contains("permission denied"), "{err}");

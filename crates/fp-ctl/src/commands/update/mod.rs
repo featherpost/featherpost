@@ -237,7 +237,7 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
                     t.label
                 ))
             })?;
-            match snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &snap.name) {
+            match snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &[&snap.name]) {
                 Ok(removed) => {
                     for n in removed {
                         ctx.ui.info(&format!("Removed old snapshot {n}"));

@@ -24,8 +24,8 @@ pub enum Action {
 }
 
 /// The items for a running deployment: "Update" only with a newer version (`newer`), "Roll
-/// back" only with a previous version.
-pub fn items(state: &RunState, newer: Option<&str>) -> Vec<(Action, String)> {
+/// back" only with a previous version whose snapshot still exists (`rollback_ready`).
+pub fn items(state: &RunState, newer: Option<&str>, rollback_ready: bool) -> Vec<(Action, String)> {
     let mut out = Vec::new();
     if let Some(v) = newer {
         out.push((Action::Update, format!("Update to {v}")));
@@ -34,12 +34,21 @@ pub fn items(state: &RunState, newer: Option<&str>) -> Vec<(Action, String)> {
     out.push((Action::Logs, "Logs".into()));
     out.push((Action::Snapshot, "Snapshot now".into()));
     out.push((Action::Restore, "Restore\u{2026}".into()));
-    if let Some(prev) = &state.previous_version {
+    if let Some(prev) = state.previous_version.as_ref().filter(|_| rollback_ready) {
         out.push((Action::Rollback, format!("Roll back to {prev}")));
     }
     out.push((Action::Restart, "Restart".into()));
     out.push((Action::Quit, "Quit".into()));
     out
+}
+
+/// Whether `rollback` has something to put back: a previous version and the snapshot of the
+/// last update, still in `snapshots/`.
+fn can_roll_back(dir: &std::path::Path, st: &RunState) -> bool {
+    let (Some(_), Some(name)) = (&st.previous_version, &st.last_update_snapshot) else {
+        return false;
+    };
+    snapshot::list(dir).is_ok_and(|l| l.iter().any(|s| &s.name == name))
 }
 
 /// The items when there is no deployment yet.
@@ -98,8 +107,11 @@ pub fn run(ctx: &mut Ctx) -> Result<()> {
     {
         Some((file, st)) => {
             let newer = header(ctx, file, st);
-            ctx.ui
-                .select("What do you want to do?", &items(st, newer.as_deref()))?
+            let ready = can_roll_back(&ctx.dir, st);
+            ctx.ui.select(
+                "What do you want to do?",
+                &items(st, newer.as_deref(), ready),
+            )?
         }
         None => {
             ctx.ui.intro("Featherpost");
@@ -144,7 +156,7 @@ mod tests {
 
     #[test]
     fn menu_hides_rollback_without_previous_version() {
-        let none = items(&state(None), None);
+        let none = items(&state(None), None, false);
         assert_eq!(
             actions(&none),
             [
@@ -156,10 +168,27 @@ mod tests {
                 Action::Quit
             ]
         );
-        let all = items(&state(Some("0.4.0")), Some("0.4.3"));
+        let all = items(&state(Some("0.4.0")), Some("0.4.3"), true);
         assert_eq!(all[0], (Action::Update, "Update to 0.4.3".to_string()));
         assert!(all.contains(&(Action::Rollback, "Roll back to 0.4.0".to_string())));
         assert_eq!(all.last().unwrap().0, Action::Quit);
+        // A previous version whose snapshot is gone cannot be rolled back to.
+        let gone = items(&state(Some("0.4.0")), None, false);
+        assert!(!actions(&gone).contains(&Action::Rollback), "{gone:?}");
+    }
+
+    #[test]
+    fn rollback_is_offered_only_when_its_snapshot_exists() {
+        let (_t, dir) = crate::commands::testutil::deployment(5);
+        let mut st = state(Some("0.4.0"));
+        st.last_update_snapshot = Some("20261201-000000-update".into());
+        assert!(!can_roll_back(&dir, &st));
+        let p = dir.join("snapshots/20261201-000000-update");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("files.tar.gz"), "x").unwrap();
+        std::fs::write(p.join("db.tar.gz"), "x").unwrap();
+        assert!(can_roll_back(&dir, &st));
+        assert!(!can_roll_back(&dir, &state(Some("0.4.0"))));
     }
 
     #[test]
