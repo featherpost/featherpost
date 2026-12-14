@@ -11,7 +11,7 @@ use crate::security::permissions::Role;
 use crate::security::{oauth_state, passwords};
 use crate::services::auth::{self, NewSession, Tx, USERNAME_MAX, valid_text, valid_username};
 use crate::services::google::IdClaims;
-use crate::services::{ServiceError, access, google_accounts};
+use crate::services::{ServiceError, access, user_identities};
 
 use super::links::{LinkKind, NewLink, OpenLink, insert_link, is_live, made_by};
 use super::members::still_admin;
@@ -223,7 +223,7 @@ pub async fn check_invite_google(
 ) -> Result<InviteSetup, ServiceError> {
     let result = invite_google_setup(db, link_id, claims, now).await;
     if let Err(ServiceError::Conflict(code)) = &result {
-        google_accounts::audit_refusal(&db.write, None, "invite", code).await?;
+        user_identities::audit_refusal(&db.write, None, "invite", code).await?;
     }
     result
 }

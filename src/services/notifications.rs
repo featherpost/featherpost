@@ -307,7 +307,7 @@ pub fn text_key(kind: &str, params: &Value) -> &'static str {
         "backup.check_ok" => "notif.backup.check_ok",
         "backup.stale" => "notif.backup.stale",
         "backup.unconfigured" => "notif.backup.unconfigured",
-        crate::services::google_accounts::LINKED_KIND => "notif.google_linked",
+        crate::services::user_identities::LINKED_KIND => "notif.google_linked",
         INTEGRITY_KIND => "notif.integrity_failed",
         THEME_FAILED_KIND => "notif.theme_render_failed",
         DELIVERY_FAILED_KIND => "notif.delivery_failed",
@@ -807,7 +807,7 @@ mod tests {
                 json!({"channel": "email", "error": "timed out"}),
             ),
             (
-                crate::services::google_accounts::LINKED_KIND,
+                crate::services::user_identities::LINKED_KIND,
                 json!({"email": "a@b.c", "username": "kei"}),
             ),
         ];

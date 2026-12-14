@@ -101,7 +101,7 @@ pub async fn get(db: &Db, actor: &User, post_id: i64) -> Result<HtmlPost, Servic
         .ok_or(ServiceError::NotFound)?;
     posts::check_visible(actor, &post)?;
     let tags = repo::tags::for_post(&db.read, post_id).await?;
-    let versions = repo::html_pages::list(&db.read, post_id)
+    let versions = repo::html_posts::list(&db.read, post_id)
         .await?
         .into_iter()
         .map(|row| HtmlVersion::from_row(row, post.current_html_version_id))

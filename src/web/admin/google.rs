@@ -33,7 +33,7 @@ use crate::security::oauth_state::{
 use crate::security::rate_limit::ip_key;
 use crate::security::tokens::constant_time_eq;
 use crate::services::google::{self, IdClaims};
-use crate::services::{self, ServiceError, accounts, google_accounts};
+use crate::services::{self, ServiceError, accounts, user_identities};
 use crate::web::client_ip::client_ip;
 use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CsrfToken, PeerAddr};
@@ -406,7 +406,7 @@ async fn sign_in(cb: &Callback<'_>, claims: &IdClaims, next: &str) -> Result<Res
     let state = cb.state;
     let old = cookies::read(cb.headers, cookies::names(state.cfg.mode).session);
     let result =
-        google_accounts::sign_in(&state.db, claims, old.as_deref(), Timestamp::now()).await;
+        user_identities::sign_in(&state.db, claims, old.as_deref(), Timestamp::now()).await;
     let (error, email) = match result {
         Ok(session) => {
             cb.succeed();
@@ -482,7 +482,7 @@ async fn link(cb: &Callback<'_>, claims: &IdClaims, user_id: i64) -> Result<Resp
     let Some(user) = current.filter(|u| u.id == user_id) else {
         return cb.refuse().await;
     };
-    let to = match google_accounts::link(&state.db, &user, claims, Timestamp::now()).await {
+    let to = match user_identities::link(&state.db, &user, claims, Timestamp::now()).await {
         Ok(()) => {
             cb.succeed();
             "/admin/settings/account?saved=google_linked".to_string()

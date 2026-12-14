@@ -50,7 +50,7 @@ async fn split_mode_rejects_unknown_hosts() {
     let (status, _, _) = get(&app, "evil.test", "/").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
     // The pages host answers, but only for the files of HTML posts
-    // (tests/html_pages.rs): its root is a plain 404.
+    // (tests/html_post_pages.rs): its root is a plain 404.
     let (status, headers, _) = get(&app, "pages.example.com", "/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(

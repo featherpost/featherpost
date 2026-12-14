@@ -97,7 +97,7 @@ pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Ou
         return Ok(Outcome::Skipped);
     }
     let (revisions, text_bytes) = repo::revisions::delete_old(&mut tx, id, KEEP).await?;
-    let versions = repo::html_pages::delete_old(&mut tx, id, KEEP).await?;
+    let versions = repo::html_posts::delete_old(&mut tx, id, KEEP).await?;
     if revisions == 0 && versions.is_empty() {
         return Ok(Outcome::Skipped);
     }

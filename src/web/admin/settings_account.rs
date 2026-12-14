@@ -14,7 +14,7 @@ use super::settings::{Empty, Messages, Section, render};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::security::oauth_state::FlowPurpose;
-use crate::services::{self, ServiceError, google_accounts};
+use crate::services::{self, ServiceError, user_identities};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PeerAddr};
 
 #[derive(Deserialize)]
@@ -279,7 +279,7 @@ pub(super) async fn unlink_google(
     {
         return page;
     }
-    let to = match google_accounts::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
+    let to = match user_identities::unlink(&state.db, &current.user, jiff::Timestamp::now()).await {
         Ok(()) => "/admin/settings/account?saved=google_unlinked",
         // Nothing linked (a second click): nothing was removed, nothing to say.
         Err(ServiceError::NotFound) => "/admin/settings/account",

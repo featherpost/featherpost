@@ -433,7 +433,7 @@ async fn unlink_google(
     PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    match services::google_accounts::admin_unlink(&state.db, &current.user, id, Timestamp::now())
+    match services::user_identities::admin_unlink(&state.db, &current.user, id, Timestamp::now())
         .await
     {
         Ok(()) => Ok(done("google_unlinked")),

@@ -269,7 +269,7 @@ Copy into the PR description when a change touches authentication, sessions, upl
 Security behaviour is tested like any other behaviour ([conventions §5](conventions.md#5-testing)). Each control gets at least one test that fails if the control is removed:
 
 - host routing: admin routes are unreachable from the public and pages hosts; unknown hosts get `421` (impl.);
-- HTML posts (impl.): isolation headers on every pages response in each mode; drafts, unpublished and trashed posts and older versions not served; page preview tokens (tampered, expired, too long, cross-kind); path traversal (`..`, `%2e%2e`, `%2f`, `%5c`, `\`, NUL, invalid UTF-8, a link out); the pages host serves nothing else; the post page CSP hash equals the listener bytes; the frame never has `allow-same-origin` (`tests/html_pages.rs`, `tests/public_html_posts.rs`);
+- HTML posts (impl.): isolation headers on every pages response in each mode; drafts, unpublished and trashed posts and older versions not served; page preview tokens (tampered, expired, too long, cross-kind); path traversal (`..`, `%2e%2e`, `%2f`, `%5c`, `\`, NUL, invalid UTF-8, a link out); the pages host serves nothing else; the post page CSP hash equals the listener bytes; the frame never has `allow-same-origin` (`tests/html_post_pages.rs`, `tests/public_html_posts.rs`);
 - security headers on public and admin responses (impl.);
 - `escape` and rendering of malicious input (impl. for `escape`);
 - CSRF rejection, missing or foreign `Origin`, invalid sessions (impl.); expired sessions and preview tokens;

@@ -89,11 +89,11 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
 pub(super) async fn current_html_version(
     db: &Db,
     post: &Post,
-) -> Result<repo::html_pages::VersionRow, ServiceError> {
+) -> Result<repo::html_posts::VersionRow, ServiceError> {
     let version_id = post
         .current_html_version_id
         .ok_or_else(|| anyhow::anyhow!("HTML post {} has no current version", post.id))?;
-    Ok(repo::html_pages::find_by_id(&db.read, version_id)
+    Ok(repo::html_posts::find_by_id(&db.read, version_id)
         .await?
         .filter(|row| row.post_id == post.id)
         .ok_or_else(|| anyhow::anyhow!("HTML version {version_id} missing"))?)

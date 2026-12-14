@@ -4,7 +4,7 @@ pub mod account_links;
 pub mod audit;
 pub mod backups;
 pub mod cleanup;
-pub mod html_pages;
+pub mod html_posts;
 pub mod media;
 pub mod notifications;
 pub mod posts;

@@ -13,7 +13,6 @@ pub mod dashboard;
 pub mod digest;
 pub mod fonts;
 pub mod google;
-pub mod google_accounts;
 pub mod html_posts;
 pub(crate) mod http_client;
 pub mod image_clean;
@@ -37,6 +36,7 @@ pub mod storage;
 pub mod tags;
 pub mod themes;
 pub mod updates;
+pub mod user_identities;
 pub mod users;
 pub mod variants;
 

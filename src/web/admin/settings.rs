@@ -24,7 +24,7 @@ use super::settings_admin::{
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::security::permissions::Perm;
-use crate::services::{self, google_accounts};
+use crate::services::{self, user_identities};
 use crate::web::extract::{CsrfToken, CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -434,7 +434,7 @@ pub(super) async fn render(
         .collect();
     let may_manage_users = services::access::can(&current.user, Perm::UserManage);
     let google = if section == Section::Account {
-        let identity = google_accounts::identity_of(&state.db, current.user.id).await?;
+        let identity = user_identities::identity_of(&state.db, current.user.id).await?;
         context! {
             unavailable => super::google::unavailable(state, headers),
             email => identity.map(|i| i.email),

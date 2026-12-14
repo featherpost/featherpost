@@ -211,7 +211,7 @@ pub fn read_disk(parts: &StorageParts) -> std::io::Result<DiskUsage> {
 /// Read the disk and work out the parts, and count the orphan files: the
 /// folders are walked on a blocking thread.
 pub async fn measure(parts: &StorageParts<'_>) -> anyhow::Result<Snapshot> {
-    let trashed_html = repo::html_pages::trashed_post_ids(&parts.db.read).await?;
+    let trashed_html = repo::html_posts::trashed_post_ids(&parts.db.read).await?;
     let trashed_media = repo::media::trashed_only_paths(&parts.db.read).await?;
     let revisions = crate::services::cleanup::revisions::bytes(parts.db).await?;
 

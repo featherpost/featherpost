@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::db::Db;
 use crate::repo;
-use crate::repo::html_pages::VersionRow;
+use crate::repo::html_posts::VersionRow;
 use crate::services::posts::{self, Post};
 use crate::services::users::User;
 use crate::services::{ServiceError, staging};
@@ -130,7 +130,7 @@ pub async fn rollback(
 ) -> Result<(), ServiceError> {
     // A post `actor` may not edit is refused before its files are read.
     editable(actor, repo::posts::find(&parts.db.read, post_id).await?)?;
-    let row = repo::html_pages::find(&parts.db.read, post_id, version)
+    let row = repo::html_posts::find(&parts.db.read, post_id, version)
         .await?
         .ok_or(ServiceError::NotFound)?;
     let entry = version_dir(&parts.pages_dir, post_id, version).join(&row.entry_file);
@@ -143,14 +143,14 @@ pub async fn rollback(
 
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_html_post(&mut tx, actor, post_id).await?;
-    let row = repo::html_pages::find(&mut *tx, post_id, version)
+    let row = repo::html_posts::find(&mut *tx, post_id, version)
         .await?
         .ok_or(ServiceError::NotFound)?;
     if post.current_html_version_id == Some(row.id) {
         return Err(ServiceError::Conflict("already_current"));
     }
     let previous = match post.current_html_version_id {
-        Some(id) => repo::html_pages::find_by_id(&mut *tx, id)
+        Some(id) => repo::html_posts::find_by_id(&mut *tx, id)
             .await?
             .map(|v| v.version),
         None => None,
@@ -183,7 +183,7 @@ pub async fn versions(
         .filter(|p| p.kind == "html")
         .ok_or(ServiceError::NotFound)?;
     posts::check_visible(actor, &post)?;
-    Ok(repo::html_pages::list(&db.read, post_id)
+    Ok(repo::html_posts::list(&db.read, post_id)
         .await?
         .into_iter()
         .map(|row| HtmlVersion::from_row(row, post.current_html_version_id))
@@ -204,7 +204,7 @@ pub async fn find_version(
     else {
         return Ok(None);
     };
-    Ok(repo::html_pages::find(&db.read, post_id, version)
+    Ok(repo::html_posts::find(&db.read, post_id, version)
         .await?
         .map(|row| HtmlVersion::from_row(row, post.current_html_version_id)))
 }
@@ -223,7 +223,7 @@ pub async fn public_version(
     if post.kind != "html" || post.status != "published" || post.deleted_at.is_some() {
         return Ok(None);
     }
-    Ok(repo::html_pages::find(&db.read, post_id, version)
+    Ok(repo::html_posts::find(&db.read, post_id, version)
         .await?
         .filter(|row| post.current_html_version_id == Some(row.id))
         .map(|row| HtmlVersion::from_row(row, post.current_html_version_id)))

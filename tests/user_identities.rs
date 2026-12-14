@@ -7,7 +7,7 @@ use featherpost::repo::{user_identities as identities, users};
 use featherpost::services::ServiceError;
 use featherpost::services::auth;
 use featherpost::services::google::IdClaims;
-use featherpost::services::google_accounts as google;
+use featherpost::services::user_identities as google;
 use featherpost::services::users::User;
 use jiff::Timestamp;
 

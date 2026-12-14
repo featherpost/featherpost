@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 use tokio::sync::SemaphorePermit;
 
 use crate::repo;
-use crate::repo::html_pages::NewVersion;
+use crate::repo::html_posts::NewVersion;
 use crate::security::permissions::Perm;
 use crate::services::access;
 use crate::services::posts::{self, MAX_TITLE_CHARS, Post};
@@ -139,9 +139,9 @@ async fn add_staged(
     post_id: i64,
     staged: &Staged,
 ) -> Result<(i64, PathBuf), ServiceError> {
-    let version = repo::html_pages::next_version(&mut *tx, post_id).await?;
+    let version = repo::html_posts::next_version(&mut *tx, post_id).await?;
     let skipped = serde_json::to_string(&staged.skipped).map_err(anyhow::Error::from)?;
-    let version_id = repo::html_pages::insert(
+    let version_id = repo::html_posts::insert(
         &mut *tx,
         &NewVersion {
             post_id,

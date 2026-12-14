@@ -25,7 +25,7 @@ src/
 ├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, remote objects, packs), cleanup (cleanup runs and items), site_images, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
+├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, remote objects, packs), cleanup (cleanup runs and items), site_images, posts (+ search index), revisions, tags, themes, html_posts (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
 │                      accounts/ (Members: links.rs: link kinds, reset links 1 h, link email, 90-day link purge; invites.rs: invite links 48 h,
@@ -45,7 +45,7 @@ src/
 │                      import/ (upload.rs, review.rs, confirm.rs: the three steps; lifecycle.rs list, cancel, sweep; report.rs report types;
 │                      session.rs sessions on disk, owner, cap; entry.rs entry and kind; resolve.rs image resolution; images.rs image checks,
 │                      GPS note; analyse.rs report and draft fields; html_refs.rs report-only scan of an HTML entry page); takes `ImportParts`,
-│                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
+│                      google (endpoints, PKCE, signed state shared by sign-in and Drive), user_identities (sign in, link, unlink),
 │                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
 │                      digest (SHA-256 of files and streams), part_file (a file moved into place only when whole),
 │                      backup_error (why a backup step failed; shared by backup and remote so neither depends on the other),
