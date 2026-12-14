@@ -12,6 +12,8 @@ macro_rules! cover_json {
 
 pub mod account_links;
 pub mod audit;
+mod backup_objects;
+mod backup_snapshot;
 pub mod backups;
 pub mod cleanup;
 pub mod html_posts;
