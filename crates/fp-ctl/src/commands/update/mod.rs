@@ -17,7 +17,7 @@ use crate::error::{CtlError, Result};
 use crate::release;
 use crate::runner::Cmd;
 use crate::snapshot::{self, Snapshot};
-use crate::state::{self, RunState};
+use crate::state::{self, CtlFile, RunState};
 use crate::templates;
 use crate::types::{Channel, Proxy};
 use crate::ui::{Mode, Ui};
@@ -133,8 +133,8 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
         ui.info("dry run: nothing is changed. Would run:");
         let mut steps = vec![
             "pre-flight: free disk for a snapshot, fpostctl config check".to_string(),
-            format!("snapshot {} (reason {REASON})", data.display()),
             format!("docker pull {}", t.image),
+            format!("snapshot {} (reason {REASON})", data.display()),
             "write .env and the files shown above".to_string(),
             c.cmd(&["up", "-d"]).line(),
             format!("wait until {APP} is healthy, then /healthz on every host"),
@@ -175,15 +175,8 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     }
     ctx.ui.step_ok(step, "");
 
-    let snap = snapshot::create(&c, &ctx.dir, &data, REASON, ctx.ui)
-        .map_err(|e| CtlError::Failed(format!("the snapshot failed: {e}; nothing was updated")))?;
-    ctx.ui.info(&format!(
-        "Snapshot {} ({})",
-        snap.name,
-        human_bytes(snap.bytes)
-    ));
-
-    // Download while the old version keeps serving.
+    // Download first, while the old version keeps serving: the snapshot comes after, so the
+    // blog takes no writes it would miss while the image downloads.
     let step = ctx.ui.step_start(&format!("Pull image {}", t.image));
     let pull = Cmd {
         program: "docker".into(),
@@ -197,12 +190,19 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     if let Some(said) = said {
         ctx.ui.step_fail(step, "");
         return Err(CtlError::Failed(format!(
-            "could not pull {} ({said}); nothing was changed: {} is still running; \
-             snapshot {} was kept; it will be pruned later",
-            t.image, st.version, snap.name
+            "could not pull {} ({said}); nothing was changed: {} is still running",
+            t.image, st.version
         )));
     }
     ctx.ui.step_ok(step, "");
+
+    let snap = snapshot::create(&c, &ctx.dir, &data, REASON, ctx.ui)
+        .map_err(|e| CtlError::Failed(format!("the snapshot failed: {e}; nothing was updated")))?;
+    ctx.ui.info(&format!(
+        "Snapshot {} ({})",
+        snap.name,
+        human_bytes(snap.bytes)
+    ));
 
     // Recorded before anything changes, so `fpostctl rollback` works even if this process dies.
     // The running version stays the old one until the new one answers.
@@ -249,7 +249,7 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
                 .outro_ok(&format!("{} is running · {detail}", t.label));
             Ok(Updated(t.label))
         }
-        Err((err, logs_shown)) => Err(roll_back(
+        Err((err, Stage::Started { logs_shown })) => Err(roll_back(
             ctx,
             &c,
             &t.label,
@@ -258,7 +258,19 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
             err,
             logs_shown,
         )),
+        Err((err, Stage::NotStarted { up_ran })) => Err(put_back_config_only(
+            ctx, file, &st, &t.label, &snap, err, up_ran,
+        )),
     }
+}
+
+/// Where `switch` failed.
+enum Stage {
+    /// Before `docker compose up -d` returned success: the new version may never have run,
+    /// so the data is left alone. `up_ran`: `up -d` was tried (and failed).
+    NotStarted { up_ran: bool },
+    /// `up -d` succeeded, then a health check failed. `logs_shown`: the error holds the logs.
+    Started { logs_shown: bool },
 }
 
 /// `--check`: is there a newer release in the channel?
@@ -318,15 +330,14 @@ fn preflight(ctx: &Ctx, data: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Write the configuration, restart and wait for health. On failure: the error and whether
-/// it already holds the log lines.
+/// Write the configuration, restart and wait for health. On failure: the error and where.
 fn switch(
     ctx: &mut Ctx,
     c: &Compose,
     prep: &Prepared,
     names: &[String],
     proxy: Proxy,
-) -> std::result::Result<String, (CtlError, bool)> {
+) -> std::result::Result<String, (CtlError, Stage)> {
     let step = ctx.ui.step_start("Write configuration");
     let written = envfile::write_private(&ctx.dir.join(".env"), &prep.new_env).and_then(|()| {
         match &prep.files {
@@ -336,24 +347,81 @@ fn switch(
     });
     if let Err(err) = written {
         ctx.ui.step_fail(step, "");
-        return Err((err, false));
+        return Err((err, Stage::NotStarted { up_ran: false }));
     }
     ctx.ui.step_ok(step, "");
 
     let step = ctx.ui.step_start("Restart");
     if let Err(err) = c.up() {
         ctx.ui.step_fail(step, "");
-        return Err((err, false));
+        return Err((err, Stage::NotStarted { up_ran: true }));
     }
     ctx.ui.step_ok(step, "");
-    c.wait_healthy(APP, ctx.ui).map_err(|e| (e, true))?;
+    c.wait_healthy(APP, ctx.ui)
+        .map_err(|e| (e, Stage::Started { logs_shown: true }))?;
 
     wait_for_hosts(ctx.r, ctx.ui, names, proxy).map_err(|bad| {
         (
             CtlError::Failed(format!("health check failed: {bad}")),
-            false,
+            Stage::Started { logs_shown: false },
         )
     })
+}
+
+/// The update failed before `up -d` succeeded: put back only the configuration saved in the
+/// snapshot (the data stays as it is), apply it again if `up -d` was tried, and record the
+/// state from before the update. If that fails too, the state keeps pointing `rollback` at the
+/// snapshot.
+fn put_back_config_only(
+    ctx: &mut Ctx,
+    mut file: CtlFile,
+    before: &RunState,
+    label: &str,
+    snap: &Snapshot,
+    err: CtlError,
+    up_ran: bool,
+) -> CtlError {
+    let old = &before.version;
+    let c = Compose::new(ctx.r, &ctx.dir);
+    ctx.ui.warn(&format!("The update to {label} failed: {err}"));
+    let msg = err.to_string();
+    let reason = msg.lines().next().unwrap_or_default();
+    let step = ctx.ui.step_start("Putting back the configuration");
+    let back = snapshot::put_back_config(&snap.path.join("config"), &ctx.dir, Path::new(""))
+        .and_then(|()| if up_ran { c.up() } else { Ok(()) });
+    let back = match back {
+        Ok(()) => {
+            ctx.ui.step_ok(step, "");
+            if up_ran {
+                c.wait_healthy(APP, ctx.ui)
+            } else {
+                Ok(())
+            }
+        }
+        Err(e) => {
+            ctx.ui.step_fail(step, "");
+            Err(e)
+        }
+    };
+    if let Err(e) = back {
+        return CtlError::Failed(format!(
+            "the update to {label} failed ({reason}), and putting back the configuration of \
+             {old} failed too: {e}\nThe data was not touched by fpostctl. Run `fpostctl \
+             rollback` to put back snapshot {} (configuration and data); `fpostctl status` \
+             shows what runs.",
+            snap.name
+        ));
+    }
+    file.state = Some(before.clone());
+    let saved = match file.save(&ctx.dir) {
+        Ok(()) => String::new(),
+        Err(e) => format!(" fpostctl.toml could not record it: {e}."),
+    };
+    CtlError::Failed(format!(
+        "the update to {label} failed ({reason}). Only the configuration was put back; the \
+         data was not touched: {old} is running.{saved} Snapshot {} was kept.",
+        snap.name
+    ))
 }
 
 /// The new version failed: show why, put the snapshot back without asking, and say what the

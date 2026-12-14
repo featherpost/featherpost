@@ -242,15 +242,17 @@ fn update_happy_path_order() {
     let got = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap();
     assert_eq!(got, UpdateOutcome::Updated("0.4.3".into()));
     let labels = s.rig.labels();
-    let from = labels.iter().position(|l| *l == "tar files").unwrap();
+    let from = labels.iter().position(|l| *l == "pull").unwrap();
+    // Pull first, then the snapshot: the blog takes no writes the snapshot misses while the
+    // image downloads.
     assert_eq!(
         labels[from..],
         [
+            "pull",
             "tar files",
             "stop",
             "tar db",
             "start",
-            "pull",
             "write",
             "up",
             "health",
@@ -258,10 +260,10 @@ fn update_happy_path_order() {
         ],
         "{labels:?}"
     );
-    // The pre-flight ran before the snapshot.
+    // The pre-flight ran before the pull.
     let events = s.rig.events();
     let pos = |p: &str| events.iter().position(|e| e.contains(p)).unwrap();
-    assert!(pos("df -Pk") < pos("tar -czf"), "{events:?}");
+    assert!(pos("df -Pk") < pos("docker pull"), "{events:?}");
     assert!(
         events.contains(&"docker pull ghcr.io/featherpost/featherpost:0.4.3".to_string()),
         "{events:?}"
@@ -288,20 +290,21 @@ fn update_happy_path_order() {
 }
 
 #[test]
-fn pull_happens_before_stop() {
+fn pull_happens_before_the_snapshot() {
     let s = setup(&[HEALTHY]);
     let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
     go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap();
     let labels = s.rig.labels();
     let pull = labels.iter().position(|l| *l == "pull").unwrap();
+    let snap = labels.iter().position(|l| *l == "tar files").unwrap();
     let up = labels.iter().position(|l| *l == "up").unwrap();
-    // The snapshot started the app again before the download; nothing stops it until
+    // Nothing is stopped before the download; after the snapshot starts the app again only
     // `up` replaces the container.
-    assert_eq!(labels[pull - 1], "start", "{labels:?}");
-    assert!(pull < up, "{labels:?}");
-    assert!(!labels[pull..up].contains(&"stop"), "{labels:?}");
+    assert!(pull < snap && snap < up, "{labels:?}");
+    assert!(!labels[..pull].contains(&"stop"), "{labels:?}");
+    assert_eq!(labels[up - 1], "write", "{labels:?}");
 
-    // A failed pull changes nothing and rolls nothing back: the old version keeps running.
+    // A failed pull changes nothing, takes no snapshot and rolls nothing back.
     let s = setup(&[HEALTHY]);
     s.rig.on("docker pull ", fail("manifest unknown"));
     let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
@@ -311,20 +314,98 @@ fn pull_happens_before_stop() {
     assert!(msg.contains("manifest unknown"), "{msg}");
     assert!(msg.contains("nothing was changed"), "{msg}");
     assert!(msg.contains("0.4.2 is still running"), "{msg}");
-    assert!(
-        msg.contains(&format!(
-            "snapshot {SNAP} was kept; it will be pruned later"
-        )),
-        "{msg}"
-    );
     let labels = s.rig.labels();
     let pull = labels.iter().position(|l| *l == "pull").unwrap();
     assert_eq!(labels[pull..], ["pull"], "{labels:?}");
+    assert!(!labels.contains(&"tar files"), "{labels:?}");
+    assert!(crate::snapshot::list(&s.dir).unwrap().is_empty());
     assert_eq!(state(&s.dir).version, "0.4.2");
     assert_eq!(
         std::fs::read_to_string(s.dir.join(".env")).unwrap(),
         old_env(&s.dir)
     );
+}
+
+/// The configuration is the old one again, byte for byte, and the state is the one before
+/// the update: nothing ran on the new version.
+fn assert_config_only_put_back(s: &Setup, msg: &str) {
+    assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
+    assert!(
+        msg.contains("Only the configuration was put back; the data was not touched"),
+        "{msg}"
+    );
+    assert!(msg.contains("0.4.2 is running"), "{msg}");
+    let labels = s.rig.labels();
+    for l in ["recreate", "move aside", "unpack"] {
+        assert!(!labels.contains(&l), "{labels:?}");
+    }
+    let read = |p: &str| std::fs::read_to_string(s.dir.join(p)).unwrap();
+    assert_eq!(read(".env"), old_env(&s.dir));
+    assert_eq!(read("docker-compose.yml"), "old compose\n");
+    assert_eq!(
+        read("Caddyfile.split"),
+        "old caddy\nimport /etc/caddy/custom/*.caddy\n"
+    );
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.previous_version.as_deref(), Some("0.4.1"));
+    assert_eq!(st.last_update_snapshot, None);
+    assert_eq!(st.pending_version, None);
+}
+
+#[test]
+fn failed_up_puts_back_only_the_configuration() {
+    let s = setup(&[HEALTHY]);
+    s.rig.on(" up -d", fail("port is already allocated"));
+    s.rig.on(" up -d", ok(""));
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+    let err = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("port is already allocated"), "{msg}");
+    assert_config_only_put_back(&s, &msg);
+    // The old .env is written back, applied again and the old version waited for.
+    let labels = s.rig.labels();
+    let up = labels.iter().position(|l| *l == "up").unwrap();
+    assert_eq!(labels[up..], ["up", "write", "up", "health"], "{labels:?}");
+    assert_eq!(
+        s.rig
+            .events()
+            .iter()
+            .filter(|e| e.ends_with(" up -d"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn failed_write_puts_back_only_the_configuration() {
+    let s = setup(&[HEALTHY]);
+    // caddy.d is a file: the template for caddy.d/custom.caddy cannot be written.
+    std::fs::remove_dir_all(s.dir.join("caddy.d")).unwrap();
+    std::fs::write(s.dir.join("caddy.d"), "not a folder").unwrap();
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+    let err = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap_err();
+    assert_config_only_put_back(&s, &err.to_string());
+    assert!(!s.rig.labels().contains(&"up"), "{:?}", s.rig.labels());
+}
+
+#[test]
+fn failed_up_whose_revert_fails_keeps_the_rollback_pointer() {
+    let s = setup(&[UNHEALTHY]);
+    s.rig.on(" up -d", fail("port is already allocated"));
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+    let err = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
+    assert!(msg.contains("fpostctl rollback"), "{msg}");
+    assert!(msg.contains(SNAP), "{msg}");
+    let labels = s.rig.labels();
+    assert!(!labels.contains(&"move aside"), "{labels:?}");
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
+    assert_eq!(st.last_update_snapshot.as_deref(), Some(SNAP));
+    assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
 }
 
 #[test]

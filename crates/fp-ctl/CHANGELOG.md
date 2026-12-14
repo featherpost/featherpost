@@ -18,10 +18,11 @@ First release.
   snapshot, restore, rollback, restart). Without a deployment it offers `init`.
 - `--host <ssh target>` runs the command with `fpostctl` on that server over
   `ssh -t` and warns when the two versions differ.
-- `update` takes a snapshot, pulls the new image while the old version keeps
-  serving, then restarts. It waits up to 180 s for the container to be healthy,
+- `update` pulls the new image while the old version keeps serving, takes a
+  snapshot, then restarts. It waits up to 180 s for the container to be healthy,
   then up to 60 s for `/healthz` to answer on every host. If either fails it
-  rolls back to the snapshot on its own. `update --check` exits 10 when a newer
+  rolls back to the snapshot on its own. If it fails before the new version
+  starts, only the configuration goes back. `update --check` exits 10 when a newer
   version exists.
 - `rollback` puts back the snapshot of the last update and then waits up to
   60 s for `/healthz` on every host, as `update` does. Restoring includes the

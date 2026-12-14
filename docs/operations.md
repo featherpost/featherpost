@@ -186,8 +186,8 @@ the same work as the docker commands above. Add `--dir` if the folder is not
 | Restore a damaged database (3) | `fpostctl restore <snapshot>`, or `fpostctl restore --from drive` (or `s3`) for an off-site backup, or `fpostctl restore --file featherpost-<stamp>.zip` for a full copy |
 | Run a server command | `fpostctl run -- create-admin` |
 
-An update takes a snapshot first. The blog is down only while the database is
-copied. `fpostctl` then waits up to 180 s for the container to be healthy and
+An update pulls the new image, then takes a snapshot. The blog is down only
+while the database is copied. `fpostctl` then waits up to 180 s for the container to be healthy and
 up to 60 s for each host's `/healthz`, and rolls back by itself if either
 fails. Snapshots sit in `snapshots/` in the deployment folder; the newest 5
 are kept. They are on the same disk as the blog, so they do not replace the

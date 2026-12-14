@@ -97,15 +97,19 @@ an update.
 
 `fpostctl update` does this, in order:
 
-1. Takes a snapshot of the data and the configuration. The blog is down only
-   while the database is copied; the images and pages are copied while it runs.
-2. Pulls the new image while the old version keeps serving.
+1. Pulls the new image while the old version keeps serving.
+2. Takes a snapshot of the data and the configuration. The blog is down only
+   while the database is copied; the media, pages and themes are copied while
+   it runs.
 3. Restarts the server on the new version.
 4. Waits up to 180 s for the container to be healthy, then up to 60 s for
    `/healthz` to answer on every host.
 
 If a wait runs out, `update` rolls back to the snapshot on its own: the old
 files and the old version come back, byte for byte, configuration included.
+If the update fails before the new version starts (writing the files, or
+`docker compose up -d` itself), only the configuration goes back and the data
+is left as it is.
 It records the new version only once the server runs. `status` and
 `versions` warn when an update did not finish.
 
