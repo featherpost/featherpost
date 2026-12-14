@@ -8,6 +8,7 @@ use crate::runner::Runner;
 use crate::types::DeployMode;
 use crate::ui::Ui;
 
+pub mod config;
 pub mod service;
 pub mod status;
 
