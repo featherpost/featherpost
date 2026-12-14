@@ -1,17 +1,17 @@
 # Benchmarks
 
-Low resource use is Featherpost's main promise, so it is measured, not assumed. **Only the image variants memory check (§4.1) has been run so far**; other numbers in other documents are estimates until this page has data.
+Low resource use is Featherpost's main promise, so it is measured, not assumed. **Measured so far: the image variants memory check (§4.1) and the app alone on a developer laptop (§4.2).** The `vps-1c4g` numbers through Caddy and the Docker figures are still to be measured; other numbers in other documents are estimates until this page has them.
 
 ## 1. Targets
 
 | Metric | Target | Measured |
 |--------|--------|----------|
-| App RSS, idle, after startup | < 50 MB | 14 MiB (`dev`, Docker, empty blog; §4.1) |
-| App RSS under load (cached pages) | < 100 MB | not yet |
+| App RSS, idle, after startup | < 50 MB | 14 MiB (`dev`, Docker, empty blog; §4.1); 35 MiB with 1,000 posts (`dev`, native; §4.2) |
+| App RSS under load (cached pages) | < 100 MB | 48 MiB peak; 62 MiB right after rendering all 1,000 posts once (`dev`, native, §4.2) |
 | Full stack RSS (Docker, Caddy, app) | < 550 MB | not yet |
-| Cached public page, 1 vCPU, through Caddy with TLS | ≥ 2,000 req/s, p99 < 50 ms | not yet |
-| Uncached post page render | < 5 ms p50 | not yet |
-| Startup to healthy (no pending migrations) | < 1 s | not yet |
+| Cached public page, 1 vCPU, through Caddy with TLS | ≥ 2,000 req/s, p99 < 50 ms | not yet on `vps-1c4g`; `dev` without Caddy: 67,800 req/s, p99 1.7 ms (§4.2) |
+| Uncached post page render | < 5 ms p50 | 0.53 ms p50, 0.70 ms p99, request included (`dev`, §4.2) |
+| Startup to healthy (no pending migrations) | < 1 s | 30 ms (median of 3; 0.66 s on a cold file cache), 1,000 posts (`dev`, §4.2) |
 | Peak RSS while making the variants of a 40 MP JPEG | < 256 MiB (container limit); ≤ 200 MiB to leave room for requests | 198 to 199 MiB (`dev`, §4.1) |
 | Image size (amd64) | < 50 MB | not yet |
 
@@ -47,6 +47,10 @@ Low resource use is Featherpost's main promise, so it is measured, not assumed. 
 | 2026-12-11 | same, plus the work budget and resize-then-encode (§4.1, build E) | `dev` | Variants: 40 MP JPEG, 40 MP WebP, largest admitted RGBA PNG, JPEG with a 19 MiB upload at once (§4.1) | | | | 223 MiB (max of 15) | 40 MP RGBA PNG refused (no variants, 40 MiB); per case in §4.1 |
 | 2026-12-11 | same, budget 176 MiB so portrait photos fit (§4.1, build F) | `dev` | Variants: 40 MP JPEG portrait (Exif 6 and stored), largest admitted RGBA PNG, portrait JPEG with a 19 MiB upload at once (§4.1) | | | | 217 MiB (max of 13) | 40 MP RGBA PNG still refused |
 | 2026-12-11 | same, budget 180 MiB (`MEDIA_DECODE_BUDGET_MIB`) so 9:16 fits, and the image work slot (§4.1, builds G and G1) | `dev` | Variants: 40 MP 9:16 JPEG alone and with a 19 MiB upload at once, portrait JPEG with a 19 MiB upload at once, largest admitted RGBA PNG (§4.1) | | | | 220 MiB (max of 9) | Without the slot, 9:16 with an upload at once reached 240 MiB |
+| 2026-12-14 | 0.3.0-rc.1 (`fix/review-rest` at 682e191) | `dev` | 1: `GET /` cached (§4.2) | 67,821 | 0.94 ms | 1.65 ms | 48 MiB | native release build, no Caddy or TLS, `oha` on the same machine |
+| 2026-12-14 | same | `dev` | 2: `GET /posts/{slug}` cached, 1,000 slugs (§4.2) | 57,540 | 1.05 ms | 2.76 ms | 33 MiB | same |
+| 2026-12-14 | same | `dev` | 3: each post's first, uncached request, one at a time (§4.2) | | 0.53 ms | 0.70 ms | 62 MiB | 999 requests on one connection |
+| 2026-12-14 | same | `dev` | 4: `GET /search?q=hiệu năng`, matching all 1,000 posts (§4.2) | 1,482 | 41 ms | 73 ms | | the worst case: every post matches |
 
 ### 4.1 Image variants memory check
 
@@ -140,3 +144,18 @@ The growth, about +1.99 MB (+10.6 %), is mostly rustls, ring and the webpki root
 ## 5. Comparison (planned)
 
 Same hardware and dataset size for Ghost (official Docker image + MySQL 8) and WordPress (official image + MariaDB + a page-cache plugin), using their default production setup. Methodology and configuration files are published so others can reproduce the numbers.
+
+### 4.2 The app alone on a laptop (2026-12-14)
+
+A first look at the request path, not the design target: the app ran natively (no Docker, no Caddy, no TLS) and the load generator ran on the same machine, so the req/s figures are an upper bound for this laptop and say nothing about `vps-1c4g`.
+
+- **Machine:** Apple M1, 8 cores, 16 GB, macOS; release build of 0.3.0-rc.1 at commit 682e191 (`cargo build --release`).
+- **Data:** `cargo run --release --example bench_seed -- <DATA_DIR>`: 1,000 published posts of 3 to 60 paragraphs (about 200 to 3,600 words, a heading every five paragraphs), 1 to 3 of 50 tags each; no images or HTML posts. The database is 50 MB.
+- **Server:** `DATA_DIR=<DATA_DIR> DEPLOY_MODE=local BIND_ADDR=127.0.0.1:3990 RUST_LOG=warn fpost serve`.
+- **Startup:** from spawning `fpost serve` to the first `200` from `/healthz`, polled every 5 ms: 659, 30 and 30 ms (the first on a cold file cache).
+- **Uncached render:** each post requested once, in turn, on one keep-alive connection, right after start (so none was in the page cache): p50 0.53 ms, p90 0.58 ms, p99 0.70 ms, max 3.1 ms, the HTTP round trip included.
+- **Cached pages:** `oha -c 64`, 30 s warm-up then 60 s measured; `GET /` and `GET /posts/bai-mau-{1..1000}` (`--urls-from-file`, every slug in turn). All answers `200`.
+- **Search:** `oha -c 64`, 10 s warm-up then 60 s, a query every post matches; one such request alone takes about 6 ms.
+- **Memory:** `ps -o rss` of `fpost` every second: 35 MiB idle after start, 62 MiB right after the first render of every post (the page cache holding them), 48 MiB at most under the cached loads.
+
+Still to do for the targets: the same scenarios on `vps-1c4g` with the load generator on another machine and Caddy with TLS in front (§3), the full Docker stack's memory, and the amd64 image size from the release build.
