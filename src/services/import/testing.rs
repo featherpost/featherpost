@@ -1,6 +1,8 @@
 //! Shared by the importer's unit tests: a database with one user, the
 //! service parts on a temporary folder, and the lock for the test hooks.
 
+#![cfg(test)]
+
 use std::path::Path;
 
 use super::ImportParts;

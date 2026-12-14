@@ -1,6 +1,8 @@
 //! Shared by the account tests: accounts, sessions and audit rows in a
 //! test database.
 
+#![cfg(test)]
+
 use jiff::Timestamp;
 
 use crate::db::Db;

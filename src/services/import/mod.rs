@@ -26,7 +26,6 @@ mod report;
 mod resolve;
 mod review;
 mod session;
-#[cfg(test)]
 mod testing;
 mod upload;
 

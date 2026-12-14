@@ -9,7 +9,6 @@
 mod invites;
 mod links;
 mod members;
-#[cfg(test)]
 mod testing;
 
 use jiff::SignedDuration;
