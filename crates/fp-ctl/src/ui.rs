@@ -22,12 +22,17 @@ impl Mode {
     pub fn detect(json: bool) -> Mode {
         if json {
             Mode::Json
-        } else if std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
+        } else if std::io::stdout().is_terminal() && !no_color(std::env::var_os("NO_COLOR")) {
             Mode::Pretty
         } else {
             Mode::Plain
         }
     }
+}
+
+/// `NO_COLOR` counts only when set to a non-empty value (no-color.org).
+fn no_color(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|v| !v.is_empty())
 }
 
 /// Handle of a running step.
@@ -66,6 +71,7 @@ impl Write for Shared {
 }
 
 const NEEDS_CONFIRMATION: &str = "this needs confirmation: add --yes";
+const NEEDS_CHOICE: &str = "this needs a choice: pass it as an option";
 
 /// The output channel of a command.
 pub struct Ui {
@@ -82,7 +88,7 @@ impl Ui {
         Ui {
             mode,
             yes,
-            live: true,
+            live: std::io::stdin().is_terminal(),
             out: Box::new(std::io::stdout()),
             err: Box::new(std::io::stderr()),
         }
@@ -247,7 +253,7 @@ impl Ui {
 
     pub fn select<T: Clone>(&mut self, prompt: &str, items: &[(T, String)]) -> Result<T> {
         if !self.interactive() {
-            return Err(CtlError::Usage(NEEDS_CONFIRMATION.into()));
+            return Err(CtlError::Usage(NEEDS_CHOICE.into()));
         }
         let mut sel = cliclack::select(prompt);
         for (i, (_, label)) in items.iter().enumerate() {
@@ -360,7 +366,18 @@ mod tests {
             Err(CtlError::Usage(_))
         ));
         let items = [(1u8, "one".to_string())];
-        assert!(matches!(ui.select("Pick", &items), Err(CtlError::Usage(_))));
+        match ui.select("Pick", &items) {
+            Err(CtlError::Usage(m)) => assert_eq!(m, "this needs a choice: pass it as an option"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn empty_no_color_is_ignored() {
+        use std::ffi::OsString;
+        assert!(!no_color(None));
+        assert!(!no_color(Some(OsString::new())));
+        assert!(no_color(Some(OsString::from("1"))));
     }
 
     #[test]
