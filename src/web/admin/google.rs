@@ -362,8 +362,10 @@ async fn cancelled(cb: &Callback<'_>, purpose: &FlowPurpose) -> Result<Response,
         // The callback knows the invite's row, not its token: the invite
         // page is shown here, its button restarting the flow.
         FlowPurpose::Invite { link_id } => {
-            return super::invite::after_google(cb.state, cb.headers, cb.csrf, *link_id, None)
-                .await;
+            return super::invite_setup::after_google(
+                cb.state, cb.headers, cb.csrf, *link_id, None,
+            )
+            .await;
         }
     };
     Ok(Redirect::to(&to).into_response())
@@ -451,7 +453,7 @@ async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Re
         }
         Err(ServiceError::NotFound) => {
             cb.fail();
-            super::invite::after_google(state, cb.headers, cb.csrf, link_id, None).await
+            super::invite_setup::after_google(state, cb.headers, cb.csrf, link_id, None).await
         }
         Err(ServiceError::Conflict(code)) => {
             let key = match code {
@@ -465,7 +467,8 @@ async fn invite(cb: &Callback<'_>, claims: &IdClaims, link_id: i64) -> Result<Re
                 key,
                 google_email: &claims.email,
             };
-            super::invite::after_google(state, cb.headers, cb.csrf, link_id, Some(refusal)).await
+            super::invite_setup::after_google(state, cb.headers, cb.csrf, link_id, Some(refusal))
+                .await
         }
         Err(err) => Err(err.into()),
     }

@@ -34,6 +34,7 @@ mod google;
 mod import;
 mod import_pages;
 mod invite;
+mod invite_setup;
 mod media;
 mod media_library;
 mod more;
