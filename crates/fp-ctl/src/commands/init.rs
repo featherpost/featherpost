@@ -95,19 +95,13 @@ fn refuse_if_done(file: &CtlFile, dir: &Path) -> Result<()> {
     let Some(state) = &file.state else {
         return Ok(());
     };
-    let mode = match file.mode {
-        DeployMode::Split => "split",
-        DeployMode::Single => "single",
-    };
-    let proxy = match file.proxy {
-        Proxy::Caddy => "bundled Caddy",
-        Proxy::None => "no proxy",
-    };
     Err(CtlError::Usage(format!(
-        "{} is already set up (version {}, {mode} mode, {proxy}). Use `fpostctl config check`, \
+        "{} is already set up (version {}, {} mode, proxy {}). Use `fpostctl config check`, \
          `fpostctl update` or `fpostctl restart`; changing hosts or mode is not supported yet",
         dir.display(),
-        state.version
+        state.version,
+        file.mode.as_str(),
+        file.proxy.as_str()
     )))
 }
 
@@ -117,6 +111,7 @@ pub(crate) fn flow(
     existing: Option<CtlFile>,
     ask: &mut dyn Ask,
 ) -> Result<()> {
+    // Again here: `run` checks before the terminal test, tests enter through `flow`.
     if let Some(file) = &existing {
         refuse_if_done(file, &ctx.dir)?;
     }
@@ -265,12 +260,37 @@ fn valid_data_path(p: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// Step 1. Earlier answers are offered as defaults.
+/// The usage error for an answer that differs from the existing `.env`.
+fn agree(env: Option<&EnvFile>, key: &str, answer: &str) -> Result<()> {
+    match env.and_then(|e| e.get(key)).filter(|v| !v.is_empty()) {
+        Some(v) if v != answer => Err(CtlError::Usage(format!(
+            "the existing .env says {key}={v}; changing it is `fpostctl change-host` \
+             (not available yet). Edit .env by hand or answer the same."
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Step 1. Defaults come from an existing `.env`, then from earlier answers; the mode and
+/// the hosts must agree with that `.env`.
 fn ask_answers(
     ctx: &mut Ctx,
     ask: &mut dyn Ask,
     prev: Option<&InitAnswers>,
 ) -> Result<InitAnswers> {
+    let env = if ctx.dir.join(".env").exists() {
+        Some(super::read_env(&ctx.dir)?)
+    } else {
+        None
+    };
+    let env = env.as_ref();
+    let default = |key: &str, old: Option<&str>| {
+        env.and_then(|e| e.get(key))
+            .filter(|v| !v.is_empty())
+            .or_else(|| old.map(str::to_string))
+    };
+    let default_data = std::path::absolute(&ctx.dir)?.join("data");
+    let default_data = default_data.display().to_string();
     let ui = &mut *ctx.ui;
     let mode = match ask.choose(
         ui,
@@ -283,29 +303,35 @@ fn ask_answers(
         0 => DeployMode::Split,
         _ => DeployMode::Single,
     };
+    agree(env, "DEPLOY_MODE", mode.as_str())?;
     let public = ask.text(
         ui,
         "Public host name (the blog)",
-        prev.map(|p| p.public_host.as_str()),
+        default("PUBLIC_HOST", prev.map(|p| p.public_host.as_str())).as_deref(),
         valid_host,
     )?;
+    agree(env, "PUBLIC_HOST", &public)?;
     let (mut admin, mut pages) = (None, None);
     if mode == DeployMode::Split {
         let mut taken = vec![public.clone()];
-        for (prompt, old, slot) in [
+        for (prompt, key, old, slot) in [
             (
                 "Admin host name",
+                "ADMIN_HOST",
                 prev.and_then(|p| p.admin_host.as_deref()),
                 &mut admin,
             ),
             (
                 "HTML pages host name",
+                "PAGES_HOST",
                 prev.and_then(|p| p.pages_host.as_deref()),
                 &mut pages,
             ),
         ] {
+            let old = default(key, old);
             let host = loop {
-                let h = ask.text(ui, prompt, old, valid_host)?;
+                let h = ask.text(ui, prompt, old.as_deref(), valid_host)?;
+                agree(env, key, &h)?;
                 if taken.contains(&h) {
                     ui.warn(&format!("{h} is already used: each host name must differ"));
                 } else {
@@ -331,17 +357,19 @@ fn ask_answers(
         Proxy::Caddy => Some(ask.text(
             ui,
             "Email for Let's Encrypt notices (ACME_EMAIL)",
-            prev.and_then(|p| p.acme_email.as_deref()),
+            default("ACME_EMAIL", prev.and_then(|p| p.acme_email.as_deref())).as_deref(),
             valid_email,
         )?),
         Proxy::None => None,
     };
-    let default_data = std::path::absolute(&ctx.dir)?.join("data");
-    let default_data = default_data.display().to_string();
+    let data_default = default(
+        "DATA_PATH",
+        Some(prev.map_or(default_data.as_str(), |p| p.data_path.as_str())),
+    );
     let data_path = ask.text(
         ui,
         "Data folder (DATA_PATH)",
-        Some(prev.map_or(default_data.as_str(), |p| p.data_path.as_str())),
+        data_default.as_deref(),
         valid_data_path,
     )?;
     Ok(InitAnswers {
@@ -370,6 +398,17 @@ fn checks(ctx: &mut Ctx, answers: &InitAnswers) -> Result<()> {
     if let Err(err) = Compose::new(ctx.r, &ctx.dir).check_available() {
         ctx.ui.step_fail(step, "");
         return Err(err);
+    }
+    let info = ctx
+        .r
+        .run(&cmd("docker", &["info", "--format", "{{.ServerVersion}}"]));
+    if !matches!(info, Ok(ref o) if o.code == 0) {
+        ctx.ui.step_fail(step, "");
+        return Err(CtlError::Failed(
+            "Docker is installed but this user cannot use it: add yourself to the docker group \
+             (sudo usermod -aG docker $USER), then log in again"
+                .into(),
+        ));
     }
     ctx.ui.step_ok(step, "");
     if answers.proxy == Proxy::None {
@@ -492,16 +531,9 @@ fn pick_version(ctx: &mut Ctx) -> Result<(String, Channel)> {
 }
 
 /// The `.env` values the answers give.
-fn answer_values(a: &InitAnswers, fresh: bool) -> Vec<(&'static str, String)> {
+fn answer_values(a: &InitAnswers) -> Vec<(&'static str, String)> {
     let mut v = vec![
-        (
-            "DEPLOY_MODE",
-            match a.mode {
-                DeployMode::Split => "split",
-                DeployMode::Single => "single",
-            }
-            .to_string(),
-        ),
+        ("DEPLOY_MODE", a.mode.as_str().to_string()),
         ("PUBLIC_HOST", a.public_host.clone()),
     ];
     match a.mode {
@@ -509,20 +541,15 @@ fn answer_values(a: &InitAnswers, fresh: bool) -> Vec<(&'static str, String)> {
             v.push(("ADMIN_HOST", a.admin_host.clone().unwrap_or_default()));
             v.push(("PAGES_HOST", a.pages_host.clone().unwrap_or_default()));
         }
-        // The example's sample hosts would mean nothing in single mode.
-        DeployMode::Single if fresh => {
+        // Blank, so the example's sample hosts are not merged in: they mean nothing here.
+        DeployMode::Single => {
             v.push(("ADMIN_HOST", String::new()));
             v.push(("PAGES_HOST", String::new()));
         }
-        DeployMode::Single => {}
     }
     if a.proxy == Proxy::Caddy {
         v.push(("ACME_EMAIL", a.acme_email.clone().unwrap_or_default()));
-        let name = match a.mode {
-            DeployMode::Split => "./Caddyfile.split",
-            DeployMode::Single => "./Caddyfile.single",
-        };
-        v.push(("CADDYFILE", name.to_string()));
+        v.push(("CADDYFILE", format!("./Caddyfile.{}", a.mode.as_str())));
     }
     v.push(("DATA_PATH", a.data_path.clone()));
     v
@@ -550,10 +577,10 @@ fn write_files(ctx: &mut Ctx, a: &InitAnswers, version: &str, tag: &str) -> Resu
         super::read_env(&ctx.dir)?
     };
     let mut kept = Vec::new();
-    for (key, value) in answer_values(a, fresh) {
+    for (key, value) in answer_values(a) {
         match env.get(key).filter(|v| !v.is_empty()) {
             Some(old) if !fresh => {
-                if old != value {
+                if old != value && !value.is_empty() {
                     kept.push(format!("{key} kept as `{old}` (from the existing .env)"));
                 }
             }
@@ -598,7 +625,9 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
 
 /// Step 5: create the data folder owned by the app's user; existing data is used as is.
 fn data_folder(ctx: &mut Ctx, env: &EnvFile) -> Result<()> {
-    let data = data_path(env, &ctx.dir);
+    let data = std::path::absolute(data_path(env, &ctx.dir))?;
+    let shown = data.display().to_string();
+    valid_data_path(&shown).map_err(|e| CtlError::Usage(format!("DATA_PATH {shown}: {e}")))?;
     let has_content = data
         .read_dir()
         .map(|mut d| d.next().is_some())
@@ -628,7 +657,9 @@ fn data_folder(ctx: &mut Ctx, env: &EnvFile) -> Result<()> {
             HELPER_IMAGE,
             "sh",
             "-c",
-            &format!("mkdir -p /p/{name} && chown {APP_OWNER} /p/{name}"),
+            &format!("mkdir -p \"/p/$1\" && chown {APP_OWNER} \"/p/$1\""),
+            "_",
+            &name,
         ],
     );
     let out = ctx.r.run(&c)?;
@@ -833,6 +864,7 @@ mod tests {
             "docker compose version",
             ok("Docker Compose version v2.30.0"),
         );
+        r.on("docker info", ok("27.3.1\n"));
         for h in ["blog.example", "admin.example", "pages.example"] {
             r.on_resolve(h, vec![HERE.parse().unwrap()]);
         }
@@ -965,9 +997,10 @@ mod tests {
         let p = format!("docker compose --project-directory {}", dir.display());
         let data = dir.join("data");
         assert!(calls.contains(&format!(
-            "docker run --rm -v {}:/p alpine:3 sh -c mkdir -p /p/data && chown 65532:65532 /p/data",
+            "docker run --rm -v {}:/p alpine:3 sh -c mkdir -p \"/p/$1\" && chown 65532:65532 \"/p/$1\" _ data",
             dir.display()
-        )));
+        )), "{calls:#?}");
+        assert!(calls.contains(&"docker info --format {{.ServerVersion}}".to_string()));
         assert!(!data.exists() || data.read_dir().unwrap().next().is_none());
         let up = calls.iter().position(|c| *c == format!("{p} up -d"));
         let pull = calls
@@ -1104,8 +1137,17 @@ mod tests {
             res.unwrap();
 
             // The saved answers are offered as defaults.
-            let public = s.asked.iter().find(|(p, _)| p.contains("Public host"));
-            assert_eq!(public.unwrap().1.as_deref(), Some("blog.example"));
+            // Defaults come from .env first, then from the saved answers.
+            let default = |w: &str| {
+                s.asked
+                    .iter()
+                    .find(|(p, _)| p.contains(w))
+                    .unwrap()
+                    .1
+                    .clone()
+            };
+            assert_eq!(default("Public host").as_deref(), Some("old.example"));
+            assert_eq!(default("Admin host").as_deref(), Some("admin.example"));
             let env = env_of(&dir);
             assert_eq!(
                 env.get("SESSION_SECRET").as_deref(),
@@ -1115,7 +1157,6 @@ mod tests {
             assert_eq!(env.get("MY_OWN").as_deref(), Some("keep me"));
             assert_eq!(env.get("ADMIN_HOST").as_deref(), Some("admin.example"));
             assert_eq!(env.get("FEATHERPOST_VERSION").as_deref(), Some("0.4.2"));
-            assert!(cap.out().contains("PUBLIC_HOST"), "{}", cap.out());
             assert!(!cap.out().contains("existing-secret"));
             assert_eq!(
                 std::fs::read_to_string(dir.join("data/featherpost.db")).unwrap(),
@@ -1254,6 +1295,107 @@ mod tests {
         let out = cap.out();
         assert!(out.contains("Nginx example"), "{out}");
         assert_eq!(CtlFile::load(&dir).unwrap().unwrap().proxy, Proxy::None);
+    }
+
+    #[test]
+    fn init_start_over_cannot_change_mode_or_hosts() {
+        let cases: [(&[&'static str], &str); 2] = [
+            (&["Start over", "Single"], "DEPLOY_MODE=split"),
+            (
+                &["Start over", "Split", "new.example"],
+                "PUBLIC_HOST=blog.example",
+            ),
+        ];
+        for (answers, said) in cases {
+            let (_t, dir) = tempdir();
+            stopped_at(&dir, 5);
+            let toml = std::fs::read_to_string(dir.join("fpostctl.toml")).unwrap();
+            let env = "DEPLOY_MODE=split\nPUBLIC_HOST=blog.example\nSESSION_SECRET=s\n";
+            std::fs::write(dir.join(".env"), env).unwrap();
+            let r = machine(&dir, &["v0.4.2"]);
+            let mut s = script(answers);
+            let (res, _cap) = go(&dir, &r, false, &mut s);
+            match res {
+                Err(CtlError::Usage(m)) => {
+                    assert!(m.contains(&format!("the existing .env says {said}")), "{m}");
+                    assert!(m.contains("change-host"), "{m}");
+                }
+                other => panic!("unexpected: {other:?}"),
+            }
+            assert!(r.calls().is_empty(), "{:?}", r.calls());
+            assert_eq!(std::fs::read_to_string(dir.join(".env")).unwrap(), env);
+            assert_eq!(
+                std::fs::read_to_string(dir.join("fpostctl.toml")).unwrap(),
+                toml
+            );
+        }
+    }
+
+    #[test]
+    fn init_docker_without_daemon_access_fails() {
+        let (_t, dir) = tempdir();
+        let r = FakeRunner::new();
+        r.on(
+            "docker compose version",
+            ok("Docker Compose version v2.30.0"),
+        );
+        r.on(
+            "docker info",
+            Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "permission denied while trying to connect to the Docker daemon".into(),
+            },
+        );
+        let mut s = script(SPLIT_CADDY);
+        let (res, _cap) = go(&dir, &r, false, &mut s);
+        match res {
+            Err(CtlError::Failed(m)) => {
+                assert!(m.contains("this user cannot use it"), "{m}");
+                assert!(m.contains("sudo usermod -aG docker $USER"), "{m}");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(!dir.join(".env").exists());
+    }
+
+    #[test]
+    fn init_rejects_unsafe_data_path_from_env() {
+        let (_t, dir) = tempdir();
+        stopped_at(&dir, 4);
+        std::fs::write(
+            dir.join(".env"),
+            "DEPLOY_MODE=split\nPUBLIC_HOST=blog.example\nFEATHERPOST_VERSION=0.4.1\n\
+             DATA_PATH='/srv/my data;reboot'\n",
+        )
+        .unwrap();
+        let r = machine(&dir, &["v0.4.2"]);
+        let mut s = script(&["Continue"]);
+        let (res, _cap) = go(&dir, &r, false, &mut s);
+        match res {
+            Err(CtlError::Usage(m)) => assert!(m.contains("DATA_PATH"), "{m}"),
+            other => panic!("unexpected: {other:?}"),
+        }
+        assert!(!r.calls().iter().any(|c| c.starts_with("docker run")));
+        assert_eq!(CtlFile::load(&dir).unwrap().unwrap().init_step, Some(4));
+    }
+
+    #[test]
+    fn init_single_mode_keeps_sample_hosts_out_of_existing_env() {
+        let (_t, dir) = tempdir();
+        std::fs::write(
+            dir.join(".env"),
+            "DEPLOY_MODE=single\nPUBLIC_HOST=blog.example\n",
+        )
+        .unwrap();
+        let r = machine(&dir, &["v0.4.2"]);
+        let mut s = script(&["Single", "", "None", ""]);
+        let (res, _cap) = go(&dir, &r, false, &mut s);
+        res.unwrap();
+        let env = env_of(&dir);
+        assert_eq!(env.get("ADMIN_HOST").as_deref(), Some(""));
+        assert_eq!(env.get("PAGES_HOST").as_deref(), Some(""));
+        assert_eq!(env.get("PUBLIC_HOST").as_deref(), Some("blog.example"));
     }
 
     #[test]
