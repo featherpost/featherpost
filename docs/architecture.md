@@ -32,16 +32,21 @@ src/
 │                      accept with a password or Google; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
 │                      posts/ (edit.rs drafts and revisions, fields.rs revision and field checks, preview.rs, lifecycle.rs, listing.rs admin
 │                      list and paging, public.rs public read side, checks.rs permissions and audit), tags, slugs, search (FTS5 query building),
-│                      themes (install through `fp_theme::check::check_zip`, list, activate, delete, options, preview, startup load, catalog keys for the library's error codes; takes `ThemeParts`, not `AppState`),
+│                      themes/ (takes `ThemeParts`, not `AppState`; keys.rs theme keys and version order; install.rs install through
+│                      `fp_theme::check::check_zip`, delete; listing.rs installed themes, screenshots; load.rs activate, preview, startup load;
+│                      options.rs saved options, catalog keys for the library's error codes),
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
 │                      rollback, display mode, edit.rs details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
-│                      media (image checks, content-addressed store with metadata removal, references, purge cleanup under the write lock),
+│                      media/ (check.rs image checks; store.rs content-addressed store with metadata removal and the row; refs.rs post references;
+│                      files.rs purge cleanup under the write lock; jobs.rs the media job's view of the table),
 │                      image_clean/ (byte-level metadata removal: jpeg.rs, png.rs, webp.rs, gif.rs, exif.rs orientation kept),
-│                      variants (WebP variants under the decode budget),
+│                      variants/ (WebP variants under the decode budget: decode.rs header checks, decoding, turning upright; make.rs the variants;
+│                      shrink.rs recompressing an original; tests.rs),
 │                      media_html (adds width, height, srcset and sizes to a text post's images at page build),
-│                      library (the images library: list, filters, upload, alt text, delete when unused; takes `LibraryParts`),
+│                      library/ (the images library, takes `LibraryParts`: listing.rs list, filters, use in posts; manage.rs alt text, delete when
+│                      unused; upload.rs upload),
 │                      import/ (upload.rs, review.rs, confirm.rs: the three steps; lifecycle.rs list, cancel, sweep; report.rs report types;
 │                      session.rs sessions on disk, owner, cap; entry.rs entry and kind; resolve.rs image resolution; images.rs image checks,
 │                      GPS note; analyse.rs report and draft fields; html_refs.rs report-only scan of an HTML entry page); takes `ImportParts`,
@@ -49,15 +54,19 @@ src/
 │                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
 │                      digest (SHA-256 of files and streams), part_file (a file moved into place only when whole),
 │                      backup_error (why a backup step failed; shared by backup and remote so neither depends on the other),
-│                      notifications (the admin notice centre, deliveries), alerts (Settings › Alerts), senders (SMTP and Telegram),
-│                      storage (disk level and what the blog's files take), updates (the optional release check), fonts, dashboard,
+│                      notifications/ (the admin notice centre: settings.rs Settings › Alerts channels; raise.rs; text.rs text, links, outgoing
+│                      messages; listing.rs the page and read state; delivery.rs sending with retries), alerts (Settings › Alerts), senders (SMTP and Telegram),
+│                      storage/ (disk.rs disk level; snapshot.rs the stored snapshot; measure.rs what the blog's files take; alert.rs the disk alert
+│                      rule and the upload gate), updates (the optional release check), fonts, dashboard,
 │                      backup/ (mod.rs: shared keys and parts, re-exports; error, settings (Settings › Backup), destinations, due,
-│                      history, status; run, work (the turn, working folder, sealing, packs and disk room every run shares),
+│                      history, status; run (the turn and the run row) with run_steps (chain, skip test, snapshot, packs, upload) and run_finish
+│                      (manifest, success bookkeeping, retention), work (the turn, working folder, sealing, packs and disk room every run shares),
 │                      schedule, pack, crypt, manifest, retention, check; restore with restore_fetch, restore_data (data folder
 │                      lock, moving aside) and restore_state; export with export_zip; connect (Drive, also from the terminal); alerts),
 │                      remote/ (the backup destinations: the `Remote` trait and retry, archive, s3 with sigv4, drive (client) with
 │                      drive_connect (OAuth, `drive.json`) and drive_api (shared HTTP side), stub and test_support for tests),
-│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans, largest, recompress, vacuum;
+│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans (+ orphans_walk), largest, recompress
+│                      (+ recompress_run), vacuum;
 │                      tool.rs, preview.rs, run.rs and failure.rs drive them)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
 │                      oauth_state.rs (signed OAuth state cookies: Drive connect, Google sign-in flow, invite setup and retry),
