@@ -42,7 +42,7 @@ async fn upload(router: axum::Router, cookie: String, bytes: Vec<u8>) -> StatusC
         .method(Method::POST)
         .uri("/api/v1/media")
         .header(header::HOST, HOST)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::COOKIE, cookie)
         .header("x-csrf-token", CSRF)
         .header(

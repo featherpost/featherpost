@@ -43,6 +43,20 @@ pub trait Senders: Send + Sync {
         subject: &'a str,
         body: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
+    /// [`Senders::send_email`] with a fixed `Message-ID` (`local@domain`,
+    /// without the angle brackets): a message sent twice (a retry after a
+    /// send whose result was lost) is then one message for mail clients
+    /// that merge copies. A sender that cannot set it sends as usual.
+    fn send_email_with_id<'a>(
+        &'a self,
+        to: &'a [String],
+        subject: &'a str,
+        body: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        let _ = message_id; // Only the real sender sets it.
+        self.send_email(to, subject, body)
+    }
     /// One plain-text message to a chat, in a topic when `thread` is set.
     fn send_telegram<'a>(
         &'a self,
@@ -111,16 +125,10 @@ impl RealSenders {
             secrets.push(token.clone());
             secrets.push(token.replace(':', "%3A"));
         }
-        // ring, the provider lettre uses too; the roots are webpki's. ring
-        // has no post-quantum key exchange (hence the deprecation); the
-        // alternative, aws-lc-rs, needs a C build and a larger binary.
-        #[allow(deprecated)]
-        let provider = rustls::crypto::ring::default_provider();
-        let tls = ureq::tls::TlsConfig::builder()
-            .unversioned_rustls_crypto_provider(std::sync::Arc::new(provider))
-            .build();
+        // The shared TLS setup; one overall limit per send instead of the
+        // shared agent's idle limits.
         let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
+            .tls_config(crate::services::http_client::tls())
             .timeout_global(Some(SEND_TIMEOUT))
             .http_status_as_error(false)
             .user_agent(concat!("featherpost/", env!("CARGO_PKG_VERSION")))
@@ -174,6 +182,42 @@ impl Senders for RealSenders {
         subject: &'a str,
         body: &'a str,
     ) -> BoxFuture<'a, Result<(), String>> {
+        self.email_message(to, subject, body, None)
+    }
+
+    fn send_email_with_id<'a>(
+        &'a self,
+        to: &'a [String],
+        subject: &'a str,
+        body: &'a str,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        self.email_message(to, subject, body, Some(message_id))
+    }
+
+    fn send_telegram<'a>(
+        &'a self,
+        chat: &'a str,
+        thread: Option<&'a str>,
+        text: &'a str,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        self.telegram_message(chat, thread, text)
+    }
+
+    fn latest_release(&self) -> BoxFuture<'_, Result<Release, String>> {
+        self.release()
+    }
+}
+
+impl RealSenders {
+    /// Build and send one plain-text email, with `message_id` when given.
+    fn email_message<'a>(
+        &'a self,
+        to: &'a [String],
+        subject: &'a str,
+        body: &'a str,
+        message_id: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move {
             let Some(email) = &self.email else {
                 return Err("email is not configured (SMTP_URL, SMTP_FROM)".to_string());
@@ -182,6 +226,9 @@ impl Senders for RealSenders {
                 .from(email.from.clone())
                 .subject(subject)
                 .header(ContentType::TEXT_PLAIN);
+            if let Some(id) = message_id {
+                message = message.message_id(Some(format!("<{id}>")));
+            }
             for address in to {
                 let mailbox: Mailbox = address
                     .parse()
@@ -199,7 +246,8 @@ impl Senders for RealSenders {
         })
     }
 
-    fn send_telegram<'a>(
+    /// Send one Telegram message.
+    fn telegram_message<'a>(
         &'a self,
         chat: &'a str,
         thread: Option<&'a str>,
@@ -227,7 +275,8 @@ impl Senders for RealSenders {
         })
     }
 
-    fn latest_release(&self) -> BoxFuture<'_, Result<Release, String>> {
+    /// Ask GitHub for the latest release.
+    fn release(&self) -> BoxFuture<'_, Result<Release, String>> {
         Box::pin(async move {
             let agent = self.agent.clone();
             let call = tokio::task::spawn_blocking(move || release_get(&agent));

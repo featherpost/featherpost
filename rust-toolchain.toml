@@ -1,5 +1,6 @@
 # Pin the toolchain so local builds, CI and the Docker image use the same compiler.
-# Bump together with `rust-version` in Cargo.toml and the `rust:` tag in the Dockerfile.
+# Bump together with `rust-version` in Cargo.toml, the `rust:` tag in the Dockerfile
+# and `toolchain:` in .github/workflows/ci.yml; tests/toolchain.rs checks they agree.
 [toolchain]
 channel = "1.100"
 components = ["rustfmt", "clippy"]

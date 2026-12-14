@@ -89,7 +89,7 @@ async fn api_without_session_is_401_json() {
 async fn api_requires_csrf_header() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
-    let origin = format!("http://{HOST}");
+    let origin = format!("https://{HOST}");
     for token in [None, Some("wrong")] {
         let mut headers: Vec<(&str, &[u8])> =
             vec![("cookie", cookie.as_bytes()), ("origin", origin.as_bytes())];

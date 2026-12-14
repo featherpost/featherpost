@@ -221,7 +221,7 @@ async fn trash_and_restore_from_list() {
 
     // The Referer under /admin/posts is kept, with its query.
     let other = draft(&app, &user, "Bài khác").await;
-    let referer = b"http://localhost/admin/posts?status=draft&page=2";
+    let referer = b"https://localhost/admin/posts?status=draft&page=2";
     let reply = act(
         &app,
         &cookie,
@@ -282,7 +282,7 @@ async fn undo_returns_to_the_list_it_came_from() {
         &app,
         &cookie,
         &format!("/admin/posts/{id}/restore"),
-        &[("referer", b"http://localhost/admin/posts?status=trash")],
+        &[("referer", b"https://localhost/admin/posts?status=trash")],
     )
     .await;
     assert_eq!(
@@ -462,7 +462,7 @@ async fn trash_from_editor_returns_to_list_with_undo() {
     let cookie = signed_in(&app).await;
     let user = author(&app).await;
     let id = draft(&app, &user, "Bài trong trình soạn").await;
-    let referer = format!("http://{HOST}/admin/posts/{id}/edit");
+    let referer = format!("https://{HOST}/admin/posts/{id}/edit");
     let reply = act(
         &app,
         &cookie,
@@ -508,7 +508,7 @@ async fn list_clamps_page_past_the_end() {
         &app,
         &cookie,
         &format!("/admin/posts/{on_last}/trash"),
-        &[("referer", b"http://localhost/admin/posts?page=2")],
+        &[("referer", b"https://localhost/admin/posts?page=2")],
     )
     .await;
     let location = reply.1["location"].clone();

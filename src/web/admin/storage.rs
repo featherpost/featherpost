@@ -1,9 +1,12 @@
 //! `/admin/storage`: the disk, what the blog's files take, the cleanup
 //! tools with their previews, and the progress of a run.
+//!
+//! This file holds the routes, the Storage page and its JSON; the preview
+//! and confirm of a cleanup tool are in `storage_tools.rs`.
 
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Json, Redirect, Response};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use minijinja::{Value, context};
@@ -12,12 +15,12 @@ use serde::Deserialize;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n;
-use crate::services::ServiceError;
-use crate::services::cleanup::{self, Item, Preview, RunView, Tool};
+use crate::services::cleanup::{self, RunView, Tool};
 use crate::services::notifications;
 use crate::services::storage::{self, Level, Snapshot};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::extract::{CsrfToken, CurrentUser};
 
+use super::storage_tools::{confirm, tool_page};
 use super::{Page, locale_for, render_page};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -27,11 +30,6 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/storage/backups", get(backups))
         .route("/admin/storage/{tool}", get(tool_page).post(confirm))
 }
-
-/// The body limit of a confirm: room for [`cleanup::PREVIEW_MAX`] keys
-/// (`item=<key>` each, paths included) and one more, so 5,001 keys are
-/// refused by count rather than by size.
-const CONFIRM_LIMIT: usize = 1024 * 1024;
 
 /// The width of the parts bar's SVG coordinates.
 const BAR_WIDTH: u64 = 1000;
@@ -122,9 +120,12 @@ struct HistoryQuery {
 
 /// The "Back up now" answer for the template.
 fn notice_context(locale: i18n::Locale, notice: Option<&str>) -> Value {
-    super::backup::message(locale, None, notice).map_or(Value::from(()), |(is_error, text)| {
-        context! { is_error => is_error, text => text }
-    })
+    super::backup_status::message(locale, None, notice).map_or(
+        Value::from(()),
+        |(is_error, text)| {
+            context! { is_error => is_error, text => text }
+        },
+    )
 }
 
 /// `GET /admin/storage`.
@@ -137,7 +138,7 @@ async fn show(
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
     // The rest of the page still shows when the backup status cannot be read.
-    let backup = match super::backup::card_context(&state, locale).await {
+    let backup = match super::backup_status::card_context(&state, locale).await {
         Ok(card) => card,
         Err(err) => {
             tracing::warn!(?err, "cannot read the backup status");
@@ -146,9 +147,7 @@ async fn show(
     };
     let parts = state.storage_parts();
     let snap = storage::cached(&parts).await;
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+    let run = cleanup::current(&state.db).await.map_err(AppError::from)?;
     let mut tools = Vec::new();
     for tool in Tool::BUILT {
         let frees = if tool.view_only() {
@@ -157,7 +156,7 @@ async fn show(
             Some(
                 cleanup::estimate(&state, tool)
                     .await
-                    .map_err(AppError::Internal)?,
+                    .map_err(AppError::from)?,
             )
         };
         tools.push(context! {
@@ -169,7 +168,7 @@ async fn show(
     }
     let alerts = notifications::alert_settings(&state.db)
         .await
-        .map_err(AppError::Internal)?;
+        .map_err(AppError::from)?;
     let page = Page {
         template: "storage.html",
         active: "storage",
@@ -203,7 +202,7 @@ async fn backups(
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
     let locale = locale_for(&headers, Some(&current));
-    let history = super::backup::history_context(
+    let history = super::backup_history::history_context(
         &state,
         &current,
         locale,
@@ -232,9 +231,7 @@ async fn run_json(
     Extension(current): Extension<CurrentUser>,
     headers: HeaderMap,
 ) -> Result<Response, AppError> {
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
+    let run = cleanup::current(&state.db).await.map_err(AppError::from)?;
     let locale = locale_for(&headers, Some(&current));
     let body = match run {
         None => serde_json::Value::Null,
@@ -246,161 +243,6 @@ async fn run_json(
         }
     };
     Ok(Json(body).into_response())
-}
-
-/// `GET /admin/storage/{tool}`: the preview of a built tool.
-async fn tool_page(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    PathParams(slug): PathParams<String>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-) -> Result<Response, AppError> {
-    let tool = built_tool(&slug)?;
-    render_tool(
-        &state,
-        &headers,
-        &current,
-        &csrf,
-        tool,
-        None,
-        StatusCode::OK,
-    )
-    .await
-}
-
-/// The built tool named `slug`, else 404.
-fn built_tool(slug: &str) -> Result<Tool, AppError> {
-    Tool::from_slug(slug)
-        .filter(|t| t.is_built())
-        .ok_or(AppError::NotFound)
-}
-
-/// `POST /admin/storage/{tool}`: start a run on the ticked items (repeated
-/// `item` fields), then back to the Storage page, which shows its progress.
-async fn confirm(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    PathParams(slug): PathParams<String>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(fields): CsrfForm<Vec<(String, String)>, CONFIRM_LIMIT>,
-) -> Result<Response, AppError> {
-    let tool = built_tool(&slug)?;
-    if tool.view_only() {
-        return Err(AppError::NotFound);
-    }
-    let keys: Vec<String> = fields
-        .into_iter()
-        .filter(|(name, _)| name == "item")
-        .map(|(_, value)| value)
-        .collect();
-    let message = match cleanup::start(&state, &current.user, tool, keys).await {
-        Ok(_) => return Ok(Redirect::to("/admin/storage").into_response()),
-        Err(ServiceError::Conflict(_)) => ("storage.busy", StatusCode::CONFLICT),
-        Err(ServiceError::BackupRunning) => ("storage.backup_running", StatusCode::CONFLICT),
-        Err(ServiceError::InvalidInput(key)) => (key, StatusCode::UNPROCESSABLE_ENTITY),
-        Err(ServiceError::Refused { key, .. }) => (key, StatusCode::UNPROCESSABLE_ENTITY),
-        Err(err) => return Err(err.into()),
-    };
-    render_tool(
-        &state,
-        &headers,
-        &current,
-        &csrf,
-        tool,
-        Some(message.0),
-        message.1,
-    )
-    .await
-}
-
-/// An item for the template.
-fn item_context(item: &Item) -> Value {
-    let used_by: Vec<Value> = item
-        .used_by
-        .iter()
-        .map(|post| {
-            let edit_url = if post.kind == "html" {
-                format!("/admin/posts/{}/html", post.id)
-            } else {
-                format!("/admin/posts/{}/edit", post.id)
-            };
-            // Built from a number: nothing to escape (minijinja would
-            // escape its `/`).
-            context! { title => &post.title, edit_url => Value::from_safe_string(edit_url) }
-        })
-        .collect();
-    context! {
-        key => &item.key,
-        label => &item.label,
-        bytes => item.bytes,
-        ticked => item.ticked,
-        tickable => item.tickable,
-        note => &item.note,
-        count => item.count,
-        used_by => used_by,
-        // A media URL of a stored path, as the images library shows it.
-        thumb => item.thumb.clone().map(Value::from_safe_string),
-        when => &item.when,
-        resize => item.resize.map(|r| context! {
-            w => r.w,
-            h => r.h,
-            to_w => r.to_w,
-            size => r.size,
-            after => r.after,
-        }),
-    }
-}
-
-/// The preview page of `tool`, with `message` (a catalog key) when a
-/// confirm was refused.
-async fn render_tool(
-    state: &AppState,
-    headers: &HeaderMap,
-    current: &CurrentUser,
-    csrf: &CsrfToken,
-    tool: Tool,
-    message: Option<&str>,
-    status: StatusCode,
-) -> Result<Response, AppError> {
-    let preview: Preview = cleanup::preview(state, &current.user, tool).await?;
-    let run = cleanup::current(&state.db)
-        .await
-        .map_err(AppError::Internal)?;
-    let running = run.as_ref().is_some_and(|r| r.status == "running");
-    let items: Vec<Value> = preview.items.iter().map(item_context).collect();
-    // What the confirm acts on as the page opens: the ticked items, and a
-    // tool's whole (Compact the database).
-    let whole = tool.acts_on_whole();
-    let count = preview
-        .items
-        .iter()
-        .filter(|i| i.ticked || (whole && !i.tickable))
-        .count();
-    let page = Page {
-        template: "storage_tool.html",
-        active: "storage",
-        user: Some(current),
-        csrf: Some(&csrf.value),
-        extra: context! {
-            tab_active => "more",
-            slug => tool.slug(),
-            code => tool.code(),
-            view_only => tool.view_only(),
-            whole => whole,
-            items => items,
-            count => count,
-            more => preview.more,
-            total_bytes => preview.total_bytes,
-            current_bytes => preview.current_bytes,
-            refused => preview.refused,
-            running => running,
-            message => message,
-        },
-    };
-    let html = render_page(state, headers, page).await?;
-    Ok(csrf.attach((status, html).into_response()))
 }
 
 #[cfg(test)]

@@ -24,11 +24,12 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 ## 3. Health
 
 ### `GET /healthz` (impl.)
-Checks that the database answers.
+Checks that the database answers and that the data disk takes a write (a 2-byte file in `DATA_DIR/tmp/`, removed at once), so a full or read-only disk shows as unhealthy. The version is given on the admin host (and the one host of `single` and `local` mode) only.
 
 ```json
 200 {"status": "ok", "version": "0.3.0"}
-503 {"status": "error", "version": "0.3.0"}
+503 {"status": "error", "reason": "database" | "disk", "version": "0.3.0"}
+200 {"status": "ok"}   (public and pages hosts)
 ```
 
 ## 4. Public routes
@@ -292,7 +293,7 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 - The passphrase comes from `BACKUP_PASSPHRASE`. When the backup is encrypted and the variable is unset, the command asks for it at a terminal (not echoed) and stops with a message when there is none. A wrong one ends with "wrong passphrase, or the backup was not made with this key" and nothing is written.
 - Google Drive without `DATA_DIR/secrets/drive.json` (a new machine): the command prints an authorize URL (redirect `http://localhost`); open it, approve, copy the address of the page that fails to load and paste it back. The result is saved in `secrets/drive.json` (this also happens for `--list` and `--check`; apart from their temporary folder nothing else is written for them). The Google client must list `http://localhost` as a redirect URI.
 - At the end it prints the backup used, the number of posts and files, the size and "Start the blog with `fpost serve`.".
-- **Locking.** `fpost restore` takes an exclusive lock on `DATA_DIR/restore.lock` without waiting; `serve`, `migrate` and `create-admin` hold it shared while they run. Each refuses to start while the other holds it, so stop the container first. In Docker: `docker compose run --rm -it featherpost restore`.
+- **Locking.** `fpost restore` takes an exclusive lock on `DATA_DIR/restore.lock` without waiting; `serve`, `migrate` and `create-admin` hold it shared while they run. `serve` also holds `DATA_DIR/serve.lock` exclusively, so a second server on the same data folder stops at start ("another `fpost serve` is running"). Each refuses to start while the other holds it, so stop the container first. In Docker: `docker compose run --rm -it featherpost restore`.
 
 ## 8. Configuration
 
@@ -304,9 +305,10 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `DATA_DIR` | `./data` (`/data` in Docker) | data root |
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite file |
 | `WORKER_THREADS` | `2` | tokio worker threads (min 1) |
+| `METRICS_ADDR` | none | address of a second listener that serves only `GET /metrics` (Prometheus text format 0.0.4): `featherpost_info{version}`, `featherpost_uptime_seconds`, `featherpost_http_responses_total{class}`, `featherpost_page_cache_bytes`, `featherpost_notification_deliveries_pending`, `featherpost_media_pending`, `featherpost_last_backup_success_timestamp_seconds` (after a first backup), `featherpost_disk_total_bytes` and `featherpost_disk_free_bytes` (after the first storage measurement). No session: bind it to loopback or a private network. Must differ from `BIND_ADDR`; an invalid value stops startup |
 | `MEDIA_DECODE_BUDGET_MIB` | `180` | memory, in MiB, the pixels of one image may take while its smaller sizes are made (whole number, 64 to 4096; anything else stops startup). An image over it keeps only its original. The default fits a 256 MiB container (every 40 MP photo up to 9:16); about 300 suits a 512 MiB one (also 40 MP RGBA). The 40 MP limit does not change ([decision 65](decisions.md)) |
 | `LOG_FORMAT` | text (`json` in Docker) | log output format |
-| `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter |
+| `RUST_LOG` | `info,tower_http=info,sqlx=warn` | log filter; `tower_http=debug` adds one line per request (an access log). Every answer carries `X-Request-Id` (16 hex digits, made by the server, a client's value replaced), and every log line inside a request names it |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | signing key, at least 32 bytes; required in `split` and `single` (`openssl rand -hex 32`). The `_FILE` form reads it from a file and wins when both are set |
 | `SMTP_URL` | none | alert email server: `smtps://user:pass@host[:465]` (TLS from the start) or `smtp://user:pass@host[:587]` (STARTTLS, required; never plain text). User and password percent-encoded. A value that does not parse, or that has a password without a user, stops startup; the error names the variable, never the value |
 | `SMTP_FROM` | none | sender of alert emails (`a@b` or `Name <a@b>`); checked at startup like `SMTP_URL`. Email alerts can be switched on only when both are set |

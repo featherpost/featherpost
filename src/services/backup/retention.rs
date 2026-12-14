@@ -4,10 +4,10 @@
 
 use std::collections::HashSet;
 
-use super::remote::Remote;
 use super::{BackupError, BackupParts, Destination};
 use crate::repo;
 use crate::repo::backups::ObjectRow;
+use crate::services::remote::Remote;
 
 /// Delete `obj` from the remote, then forget it (a pack's sent files go
 /// with it). `false` when the remote refused: the row stays and the next
@@ -18,7 +18,7 @@ async fn remove(
     obj: &ObjectRow,
 ) -> anyhow::Result<bool> {
     let deleted: Result<(), BackupError> =
-        super::run::blocking(|| remote.delete(&obj.name, obj.remote_id.as_deref()));
+        super::work::blocking(|| remote.delete(&obj.name, obj.remote_id.as_deref()));
     if let Err(err) = deleted {
         tracing::warn!(name = %obj.name, code = err.code(), error = %err,
             "cannot delete an old backup object; retried after the next backup");
@@ -117,8 +117,8 @@ mod tests {
     use super::*;
     use crate::repo::backups::NewObject;
     use crate::services::backup::Destination;
-    use crate::services::backup::run::tests::Fixture;
     use crate::services::backup::run::{RunKind, RunOutcome, place_prefix};
+    use crate::services::backup::test_support::Fixture;
 
     fn stamp_of(outcome: &RunOutcome) -> String {
         match outcome {

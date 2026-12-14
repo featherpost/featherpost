@@ -10,11 +10,11 @@ use std::sync::atomic::Ordering;
 use jiff::Timestamp;
 
 use super::manifest::Manifest;
-use super::remote::Remote;
-use super::run::{CatchUnwind, Unfinished, blocking, file_work, internal, remove_work, take_turn};
+use super::work::{CatchUnwind, Unfinished, blocking, file_work, internal, remove_work, take_turn};
 use super::{BackupError, BackupParts, Destination, LAST_CHECK_AT_KEY, LAST_CHECK_OK_KEY, crypt};
 use crate::repo;
 use crate::repo::backups::{ObjectRow, RunCounts};
+use crate::services::remote::Remote;
 
 /// How a restore check ended. A failed check is `ok: false` with a `code`;
 /// the caller raises the notification (Task 10's `notify_check`).
@@ -224,7 +224,7 @@ mod tests {
     use crate::config::Secret;
     use crate::services::backup::manifest as mf;
     use crate::services::backup::run::RunKind;
-    use crate::services::backup::run::tests::Fixture;
+    use crate::services::backup::test_support::Fixture;
 
     fn now() -> Timestamp {
         "2026-12-19T09:00:00Z".parse().unwrap()

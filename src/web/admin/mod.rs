@@ -21,22 +21,41 @@ use crate::web::middleware::{
 mod assets;
 mod auth;
 mod backup;
+mod backup_history;
+mod backup_status;
 mod blog;
+mod blog_fonts;
+mod blog_logo;
 mod csp;
 pub(crate) mod dashboard;
 mod errors;
 mod export;
 mod google;
+mod google_callback;
 mod import;
+mod import_pages;
 mod invite;
+mod invite_setup;
 mod media;
+mod media_library;
 mod more;
 mod notifications;
+mod post_editor;
+mod post_editor_page;
+mod post_form;
+mod post_html;
+mod post_revisions;
+mod post_trash;
 mod posts;
 mod settings;
+mod settings_account;
+mod settings_admin;
 mod setup;
 mod storage;
+mod storage_tools;
 mod themes;
+mod themes_section;
+mod user_links;
 mod users;
 
 pub(crate) use posts::public_base;
@@ -99,7 +118,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
     Router::new()
         .merge(public)
         .merge(protected)
-        .layer(from_fn(require_same_origin))
+        .layer(from_fn_with_state(state.cfg.mode, require_same_origin))
         // Outside the origin check, so its plain-text 403 becomes a page too;
         // inside `no_store`, so the page is not stored.
         .layer(from_fn_with_state(state.clone(), errors::admin_error_pages))

@@ -49,6 +49,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Fonts: choose the blog's heading font, body font and text size (small, normal, large) in Blog › Fonts, with a live preview. Ten open-licence families are built into the app (Literata, Be Vietnam Pro, Lora, Noto Serif, Inter, Source Serif 4, Merriweather, Playfair Display, Montserrat, Nunito), served from your own domain with long-lived caching and without a third-party request; the release binary grows by about 1.1 MB net (the default theme no longer ships its own fonts). The choice is in the audit log as `settings.fonts`.
 - Themes read the blog's fonts as `--font-heading`, `--font-body` and `--font-scale`; the server adds the font stylesheet before `</head>` of every themed page (theme checks warn when a template has no `</head>`). See `docs/themes.md` and `docs/theme-authoring.md`.
 - Editor: the font menu lists the same fonts, and the writing area uses the blog's fonts and text size; a font picked for a selection still wins.
+- Optional Prometheus metrics: `METRICS_ADDR` (off by default) starts a second listener that serves only `GET /metrics`: version, uptime, answers by status class, page cache size, pending alert deliveries and image jobs, the last good backup and the data disk. Keep it on loopback or a private network.
+- Every answer carries an `X-Request-Id` (a client's own value is replaced), and every log line of the request carries the same id.
+- Runbooks in `docs/operations.md`: monitoring, a full disk, a damaged database, alerts that stopped, changing a host name and changing each secret.
+- Release images come with an SBOM and build provenance, and are signed with cosign (keyless); `docs/security.md` shows how to check a signature.
 
 ### Changed
 - `fpost create-admin` creates the first account or resets the password of an existing account of any role; it still refuses to add a second account and now says to invite people from Members.
@@ -74,6 +78,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - The repository is a Cargo workspace: the server stays the root package, and the theme core moved into the library `crates/fp-theme`, shared with the theme kit `crates/fp-theme-kit`. Behaviour, admin messages and security headers are unchanged.
 - A theme error about TOML syntax in `theme.toml` or a catalog names the line.
 - The import report no longer warns about JPEGs that carry a GPS location: it lists them and says the location is removed when they are stored. The upload screen says Markdown images have their camera data removed (HTML post files are kept as they are).
+- `/healthz` also checks that the data disk takes a write (`503` with `"reason":"disk"` otherwise), and tells the version only on the admin host.
+- On shutdown the background jobs stop at the signal, and open requests get at most 5 s; the Compose files give the container 30 s to stop.
+- The storage monitor still reads the disk every 10 minutes but walks the data folders once an hour (and after a cleanup).
+- HTML post pages are streamed instead of being read whole into memory; backups hold fewer copies of the file list and write the manifest as they build it.
+- An alert email keeps the same `Message-ID` on every attempt, so a message sent again after a lost result is recognised as the same; a send in progress gets 3 s to finish at shutdown.
+- `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
 - `fpost create-admin` on an existing account says when it is still an editor or author, or locked, instead of reporting a plain reset.
@@ -121,6 +131,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Start-up warns when `DEPLOY_MODE=local` (the image's default) listens on every address.
 - `deploy/docker-compose.no-proxy.yml` lists the body size and timeouts a proxy needs for uploads (Nginx accepts 1 MB by default).
 - Releases: the tag must match `Cargo.toml`, every Rust check runs on the tagged commit, each architecture's image is smoke-tested before it is pushed, and a build without the editor bundle stops instead of shipping a stub. CI also runs on `main` and watches `web/schema.json` and `web/src/editor.css`, which Rust tests read.
+- A second `fpost serve` on the same data folder refuses to start instead of running beside the first.
 
 ### Security
 - A full sign-in rate limiter drops address keys and unlocked keys first, so failures from many addresses (an IPv6 range) can no longer push out the lock on the account they target.
@@ -136,6 +147,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Linking or unlinking a Google account in Settings › Account asks for the current password (limited per account like the password form), and each new link raises a warning notice for administrators and for the account. A Google link signs in without the password and survives a password change or reset, so a borrowed session could otherwise keep a way back in.
 - Themes: a page is at most 4 MiB, and uploaded themes render on blocking threads, two pages at a time; a page that waits more than 2 s or renders for more than 5 s gets the built-in theme. Fuel alone counted instructions, not their work, so a hostile theme could stall every worker through uncached 404 pages.
 - The Caddy container gets only the four values its Caddyfile reads instead of the whole `.env` (session secret, SMTP, Google and S3 keys, backup passphrase).
+- The same-origin check compares the scheme as well: outside `local` mode an `Origin` or `Referer` must be `https://` on the expected host.
+- An invite or reset token must be 64 lowercase hex characters before it is put into a page.
+- A theme's missing-translation set keeps at most 1 000 keys of at most 200 bytes.
+- Containers drop every Linux capability and run with `no-new-privileges` (Caddy keeps only `NET_BIND_SERVICE`), with a limit on processes; every base image is pinned by digest and Caddy to `2.11`; HSTS no longer covers subdomains.
 
 ## [0.1.0] - UNRELEASED-DATE
 

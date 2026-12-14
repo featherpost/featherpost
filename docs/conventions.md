@@ -57,7 +57,8 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 
 | Module | Role | May use |
 |--------|------|---------|
-| `main.rs`, `lib.rs`, `app.rs`, `config.rs`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
+| `main.rs`, `lib.rs`, `app.rs`, `config/`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
+| `cli/` (binary only: declared by `main.rs`, not by `lib.rs`) | the larger `fpost` subcommands (`serve`, `restore`, `create-admin`) and the log setup | the whole library as `featherpost::…`, like `main.rs`; never `main.rs` itself |
 | `web/` | HTTP: routes, handlers, extractors, middleware | `services`, `render`, `security`, and `app`, `config`, `error` |
 | `jobs/` | background tasks | `services` |
 | `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
@@ -66,11 +67,11 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `fp-theme` (crate) | the theme core: themes, rendering and samples, safe zip reading, the upload check, CSPs, folder walk, pack, check report; below `render` | nothing of the server. Its dependencies are on an allowlist (`crates/fp-theme/tests/deps.rs`): `bytes`, `jiff`, `minijinja`, `serde`, `serde_json`, `sha2`, `thiserror`, `toml`, `tracing`, `unicode-normalization`, `zip`; dev: `tempfile`. `tracing` is a logging facade with no runtime; never axum, tower, http, sqlx, tokio, ammonia, clap or anyhow |
 
 Rules:
-- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/`, SQL only in `repo/`; `fp_theme` may be named by `render`, `services`, `web`, `app.rs`, `error.rs` and `main.rs`, not by `repo`, `security`, `db.rs`, `jobs` or `page_cache`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
+- These rules are checked by `tests/layers.rs` (imports per layer, HTTP types only in `web/` and the wiring around it: `app.rs`, `error.rs`, `healthcheck.rs`, `main.rs`, `cli/`; SQL only in `repo/`; `fp_theme` may be named by `render`, `services`, `web`, `app.rs`, `error.rs` and `main.rs`, not by `repo`, `security`, `db.rs`, `jobs` or `page_cache`); a new layer gets a row there too. Types a handler needs from `repo` are re-exported by the service (`services::users::User`).
 - **Dependencies point down the table only.** `repo` never imports `services`; `services` never import `web` or `jobs`. Services may call each other, but modules must not form cycles.
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
 - **Only `repo/` contains SQL.**
-- **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts.rs` → `repo/posts.rs`.
+- **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts/` → `repo/posts.rs` (a file or, once split, a directory of the same name; a file two levels down cannot become a directory, so `repo/posts.rs` splits into siblings named after it, `post_lists.rs` and `post_search.rs`, which it re-exports so every query stays `repo::posts::…`). A service that spans several tables under one name keeps it (`services/accounts/` covers members, invites and reset links over `users` and `account_links`); its repo files stay one per table.
 - **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`web::escape`) or give it a named module (`slug.rs`).
 
 ### 2.3 Files and directories
@@ -88,12 +89,14 @@ web/
 ├── health.rs       GET /healthz
 ├── cookies.rs      session and CSRF cookie names and attributes per deploy mode
 ├── extract.rs      custom extractors (CurrentUser, CsrfToken, CsrfForm, PeerAddr)
+├── upload.rs       upload extractors (CsrfUpload, upload kinds); upload_file.rs streams to disk
 ├── middleware.rs   tower layers (same-origin check, session requirement, no-store)
-├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, …
+├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, cache.rs, …
 ├── admin/          mod.rs (routes), auth.rs (sign-in, sign-out), setup.rs (first run), settings.rs,
-│                   dashboard.rs, more.rs, assets.rs, posts.rs, media.rs, themes.rs, storage.rs, …
-└── api/            mod.rs (merges every served version)
-    ├── v1/         mod.rs (routes), posts.rs, media.rs, notifications.rs, …
+│                   dashboard.rs, more.rs, assets.rs, posts.rs (+ post_editor.rs, post_html.rs, …),
+│                   media.rs (+ media_library.rs), themes.rs (+ themes_section.rs), storage.rs, …
+└── api/            mod.rs (merges every served version, shared layers)
+    ├── v1/         mod.rs (routes, error type), posts.rs, media.rs, notifications.rs, …
     └── v2/         only when a breaking change is needed
 ```
 
@@ -103,7 +106,8 @@ web/
 
 **Versioned JSON API** (contract in [api.md §6](api.md#6-json-api-versioned)):
 - All JSON endpoints live in `web/api/v{N}/`, never in `web/admin/` or `web/public/`. The folder name is the path prefix: `web/api/v1/posts.rs` serves `/api/v1/posts…`.
-- Request and response types (`…Request`, `…Response`, with `serde`) are defined in the version's resource file and are never shared between versions. Services stay version-agnostic: a handler maps its DTOs to service types.
+- Request and response types (`…Request`, `…Response`, with `serde`) are defined in the version's resource file and are never shared between versions.
+- Each version owns its error shape: its `mod.rs` defines the error type and the answer the shared layers in `web/api/mod.rs` give for a refused same-origin check (`v1::same_origin_rejected`). Services stay version-agnostic: a handler maps its DTOs to service types.
 - A new version is a new folder. It contains only the resources that changed; unchanged resources are re-used from the previous version with `pub(crate) use super::super::v1::tags;` in its `mod.rs`.
 - Removing a version deletes its folder and its line in `web/api/mod.rs`; services do not change.
 - Each version has its own integration test file: `tests/api_v1.rs`, `tests/api_v2.rs`.

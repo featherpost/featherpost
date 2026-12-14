@@ -9,9 +9,9 @@ Arrows mean "may call". Anything not drawn is not allowed.
 ```mermaid
 flowchart TB
     subgraph entry["Entry and wiring"]
-        main["main.rs<br/>CLI"]
+        main["main.rs, cli/<br/>CLI"]
         app["app.rs<br/>AppState, router"]
-        config["config.rs"]
+        config["config/"]
         db["db.rs<br/>SQLite pools"]
     end
     subgraph http["HTTP layer"]

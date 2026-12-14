@@ -55,8 +55,7 @@ pub(crate) fn admin_origin(state: &AppState, headers: &HeaderMap) -> Option<Stri
 fn origin_for(state: &AppState, request_host: Option<String>) -> Option<String> {
     let cfg = &state.cfg;
     match cfg.mode {
-        DeployMode::Split => cfg.admin_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Single => cfg.public_host.as_deref().map(|h| format!("https://{h}")),
+        DeployMode::Split | DeployMode::Single => cfg.admin_origin(),
         DeployMode::Local => request_host
             .filter(|h| plain_host(h))
             .map(|h| format!("http://{}", h.to_ascii_lowercase())),

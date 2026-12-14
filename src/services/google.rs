@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
 use crate::config::{Config, DeployMode, GoogleClient};
-use crate::services::backup::is_loopback_host;
+use crate::services::http_client::{agent, is_loopback_host};
 
 /// An ID token whose `exp` passed less than this many seconds ago is accepted.
 const EXP_SKEW_SECS: i64 = 60;
@@ -55,14 +55,17 @@ impl std::fmt::Debug for IdClaims {
 }
 
 /// Why Google sign-in failed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GoogleError {
     /// The person said no on Google's page.
+    #[error("Google sign-in was declined")]
     Denied,
     /// Google could not be reached (or its answer could not be read).
+    #[error("Google could not be reached: {0}")]
     Transport(String),
     /// Google answered, but not with a usable, matching ID token; the text
     /// names the check that failed.
+    #[error("Google's answer was rejected ({0})")]
     Rejected(&'static str),
 }
 
@@ -77,18 +80,6 @@ impl GoogleError {
     }
 }
 
-impl std::fmt::Display for GoogleError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Denied => f.write_str("Google sign-in was declined"),
-            Self::Transport(text) => write!(f, "Google could not be reached: {text}"),
-            Self::Rejected(what) => write!(f, "Google's answer was rejected ({what})"),
-        }
-    }
-}
-
-impl std::error::Error for GoogleError {}
-
 /// A PKCE pair (RFC 7636, S256).
 pub struct Pkce {
     pub verifier: String,
@@ -97,7 +88,7 @@ pub struct Pkce {
 
 /// A fresh PKCE pair: a 64-character random verifier. Fails when the OS
 /// random number generator does.
-pub fn pkce() -> anyhow::Result<Pkce> {
+pub fn pkce() -> Result<Pkce, crate::services::ServiceError> {
     let mut bytes = [0_u8; 48];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("random number generator: {e}"))?;
     let verifier = URL_SAFE_NO_PAD.encode(bytes);
@@ -127,8 +118,7 @@ pub fn random_token() -> String {
 /// there), else `None`.
 pub fn redirect_uri(cfg: &Config, host: Option<&str>, path: &str) -> Option<String> {
     let base = match cfg.mode {
-        DeployMode::Split => cfg.admin_host.as_deref().map(|h| format!("https://{h}")),
-        DeployMode::Single => cfg.public_host.as_deref().map(|h| format!("https://{h}")),
+        DeployMode::Split | DeployMode::Single => cfg.admin_origin(),
         DeployMode::Local => host
             .filter(|h| is_loopback_host(h))
             .map(|h| format!("http://{h}")),
@@ -187,7 +177,7 @@ pub fn exchange_for_claims(
         ("client_secret", &secret),
         ("redirect_uri", redirect),
     ];
-    let response = crate::services::backup::remote::agent()
+    let response = agent()
         .post(&ep.token)
         // ureq's own text names the cause (timeout, refused, TLS), never the form.
         .send_form(form)

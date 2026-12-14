@@ -157,7 +157,7 @@ pub enum Status {
 }
 
 /// The switch (off when missing or unreadable).
-pub async fn enabled(db: &Db) -> anyhow::Result<bool> {
+pub async fn enabled(db: &Db) -> Result<bool, crate::services::ServiceError> {
     let raw = repo::settings::get_raw(&db.read, UPDATE_CHECK_KEY).await?;
     Ok(raw.is_some_and(|raw| raw.trim() == "true"))
 }
@@ -169,7 +169,7 @@ pub async fn latest(db: &Db) -> anyhow::Result<Option<Latest>> {
 }
 
 /// The version row of Settings › System.
-pub async fn status(db: &Db) -> anyhow::Result<Status> {
+pub async fn status(db: &Db) -> Result<Status, crate::services::ServiceError> {
     if !enabled(db).await? {
         return Ok(Status::Unchecked);
     }

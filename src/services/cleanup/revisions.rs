@@ -25,7 +25,7 @@ use super::{CleanupSource, Item, Outcome, Preview, Tool};
 pub const KEEP: i64 = 10;
 
 /// Every post with something to prune, largest first, all ticked.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let items = repo::revisions::prunable_posts(&db.read, KEEP)
         .await?
@@ -53,7 +53,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
 
 /// What pruning every post frees (one SQL aggregate). Also the Storage
 /// page's "old revisions" part.
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     Ok(bytes(state.cleanup_parts().db).await?.total())
 }
 
@@ -97,7 +97,7 @@ pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Ou
         return Ok(Outcome::Skipped);
     }
     let (revisions, text_bytes) = repo::revisions::delete_old(&mut tx, id, KEEP).await?;
-    let versions = repo::html_pages::delete_old(&mut tx, id, KEEP).await?;
+    let versions = repo::html_posts::delete_old(&mut tx, id, KEEP).await?;
     if revisions == 0 && versions.is_empty() {
         return Ok(Outcome::Skipped);
     }

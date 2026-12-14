@@ -39,6 +39,21 @@ impl From<ServiceError> for AppError {
     }
 }
 
+impl From<crate::services::library::LibraryError> for AppError {
+    /// Pages that show a refusal on their form match it first; here only
+    /// what reaches the generic answer.
+    fn from(err: crate::services::library::LibraryError) -> Self {
+        use crate::services::library::LibraryError;
+        match err {
+            LibraryError::NotFound => Self::NotFound,
+            LibraryError::InUse => Self::Conflict,
+            LibraryError::AltTooLong | LibraryError::Image(_) => Self::Unprocessable,
+            LibraryError::Busy(_) => Self::Busy,
+            LibraryError::Internal(err) => Self::Internal(err),
+        }
+    }
+}
+
 impl From<fp_theme::ThemeError> for AppError {
     fn from(err: fp_theme::ThemeError) -> Self {
         Self::Internal(err.into())

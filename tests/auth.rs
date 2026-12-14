@@ -92,7 +92,7 @@ async fn unsafe_requests_need_same_origin() {
         &[
             ("content-type", b"application/x-www-form-urlencoded"),
             ("cookie", cookie.as_bytes()),
-            ("referer", b"http://localhost/admin"),
+            ("referer", b"https://localhost/admin"),
         ],
         &body,
         None,
@@ -809,7 +809,7 @@ async fn expired_session_post_redirects_to_sign_in() {
         "/admin/settings/preferences",
         &format!("fp_csrf={CSRF}; fp_session=gone"),
         &format!("_csrf={CSRF}&locale=en&color_mode=dark"),
-        &[("referer", b"http://localhost/admin/settings")],
+        &[("referer", b"https://localhost/admin/settings")],
         None,
     )
     .await;

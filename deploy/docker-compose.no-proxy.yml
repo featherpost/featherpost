@@ -29,6 +29,14 @@ services:
     volumes:
       - ${DATA_PATH:-/srv/featherpost/data}:/data
     read_only: true
+    # The app needs no Linux capability (it runs as an unprivileged user
+    # on port 3000) and never gains one.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    # Shutdown gives requests and background jobs 5 s each, then closes
+    # the database; Docker's default of 10 s is too tight for both.
+    stop_grace_period: 30s
     tmpfs:
       # Small on purpose: it counts against the memory limit. SQLite writes
       # its temporary files under /data/tmp (SQLITE_TMPDIR in the image).
@@ -37,6 +45,7 @@ services:
       resources:
         limits:
           memory: 256m
+          pids: 256
     logging:
       driver: json-file
       options:

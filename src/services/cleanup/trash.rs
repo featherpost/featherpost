@@ -15,7 +15,7 @@ use super::{CleanupSource, Item, Outcome, Preview, Tool};
 pub const TICK_AFTER: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
 
 /// Every trashed post, largest first.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let cutoff = crate::db::timestamp(jiff::Timestamp::now() - TICK_AFTER);
     let items = repo::cleanup::trashed_posts(&db.read)
@@ -45,7 +45,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
 
 /// What emptying the whole trash frees (one SQL aggregate): the versions
 /// of trashed HTML posts and the images only trashed posts use.
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let bytes = repo::cleanup::trash_bytes(&db.read).await?;
     Ok(u64::try_from(bytes).unwrap_or(0))

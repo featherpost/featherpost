@@ -13,7 +13,9 @@ use crate::app::AppState;
 use crate::services::library::{self, Filter, Kind, LibraryError, MediaRow, UploadFile};
 use crate::services::media::ImageProblem;
 use crate::services::staging;
-use crate::web::extract::{ApiUploadToFile, CsrfHeader, CurrentUser, MediaUpload};
+use crate::web::extract::{CsrfHeader, CurrentUser};
+use crate::web::upload::MediaUpload;
+use crate::web::upload_file::ApiUploadToFile;
 
 /// Request body limit of an upload: the largest image plus its envelope.
 const UPLOAD_LIMIT: usize = 20 * 1024 * 1024 + 1024 * 1024;
@@ -115,9 +117,7 @@ async fn list(
         q: query.q,
         page: query.page.unwrap_or(1),
     };
-    let page = library::list(&state.db, &filter)
-        .await
-        .map_err(LibraryError::from)?;
+    let page = library::list(&state.db, &filter).await?;
     let has_more = page.page < page.pages();
     let items: Vec<MediaItem> = page.items.into_iter().map(MediaItem::from).collect();
     Ok(Json(serde_json::json!({
@@ -150,17 +150,17 @@ async fn store_one(
     state: &AppState,
     user: &crate::services::users::User,
     permit: &std::sync::Arc<tokio::sync::SemaphorePermit<'static>>,
-    upload: &mut crate::web::extract::CsrfUploadToFile<MediaUpload>,
+    upload: &mut crate::web::upload_file::CsrfUploadToFile<MediaUpload>,
     dir: &std::path::Path,
 ) -> Result<MediaRow, ApiError> {
-    use crate::web::extract::UploadKind;
+    use crate::web::upload::UploadKind;
     let mut files = upload
         .save_all(dir)
         .await
         .map_err(|err| LibraryError::Internal(err.into()))?;
     // A file over the limit also ends the body over the route limit: two
     // refusals for one file, so this comes before the count.
-    let too_large = |each: &crate::web::extract::EachFile| {
+    let too_large = |each: &crate::web::upload_file::EachFile| {
         matches!(each, Err((_, key))
             if *key == MediaUpload::TOO_LARGE || *key == MediaUpload::TOO_LARGE_UNNAMED)
     };
@@ -204,8 +204,7 @@ async fn set_alt(
     let parsed: AltBody = serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
     library::set_alt(&state.db, &user.user, id, &parsed.alt).await?;
     let row = library::get(&state.db, id)
-        .await
-        .map_err(LibraryError::from)?
+        .await?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(row.into()))
 }

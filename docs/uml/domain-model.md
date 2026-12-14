@@ -201,7 +201,7 @@ classDiagram
     Post "1" *-- "1..*" Revision : current_revision_id
     Post "0..*" -- "0..*" Tag : post_tags
     Draft ..> Revision : save() creates
-    Revision ..> Rendered : body rendered by render/doc.rs
+    Revision ..> Rendered : body rendered by render/doc/
 ```
 
 ## 3. Domain types (planned)

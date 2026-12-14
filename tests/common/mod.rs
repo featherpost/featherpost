@@ -238,7 +238,7 @@ pub async fn post_form_from(
     extra: &[(&str, &[u8])],
     peer: Option<SocketAddr>,
 ) -> Reply {
-    let origin = format!("http://{host}");
+    let origin = format!("https://{host}");
     let mut headers: Vec<(&str, &[u8])> = vec![
         ("content-type", b"application/x-www-form-urlencoded"),
         ("cookie", cookie.as_bytes()),
@@ -271,7 +271,7 @@ pub async fn another_session(app: &TestApp) -> String {
 
 /// POST to the JSON API with a session cookie, the CSRF header and a same-origin `Origin`.
 pub async fn api_post(app: &TestApp, host: &str, path: &str, cookie: &str, body: &str) -> Reply {
-    let origin = format!("http://{host}");
+    let origin = format!("https://{host}");
     send(
         app,
         Method::POST,
@@ -378,7 +378,7 @@ pub async fn post_multipart(
         .method(Method::POST)
         .uri(path)
         .header(header::HOST, host)
-        .header(header::ORIGIN, format!("http://{host}"))
+        .header(header::ORIGIN, format!("https://{host}"))
         .header(header::COOKIE, cookie)
         .header(
             header::CONTENT_TYPE,

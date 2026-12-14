@@ -13,9 +13,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{MissedTickBehavior, interval};
 
 use crate::services::backup::check::check;
-use crate::services::backup::remote::Remote;
 use crate::services::backup::run::{RunKind, RunOutcome, run};
 use crate::services::backup::{self, BackupError, BackupParts, BackupSource, alerts};
+use crate::services::remote::Remote;
 
 /// Time between looks.
 const PERIOD: Duration = Duration::from_secs(60);
@@ -230,8 +230,8 @@ mod tests {
     use crate::config::Config;
     use crate::repo;
     use crate::services::backup::EVERY_HOURS_KEY;
-    use crate::services::backup::remote::test_support::FsRemote;
     use crate::services::notifications::{ALERT_TELEGRAM_CHAT_KEY, ALERT_TELEGRAM_ENABLED_KEY};
+    use crate::services::remote::test_support::FsRemote;
 
     const S3_VARS: &[(&str, &str)] = &[
         ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),

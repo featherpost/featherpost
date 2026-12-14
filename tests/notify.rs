@@ -435,7 +435,7 @@ async fn a_slow_sender_does_not_hold_up_requests() {
     .await
     .expect("an admin request waited on the sender");
     assert_eq!(page.0, 200);
-    // The job stops on shutdown even mid-send.
+    // The job stops on shutdown even mid-send, after its grace.
     stop.send(true).unwrap();
     tokio::time::timeout(Duration::from_secs(5), job)
         .await

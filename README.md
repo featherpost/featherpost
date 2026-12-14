@@ -88,9 +88,10 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
 | `WORKER_THREADS` | `2` | Async worker threads |
+| `METRICS_ADDR` | none | Serve `/metrics` (Prometheus text) on this address only, for example `127.0.0.1:9100`; off when unset. Never on the blog's hosts and without a session, so keep it off the internet |
 | `MEDIA_DECODE_BUDGET_MIB` | `180` | Memory (MiB, 64 to 4096) the pixels of one image may take while its smaller sizes are made. The default fits a 256 MiB container; use about 300 for 512 MiB. Pictures over 40 MP get no smaller sizes whatever the value |
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
-| `RUST_LOG` | `info` | Log filter |
+| `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter; add `tower_http=debug` for one line per request. Each request's log lines carry the id it answers with in `X-Request-Id` |
 | `SESSION_SECRET` / `SESSION_SECRET_FILE` | none | Signing key of at least 32 bytes, required in `split` and `single` (`openssl rand -hex 32`) |
 | `SMTP_URL` | none | Mail server for alert emails: `smtps://user:pass@host:465` (TLS) or `smtp://user:pass@host:587` (STARTTLS, required). Percent-encode special characters in the user and password. An invalid value stops startup |
 | `SMTP_FROM` | none | Sender of alert emails, `alerts@example.com` or `Blog <alerts@example.com>`; email alerts need both `SMTP_URL` and `SMTP_FROM` |
@@ -102,7 +103,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `BACKUP_S3_PREFIX` | `featherpost/` | Key prefix inside the bucket; a `/` is added at the end if missing |
 | `BACKUP_PASSPHRASE` | none | Encrypts backups; at least 12 characters. Keep a copy: without it a backup cannot be restored |
 
-Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup.
+Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup. Keep `.env` private (`chmod 600 .env`), and put a value containing `$` in single quotes (`BACKUP_PASSPHRASE='a$b c'`): Docker Compose reads `$` as a variable.
 
 ## CLI
 
@@ -199,6 +200,9 @@ docker compose up -d
 Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` first to verify the file without restoring. Sessions are not part of a copy, so everyone signs in again. The backup chain is forgotten, so the first backup from the new server sends every file once. The container runs as uid 65532, so the file must be readable by it (`sudo chown 65532:65532 /srv/featherpost/data/featherpost-<stamp>.zip`); delete it from the data folder once the blog is back, since an unencrypted copy holds password hashes.
 
 ## Upgrade and roll back
+
+For a full disk, a damaged database, alerts that stopped, a host or secret change and monitoring, see [operations](docs/operations.md).
+
 
 Pin a version in `.env` (`FEATHERPOST_VERSION=0.3`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. `0.3` follows the bug-fix releases `0.3.x`; a new minor version (`0.4`) can change the database.
 

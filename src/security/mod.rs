@@ -1,5 +1,7 @@
-//! Security building blocks: passwords, tokens, preview links, rate limiting.
+//! Security building blocks: passwords, tokens, preview links, OAuth
+//! flow state, rate limiting.
 
+pub mod oauth_state;
 pub mod passwords;
 pub mod permissions;
 pub mod preview;

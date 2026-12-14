@@ -78,7 +78,7 @@ async fn upload(app: &TestApp, cookie: &str, csrf: bool, files: &[(&str, &[u8])]
         .method(Method::POST)
         .uri("/api/v1/media")
         .header(header::HOST, HOST)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::COOKIE, cookie)
         // As browsers send it.
         .header(header::CONTENT_LENGTH, body.len())
@@ -116,7 +116,7 @@ async fn upload(app: &TestApp, cookie: &str, csrf: bool, files: &[(&str, &[u8])]
 }
 
 async fn api(app: &TestApp, method: Method, path: &str, cookie: &str, body: &str) -> Reply {
-    let origin = format!("http://{HOST}");
+    let origin = format!("https://{HOST}");
     send(
         app,
         method,
@@ -326,7 +326,7 @@ async fn patch_sets_the_alt_text() {
 async fn patch_needs_the_csrf_header() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
-    let origin = format!("http://{HOST}");
+    let origin = format!("https://{HOST}");
     let reply = send(
         &app,
         Method::PATCH,

@@ -17,12 +17,11 @@
 //! the page an opaque origin; plus `Referrer-Policy: no-referrer` and
 //! `nosniff`. In `split` mode the pages host serves nothing else
 //! (`/healthz` answers on every host).
-
-use std::io;
-use std::path::{Component, Path as FsPath, PathBuf};
+//!
+//! This file holds the routes, the URLs and the headers; reading and
+//! sending a stored file is in `pages_file.rs`.
 
 use axum::Router;
-use axum::body::Body;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderName, HeaderValue, header};
@@ -35,13 +34,13 @@ use crate::config::{Config, DeployMode};
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services::{self, ServiceError, html_posts};
-use crate::web::files::FileBody;
+use crate::web::pages_file::serve;
 
 /// The resize script, embedded in the binary.
 const RESIZE_JS: &str = include_str!("../../assets/pages/resize.js");
 
 /// The path of the resize script below the pages base.
-const RESIZE_PATH: &str = "/_featherpost/resize.js";
+pub(super) const RESIZE_PATH: &str = "/_featherpost/resize.js";
 
 /// The sandbox every pages response gets, in every mode.
 const SANDBOX: &str = "sandbox allow-scripts allow-popups allow-forms";
@@ -67,10 +66,8 @@ pub const fn base_path(mode: DeployMode) -> &'static str {
 /// Where page URLs start: `https://{PAGES_HOST}` in `split` mode, `/p`
 /// otherwise.
 fn origin(cfg: &Config) -> String {
-    match (cfg.mode, cfg.pages_host.as_deref()) {
-        (DeployMode::Split, Some(host)) => format!("https://{host}"),
-        (mode, _) => base_path(mode).to_string(),
-    }
+    cfg.pages_origin()
+        .unwrap_or_else(|| base_path(cfg.mode).to_string())
 }
 
 /// The public URL of file `entry` of version `version` of post `post_id`:
@@ -178,7 +175,7 @@ async fn not_found_handler() -> Response {
 }
 
 /// The plain `404` of the pages routes (the layer adds the isolation headers).
-fn not_found() -> Response {
+pub(super) fn not_found() -> Response {
     let mut res = AppError::NotFound.into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -273,225 +270,9 @@ fn parse_number(text: &str) -> Option<i64> {
     (value > 0 && value.to_string() == text).then_some(value)
 }
 
-/// The stored file a decoded request path names, relative to the version
-/// folder: the entry file for an empty path, a folder's `index.html` for a
-/// path ending in `/`. `None` for an empty, `.` or `..` segment, a
-/// backslash or a NUL anywhere.
-fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
-    let path = if path.is_empty() {
-        entry.to_string()
-    } else if path.ends_with('/') {
-        format!("{path}index.html")
-    } else {
-        path.to_string()
-    };
-    let mut out = PathBuf::new();
-    for segment in path.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." || segment.contains(['\\', '\0'])
-        {
-            return None;
-        }
-        out.push(segment);
-    }
-    // Defence in depth: nothing but plain names (no root, no prefix).
-    out.components()
-        .all(|c| matches!(c, Component::Normal(_)))
-        .then_some(out)
-}
-
-/// Most HTML pages read whole into memory (to inject the resize script) at
-/// once; other files are streamed.
-static HTML_READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-
-/// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
-/// are always sent whole (`Accept-Ranges: none`).
-async fn serve(
-    state: &AppState,
-    version: &html_posts::HtmlVersion,
-    path: &str,
-    cache_control: &'static str,
-) -> Response {
-    let Some(relative) = relative_file(path, &version.entry) else {
-        return not_found();
-    };
-    let dir = html_posts::version_dir(&state.cfg.pages_dir(), version.post_id, version.version);
-    let Some(file) = resolve(&dir, &relative).await else {
-        return not_found();
-    };
-    let extension = relative
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let content_type = content_type(&extension);
-    if !matches!(extension.as_str(), "html" | "htm") {
-        return match FileBody::open(&file).await {
-            Ok(body) => body.into_response(content_type, cache_control),
-            Err(err) => read_failed(&file, err),
-        };
-    }
-    // Up to 10 MiB each, read whole: a few at a time.
-    let body = {
-        let _read = HTML_READS
-            .acquire()
-            .await
-            .expect("HTML read semaphore is never closed");
-        match tokio::fs::read(&file).await {
-            Ok(html) => Body::from(inject(html, &script_tag(state.cfg.mode))),
-            Err(err) => return read_failed(&file, err),
-        }
-    };
-    (
-        [
-            (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, cache_control),
-            (header::ACCEPT_RANGES, "none"),
-        ],
-        body,
-    )
-        .into_response()
-}
-
-/// The canonical path of `relative` inside `dir`, when it is a regular file
-/// that really lies inside `dir` (a link pointing outside does not).
-async fn resolve(dir: &FsPath, relative: &FsPath) -> Option<PathBuf> {
-    let root = tokio::fs::canonicalize(dir).await.ok()?;
-    let file = tokio::fs::canonicalize(root.join(relative)).await.ok()?;
-    if !file.starts_with(&root) {
-        return None;
-    }
-    let meta = tokio::fs::metadata(&file).await.ok()?;
-    meta.is_file().then_some(file)
-}
-
-fn read_failed(file: &FsPath, err: io::Error) -> Response {
-    AppError::Internal(anyhow::anyhow!("cannot read {}: {err}", file.display())).into_response()
-}
-
-/// The tag that loads the resize script, relative to the pages origin.
-fn script_tag(mode: DeployMode) -> String {
-    format!("<script src=\"{}{RESIZE_PATH}\"></script>", base_path(mode))
-}
-
-/// `html` with `tag` right before its last `</body>` (any case), or at the
-/// end when there is none.
-fn inject(mut html: Vec<u8>, tag: &str) -> Vec<u8> {
-    const END: &[u8] = b"</body>";
-    let at = html
-        .windows(END.len())
-        .rposition(|w| w.eq_ignore_ascii_case(END))
-        .unwrap_or(html.len());
-    html.splice(at..at, tag.bytes());
-    html
-}
-
-/// The `Content-Type` of a file by its lowercase extension.
-fn content_type(extension: &str) -> &'static str {
-    match extension {
-        "html" | "htm" => "text/html; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "text/javascript",
-        "json" | "map" => "application/json",
-        "txt" => "text/plain; charset=utf-8",
-        "xml" => "application/xml",
-        "csv" => "text/csv; charset=utf-8",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "avif" => "image/avif",
-        "ico" => "image/x-icon",
-        "bmp" => "image/bmp",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
-        "otf" => "font/otf",
-        "eot" => "application/vnd.ms-fontobject",
-        "wasm" => "application/wasm",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" => "audio/ogg",
-        _ => "application/octet-stream",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn relative_files() {
-        let ok = |p: &str| relative_file(p, "index.htm").map(|p| p.display().to_string());
-        assert_eq!(ok("").as_deref(), Some("index.htm"));
-        assert_eq!(ok("a/b.css").as_deref(), Some("a/b.css"));
-        assert_eq!(ok("docs/").as_deref(), Some("docs/index.html"));
-        assert_eq!(ok("my page.html").as_deref(), Some("my page.html"));
-        assert_eq!(ok("..a/b..").as_deref(), Some("..a/b.."));
-        for bad in [
-            "/",
-            "/etc/passwd",
-            "..",
-            "../x",
-            "a/../x",
-            ".",
-            "./x",
-            "a/./x",
-            "a//b",
-            "a\\b",
-            "..\\x",
-            "a\0",
-            "\0",
-            "a/..",
-            "//",
-        ] {
-            assert_eq!(ok(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn injects_before_the_last_body_end() {
-        let tag = "<s>";
-        let html = |s: &str| String::from_utf8(inject(s.as_bytes().to_vec(), tag)).unwrap();
-        assert_eq!(html("<p>x</p></body>"), "<p>x</p><s></body>");
-        assert_eq!(html("a</body>b</BoDy>c"), "a</body>b<s></BoDy>c");
-        assert_eq!(html("<p>no end"), "<p>no end<s>");
-        assert_eq!(html(""), "<s>");
-        assert_eq!(html("</body"), "</body<s>");
-        // Bytes that are not UTF-8 are kept as they are.
-        let raw = inject(vec![0xff, b'<', b'/', b'b', b'o', b'd', b'y', b'>'], tag);
-        assert_eq!(raw, b"\xff<s></body>");
-    }
-
-    #[test]
-    fn script_tag_follows_the_mode() {
-        assert_eq!(
-            script_tag(DeployMode::Split),
-            "<script src=\"/_featherpost/resize.js\"></script>"
-        );
-        assert_eq!(
-            script_tag(DeployMode::Single),
-            "<script src=\"/p/_featherpost/resize.js\"></script>"
-        );
-        assert_eq!(
-            script_tag(DeployMode::Local),
-            script_tag(DeployMode::Single)
-        );
-    }
-
-    #[test]
-    fn content_types_by_extension() {
-        assert_eq!(content_type("html"), "text/html; charset=utf-8");
-        assert_eq!(content_type("mjs"), "text/javascript");
-        assert_eq!(content_type("wasm"), "application/wasm");
-        assert_eq!(content_type("svg"), "image/svg+xml");
-        assert_eq!(content_type("exe"), "application/octet-stream");
-        assert_eq!(content_type(""), "application/octet-stream");
-        // Every extension a bundle may hold has its own type.
-        for ext in html_posts::ALLOWED_EXTENSIONS {
-            assert_ne!(content_type(ext), "application/octet-stream", "{ext}");
-        }
-    }
 
     #[test]
     fn numbers_are_canonical() {

@@ -22,12 +22,12 @@ use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
 use crate::services::ClearPages;
 use crate::services::backup::export::OwnedBackupParts;
-use crate::services::backup::remote::drive::DriveEndpoints;
 use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
 use crate::services::google::GoogleEndpoints;
 use crate::services::html_posts::HtmlParts;
 use crate::services::notifications::{NotifyParts, NotifySource};
+use crate::services::remote::drive_connect::DriveEndpoints;
 use crate::services::senders::{RealSenders, Senders};
 use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};
@@ -320,12 +320,7 @@ impl AppState {
     /// `https://{host}` of the admin for links sent outside (the admin
     /// host in split mode, the one host in single mode); `None` locally.
     pub fn admin_base(&self) -> Option<String> {
-        let host = match self.cfg.mode {
-            DeployMode::Split => self.cfg.admin_host.as_deref(),
-            DeployMode::Single => self.cfg.public_host.as_deref(),
-            DeployMode::Local => None,
-        };
-        host.map(|host| format!("https://{host}"))
+        self.cfg.admin_origin()
     }
 
     /// The data folders the maintenance job sweeps.
@@ -486,6 +481,24 @@ pub fn router(state: AppState) -> Router {
             HeaderValue::from_static("strict-origin-when-cross-origin"),
         ))
         .layer(TraceLayer::new_for_http().make_span_with(request_span))
+        .layer(axum::middleware::from_fn(web::metrics::count_responses))
+        // Outermost: the id exists before the request's span is made.
+        .layer(axum::middleware::from_fn(request_id))
+}
+
+/// The response header that names a request, also in every log line of
+/// its span: someone reporting an error can quote it.
+pub const REQUEST_ID: header::HeaderName = header::HeaderName::from_static("x-request-id");
+
+/// Give the request a fresh 16-hex-digit id (a client's own value is
+/// replaced: logs must not carry what a visitor chose) and send it back.
+async fn request_id(mut req: Request, next: axum::middleware::Next) -> Response {
+    let id = crate::security::tokens::random_hex()[..16].to_string();
+    let value = HeaderValue::from_str(&id).unwrap_or_else(|_| HeaderValue::from_static("-"));
+    req.headers_mut().insert(REQUEST_ID, value.clone());
+    let mut res = next.run(req).await;
+    res.headers_mut().insert(REQUEST_ID, value);
+    res
 }
 
 /// The span of one request, as tower-http's default (`request`, at debug
@@ -493,8 +506,16 @@ pub fn router(state: AppState) -> Router {
 /// or reset link or of the setup page, and Google's code, left out:
 /// `RUST_LOG=debug` must not write working links or codes.
 fn request_span<B>(req: &axum::http::Request<B>) -> tracing::Span {
-    tracing::debug_span!(
+    let id = req
+        .headers()
+        .get(REQUEST_ID)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("-");
+    // At error level, so a failure logged inside it names the request even
+    // when debug logs are off; the access lines themselves stay at debug.
+    tracing::error_span!(
         "request",
+        id = %id,
         method = %req.method(),
         uri = %logged_uri(req.uri()),
         version = ?req.version(),

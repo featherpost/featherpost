@@ -17,43 +17,70 @@ The repository is a Cargo workspace with one `Cargo.lock`: the server is the roo
 ```
 Cargo.toml             [workspace] (members crates/fp-theme, crates/fp-theme-kit), shared [workspace.dependencies], the server [package]
 src/
-├── main.rs            CLI (serve | migrate | healthcheck | create-admin | restore | theme check), tokio runtime, graceful shutdown, logging; `theme check` runs before config, logging and the runtime
+├── main.rs            CLI arguments (serve | migrate | healthcheck | create-admin | restore | theme check), the dispatch, the tokio runtime; `theme check` runs before config, logging and the runtime
+├── cli/               the binary's own modules (declared by main.rs, not lib.rs): serve.rs (server, jobs, bounded graceful shutdown), restore.rs (`fpost restore`),
+│                      create_admin.rs, logging.rs (text or JSON logs, the ureq cap)
 ├── lib.rs             module exports (integration tests use the library)
-├── config.rs          Config from environment; DeployMode; host classification (Site); redacted Secret
+├── config/            mod.rs (re-exports, redacted Secret), env.rs (Config from the environment, checks), sites.rs (DeployMode, host classification (Site), origins),
+│                      dirs.rs (data folder layout), backup.rs (S3, passphrase, Google client), smtp.rs (SMTP_URL)
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup, timestamp format
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
 ├── error.rs           AppError → HTTP response (generic text; details only in logs)
 ├── page_cache.rs      in-memory cache of rendered public pages (32 MiB, cleared as a whole)
-├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, remote objects, packs), cleanup (cleanup runs and items), site_images, posts (+ search index), revisions, tags, themes, html_pages (HTML post versions), media (rows, post references, purge release, library queries, variants and cleaning state)
+├── repo/              SQL per aggregate: settings, users (roles, locks, last sign-in, active admin count), sessions, account_links (invite and reset links by token hash), user_identities (linked Google accounts), audit, notifications (+ deliveries), backups (runs, content counter; + backup_objects.rs remote objects, packs, files sent; + backup_snapshot.rs the database copy), cleanup (cleanup runs; + cleanup_tools.rs what the tools read), site_images, posts (row, writes, lookups; + post_lists.rs admin and blog lists, feed, sitemap; + post_search.rs FTS5 index), revisions, tags, themes, html_posts (HTML post versions), media (rows, post references, purge release; + media_library.rs library queries; + media_processing.rs variants, cleaning state, recompression); a split aggregate's sibling files are re-exported by its main file
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
-│                      accounts (Members: invite links 48 h, reset links 1 h, accept, reset, role change, lock and unlock, sign out everywhere, link email, last-admin rule, 90-day link purge),
-│                      posts (drafts, revisions, life cycle, queries, public read side), tags, slugs, search (FTS5 query building),
-│                      themes (install through `fp_theme::check::check_zip`, list, activate, delete, options, preview, startup load, catalog keys for the library's error codes; takes `ThemeParts`, not `AppState`),
-│                      html_posts (bundle checks, page text scanner, create, versions, rollback, display mode, details; takes `HtmlParts`),
+│                      accounts/ (Members: links.rs: link kinds, reset links 1 h, link email, 90-day link purge; invites.rs: invite links 48 h,
+│                      accept with a password or Google; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
+│                      posts/ (edit.rs drafts and revisions, fields.rs revision and field checks, preview.rs, lifecycle.rs, listing.rs admin
+│                      list and paging, public.rs public read side, checks.rs permissions and audit), tags, slugs, search (FTS5 query building),
+│                      themes/ (takes `ThemeParts`, not `AppState`; keys.rs theme keys and version order; install.rs install through
+│                      `fp_theme::check::check_zip`, delete; listing.rs installed themes, screenshots; load.rs activate, preview, startup load;
+│                      options.rs saved options, catalog keys for the library's error codes),
+│                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
+│                      rollback, display mode, edit.rs details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo and icon),
-│                      media (image checks, content-addressed store with metadata removal, references, purge cleanup under the write lock),
-│                      image_clean (byte-level metadata removal per format, orientation kept), variants (WebP variants under the decode budget),
+│                      media/ (check.rs image checks; store.rs content-addressed store with metadata removal and the row; refs.rs post references;
+│                      files.rs purge cleanup under the write lock; jobs.rs the media job's view of the table),
+│                      image_clean/ (byte-level metadata removal: jpeg.rs, png.rs, webp.rs, gif.rs, exif.rs orientation kept),
+│                      variants/ (WebP variants under the decode budget: decode.rs header checks, decoding, turning upright; make.rs the variants;
+│                      shrink.rs recompressing an original; tests.rs),
 │                      media_html (adds width, height, srcset and sizes to a text post's images at page build),
-│                      library (the images library: list, filters, upload, alt text, delete when unused; takes `LibraryParts`),
-│                      import.rs + import/ session.rs (sessions on disk, owner, cap, sweep), analyse.rs (entry and kind,
-│                      image resolution, GPS note, report), html_refs.rs (report-only scan of an HTML entry page); takes `ImportParts`,
-│                      google (endpoints, PKCE, signed state shared by sign-in and Drive), google_accounts (sign in, link, unlink),
-│                      notifications (the admin notice centre, deliveries), alerts (Settings › Alerts), senders (SMTP and Telegram),
-│                      storage (disk level and what the blog's files take), updates (the optional release check), fonts, dashboard,
-│                      backup/ (schedule, run, pack, crypt, manifest, retention, check, restore, export, connect, alerts; remote/: archive,
-│                      s3 with sigv4, drive), cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans,
-│                      largest, recompress, vacuum)
+│                      library/ (the images library, takes `LibraryParts`: listing.rs list, filters, use in posts; manage.rs alt text, delete when
+│                      unused; upload.rs upload),
+│                      import/ (upload.rs, review.rs, confirm.rs: the three steps; lifecycle.rs list, cancel, sweep; report.rs report types;
+│                      session.rs sessions on disk, owner, cap; entry.rs entry and kind; resolve.rs image resolution; images.rs image checks,
+│                      GPS note; analyse.rs report and draft fields; html_refs.rs report-only scan of an HTML entry page); takes `ImportParts`,
+│                      google (endpoints, PKCE, signed state shared by sign-in and Drive), user_identities (sign in, link, unlink),
+│                      http_client (the shared outgoing HTTP agent and TLS setup, the loopback-host test),
+│                      digest (SHA-256 of files and streams), part_file (a file moved into place only when whole),
+│                      backup_error (why a backup step failed; shared by backup and remote so neither depends on the other),
+│                      notifications/ (the admin notice centre: settings.rs Settings › Alerts channels; raise.rs; text.rs text, links, outgoing
+│                      messages; listing.rs the page and read state; delivery.rs sending with retries), alerts (Settings › Alerts), senders (SMTP and Telegram),
+│                      storage/ (disk.rs disk level; snapshot.rs the stored snapshot; measure.rs what the blog's files take; alert.rs the disk alert
+│                      rule and the upload gate), updates (the optional release check), fonts, dashboard,
+│                      backup/ (mod.rs: shared keys and parts, re-exports; error, settings (Settings › Backup), destinations, due,
+│                      history, status; run (the turn and the run row) with run_steps (chain, skip test, snapshot, packs, upload) and run_finish
+│                      (manifest, success bookkeeping, retention), work (the turn, working folder, sealing, packs and disk room every run shares),
+│                      schedule, pack, crypt, manifest, retention, check; restore with restore_fetch, restore_data (data folder
+│                      lock, moving aside) and restore_state; export with export_zip; connect (Drive, also from the terminal); alerts),
+│                      remote/ (the backup destinations: the `Remote` trait and retry, archive, s3 with sigv4, drive (client) with
+│                      drive_connect (OAuth, `drive.json`) and drive_api (shared HTTP side), stub and test_support for tests),
+│                      cleanup/ (storage tools with preview and confirm: trash, revisions, unused, orphans (+ orphans_walk), largest, recompress
+│                      (+ recompress_run), vacuum;
+│                      tool.rs, preview.rs, run.rs and failure.rs drive them)
 ├── security/          passwords (argon2id, policy), tokens (random, SHA-256, constant-time compare), rate_limit, preview.rs (signed post, theme and page preview tokens),
+│                      oauth_state.rs (signed OAuth state cookies: Drive connect, Google sign-in flow, invite setup and retry),
 │                      permissions.rs (`Role`, `Perm` and `allows(role, perm)`: the permission table, pure data)
 ├── render/
-│   ├── fonts.rs       the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`), the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
+│   ├── fonts/         catalog.rs: the app font catalog: ten OFL families embedded in the binary (`assets/fonts/`, fetched by `scripts/fetch-fonts.sh`, which checks every file against `assets/fonts/SHA256SUMS`; `tests/toolchain.rs` checks the committed files too), stylesheet.rs: the generated `fonts.css` and its version hash, preload links, head injection (`</head>`)
 │   ├── i18n.rs        admin string catalogs (en, vi), Accept-Language negotiation
-│   ├── doc.rs         TipTap JSON → HTML from an allow-list
-│   ├── markdown.rs    Markdown → editor JSON (pulldown-cmark event stream, mapping table in its docs, bounded size and depth)
-│   ├── front_matter.rs YAML subset (own reader) and TOML front matter → title, slug, tags, summary, date
+│   ├── doc/           TipTap JSON → HTML from an allow-list: document.rs (render, limits), writer.rs (nodes, marks, attribute checks), links.rs
+│   ├── markdown/      Markdown → editor JSON (pulldown-cmark event stream, mapping table in mod.rs, bounded size and depth): convert.rs, builder.rs,
+│   │                  events.rs, inline.rs, images.rs
+│   ├── front_matter/  YAML subset (own reader, yaml.rs) and TOML front matter (toml.rs) → title, slug, tags, summary, date (block.rs)
 │   ├── media_url.rs   the exact `/media/<aa>/<sha256>.<ext>` URL form and its `-<w>.webp` variants (pure); only originals are content URLs
 │   ├── sanitize.rs    second pass with ammonia
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
@@ -63,27 +90,33 @@ src/
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304); page cache layer in mod.rs
+    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
-    ├── extract.rs     CurrentUser, CsrfToken, CsrfForm, CsrfUpload, CsrfUploadToFile (streams a multipart file to disk), PeerAddr
+    ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
+    ├── upload.rs      upload kinds and limits, CsrfUpload (in memory), the shared multipart reading (CSRF field first, idle limit, upload slot, disk gate)
+    ├── upload_file.rs CsrfUploadToFile and ApiUploadToFile (stream a multipart file to disk)
     ├── fonts.rs       GET /fonts/fonts.css (`?v=<hash>`) and /fonts/{file} (+ `OFL-<id>.txt`): on both hosts, no session, immutable cache with the version parameter, ETag and 304, `nosniff`
     ├── files.rs       FileBody: streams a regular file with its length (pages and media)
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
-    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), resize.js injection, isolation headers, path checks
+    ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), page and preview URLs, isolation headers
+    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards)
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
-    ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
-    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: info, logo and icon, theme, fonts with a live preview), settings.rs (Account, Admin appearance), dashboard.rs, more.rs, assets.rs,
-                       posts.rs (list, preview) + posts/ editor.rs, revisions.rs, trash.rs, html.rs (HTML post upload, page, versions, rollback),
-                       themes.rs (list, upload, activate, preview, delete, options, screenshot),
-                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel),
-                       media.rs (images library: grid, filters, search, details, alt text, upload, delete with confirmation, cover pick),
-                       users.rs (Members: list, person sheet, invite, renew, revoke, role, lock, unlock, sign out, reset link, send by email),
-                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages),
-                       google.rs (Google sign-in and invite acceptance), notifications.rs, storage.rs (Lưu trữ: usage and cleanup tools),
-                       backup.rs (Settings › Backup, run now, Drive connect), export.rs, errors.rs
+    ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
+    └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page, info) + blog_logo.rs (logo and icon) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
+                       posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
+                       post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
+                       themes.rs (upload, activate, preview, delete, options, screenshot) + themes_section.rs (Blog › Theme: cards, options form, summary),
+                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel) + import_pages.rs (step 1, the step 2 report, the import's 404),
+                       media.rs (images library: upload, alt text, delete with confirmation) + media_library.rs (the page: grid, filters, search, details, cover pick),
+                       users.rs (Members: list, person sheet, role, lock, unlock, sign out) + user_links.rs (invite, renew, revoke, reset link, send by email),
+                       invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages) + invite_setup.rs (after Google: the invite page again, the first-time setup),
+                       google.rs (Google sign-in and invite acceptance: starting a flow) + google_callback.rs (the callback for every purpose), notifications.rs,
+                       storage.rs (Lưu trữ: usage, backup history, run progress) + storage_tools.rs (a cleanup tool's preview and confirm),
+                       backup.rs (run now, progress, Drive connect) + backup_status.rs (Settings › Backup, Storage card, dashboard tile) + backup_history.rs (Storage › Backup history),
+                       export.rs, errors.rs
 (planned)
 └── notify/            webhooks (Discord, Slack); email and Telegram are in services/senders
 migrations/            numbered SQL migrations, embedded at compile time
@@ -97,13 +130,15 @@ build.rs               embeds web/dist (or a stub plus a cargo:warning when the 
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 crates/
 ├── fp-theme/          library `fp_theme` (0.1.0): the theme core, no HTTP, database or runtime
-│   ├── src/           theme/ (mod.rs: render, t(), asset_url(), date and iso filters, fuel limit, hashed assets; load.rs: themes from entries or a folder,
-│   │                  manifest and source checks; options.rs; samples.rs: sample pages, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
+│   ├── src/           theme/ (render.rs: the Theme value, render, fuel and output limits; strings.rs: catalogs and t(); filters.rs: date and iso;
+│   │                  load.rs: themes from entries or a folder, with error.rs, manifest.rs, layout.rs (allowed files, no scripts) and assets.rs (hashed
+│   │                  assets, stylesheet URLs); builtin.rs: the embedded default theme; options.rs; samples.rs: sample pages and their render,
+│   │                  sample_data.rs: the sample site, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
 │   │                  archive.rs (safe zip reading), check.rs (`check_zip`, the upload limits), csp.rs (public, asset and sandbox policies), folder.rs (walk, skip list,
-│   │                  fingerprint), pack.rs (deterministic zip), report.rs (check of a folder or zip, text and JSON)
+│   │                  fingerprint), pack.rs (deterministic zip), report/ (check of a folder or zip: input.rs, verdict.rs, output.rs for text and JSON)
 │   └── tests/         dependency allowlist, folder, pack, report goldens (shared by both binaries' CLI tests), fixtures/minimal
 └── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
-    ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: routes, reload by polling, host check; pages.rs: kit and error pages)
+    ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: server.rs routes, state and host check; reload.rs reload by polling; serve.rs theme pages and assets; kit.rs the kit page and settings; pages.rs: kit and error page HTML)
     ├── starter/       the starter theme (MIT-0), embedded in the binary
     ├── assets/        logo and icon placeholders for `fpost-theme dev`
     └── tests/         cli, pack, starter, dev
@@ -193,7 +228,7 @@ Runtime: multi-threaded tokio with `WORKER_THREADS` (default 2).
 ### 6.2 Import (folder, zip, `.md`, `.html`) (impl.)
 Browser zips folders and several files with fflate (images and zips stored, text deflated; junk such as `.DS_Store` is dropped, files neither kind keeps are left out and named in a `skipped` field) → `POST /admin/import` takes the upload slot, creates `DATA_DIR/tmp/import-<32 hex>/` and streams the body to `upload.<ext>` while counting (100 MiB) and hashing → on a blocking thread: list the zip (no inflating), choose the kind and entry from the names (`index.html` → HTML; else `index.md`, `README.md`, the only root `.md`…; several candidates flagged) → Markdown: unpack only `.md` and PNG/JPEG/GIF/WebP files through the safe zip reader, convert the entry (at most 512 KiB) with `render::markdown` (pulldown-cmark), resolve each image reference inside the bundle, check each image (magic bytes, size, dimensions, GPS); HTML: M8's unpack into a temporary folder to read the entry page, plus a report-only scan of its `src`/`href` → `report.json` → step 2 (change the entry, add missing images, which rebuilds the report) → `POST …/confirm`: Markdown stores each image in the media store (content-addressed, metadata removed, hard link into place), then in one write transaction upserts the `media` rows, re-copies any file a concurrent purge removed, creates the draft (title, slug, tags, summary, past date as `published_at`, revision with `import_source`, search index), adds `post_media` and the audit row; HTML calls `html_posts::create_from_path` with the chosen entry. Then `meta.json` records the post and the rest of the folder is removed. A failure removes only the media files that confirm created (and no row uses). Sessions expire after 24 hours (maintenance). Expired sessions are removed without the upload slot (by `session::load` and by maintenance), so a confirm that crosses the 24-hour mark fails cleanly.
 
-Conversion notes: the mapping from Markdown to editor nodes is the table in the module documentation of `src/render/markdown.rs` (golden files in `tests/fixtures/markdown/`). Points worth knowing: the five GitHub alerts (`> [!NOTE]` …, nothing after the bracket) become callouts, while Obsidian callouts with a title (`> [!info] Title`), other kinds and foldable ones (`> [!tip]-`) stay quotes with their literal text; a leading h1 is removed only when it is the title, so when front matter has a different `title` the h1 stays, as an h2; a bare URL loses a trailing `)` only when that `)` has no matching `(` (GitHub's rule, so `…/Foo_(bar)` keeps it); a tag longer than 50 characters is cut, with a warning; the title falls back to the leading h1, then to the upload's file name without extension (a zip named `my-trip.zip` with an untitled `README.md` gives "my-trip"), and is cut to 200 characters with a warning.
+Conversion notes: the mapping from Markdown to editor nodes is the table in the module documentation of `src/render/markdown/mod.rs` (golden files in `tests/fixtures/markdown/`). Points worth knowing: the five GitHub alerts (`> [!NOTE]` …, nothing after the bracket) become callouts, while Obsidian callouts with a title (`> [!info] Title`), other kinds and foldable ones (`> [!tip]-`) stay quotes with their literal text; a leading h1 is removed only when it is the title, so when front matter has a different `title` the h1 stays, as an h2; a bare URL loses a trailing `)` only when that `)` has no matching `(` (GitHub's rule, so `…/Foo_(bar)` keeps it); a tag longer than 50 characters is cut, with a warning; the title falls back to the leading h1, then to the upload's file name without extension (a zip named `my-trip.zip` with an untitled `README.md` gives "my-trip"), and is cut to 200 characters with a warning.
 
 Known limits: remote images and links are never fetched, so an `http(s)` image keeps loading from its original host (or breaks if that host goes away); on a case-insensitive file system (macOS by default) a zip holding both `A` and `a/b` can still fail with a server error instead of the clear refusal (Linux, and so Docker, is not affected); HTML posts keep their image files as uploaded (no metadata removal, no variants).
 
@@ -211,8 +246,8 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 | Job | Interval | Purpose |
 |-----|----------|---------|
 | scheduler (impl., `jobs::scheduler`) | 60 s | publish scheduled posts that are due, audit as the system, clear the page cache; stops on graceful shutdown |
-| storage monitor (impl., `jobs::storage`) | 30 s after start, then 10 min (+ the upload gate reads the disk) | read the disk, walk the data folders into parts, store `storage_snapshot`, run the alert rule (`services::storage`), raise `disk.level` notices; stops on graceful shutdown |
-| notify (impl., `jobs::notify`) | 60 s, and woken after a notice is queued | send due `notification_deliveries` by email and Telegram (`services::senders`) with retries |
+| storage monitor (impl., `jobs::storage`) | 30 s after start, then 10 min (+ the upload gate reads the disk) | read the disk; on the first run and then every hour (every sixth run, and on every cleanup) also walk the data folders into parts and count the orphans, the runs between keeping the last parts; store `storage_snapshot`, run the alert rule (`services::storage`), raise `disk.level` notices; stops on graceful shutdown |
+| notify (impl., `jobs::notify`) | 60 s, and woken after a notice is queued | send due `notification_deliveries` by email and Telegram (`services::senders`) with retries. At least once: a message whose send succeeded but whose `sent` mark was lost (process killed between the two) goes out again, so the mark gets three more tries, a stop waits between two sends (a send in progress gets 3 s), and an email keeps the same `Message-ID` (`featherpost-delivery-<id>@<admin host>`) on every attempt |
 | backup (impl., `jobs::backup`) | 60 s, and woken by "Back up now" or a settings change | a manual backup when asked, the scheduled backup when a slot is due (a missed slot once, 5 min after start), the weekly restore check after a scheduled backup, the stale and "no backup place" alerts; a run cut off by a restart is marked interrupted at the next start |
 | update check (impl., `jobs::update_check`) | first run 60 s after start, then checks every 600 s whether 24 h have passed | only when `update_check` is on: read the latest GitHub release, raise one `update.available` notice per version |
 | cleanup runner (impl., `jobs::cleanup`) | 60 s, and woken when a run starts | run the confirmed items of a storage tool one by one, one run at a time; at start a leftover `running` row becomes `interrupted` |

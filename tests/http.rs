@@ -50,7 +50,7 @@ async fn split_mode_rejects_unknown_hosts() {
     let (status, _, _) = get(&app, "evil.test", "/").await;
     assert_eq!(status, StatusCode::MISDIRECTED_REQUEST);
     // The pages host answers, but only for the files of HTML posts
-    // (tests/html_pages.rs): its root is a plain 404.
+    // (tests/html_post_pages.rs): its root is a plain 404.
     let (status, headers, _) = get(&app, "pages.example.com", "/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(
@@ -326,4 +326,49 @@ async fn only_versioned_asset_urls_are_immutable() {
     .await;
     assert_eq!(status, StatusCode::NOT_MODIFIED);
     assert!(body.is_empty());
+}
+
+#[tokio::test]
+async fn every_answer_names_its_request() {
+    let app = split_app().await;
+    let (_, first, _) = get(&app, "blog.example.com", "/").await;
+    let (_, second, _) = get_with(
+        &app,
+        "admin.example.com",
+        "/admin/login",
+        &[("x-request-id", b"chosen-by-the-client")],
+    )
+    .await;
+    let (a, b) = (&first["x-request-id"], &second["x-request-id"]);
+    for id in [a, b] {
+        assert_eq!(id.len(), 16, "{id}");
+        assert!(id.bytes().all(|c| c.is_ascii_hexdigit()), "{id}");
+    }
+    assert_ne!(a, b);
+}
+
+#[tokio::test]
+async fn healthz_tells_the_version_only_on_the_admin_host() {
+    let app = split_app().await;
+    let (_, _, admin) = get(&app, "admin.example.com", "/healthz").await;
+    assert!(admin.contains(env!("CARGO_PKG_VERSION")), "{admin}");
+    let (_, _, public) = get(&app, "blog.example.com", "/healthz").await;
+    assert_eq!(public, r#"{"status":"ok"}"#);
+}
+
+#[tokio::test]
+async fn healthz_fails_when_the_data_disk_takes_no_write() {
+    let app = split_app().await;
+    let tmp = common::data_dir(&app).join("tmp");
+    let _ = std::fs::remove_dir_all(&tmp);
+    // A file where the folder should be: nothing can be written there.
+    std::fs::write(&tmp, b"").unwrap();
+    let (status, _, body) = get(&app, "admin.example.com", "/healthz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.contains(r#""reason":"disk""#), "{body}");
+    std::fs::remove_file(&tmp).unwrap();
+    assert_eq!(
+        get(&app, "admin.example.com", "/healthz").await.0,
+        StatusCode::OK
+    );
 }

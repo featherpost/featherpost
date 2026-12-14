@@ -12,8 +12,8 @@ use common::*;
 use featherpost::repo::{user_identities as identities, users};
 use featherpost::security::permissions::Role;
 use featherpost::services::accounts;
-use featherpost::services::backup::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 use featherpost::services::google::GoogleEndpoints;
+use featherpost::services::remote::stub::{Recorded, Reply as StubReply, stub_replies};
 use featherpost::services::users::User;
 use serde_json::json;
 
@@ -412,7 +412,7 @@ async fn a_locked_ip_cannot_start_any_google_flow() {
         .fetch_one(&app.db.read)
         .await
         .unwrap();
-    let retry = featherpost::security::preview::sign_invite_retry(
+    let retry = featherpost::security::oauth_state::sign_invite_retry(
         &app.state.preview_key,
         link_id,
         jiff::Timestamp::now().as_second() + 600,
@@ -1023,7 +1023,7 @@ async fn an_old_invite_without_an_address_starts_nothing() {
         .fetch_one(&app.db.read)
         .await
         .unwrap();
-    let retry = featherpost::security::preview::sign_invite_retry(
+    let retry = featherpost::security::oauth_state::sign_invite_retry(
         &app.state.preview_key,
         link_id,
         jiff::Timestamp::now().as_second() + 600,
@@ -1114,7 +1114,7 @@ async fn an_invite_for_a_google_account_linked_elsewhere_is_refused() {
 
 #[tokio::test]
 async fn a_tampered_or_expired_setup_cookie_is_a_dead_link() {
-    use featherpost::security::preview::{self, InviteSetup};
+    use featherpost::security::oauth_state::{self, InviteSetup};
     let mut app = google_app().await;
     let (setup, _) = confirmed_setup(&mut app).await;
     let (name, value) = setup.split_once('=').unwrap();
@@ -1139,7 +1139,7 @@ async fn a_tampered_or_expired_setup_cookie_is_a_dead_link() {
     };
     let expired = format!(
         "fp_invite_setup={}",
-        preview::sign_invite_setup(&app.state.preview_key, &expired)
+        oauth_state::sign_invite_setup(&app.state.preview_key, &expired)
     );
     for cookie in [tampered, expired] {
         let reply = get_with(

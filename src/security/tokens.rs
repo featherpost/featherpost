@@ -11,6 +11,15 @@ pub fn random_hex() -> String {
     to_hex(&bytes)
 }
 
+/// Whether `value` has the shape [`random_hex`] gives: 64 lowercase hex
+/// characters. Pages that put a token in markup unescaped check this first.
+pub fn is_token(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// SHA-256 of `value`, as lowercase hex.
 pub fn sha256_hex(value: &str) -> String {
     to_hex(&Sha256::digest(value.as_bytes()))
@@ -27,6 +36,14 @@ fn to_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn token_shape() {
+        assert!(is_token(&random_hex()));
+        assert!(!is_token(&"A".repeat(64)));
+        assert!(!is_token(&"a".repeat(63)));
+        assert!(!is_token("\"><script>"));
+    }
+
     use super::*;
 
     #[test]

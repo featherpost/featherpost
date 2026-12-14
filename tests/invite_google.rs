@@ -6,8 +6,8 @@ mod common;
 
 use common::*;
 use featherpost::repo::{account_links, user_identities as identities, users};
+use featherpost::security::oauth_state;
 use featherpost::security::permissions::Role;
-use featherpost::security::preview;
 use featherpost::services::ServiceError;
 use featherpost::services::accounts::{self, InviteSetup};
 use featherpost::services::google::IdClaims;
@@ -413,28 +413,38 @@ async fn setup_token_round_trips_and_rejects_tampering_and_expiry() {
         name: Some("Lan Anh".into()),
         expires_at: now + 600,
     };
-    let value = preview::sign_invite_setup(&KEY, &setup);
-    let back = preview::verify_invite_setup(&KEY, &value, now).unwrap();
+    let value = oauth_state::sign_invite_setup(&KEY, &setup);
+    let back = oauth_state::verify_invite_setup(&KEY, &value, now).unwrap();
     assert_eq!(back, setup);
     // Expired, too far ahead, another key.
-    assert_eq!(preview::verify_invite_setup(&KEY, &value, now + 601), None);
+    assert_eq!(
+        oauth_state::verify_invite_setup(&KEY, &value, now + 601),
+        None
+    );
     let far = InviteSetup {
         expires_at: now + 601,
         ..setup.clone()
     };
-    let far = preview::sign_invite_setup(&KEY, &far);
-    assert_eq!(preview::verify_invite_setup(&KEY, &far, now), None);
-    assert_eq!(preview::verify_invite_setup(&[8; 32], &value, now), None);
+    let far = oauth_state::sign_invite_setup(&KEY, &far);
+    assert_eq!(oauth_state::verify_invite_setup(&KEY, &far, now), None);
+    assert_eq!(
+        oauth_state::verify_invite_setup(&[8; 32], &value, now),
+        None
+    );
     // A changed payload with the old MAC.
     let (payload, mac) = value.rsplit_once('.').unwrap();
     let mut bytes = payload.as_bytes().to_vec();
     bytes[3] = if bytes[3] == b'A' { b'B' } else { b'A' };
     let forged = format!("{}.{mac}", String::from_utf8(bytes).unwrap());
-    assert_eq!(preview::verify_invite_setup(&KEY, &forged, now), None);
+    assert_eq!(oauth_state::verify_invite_setup(&KEY, &forged, now), None);
     // Other kinds of token are not setup tokens.
-    let oauth = preview::sign_oauth(&KEY, "state", "verifier", now + 60);
-    assert_eq!(preview::verify_invite_setup(&KEY, &oauth, now), None);
+    let oauth = oauth_state::sign_oauth(&KEY, "state", "verifier", now + 60);
+    assert_eq!(oauth_state::verify_invite_setup(&KEY, &oauth, now), None);
     for bad in ["", ".", "abc", "abc.def"] {
-        assert_eq!(preview::verify_invite_setup(&KEY, bad, now), None, "{bad}");
+        assert_eq!(
+            oauth_state::verify_invite_setup(&KEY, bad, now),
+            None,
+            "{bad}"
+        );
     }
 }

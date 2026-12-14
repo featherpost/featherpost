@@ -26,7 +26,7 @@ fn cutoff() -> String {
 }
 
 /// Every unused image, largest first, all ticked.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let rows = repo::cleanup::unused_media(&db.read, &cutoff()).await?;
     let items = rows
@@ -60,7 +60,7 @@ pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
 }
 
 /// What deleting every unused image frees (one SQL aggregate).
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     let db = state.cleanup_parts().db;
     let bytes = repo::cleanup::unused_media_bytes(&db.read, &cutoff()).await?;
     Ok(u64::try_from(bytes).unwrap_or(0))

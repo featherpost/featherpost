@@ -78,7 +78,7 @@ sequenceDiagram
     actor P as Person
     participant W as web::admin::google
     participant G as Google
-    participant S as services (google_accounts, accounts)
+    participant S as services (user_identities, accounts)
     participant I as repo::user_identities
     P->>W: POST /admin/auth/google (signin) or /admin/invite/{token}/google (invite) or /admin/settings/account/google/link (link)
     W->>W: create state, nonce, PKCE verifier; signed Lax cookie (10 min)

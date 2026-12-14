@@ -35,7 +35,7 @@ async fn size(state: &impl CleanupSource) -> anyhow::Result<u64> {
 
 /// ≈ what VACUUM gives back: the free pages × the page size, plus the WAL
 /// file, which the checkpoint after it truncates.
-pub async fn estimate(state: &impl CleanupSource) -> anyhow::Result<u64> {
+pub async fn estimate(state: &impl CleanupSource) -> Result<u64, crate::services::ServiceError> {
     let parts = state.cleanup_parts();
     let mut conn = parts
         .db
@@ -76,7 +76,7 @@ fn refusal_for(database: u64, free: Option<u64>) -> Option<&'static str> {
 
 /// The preview: one item, the database, with ≈ what it gives back; the
 /// current size; the refusal, if any.
-pub async fn preview(state: &impl CleanupSource) -> anyhow::Result<Preview> {
+pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::services::ServiceError> {
     let reclaim = estimate(state).await?;
     let current = size(state).await?;
     let label = state

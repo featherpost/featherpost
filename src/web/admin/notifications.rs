@@ -198,9 +198,7 @@ async fn read_one(
     PathParams(id): PathParams<i64>,
     CsrfForm(back): CsrfForm<BackTo>,
 ) -> Result<Redirect, AppError> {
-    let link = notifications::mark_read(&state.db, &current.user, id)
-        .await
-        .map_err(ServiceError::from)?;
+    let link = notifications::mark_read(&state.db, &current.user, id).await?;
     Ok(Redirect::to(&link.unwrap_or_else(|| back.url())))
 }
 
@@ -210,9 +208,7 @@ async fn read_all(
     Extension(current): Extension<CurrentUser>,
     CsrfForm(back): CsrfForm<BackTo>,
 ) -> Result<Redirect, AppError> {
-    notifications::mark_all_read(&state.db, &current.user)
-        .await
-        .map_err(ServiceError::from)?;
+    notifications::mark_all_read(&state.db, &current.user).await?;
     let (tab, _) = tab_named(back.tab.as_deref());
     Ok(Redirect::to(&list_url(tab, 1)))
 }

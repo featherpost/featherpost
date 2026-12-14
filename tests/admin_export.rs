@@ -83,7 +83,7 @@ async fn post_export(
         .header(header::HOST, HOST)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(header::COOKIE, cookie)
-        .header(header::ORIGIN, format!("http://{HOST}"))
+        .header(header::ORIGIN, format!("https://{HOST}"))
         .header(header::ACCEPT_LANGUAGE, "vi")
         .body(Body::from(body.to_string()))
         .unwrap();

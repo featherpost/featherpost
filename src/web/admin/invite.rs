@@ -12,13 +12,16 @@
 //! sign-ins of the IP stay. (Counting only after the result lets parallel
 //! POSTs through the check together; that does not matter here, a link
 //! token is 256 random bits.)
+//!
+//! This file holds the routes and the link pages; what follows Google (the
+//! invite page again, the first-time setup) is in `invite_setup.rs`.
 
 use std::time::Instant;
 
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use jiff::Timestamp;
 use minijinja::{Value, context};
@@ -27,15 +30,15 @@ use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::app::AppState;
 use crate::error::AppError;
+use crate::security::oauth_state::{FlowPurpose, InviteSetup};
 use crate::security::permissions::Role;
-use crate::security::preview::{self, FlowPurpose, InviteSetup};
 use crate::security::rate_limit::ip_key;
 use crate::services::accounts::{self, LinkKind, OpenLink};
 use crate::services::{self, ServiceError};
 use crate::web::client_ip::client_ip;
-use crate::web::cookies;
 use crate::web::extract::{CsrfForm, CsrfToken, PeerAddr};
 
+use super::invite_setup::{finish_setup, show_setup};
 use super::users::{local_datetime, role_key};
 use super::{Page, form_error_key, render_page};
 
@@ -62,18 +65,6 @@ pub(crate) fn routes() -> Router<AppState> {
 struct Empty {}
 
 #[derive(Deserialize)]
-struct SetupForm {
-    #[serde(default)]
-    display_name: String,
-    #[serde(default)]
-    username: String,
-    #[serde(default)]
-    password: String,
-    #[serde(default)]
-    password_confirm: String,
-}
-
-#[derive(Deserialize)]
 struct ResetForm {
     #[serde(default)]
     password: String,
@@ -91,7 +82,7 @@ fn intro_key(role: Role) -> &'static str {
 }
 
 /// What the page shows besides the form fields.
-enum View<'a> {
+pub(super) enum View<'a> {
     /// Any dead link: the same page whatever the reason.
     Dead,
     /// The IP is locked by the limiter for this many minutes.
@@ -128,7 +119,7 @@ pub(super) struct Refusal<'a> {
     pub google_email: &'a str,
 }
 
-async fn render(
+pub(super) async fn render(
     state: &AppState,
     headers: &HeaderMap,
     csrf: &str,
@@ -152,6 +143,11 @@ async fn render(
     let google = google_why.is_none();
     let extra = match view {
         View::Dead => context! { dead => true },
+        // The service found the link by this token, so it has the token's
+        // shape; checked again here because it goes into markup unescaped.
+        View::Form { token, .. } if !crate::security::tokens::is_token(token) => {
+            context! { dead => true }
+        }
         View::Locked(minutes) => context! { locked_minutes => minutes },
         View::Done => context! { done => true },
         // A hex token, checked live by the service: safe in the address.
@@ -216,7 +212,7 @@ async fn render(
 }
 
 /// The limiter key of the client.
-fn limiter_key(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> [String; 1] {
+pub(super) fn limiter_key(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> [String; 1] {
     [ip_key(client_ip(peer, headers))]
 }
 
@@ -257,7 +253,7 @@ async fn show(
     Ok(csrf.attach((status, html).into_response()))
 }
 
-fn minutes(remaining: std::time::Duration) -> u64 {
+pub(super) fn minutes(remaining: std::time::Duration) -> u64 {
     remaining.as_secs().div_ceil(60).max(1)
 }
 
@@ -391,189 +387,4 @@ async fn start_google(
     };
     state.limiter.fail(&keys, Instant::now());
     answer(&state, &headers, &csrf, kind, &token, outcome).await
-}
-
-/// The invite page for the invite `link_id` after Google, with `refusal`
-/// when Google did not open it (status 403), else as it was (after a
-/// cancel on Google's page); the dead-link page when it is no longer live.
-pub(super) async fn after_google(
-    state: &AppState,
-    headers: &HeaderMap,
-    csrf: &CsrfToken,
-    link_id: i64,
-    refusal: Option<Refusal<'_>>,
-) -> Result<Response, AppError> {
-    let kind = LinkKind::Invite;
-    let (status, html) =
-        match accounts::open_invite_by_id(&state.db, link_id, Timestamp::now()).await {
-            Ok(link) => {
-                let status = if refusal.is_some() {
-                    StatusCode::FORBIDDEN
-                } else {
-                    StatusCode::OK
-                };
-                let retry = super::google::retry_value(state, link.id);
-                let view = View::AfterGoogle {
-                    link: &link,
-                    refusal,
-                    retry,
-                };
-                (
-                    status,
-                    render(state, headers, &csrf.value, kind, view).await?,
-                )
-            }
-            Err(ServiceError::NotFound) => (
-                StatusCode::NOT_FOUND,
-                render(state, headers, &csrf.value, kind, View::Dead).await?,
-            ),
-            Err(err) => return Err(err.into()),
-        };
-    Ok(csrf.attach((status, html).into_response()))
-}
-
-/// The setup of the setup cookie, when it verifies.
-fn setup_of(state: &AppState, headers: &HeaderMap) -> Option<InviteSetup> {
-    let value = cookies::read(headers, cookies::INVITE_SETUP)?;
-    preview::verify_invite_setup(&state.preview_key, &value, Timestamp::now().as_second())
-}
-
-/// The display name proposed for the setup: Google's name, else the part
-/// of the address before `@`, at most 80 characters.
-fn proposed_name(setup: &InviteSetup) -> String {
-    let name = setup.name.clone().unwrap_or_else(|| {
-        setup
-            .email
-            .split('@')
-            .next()
-            .unwrap_or_default()
-            .to_string()
-    });
-    name.chars().take(80).collect()
-}
-
-/// A page of the setup flow that is not the form: the lock or the dead
-/// link (which also drops the setup cookie).
-async fn setup_dead_end(
-    state: &AppState,
-    headers: &HeaderMap,
-    csrf: &CsrfToken,
-    locked: Option<u64>,
-) -> Result<Response, AppError> {
-    let kind = LinkKind::Invite;
-    if let Some(minutes) = locked {
-        let html = render(state, headers, &csrf.value, kind, View::Locked(minutes)).await?;
-        return Ok(csrf.attach((StatusCode::TOO_MANY_REQUESTS, html).into_response()));
-    }
-    let html = render(state, headers, &csrf.value, kind, View::Dead).await?;
-    let mut res = (StatusCode::NOT_FOUND, html).into_response();
-    res.headers_mut().append(
-        header::SET_COOKIE,
-        cookies::clear_invite_setup_cookie(state.cfg.mode),
-    );
-    Ok(csrf.attach(res))
-}
-
-/// `GET /admin/invite/resume`: the first-time setup form, while the setup
-/// cookie is valid and its invite live.
-async fn show_setup(
-    State(state): State<AppState>,
-    PeerAddr(peer): PeerAddr,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-) -> Result<Response, AppError> {
-    if let Err(remaining) = state
-        .limiter
-        .check(&limiter_key(peer, &headers), Instant::now())
-    {
-        return setup_dead_end(&state, &headers, &csrf, Some(minutes(remaining))).await;
-    }
-    let Some(setup) = setup_of(&state, &headers) else {
-        return setup_dead_end(&state, &headers, &csrf, None).await;
-    };
-    let link = match accounts::open_invite_by_id(&state.db, setup.link_id, Timestamp::now()).await {
-        Ok(link) => link,
-        Err(ServiceError::NotFound) => return setup_dead_end(&state, &headers, &csrf, None).await,
-        Err(err) => return Err(err.into()),
-    };
-    let username = accounts::suggest_username(&state.db, &setup.email).await?;
-    let display_name = proposed_name(&setup);
-    let view = View::Setup {
-        link: &link,
-        setup: &setup,
-        display_name: &display_name,
-        username: &username,
-        error: None,
-    };
-    let html = render(&state, &headers, &csrf.value, LinkKind::Invite, view).await?;
-    Ok(csrf.attach(html.into_response()))
-}
-
-/// `POST /admin/invite/resume`: create the account, link Google, use up the
-/// invite and sign in (one transaction); then the dashboard. A form problem
-/// shows the form again and keeps the cookie; only a missing or invalid
-/// setup, or a dead invite, counts for the IP.
-async fn finish_setup(
-    State(state): State<AppState>,
-    PeerAddr(peer): PeerAddr,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<SetupForm>,
-) -> Result<Response, AppError> {
-    let keys = limiter_key(peer, &headers);
-    if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
-        return setup_dead_end(&state, &headers, &csrf, Some(minutes(remaining))).await;
-    }
-    let Some(setup) = setup_of(&state, &headers) else {
-        state.limiter.fail(&keys, Instant::now());
-        return setup_dead_end(&state, &headers, &csrf, None).await;
-    };
-    let mode = state.cfg.mode;
-    let old = cookies::read(&headers, cookies::names(mode).session);
-    let now = Timestamp::now();
-    let result = accounts::accept_invite(
-        &state.db,
-        &setup,
-        &form.display_name,
-        &form.username,
-        &form.password,
-        &form.password_confirm,
-        old.as_deref(),
-        now,
-    )
-    .await;
-    let key = match result {
-        Ok(session) => {
-            let mut res = Redirect::to("/admin").into_response();
-            let set = res.headers_mut();
-            set.append(
-                header::SET_COOKIE,
-                cookies::session_cookie(mode, &session.token),
-            );
-            set.append(header::SET_COOKIE, cookies::clear_invite_setup_cookie(mode));
-            return Ok(res);
-        }
-        Err(ServiceError::NotFound) => {
-            state.limiter.fail(&keys, Instant::now());
-            return setup_dead_end(&state, &headers, &csrf, None).await;
-        }
-        Err(ServiceError::Conflict("google_taken")) => "invite.google_taken",
-        Err(err) => form_error_key(&err).ok_or(err)?,
-    };
-    // A typo by someone Google already vouched for is not a guess: it does
-    // not count for the IP.
-    let link = match accounts::open_invite_by_id(&state.db, setup.link_id, now).await {
-        Ok(link) => link,
-        Err(ServiceError::NotFound) => return setup_dead_end(&state, &headers, &csrf, None).await,
-        Err(err) => return Err(err.into()),
-    };
-    let view = View::Setup {
-        link: &link,
-        setup: &setup,
-        display_name: &form.display_name,
-        username: &form.username,
-        error: Some(key),
-    };
-    let html = render(&state, &headers, &csrf.value, LinkKind::Invite, view).await?;
-    Ok(csrf.attach((StatusCode::UNPROCESSABLE_ENTITY, html).into_response()))
 }

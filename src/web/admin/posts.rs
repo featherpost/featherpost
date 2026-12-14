@@ -1,6 +1,8 @@
-//! The `/admin/posts` area: the post list, the editor with its form
-//! actions (in `posts/editor.rs`) and the pages of HTML posts (in
-//! `posts/html.rs`).
+//! The `/admin/posts` area: its routes and the post list. The handlers of
+//! the other pages are in the sibling files: the editor (`post_editor.rs`,
+//! with `post_form.rs` and `post_editor_page.rs`), the pages of HTML posts
+//! (`post_html.rs`), revisions (`post_revisions.rs`) and the trash
+//! (`post_trash.rs`).
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::HeaderMap;
@@ -11,7 +13,6 @@ use minijinja::{Value, context};
 use serde::Deserialize;
 
 use crate::app::AppState;
-use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::security::permissions::Perm;
 use crate::security::preview;
@@ -21,10 +22,10 @@ use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
 use crate::web::middleware::require_perm;
 use axum::middleware::from_fn;
 
-mod editor;
-mod html;
-mod revisions;
-mod trash;
+use super::post_editor as editor;
+use super::post_html as html;
+use super::post_revisions as revisions;
+use super::post_trash as trash;
 
 const PER_PAGE: u32 = 20;
 
@@ -156,10 +157,7 @@ fn row(item: PostListItem, public_base: &str) -> Value {
 /// `https://{PUBLIC_HOST}` when the blog has its own host, else empty so
 /// links stay relative.
 pub(crate) fn public_base(state: &AppState) -> String {
-    match (state.cfg.mode, state.cfg.public_host.as_deref()) {
-        (DeployMode::Split, Some(host)) => format!("https://{host}"),
-        _ => String::new(),
-    }
+    state.cfg.separate_public_origin().unwrap_or_default()
 }
 
 /// `POST /admin/posts/{id}/preview`: sign a short-lived link and send the
