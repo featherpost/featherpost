@@ -8,6 +8,7 @@ use crate::error::{CtlError, Result};
 use crate::runner::Cmd;
 use crate::snapshot::{self, Snapshot};
 use crate::state;
+use crate::ui::Ui;
 
 /// Where an export zip is mounted in the container.
 const IMPORT_DIR: &str = "/import";
@@ -219,6 +220,20 @@ fn restore_cmd(c: &Compose, mount: &Option<PathBuf>, flags: &[&str], src: &[Stri
 
 /// An off-site backup or an export zip: the server's own restore does the work.
 fn remote(ctx: &mut Ctx, source: &Source) -> Result<()> {
+    remote_with(ctx, source, &mut |ui| {
+        ui.confirm(
+            "This replaces the blog's data with the backup. The current data is kept in pre-restore-<time> inside the data folder.",
+            false,
+        )
+    })
+}
+
+/// `remote` with the confirmation injected, so tests can decline or fail it.
+fn remote_with(
+    ctx: &mut Ctx,
+    source: &Source,
+    confirm: &mut dyn FnMut(&mut Ui) -> Result<bool>,
+) -> Result<()> {
     let c = Compose::new(ctx.r, &ctx.dir);
     let (mount, src) = source_args(source);
     let check = restore_cmd(&c, &mount, &["--check"], &src);
@@ -237,7 +252,18 @@ fn remote(ctx: &mut Ctx, source: &Source) -> Result<()> {
         return Ok(());
     }
 
-    c.stop(APP)?;
+    // Fail on a missing confirmation before anything is stopped.
+    ctx.ui.require_confirmable()?;
+
+    if let Err(e) = c.stop(APP) {
+        let state = match c.start(APP) {
+            Ok(()) => "the server is running".to_string(),
+            Err(_) => "the server may be stopped".to_string(),
+        };
+        return Err(CtlError::Failed(format!(
+            "could not stop the server: {e}; {state}"
+        )));
+    }
     // The server is down from here; every way out starts it again.
     let again = |c: &Compose| {
         c.start(APP)
@@ -263,20 +289,27 @@ fn remote(ctx: &mut Ctx, source: &Source) -> Result<()> {
         )));
     }
 
-    let confirmed = ctx.ui.confirm(
-        "This replaces the blog's data with the backup. The current data is kept in pre-restore-<time> inside the data folder.",
-        false,
-    );
+    let confirmed = confirm(ctx.ui);
     match confirmed {
         Ok(true) => {}
         Ok(false) => {
-            let extra = again(&c);
-            ctx.ui.info(&format!("Nothing restored.{extra}"));
-            return Ok(());
+            return match c.start(APP) {
+                Ok(()) => {
+                    ctx.ui.info("Nothing restored.");
+                    Ok(())
+                }
+                Err(e) => Err(CtlError::Failed(format!(
+                    "Nothing restored. The server is stopped: could not start it again: {e}"
+                ))),
+            };
         }
         Err(e) => {
-            again(&c);
-            return Err(e);
+            return Err(match c.start(APP) {
+                Ok(()) => e,
+                Err(s) => CtlError::Failed(format!(
+                    "{e}. The server is stopped: could not start it again: {s}"
+                )),
+            });
         }
     }
 
@@ -295,7 +328,11 @@ fn remote(ctx: &mut Ctx, source: &Source) -> Result<()> {
             )));
         }
     }
-    c.start(APP)?;
+    if let Err(e) = c.start(APP) {
+        return Err(CtlError::Failed(format!(
+            "Restored, but the server could not be started: {e}"
+        )));
+    }
     c.wait_healthy(APP, ctx.ui)?;
     ctx.ui.outro_ok("Restored; the server is running");
     Ok(())
@@ -523,5 +560,127 @@ mod tests {
         let err = run(&mut ctx(&dir, &r, &mut ui), None, None, None).unwrap_err();
         assert!(matches!(err, CtlError::Usage(_)), "{err}");
         assert!(r.calls().is_empty(), "{:?}", r.calls());
+    }
+
+    fn fail_verb(r: &FakeRunner, dir: &Path, verb: &str) {
+        r.on(
+            &format!(
+                "docker compose --project-directory {} {verb}",
+                dir.display()
+            ),
+            Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "boom".into(),
+            },
+        );
+    }
+
+    fn zip_source(dir: &Path) -> Source {
+        let zip = dir.join("export.zip");
+        std::fs::write(&zip, "zip").unwrap();
+        Source::Zip(zip)
+    }
+
+    #[test]
+    fn declined_confirm_with_failing_start_says_the_server_is_stopped() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        fail_verb(&r, &dir, "start");
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let src = zip_source(&dir);
+        let err = remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| Ok(false)).unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)), "{err}");
+        let msg = err.to_string();
+        assert!(msg.contains("Nothing restored"), "{msg}");
+        assert!(
+            msg.contains("The server is stopped: could not start it again"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn declined_confirm_restarts_the_app() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let src = zip_source(&dir);
+        remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| Ok(false)).unwrap();
+        let calls = r.calls();
+        assert!(
+            calls.last().unwrap().ends_with(" start featherpost"),
+            "{calls:?}"
+        );
+        assert!(!calls.iter().any(|c| c.contains("--force")), "{calls:?}");
+    }
+
+    #[test]
+    fn confirm_error_with_failing_start_names_both() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        fail_verb(&r, &dir, "start");
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let src = zip_source(&dir);
+        let err = remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| {
+            Err(CtlError::Failed("prompt broke".into()))
+        })
+        .unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)), "{err}");
+        let msg = err.to_string();
+        assert!(msg.contains("prompt broke"), "{msg}");
+        assert!(msg.contains("server is stopped"), "{msg}");
+    }
+
+    #[test]
+    fn non_interactive_without_yes_runs_nothing() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+        let zip = dir.join("export.zip");
+        std::fs::write(&zip, "zip").unwrap();
+        let err = run(&mut ctx(&dir, &r, &mut ui), None, Some(zip), None).unwrap_err();
+        assert!(matches!(err, CtlError::Usage(_)), "{err}");
+        assert!(r.calls().is_empty(), "{:?}", r.calls());
+    }
+
+    #[test]
+    fn failed_stop_tries_to_start_and_says_whether_it_runs() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        fail_verb(&r, &dir, "stop");
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let src = zip_source(&dir);
+        let err = remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| Ok(true)).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("could not stop"), "{msg}");
+        assert!(msg.contains("is running"), "{msg}");
+        assert!(r.calls().last().unwrap().ends_with(" start featherpost"));
+
+        let r = healthy_runner(&dir);
+        fail_verb(&r, &dir, "stop");
+        fail_verb(&r, &dir, "start");
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| Ok(true)).unwrap_err();
+        assert!(err.to_string().contains("may be stopped"), "{err}");
+    }
+
+    #[test]
+    fn failed_start_after_restore_says_restored() {
+        let (_t, dir) = deployment(5);
+        let r = healthy_runner(&dir);
+        fail_verb(&r, &dir, "start");
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let src = zip_source(&dir);
+        let err = remote_with(&mut ctx(&dir, &r, &mut ui), &src, &mut |_| Ok(true)).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("Restored, but the server could not be started"),
+            "{err}"
+        );
     }
 }

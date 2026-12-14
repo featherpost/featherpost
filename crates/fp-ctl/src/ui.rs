@@ -238,6 +238,15 @@ impl Ui {
         }
     }
 
+    /// Fail like `confirm` would, but before anything has been changed.
+    pub fn require_confirmable(&self) -> Result<()> {
+        if self.yes || self.interactive() {
+            Ok(())
+        } else {
+            Err(CtlError::Usage(NEEDS_CONFIRMATION.into()))
+        }
+    }
+
     pub fn confirm(&mut self, question: &str, default: bool) -> Result<bool> {
         if self.yes {
             return Ok(true);
