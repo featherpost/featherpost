@@ -9,6 +9,7 @@ use crate::types::DeployMode;
 use crate::ui::Ui;
 
 pub mod config;
+pub mod restore;
 pub mod service;
 pub mod status;
 

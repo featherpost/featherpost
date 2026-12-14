@@ -100,15 +100,15 @@ pub enum Command {
     Snapshot,
     /// List the snapshots.
     Snapshots,
-    /// Put a snapshot or a backup file back.
+    /// Put a snapshot, an off-site backup or an export zip back.
     Restore {
         /// The snapshot to restore.
         snapshot: Option<String>,
-        /// A backup file to restore.
+        /// An export zip to restore.
         #[arg(long, value_name = "PATH")]
         file: Option<PathBuf>,
-        /// Fetch the backup from this machine.
-        #[arg(long, value_name = "SSH")]
+        /// Fetch the backup from here: drive or s3.
+        #[arg(long, value_name = "drive|s3")]
         from: Option<String>,
     },
 }

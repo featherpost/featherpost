@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser};
 use fp_ctl::cli::{Cli, Command, ConfigCmd};
-use fp_ctl::commands::{Ctx, config, service, status};
+use fp_ctl::commands::{Ctx, config, restore, service, status};
 use fp_ctl::error::{CtlError, Result, exit_code};
 use fp_ctl::runner::SystemRunner;
 use fp_ctl::ui::{Mode, Ui};
@@ -30,6 +30,7 @@ fn run(cli: Cli) -> Result<u8> {
             | Command::Run { .. }
             | Command::Snapshot
             | Command::Snapshots
+            | Command::Restore { .. }
             | Command::Config(_)
             | Command::Init {
                 print_proxy_config: true,
@@ -66,6 +67,11 @@ fn run(cli: Cli) -> Result<u8> {
         }
         Command::Snapshot => service::snapshot(&mut ctx)?,
         Command::Snapshots => service::snapshots(&mut ctx)?,
+        Command::Restore {
+            snapshot,
+            file,
+            from,
+        } => restore::run(&mut ctx, snapshot, file, from)?,
         Command::Config(ConfigCmd::Check) => config::check(&mut ctx)?,
         Command::Init { .. } => config::print_proxy_config(&mut ctx)?,
         _ => unreachable!("filtered above"),
