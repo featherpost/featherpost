@@ -19,6 +19,11 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # Node only builds the admin scripts in the first stage; it stays on the
+    # LTS line until we move it on purpose. Patch and minor updates still come.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     groups:
       docker-images:
         patterns: ["*"]
