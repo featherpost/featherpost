@@ -32,6 +32,7 @@ mod google;
 mod import;
 mod invite;
 mod media;
+mod media_library;
 mod more;
 mod notifications;
 mod post_editor;
