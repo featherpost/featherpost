@@ -33,10 +33,21 @@ const ALLOWED: &[(&str, &[&str])] = &[
     // Root modules: no `web`, no `repo`.
     ("jobs", &["jobs", "services", "db", "page_cache"]),
     ("page_cache", &["page_cache"]),
+    // The binary's own modules (declared by `main.rs`, not `lib.rs`): they
+    // reach the library as `featherpost::…`; `crate::` is the binary, and
+    // they never call back into `main.rs`.
+    ("cli", &["cli"]),
 ];
 
 /// Only these may name axum, tower or HTTP types.
-const HTTP_ALLOWED: &[&str] = &["web/", "app.rs", "error.rs", "main.rs", "healthcheck.rs"];
+const HTTP_ALLOWED: &[&str] = &[
+    "web/",
+    "app.rs",
+    "error.rs",
+    "main.rs",
+    "cli/",
+    "healthcheck.rs",
+];
 /// Only these may run SQL.
 const SQL_ALLOWED: &[&str] = &["repo/", "db.rs"];
 
