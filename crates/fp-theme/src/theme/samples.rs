@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
-use super::load::{ThemeLoadError, jinja_error};
+use super::error::{ThemeLoadError, jinja_error};
 use super::{Theme, options};
 use crate::dates::SiteLanguage;
 
@@ -544,7 +544,7 @@ mod tests {
     use bytes::Bytes;
 
     use super::*;
-    use crate::theme::load::builtin_entries;
+    use crate::theme::builtin::builtin_entries;
     use crate::theme::{CONTRACT_TEMPLATES, Theme, ThemeSource};
 
     /// The built-in theme's `theme.toml` renamed `paper`, options kept.

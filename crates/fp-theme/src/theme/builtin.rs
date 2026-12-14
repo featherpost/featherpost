@@ -1,6 +1,8 @@
 //! The built-in default theme's files, embedded at compile time (only with
 //! the `builtin` feature, and in tests).
 
+use bytes::Bytes;
+
 /// A theme file: its path inside the theme directory and its bytes.
 type ThemeFile = (&'static str, &'static [u8]);
 
@@ -37,3 +39,11 @@ pub(super) static BUILTIN: &[ThemeFile] = &[
     theme_file!("assets/style.css"),
     theme_file!("assets/logo.svg"),
 ];
+
+/// The built-in theme's files, borrowed from the binary (no copy).
+pub(super) fn builtin_entries() -> Vec<(String, Bytes)> {
+    BUILTIN
+        .iter()
+        .map(|&(path, bytes)| (path.to_string(), Bytes::from_static(bytes)))
+        .collect()
+}

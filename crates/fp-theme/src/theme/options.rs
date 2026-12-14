@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use super::load::ThemeLoadError;
+use super::error::ThemeLoadError;
 
 /// Most options a theme may declare.
 pub const MAX_OPTIONS: usize = 30;
@@ -329,7 +329,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::theme::load::builtin_entries;
+    use crate::theme::builtin::builtin_entries;
     use crate::theme::{Theme, ThemeSource};
 
     const HEAD: &str =

@@ -10,12 +10,18 @@
 //!
 //! The [`Theme`] value and its render limits are in `render`, the string
 //! catalogs and `t()` in `strings`, the `date` and `iso` filters in
-//! `filters`, the embedded built-in theme in `builtin`.
+//! `filters`, the embedded built-in theme in `builtin`. Loading is in
+//! `load`, with its error in `error`, the manifest in `manifest`, the
+//! allowed files in `layout` and the hashed assets in `assets`.
 
+mod assets;
 #[cfg(any(test, feature = "builtin"))]
 mod builtin;
+mod error;
 mod filters;
+mod layout;
 mod load;
+mod manifest;
 mod options;
 mod render;
 mod samples;
@@ -23,8 +29,10 @@ mod strings;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use load::manifest_summary;
-pub use load::{BUILTIN_NAME, ThemeLoadError, ThemeSource, valid_name, valid_version};
+pub use error::ThemeLoadError;
+pub use load::{BUILTIN_NAME, ThemeSource};
+pub(crate) use manifest::manifest_summary;
+pub use manifest::{valid_name, valid_version};
 pub use options::{MAX_TEXT_CHARS, OptionChoice, OptionDecl, OptionKind, OptionLabel};
 pub use render::{Theme, ThemeAsset, ThemeError};
 pub use samples::{CHECK_FRAME_BASE, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL, SamplePage};

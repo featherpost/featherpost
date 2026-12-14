@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use minijinja::value::Kwargs;
 use minijinja::{Error, ErrorKind, State, Value};
 
+use super::error::ThemeLoadError;
 use super::filters::site_language;
-use super::load::ThemeLoadError;
 use crate::dates::SiteLanguage;
 
 /// The most missing `t()` keys one theme remembers (and logs).

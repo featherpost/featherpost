@@ -266,7 +266,7 @@ fn asset_url_is_hashed() {
 }
 
 fn with_manifest(manifest: &'static str) -> Vec<(String, Bytes)> {
-    load::builtin_entries()
+    builtin::builtin_entries()
         .into_iter()
         .map(|(path, bytes)| {
             if path == "theme.toml" {
@@ -293,7 +293,7 @@ fn theme_rejects_missing_manifest_field_and_template() {
     let err = Theme::from_entries(files, ThemeSource::Builtin).unwrap_err();
     assert!(err.to_string().starts_with("theme.toml: "), "{err}");
     assert!(err.message.contains("version"), "{err}");
-    let files = load::builtin_entries()
+    let files = builtin::builtin_entries()
         .into_iter()
         .filter(|(path, _)| path != "templates/tags.html")
         .collect();
