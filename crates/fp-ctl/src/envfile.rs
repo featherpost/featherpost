@@ -90,6 +90,8 @@ fn parse_line(raw: &str) -> Line {
     if t.starts_with('#') {
         return Line::Comment(raw.to_string());
     }
+    // Compose's dotenv reads `export KEY=value` as `KEY`.
+    let t = strip_export(t).unwrap_or(t);
     if let Some((k, v)) = t.split_once('=') {
         let key = k.trim_end();
         let ok = key
@@ -108,6 +110,13 @@ fn parse_line(raw: &str) -> Line {
         }
     }
     Line::Comment(raw.to_string())
+}
+
+/// The rest of `export<blanks>KEY=...`, or `None` without the prefix.
+fn strip_export(t: &str) -> Option<&str> {
+    let rest = t.strip_prefix("export")?;
+    let after = rest.trim_start_matches([' ', '\t']);
+    (after.len() < rest.len()).then_some(after)
 }
 
 /// `KEY` of a comment shaped like `#<spaces>KEY=...`.
@@ -212,12 +221,14 @@ impl EnvFile {
             .rposition(|l| matches!(l, Line::Entry { key: k, .. } if k == key));
         match pos {
             Some(i) => {
-                let cr = if self.lines[i].text().ends_with('\r') {
-                    "\r"
+                let old = self.lines[i].text();
+                let cr = if old.ends_with('\r') { "\r" } else { "" };
+                let export = if strip_export(old.trim_start()).is_some() {
+                    "export "
                 } else {
                     ""
                 };
-                self.lines[i] = parse_line(&format!("{new}{cr}"));
+                self.lines[i] = parse_line(&format!("{export}{new}{cr}"));
             }
             None => {
                 self.lines.push(parse_line(&new));
@@ -562,6 +573,29 @@ mod tests {
         // a second merge adds nothing
         let again = env.merge_from_example(&EnvFile::parse(EXAMPLE), "2026-12-15");
         assert!(again.added.is_empty());
+    }
+
+    #[test]
+    fn export_lines_are_entries_kept_byte_for_byte() {
+        let old = "export SESSION_SECRET=abc\n  export\tWORKER_THREADS='9 9'\r\nexport=1\n";
+        let mut env = EnvFile::parse(old);
+        assert_eq!(env.to_string(), old);
+        assert_eq!(env.get("SESSION_SECRET").unwrap(), "abc");
+        assert_eq!(env.get("WORKER_THREADS").unwrap(), "9 9");
+        // `export=1` is a key named `export`, not a prefix.
+        assert_eq!(env.get("export").unwrap(), "1");
+        // The merge sees the exported keys: no second `KEY=<example>` that would win.
+        let report = env.merge_from_example(&EnvFile::parse(EXAMPLE), "2026-12-14");
+        assert!(!report.added.contains(&"SESSION_SECRET".to_string()));
+        assert!(!report.added.contains(&"WORKER_THREADS".to_string()));
+        let out = env.to_string();
+        assert!(out.starts_with(old), "{out}");
+        assert_eq!(out.matches("SESSION_SECRET=").count(), 1, "{out}");
+        assert_eq!(out.matches("WORKER_THREADS=").count(), 1, "{out}");
+        // Setting an exported key keeps the prefix.
+        let mut env = EnvFile::parse("export FEATHERPOST_VERSION=0.4.2\n");
+        env.set("FEATHERPOST_VERSION", "0.4.3");
+        assert_eq!(env.to_string(), "export FEATHERPOST_VERSION=0.4.3\n");
     }
 
     #[test]
