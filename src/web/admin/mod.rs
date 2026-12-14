@@ -24,6 +24,8 @@ mod backup;
 mod backup_history;
 mod backup_status;
 mod blog;
+mod blog_fonts;
+mod blog_logo;
 mod csp;
 pub(crate) mod dashboard;
 mod errors;
