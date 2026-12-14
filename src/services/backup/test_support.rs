@@ -9,6 +9,10 @@ use jiff::Timestamp;
 use super::manifest::{self, Manifest};
 use super::run::{RunKind, RunOutcome, run};
 use super::{BackupParts, KEEP_KEY, crypt};
+// The whole module is test-only (`#[cfg(test)] mod test_support`); the
+// mark here keeps the layer check (tests/layers.rs) from reading it as a
+// services import of `app`.
+#[cfg(test)]
 use crate::app::AppState;
 use crate::config::{Config, Secret};
 use crate::repo;
