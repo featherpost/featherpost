@@ -111,6 +111,9 @@ async fn upload_logo_saves_and_redirects() {
     assert_eq!(headers["location"], "/admin/blog/logo?saved=logo");
     let page = logo_page(&app, &cookie, "?saved=logo").await;
     assert!(page.contains("Logo changed. The blog shows it now."));
+    // A logo notice stays at the top of the section.
+    let notice = page.find("Logo changed.").unwrap();
+    assert!(notice < page.find(r#"id="logo""#).unwrap());
     assert!(page.contains(r#"src="/site-image/logo-"#), "{page}");
     assert!(page.contains("ghi-chep.png"));
     assert!(page.contains("200 × 50"));
@@ -557,6 +560,10 @@ async fn remove_cover() {
     );
     let page = logo_page(&app, &cookie, "?saved=cover_removed").await;
     assert!(page.contains("Cover removed. The front page has no image at the top."));
+    // The page lands on #cover, so the cover notice sits there, not at the top.
+    let notice = page.find("Cover removed.").unwrap();
+    assert!(notice > page.find(r#"id="cover""#).unwrap());
+    assert_eq!(page.matches(r#"class="notice""#).count(), 1);
     assert!(page.contains("No cover"));
     // The remove cleared the cached front page.
     let (_, _, home) = get(&app, HOST, "/").await;

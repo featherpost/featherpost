@@ -90,6 +90,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Blog › Logo, icon and cover: the notice after changing, removing or framing the cover shows inside the cover row. The page jumps to that row, so on a phone a notice at the top of the section was off screen.
 - `/healthz` no longer reports `disk` when two checks run at the same moment (Docker's and an outside monitor's): each check writes its own probe file.
 - A refused Google sign-in or invite (an unlinked or locked account, another Google address, a used invite) is no longer shown at the callback's address: the browser is sent to the sign-in or invite page with a short-lived signed cookie, so `code` and `state` leave the address bar and a reload does not replay the callback.
 - Members: "Unlink Google" and "Lock account" in a row's menu ask once more before acting, as the phone sheet already did for locking.
