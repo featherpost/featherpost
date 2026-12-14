@@ -106,7 +106,8 @@ an update.
    `/healthz` to answer on every host.
 
 If a wait runs out, `update` rolls back to the snapshot on its own: the old
-files and the old version come back, byte for byte, configuration included.
+data and the old version come back, with `.env`, the Compose file and the
+Caddyfile byte for byte (your `caddy.d/` stays as it is).
 If the update fails before the new version starts (writing the files, or
 `docker compose up -d` itself), only the configuration goes back and the data
 is left as it is.
@@ -117,7 +118,10 @@ without a new snapshot, and `fpostctl rollback` puts back the snapshot taken
 before it.
 
 `fpostctl rollback` does the same by hand for the last update, and waits up to
-60 s for `/healthz` too. Snapshots live in `snapshots/` in the deployment
+60 s for `/healthz` too. `fpostctl restore <snapshot>` puts back any snapshot
+the same way: `.env`, the Compose file and the Caddyfile as they were when it
+was taken, the container recreated from them, then the data; the version that
+`.env` names is the one that runs. Snapshots live in `snapshots/` in the deployment
 folder, named `<date>-<time>-<reason>`. The newest 5 are kept
 (`keep_snapshots` in `fpostctl.toml`). Before copying, `fpostctl` checks that
 the disk has room for the copy plus 1 GiB.
@@ -140,7 +144,10 @@ shells are not supported.
 ## What it never touches
 
 - Values in `.env`, except `FEATHERPOST_VERSION` and `FEATHERPOST_IMAGE`.
-- `caddy.d/` (your own proxy snippets) and `docker-compose.override.yml`.
+  `rollback` and `restore <snapshot>` put back the whole `.env` saved in the
+  snapshot, and say so before they start.
+- `caddy.d/` (your own proxy snippets, never put back from a snapshot either)
+  and `docker-compose.override.yml`.
 - The data folder: it is never deleted or emptied. `restore` moves the
   current data aside into a snapshot before it puts anything back.
 

@@ -25,8 +25,11 @@ First release.
   starts, only the configuration goes back. `update --check` exits 10 when a newer
   version exists.
 - `rollback` puts back the snapshot of the last update and then waits up to
-  60 s for `/healthz` on every host, as `update` does. Restoring includes the
-  configuration, byte for byte.
+  60 s for `/healthz` on every host, as `update` does. `.env`, the Compose file
+  and the Caddyfile come back byte for byte; `caddy.d/` is left alone.
+- `restore <snapshot>` follows the same steps as `rollback` and records the
+  version the restored `.env` names.
+- `restart` starts a new container, so changes to `.env` apply.
 - `status` and `versions` warn when an update did not finish; `update` then
   only finishes it (`--to` that version, no new snapshot), and `rollback` puts
   back the snapshot taken before it.

@@ -183,7 +183,7 @@ the same work as the docker commands above. Add `--dir` if the folder is not
 | Roll back the last upgrade | `fpostctl rollback` |
 | Copy the data before a risky change | `fpostctl snapshot` |
 | List the copies | `fpostctl snapshots` |
-| Restore a damaged database (3) | `fpostctl restore <snapshot>`, or `fpostctl restore --from drive` (or `s3`) for an off-site backup, or `fpostctl restore --file featherpost-<stamp>.zip` for a full copy |
+| Restore a damaged database (3) | `fpostctl restore <snapshot>` (also puts back the snapshot's `.env`, Compose file and Caddyfile, and runs the version it names), or `fpostctl restore --from drive` (or `s3`) for an off-site backup, or `fpostctl restore --file featherpost-<stamp>.zip` for a full copy |
 | Run a server command | `fpostctl run -- create-admin` |
 
 An update pulls the new image, then takes a snapshot. The blog is down only
