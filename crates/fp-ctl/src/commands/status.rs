@@ -33,6 +33,15 @@ fn deployed(ctx: &Ctx) -> Result<(CtlFile, RunState)> {
     Ok((file, st))
 }
 
+/// The warning for an update that recorded its target and never finished.
+fn unfinished(st: &RunState) -> Option<String> {
+    st.pending_version.as_ref().map(|v| {
+        format!(
+            "update to {v} did not finish \u{2014} run `fpostctl update` again or `fpostctl rollback`"
+        )
+    })
+}
+
 /// `RunningFor` of the app's container, as Docker words it (`3 hours ago`).
 fn running_for(c: &Compose) -> Option<String> {
     let out =
@@ -119,6 +128,7 @@ pub fn run(ctx: &mut Ctx) -> Result<()> {
     if ctx.ui.mode == Mode::Json {
         let value = json!({
             "version": st.version,
+            "pending_version": st.pending_version,
             "container": { "health": health, "uptime": uptime },
             "hosts": host_health.iter().map(|h| json!({
                 "host": h.host, "ok": h.ok, "detail": h.detail,
@@ -141,6 +151,9 @@ pub fn run(ctx: &mut Ctx) -> Result<()> {
     let ui = &mut *ctx.ui;
     ui.intro("Featherpost status");
     ui.info(&format!("Version: {}", st.version));
+    if let Some(w) = unfinished(&st) {
+        ui.warn(&w);
+    }
     match &uptime {
         Some(up) => ui.info(&format!("Container: {health} (up {up})")),
         None => ui.info(&format!("Container: {health}")),
@@ -194,6 +207,7 @@ pub fn versions(ctx: &mut Ctx) -> Result<()> {
         let value = json!({
             "running": st.version,
             "previous": st.previous_version,
+            "pending": st.pending_version,
             "newer": newer.iter().map(|r| json!({
                 "version": r.version.to_string(), "tag": r.tag, "published": r.published,
             })).collect::<Vec<_>>(),
@@ -203,6 +217,9 @@ pub fn versions(ctx: &mut Ctx) -> Result<()> {
     }
     let ui = &mut *ctx.ui;
     ui.info(&format!("Running: {}", st.version));
+    if let Some(w) = unfinished(&st) {
+        ui.warn(&w);
+    }
     match &st.previous_version {
         Some(p) => ui.info(&format!("Previous: {p}")),
         None => ui.info("Previous: none"),
@@ -366,5 +383,38 @@ mod tests {
         assert!(out.contains("Running: 0.4.2"), "{out}");
         assert!(out.contains("Previous: 0.4.1"), "{out}");
         assert!(out.contains("0.4.3"), "{out}");
+    }
+
+    #[test]
+    fn status_and_versions_show_an_unfinished_update() {
+        const LINE: &str = "update to 0.4.3 did not finish \u{2014} run `fpostctl update` again or `fpostctl rollback`";
+        let (_t, dir) = deployment(5);
+        let mut file = CtlFile::load(&dir).unwrap().unwrap();
+        file.state.as_mut().unwrap().pending_version = Some("0.4.3".into());
+        file.save(&dir).unwrap();
+        let r = FakeRunner::new();
+        script(&r, resp(200, RELEASES));
+        let (mut ui, cap) = Ui::capture(Mode::Plain, false);
+        let mut ctx = Ctx {
+            dir: dir.clone(),
+            r: &r,
+            ui: &mut ui,
+            dry_run: false,
+        };
+        run(&mut ctx).unwrap();
+        versions(&mut ctx).unwrap();
+        let out = cap.out();
+        assert_eq!(out.matches(LINE).count(), 2, "{out}");
+
+        let (mut ui, cap) = Ui::capture(Mode::Json, false);
+        run(&mut Ctx {
+            dir,
+            r: &r,
+            ui: &mut ui,
+            dry_run: false,
+        })
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(cap.out().trim()).unwrap();
+        assert_eq!(v["pending_version"], "0.4.3");
     }
 }

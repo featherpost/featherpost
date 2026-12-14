@@ -271,6 +271,7 @@ fn update_happy_path_order() {
     assert_eq!(st.version, "0.4.3");
     assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
     assert_eq!(st.last_update_snapshot.as_deref(), Some(SNAP));
+    assert_eq!(st.pending_version, None);
     assert_eq!(st.image, None);
     assert!(
         s.dir
@@ -310,6 +311,12 @@ fn pull_happens_before_stop() {
     assert!(msg.contains("manifest unknown"), "{msg}");
     assert!(msg.contains("nothing was changed"), "{msg}");
     assert!(msg.contains("0.4.2 is still running"), "{msg}");
+    assert!(
+        msg.contains(&format!(
+            "snapshot {SNAP} was kept; it will be pruned later"
+        )),
+        "{msg}"
+    );
     let labels = s.rig.labels();
     let pull = labels.iter().position(|l| *l == "pull").unwrap();
     assert_eq!(labels[pull..], ["pull"], "{labels:?}");
@@ -372,6 +379,7 @@ fn unhealthy_triggers_automatic_rollback() {
     let st = state(&s.dir);
     assert_eq!(st.version, "0.4.2");
     assert_eq!(st.previous_version, None);
+    assert_eq!(st.pending_version, None);
 }
 
 #[test]
@@ -387,6 +395,12 @@ fn failing_host_check_rolls_back() {
     assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
     assert!(msg.contains("blog.example"), "{msg}");
     assert!(msg.contains("rolled back"), "{msg}");
+    // The rollback's own host check fails too: it does not claim the blog is back.
+    assert!(
+        msg.contains("the app is healthy again, but blog.example does not answer"),
+        "{msg}"
+    );
+    assert!(!msg.contains("is running again"), "{msg}");
     assert!(cap.out().contains("log line 2"), "{}", cap.out());
     assert_eq!(state(&s.dir).version, "0.4.2");
 }
@@ -406,10 +420,56 @@ fn failed_rollback_reports_manual_steps() {
     assert!(msg.contains("fpostctl rollback"), "{msg}");
     assert!(msg.contains("no space left on device"), "{msg}");
     assert!(cap.out().contains("log line 2"), "{}", cap.out());
-    // The state still allows a manual rollback to the same snapshot.
+    // The state still allows a manual rollback to the same snapshot and does not claim the
+    // new version runs.
     let st = state(&s.dir);
     assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
     assert_eq!(st.last_update_snapshot.as_deref(), Some(SNAP));
+}
+
+#[test]
+fn recreate_failure_in_automatic_rollback_reports_manual_steps() {
+    let s = setup(&[UNHEALTHY]);
+    s.rig
+        .on(" up --no-start featherpost", fail("pull access denied"));
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+    let err = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("update to 0.4.3 failed"), "{msg}");
+    assert!(msg.contains("rollback failed"), "{msg}");
+    assert!(msg.contains("the blog may be down"), "{msg}");
+    assert!(msg.contains("recreating the app container"), "{msg}");
+    assert!(msg.contains("pull access denied"), "{msg}");
+    assert!(msg.contains(&format!("snapshots/{SNAP}")), "{msg}");
+    assert!(msg.contains("fpostctl rollback"), "{msg}");
+    let labels = s.rig.labels();
+    assert!(!labels.contains(&"move aside"), "{labels:?}");
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.2");
+    assert_eq!(st.pending_version.as_deref(), Some("0.4.3"));
+}
+
+#[test]
+fn interrupted_update_then_update_again_is_not_up_to_date() {
+    let s = setup(&[HEALTHY]);
+    // An update to 0.4.3 died after recording its intent.
+    let mut file = CtlFile::load(&s.dir).unwrap().unwrap();
+    let st = file.state.as_mut().unwrap();
+    st.previous_version = Some("0.4.2".into());
+    st.last_update_snapshot = Some("20261214-090000-update".into());
+    st.pending_version = Some("0.4.3".into());
+    file.save(&s.dir).unwrap();
+    let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+    let got = go(&s, &mut ui, false, &args(false, None, None), &mut yes).unwrap();
+    assert_eq!(got, UpdateOutcome::Updated("0.4.3".into()));
+    assert!(s.rig.labels().contains(&"tar files"), "a new snapshot");
+    let st = state(&s.dir);
+    assert_eq!(st.version, "0.4.3");
+    assert_eq!(st.previous_version.as_deref(), Some("0.4.2"));
+    assert_eq!(st.last_update_snapshot.as_deref(), Some(SNAP));
+    assert_eq!(st.pending_version, None);
 }
 
 #[test]

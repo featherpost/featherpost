@@ -2,10 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
+use std::time::Duration;
+
 use crate::envfile::EnvFile;
 use crate::error::{CtlError, Result};
+use crate::health::check_hosts;
 use crate::runner::Runner;
-use crate::types::DeployMode;
+use crate::types::{DeployMode, Proxy};
 use crate::ui::Ui;
 
 pub mod config;
@@ -57,6 +60,43 @@ pub(crate) fn hosts(env: &EnvFile, mode: DeployMode) -> Vec<String> {
         }
     }
     out
+}
+
+/// How long the hosts may take to answer once the app is healthy (the proxy reconnects).
+pub(crate) const HOST_WAIT: Duration = Duration::from_secs(60);
+const HOST_POLL: Duration = Duration::from_secs(2);
+
+/// Ask `/healthz` on every host every 2 s until all answer, for up to [`HOST_WAIT`]. `Ok`
+/// carries the first host's answer (`/healthz 200 (14 ms)`); `Err` names the hosts that do
+/// not answer (`blog.example does not answer: 502 (14 ms)`).
+pub(crate) fn wait_for_hosts(
+    r: &dyn Runner,
+    ui: &mut Ui,
+    names: &[String],
+    proxy: Proxy,
+) -> std::result::Result<String, String> {
+    let step = ui.step_start("Check /healthz on every host");
+    let started = r.now();
+    loop {
+        let checks = check_hosts(r, names, proxy);
+        let bad: Vec<String> = checks
+            .iter()
+            .filter(|h| !h.ok)
+            .map(|h| format!("{} does not answer: {}", h.host, h.detail))
+            .collect();
+        if bad.is_empty() {
+            ui.step_ok(step, "");
+            return Ok(checks
+                .first()
+                .map(|h| format!("/healthz {}", h.detail))
+                .unwrap_or_default());
+        }
+        if r.now().duration_since(started).unsigned_abs() >= HOST_WAIT {
+            ui.step_fail(step, "");
+            return Err(bad.join("; "));
+        }
+        r.sleep(HOST_POLL);
+    }
 }
 
 /// `1.5 GiB`.
@@ -116,6 +156,7 @@ pub(crate) mod testutil {
                 previous_version: Some("0.4.1".into()),
                 last_update_snapshot: None,
                 image: None,
+                pending_version: None,
             }),
         }
         .save(&dir)

@@ -33,6 +33,10 @@ pub struct RunState {
     pub previous_version: Option<String>,
     pub last_update_snapshot: Option<String>,
     pub image: Option<String>,
+    /// The version an update is moving to; set from just before the update writes the
+    /// configuration until the new version runs.
+    #[serde(default)]
+    pub pending_version: Option<String>,
 }
 
 /// The whole file.
@@ -117,6 +121,7 @@ mod tests {
                 previous_version: Some("0.4.0".into()),
                 last_update_snapshot: Some("20261214-184500-update".into()),
                 image: None,
+                pending_version: None,
             }),
         }
     }

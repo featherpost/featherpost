@@ -165,6 +165,7 @@ pub(crate) fn flow(
         previous_version: None,
         last_update_snapshot: None,
         image: None,
+        pending_version: None,
     });
     file.save(&ctx.dir)?;
     next_steps(ctx, answers.proxy)?;

@@ -451,6 +451,7 @@ fn init_no_stable_release_uses_rc_channel() {
             previous_version: None,
             last_update_snapshot: None,
             image: None,
+            pending_version: None,
         })
     );
     assert!(

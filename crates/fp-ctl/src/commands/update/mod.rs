@@ -2,7 +2,6 @@
 //! rollback when the new version does not become healthy.
 
 use std::path::Path;
-use std::time::Duration;
 
 use semver::Version;
 use serde_json::json;
@@ -11,11 +10,10 @@ use UpdateOutcome::{Available, UpToDate, Updated};
 use plan::{Prepared, prepare, semver_of, split_image, target};
 
 use super::rollback::{self, OFFICIAL_IMAGE};
-use super::{Ctx, config, data_path, hosts, human_bytes};
+use super::{Ctx, config, data_path, hosts, human_bytes, wait_for_hosts};
 use crate::docker::{APP, Compose};
 use crate::envfile::{self, EnvFile, Level};
 use crate::error::{CtlError, Result};
-use crate::health::check_hosts;
 use crate::release;
 use crate::runner::Cmd;
 use crate::snapshot::{self, Snapshot};
@@ -34,9 +32,6 @@ const REASON: &str = "update";
 const HEADROOM: u64 = 1024 * 1024 * 1024;
 /// Log lines shown when the new version fails.
 const LOG_LINES: u32 = 30;
-/// How long the hosts may take to answer once the app is healthy (the proxy reconnects).
-const HOST_WAIT: Duration = Duration::from_secs(60);
-const HOST_POLL: Duration = Duration::from_secs(2);
 
 /// What `update` found or did.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -202,19 +197,22 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     if let Some(said) = said {
         ctx.ui.step_fail(step, "");
         return Err(CtlError::Failed(format!(
-            "could not pull {} ({said}); nothing was changed: {} is still running",
-            t.image, st.version
+            "could not pull {} ({said}); nothing was changed: {} is still running; \
+             snapshot {} was kept; it will be pruned later",
+            t.image, st.version, snap.name
         )));
     }
     ctx.ui.step_ok(step, "");
 
     // Recorded before anything changes, so `fpostctl rollback` works even if this process dies.
+    // The running version stays the old one until the new one answers.
     let mut file = file;
     file.state = Some(RunState {
-        version: t.label.clone(),
+        version: st.version.clone(),
         previous_version: Some(st.version.clone()),
         last_update_snapshot: Some(snap.name.clone()),
-        image: t.repo.clone().filter(|r| r != OFFICIAL_IMAGE),
+        image: st.image.clone(),
+        pending_version: Some(t.label.clone()),
     });
     file.save(&ctx.dir).map_err(|e| {
         CtlError::Failed(format!(
@@ -226,6 +224,19 @@ fn run_with(ctx: &mut Ctx, args: &Args, confirm: &mut Confirm) -> Result<UpdateO
     let names = hosts(&env, file.mode);
     match switch(ctx, &c, &prep, &names, file.proxy) {
         Ok(detail) => {
+            file.state = Some(RunState {
+                version: t.label.clone(),
+                previous_version: Some(st.version.clone()),
+                last_update_snapshot: Some(snap.name.clone()),
+                image: t.repo.clone().filter(|r| r != OFFICIAL_IMAGE),
+                pending_version: None,
+            });
+            file.save(&ctx.dir).map_err(|e| {
+                CtlError::Failed(format!(
+                    "{} is running, but fpostctl.toml could not record it: {e}",
+                    t.label
+                ))
+            })?;
             match snapshot::prune(ctx.r, &ctx.dir, file.keep_snapshots, &snap.name) {
                 Ok(removed) => {
                     for n in removed {
@@ -337,32 +348,12 @@ fn switch(
     ctx.ui.step_ok(step, "");
     c.wait_healthy(APP, ctx.ui).map_err(|e| (e, true))?;
 
-    let step = ctx.ui.step_start("Check /healthz on every host");
-    let started = ctx.r.now();
-    loop {
-        let checks = check_hosts(ctx.r, names, proxy);
-        let bad: Vec<String> = checks
-            .iter()
-            .filter(|h| !h.ok)
-            .map(|h| format!("{}: {}", h.host, h.detail))
-            .collect();
-        if bad.is_empty() {
-            let detail = checks
-                .first()
-                .map(|h| format!("/healthz {}", h.detail))
-                .unwrap_or_default();
-            ctx.ui.step_ok(step, "");
-            return Ok(detail);
-        }
-        if ctx.r.now().duration_since(started).unsigned_abs() >= HOST_WAIT {
-            ctx.ui.step_fail(step, "");
-            return Err((
-                CtlError::Failed(format!("health check failed: {}", bad.join("; "))),
-                false,
-            ));
-        }
-        ctx.r.sleep(HOST_POLL);
-    }
+    wait_for_hosts(ctx.r, ctx.ui, names, proxy).map_err(|bad| {
+        (
+            CtlError::Failed(format!("health check failed: {bad}")),
+            false,
+        )
+    })
 }
 
 /// The new version failed: show why, put the snapshot back without asking, and say what the
@@ -396,9 +387,14 @@ fn roll_back(
     let msg = err.to_string();
     let reason = msg.lines().next().unwrap_or_default();
     match rollback::restore_last(ctx, true) {
-        Ok(()) => CtlError::Failed(format!(
+        Ok(None) => CtlError::Failed(format!(
             "the update to {label} failed ({reason}). It was rolled back: {old} is running again \
              with the data and configuration of snapshot {}.",
+            snap.name
+        )),
+        Ok(Some(bad)) => CtlError::Failed(format!(
+            "the update to {label} failed ({reason}). It was rolled back to the data and \
+             configuration of snapshot {}: the app is healthy again, but {bad}.",
             snap.name
         )),
         Err(e) => CtlError::Failed(format!(

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::restore::pretty_time;
-use super::{Ctx, data_path, read_env};
+use super::{Ctx, data_path, hosts, read_env, wait_for_hosts};
 use crate::docker::{APP, Compose};
 use crate::error::{CtlError, Result};
 use crate::snapshot;
@@ -17,12 +17,13 @@ pub(crate) const OFFICIAL_IMAGE: &str = "ghcr.io/featherpost/featherpost";
 type Confirm<'c> = dyn FnMut(&mut Ui, &str) -> Result<bool> + 'c;
 
 pub fn run(ctx: &mut Ctx) -> Result<()> {
-    restore_last(ctx, false)
+    restore_last(ctx, false).map(drop)
 }
 
 /// Put back the snapshot of the last update. `auto` is the rollback inside `update`: it asks
-/// nothing (the snapshot is seconds old).
-pub fn restore_last(ctx: &mut Ctx, auto: bool) -> Result<()> {
+/// nothing (the snapshot is seconds old). `Ok(Some(problem))` when the app is healthy again
+/// but a host does not answer `/healthz` (`blog.example does not answer: 502 (9 ms)`).
+pub fn restore_last(ctx: &mut Ctx, auto: bool) -> Result<Option<String>> {
     restore_last_with(ctx, auto, &mut |ui, q| ui.confirm(q, false))
 }
 
@@ -43,7 +44,7 @@ fn taken_at(name: &str) -> String {
     }
 }
 
-fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result<()> {
+fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result<Option<String>> {
     let mut file = state::require(&ctx.dir)?;
     let mut st = file
         .state
@@ -84,19 +85,25 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
                 c.cmd(&["start", APP]).line(),
                 format!("wait until {APP} is healthy"),
                 c.cmd(&["up", "-d"]).line(),
+                "check /healthz on every host".to_string(),
             ] {
                 ctx.ui.info(&format!("  {l}"));
             }
-            return Ok(());
+            return Ok(None);
         }
+        let time = taken_at(&name);
+        // After an update that did not finish, the recorded version is already the old one.
+        let what = if st.version == prev {
+            format!("Roll back to the data from {time} (version {prev})?")
+        } else {
+            format!("Roll back from {} to {prev}?", st.version)
+        };
         let question = format!(
-            "Roll back from {} to {prev}? Everything written since {} (posts, images, settings) will be lost.",
-            st.version,
-            taken_at(&name)
+            "{what} Everything written since {time} (posts, images, settings) will be lost."
         );
         if !confirm(ctx.ui, &question)? {
             ctx.ui.info("Nothing rolled back.");
-            return Ok(());
+            return Ok(None);
         }
     }
 
@@ -131,7 +138,16 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
     }
     ctx.ui.step_ok(step, "");
 
-    snapshot::restore(&c, &ctx.dir, &data, &snap, ctx.ui)?;
+    if let Err(err) = snapshot::restore(&c, &ctx.dir, &data, &snap, ctx.ui) {
+        let msg = err.to_string();
+        let said_stopped = msg.contains("left stopped") || msg.contains("did not start");
+        let extra = if said_stopped {
+            ""
+        } else {
+            " The app container was recreated and may be stopped."
+        };
+        return Err(CtlError::Failed(format!("{msg}{extra}")));
+    }
 
     // Bring the other services (the proxy) in line with the restored configuration.
     if let Err(err) = c.up() {
@@ -141,12 +157,30 @@ fn restore_last_with(ctx: &mut Ctx, auto: bool, confirm: &mut Confirm) -> Result
     }
     st.version = prev.clone();
     st.previous_version = None;
+    st.pending_version = None;
     st.image = custom_image(&ctx.dir);
+    let mode = file.mode;
+    let proxy = file.proxy;
     file.state = Some(st);
     file.save(&ctx.dir)?;
-    ctx.ui
-        .outro_ok(&format!("Rolled back to {prev} (snapshot {name})"));
-    Ok(())
+
+    let names = read_env(&ctx.dir)
+        .map(|env| hosts(&env, mode))
+        .unwrap_or_default();
+    match wait_for_hosts(ctx.r, ctx.ui, &names, proxy) {
+        Ok(_) => {
+            ctx.ui.outro_ok(&format!(
+                "Rolled back to {prev} (snapshot {name}): {prev} is running again"
+            ));
+            Ok(None)
+        }
+        Err(bad) => {
+            ctx.ui.warn(&format!("the app is healthy again, but {bad}"));
+            ctx.ui
+                .outro_ok(&format!("Rolled back to {prev} (snapshot {name})"));
+            Ok(Some(bad))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -192,13 +226,32 @@ mod tests {
     }
 
     fn rig(dir: &Path) -> Rig {
+        rig_with(dir, 200)
+    }
+
+    /// The host of the saved `.env` answers `/healthz` with `status`.
+    fn rig_with(dir: &Path, status: u16) -> Rig {
         let rig = Rig::new(dir);
         rig.on(" ps --all --format json featherpost", ok(HEALTHY));
         rig.fake.on("docker", ok(""));
+        rig.fake.on_http(
+            "https://blog.example",
+            Ok(crate::runner::HttpResp {
+                status,
+                body: String::new(),
+                millis: 9,
+            }),
+        );
         rig
     }
 
-    fn go(dir: &Path, r: &Rig, ui: &mut Ui, auto: bool, confirm: &mut Confirm) -> Result<()> {
+    fn go(
+        dir: &Path,
+        r: &Rig,
+        ui: &mut Ui,
+        auto: bool,
+        confirm: &mut Confirm,
+    ) -> Result<Option<String>> {
         let mut ctx = Ctx {
             dir: dir.to_path_buf(),
             r,
@@ -283,7 +336,8 @@ mod tests {
                 "unpack",
                 "start",
                 "health",
-                "up"
+                "up",
+                "host"
             ],
             "{labels:?}"
         );
@@ -291,6 +345,12 @@ mod tests {
         assert_eq!(st.version, "0.4.2");
         assert_eq!(st.previous_version, None);
         assert!(cap.out().contains("Rolled back to 0.4.2"), "{}", cap.out());
+        assert!(
+            cap.out().contains("0.4.2 is running again"),
+            "{}",
+            cap.out()
+        );
+        assert_eq!(st.pending_version, None);
 
         // Nothing left to roll back to.
         let r = rig(&dir);
@@ -329,5 +389,117 @@ mod tests {
         assert_eq!(std::fs::read(dir.join(".env")).unwrap(), before);
         assert!(cap.out().contains("dry run"), "{}", cap.out());
         assert!(cap.out().contains(NAME), "{}", cap.out());
+    }
+
+    #[test]
+    fn rollback_after_interrupted_update_names_the_data_not_two_versions() {
+        let (_t, dir) = deployment(5);
+        set_state(&dir, "0.4.2", Some("0.4.2"), Some(NAME));
+        let mut file = CtlFile::load(&dir).unwrap().unwrap();
+        file.state.as_mut().unwrap().pending_version = Some("0.4.3".into());
+        file.save(&dir).unwrap();
+        make_snapshot(&dir);
+        let r = rig(&dir);
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let mut question = String::new();
+        go(&dir, &r, &mut ui, false, &mut |_, q| {
+            question = q.to_string();
+            Ok(true)
+        })
+        .unwrap();
+        assert!(
+            question
+                .starts_with("Roll back to the data from 2026-12-14 10:00:00 UTC (version 0.4.2)?"),
+            "{question}"
+        );
+        assert!(question.contains("will be lost."), "{question}");
+        let st = CtlFile::load(&dir).unwrap().unwrap().state.unwrap();
+        assert_eq!(st.version, "0.4.2");
+        assert_eq!(st.previous_version, None);
+        assert_eq!(st.pending_version, None);
+    }
+
+    #[test]
+    fn recreate_failure_leaves_the_data_untouched() {
+        let (_t, dir) = deployment(5);
+        set_state(&dir, "0.4.3", Some("0.4.2"), Some(NAME));
+        make_snapshot(&dir);
+        let r = rig(&dir);
+        r.on(
+            " up --no-start featherpost",
+            Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "pull access denied".into(),
+            },
+        );
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = go(&dir, &r, &mut ui, false, &mut |_, _| Ok(true)).unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)), "{err}");
+        let msg = err.to_string();
+        assert!(msg.contains("recreating the app container"), "{msg}");
+        assert!(msg.contains("pull access denied"), "{msg}");
+        assert!(msg.contains("data was not touched"), "{msg}");
+        let labels = r.labels();
+        assert!(!labels.contains(&"stop"), "{labels:?}");
+        assert!(!labels.contains(&"move aside"), "{labels:?}");
+        let st = CtlFile::load(&dir).unwrap().unwrap().state.unwrap();
+        assert_eq!(st.version, "0.4.3");
+    }
+
+    #[test]
+    fn failed_restore_says_the_container_was_recreated() {
+        const RECREATED: &str = "The app container was recreated and may be stopped.";
+        let unhealthy =
+            "{\"Service\":\"featherpost\",\"State\":\"running\",\"Health\":\"unhealthy\"}\n";
+        // The restore fails after starting the app: say the container may be stopped.
+        let (_t, dir) = deployment(5);
+        set_state(&dir, "0.4.3", Some("0.4.2"), Some(NAME));
+        make_snapshot(&dir);
+        let r = rig(&dir);
+        r.replace(" ps --all --format json featherpost", ok(unhealthy));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = go(&dir, &r, &mut ui, false, &mut |_, _| Ok(true)).unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)), "{err}");
+        assert!(err.to_string().ends_with(RECREATED), "{err}");
+
+        // The restore already says the app is left stopped: not said twice.
+        let (_t, dir) = deployment(5);
+        set_state(&dir, "0.4.3", Some("0.4.2"), Some(NAME));
+        make_snapshot(&dir);
+        let r = rig(&dir);
+        r.on(
+            "tar -xzpf",
+            Out {
+                code: 1,
+                stdout: String::new(),
+                stderr: "disk full".into(),
+            },
+        );
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = go(&dir, &r, &mut ui, false, &mut |_, _| Ok(true)).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("left stopped"), "{msg}");
+        assert!(!msg.contains(RECREATED), "{msg}");
+    }
+
+    #[test]
+    fn hosts_failing_after_rollback_are_a_warning() {
+        let (_t, dir) = deployment(5);
+        set_state(&dir, "0.4.3", Some("0.4.2"), Some(NAME));
+        make_snapshot(&dir);
+        let r = rig_with(&dir, 502);
+        let (mut ui, cap) = Ui::capture(Mode::Plain, true);
+        go(&dir, &r, &mut ui, false, &mut |_, _| Ok(true)).unwrap();
+        let out = cap.out();
+        assert!(
+            out.contains(
+                "warning: the app is healthy again, but blog.example does not answer: 502"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("is running again"), "{out}");
+        let st = CtlFile::load(&dir).unwrap().unwrap().state.unwrap();
+        assert_eq!(st.version, "0.4.2");
     }
 }
