@@ -15,12 +15,14 @@
 
 # Public blog, themes and stored images (/media/, headers set by the app).
 {$PUBLIC_HOST} {
+	import /etc/caddy/custom/*.caddy
 	import common
 	reverse_proxy featherpost:3000
 }
 
 # Admin (session cookies live only on this host).
 {$ADMIN_HOST} {
+	import /etc/caddy/custom/*.caddy
 	import common
 	# Optional: allow only your own IP addresses.
 	# @blocked not remote_ip 203.0.113.7/32
@@ -36,6 +38,7 @@
 # Static HTML posts: a separate origin so their scripts cannot reach the blog or admin.
 # The app serves only published pages here and sets the isolation headers itself.
 {$PAGES_HOST} {
+	import /etc/caddy/custom/*.caddy
 	import common
 	reverse_proxy featherpost:3000
 }

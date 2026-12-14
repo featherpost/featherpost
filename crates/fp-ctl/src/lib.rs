@@ -6,6 +6,7 @@ pub mod error;
 pub mod release;
 pub mod runner;
 pub mod state;
+pub mod templates;
 pub mod types;
 pub mod ui;
 

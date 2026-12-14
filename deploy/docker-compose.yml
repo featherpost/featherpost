@@ -8,7 +8,7 @@
 
 services:
   featherpost:
-    image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-0.4}
+    image: ${FEATHERPOST_IMAGE:-ghcr.io/featherpost/featherpost}:${FEATHERPOST_VERSION:-0.4}
     restart: unless-stopped
     env_file: .env
     # Backups (set these in .env; see the README environment table):
@@ -69,6 +69,7 @@ services:
       - "443:443/udp"
     volumes:
       - ${CADDYFILE:-./Caddyfile.split}:/etc/caddy/Caddyfile:ro
+      - ./caddy.d:/etc/caddy/custom:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
