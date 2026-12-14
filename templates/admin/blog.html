@@ -48,7 +48,8 @@
 </form>
 </section>
 {%- elif current == "logo" %}
-{% if saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
+{%- set cover_saved = saved in ["settings.saved_cover", "settings.saved_cover_removed", "settings.saved_cover_position"] %}
+{% if saved and not cover_saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
 <section class="card section" id="logo">
 <div class="section-head"><h2 class="section-title">{{ t("blog.section_logo") }}</h2><span class="muted">{{ t("blog.logo_desc") }}</span></div>
 <div class="image-rows">
@@ -105,6 +106,7 @@
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 </form>
 </div>
+{% if cover_saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}
 {% if site_cover %}<form class="cover-panel" method="post" action="/admin/settings/cover/position">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="cover-position">
