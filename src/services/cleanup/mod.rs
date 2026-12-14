@@ -16,8 +16,10 @@
 mod failure;
 pub mod largest;
 pub mod orphans;
+mod orphans_walk;
 mod preview;
 pub mod recompress;
+mod recompress_run;
 pub mod revisions;
 mod run;
 mod tool;
