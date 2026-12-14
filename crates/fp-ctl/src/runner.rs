@@ -90,7 +90,10 @@ fn agent() -> ureq::Agent {
 
 impl Runner for SystemRunner {
     fn run(&self, cmd: &Cmd) -> std::io::Result<Out> {
-        let o = Command::new(&cmd.program).args(&cmd.args).output()?;
+        let o = Command::new(&cmd.program)
+            .args(&cmd.args)
+            .stdin(std::process::Stdio::null())
+            .output()?;
         Ok(Out {
             code: exit_code(o.status),
             stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
