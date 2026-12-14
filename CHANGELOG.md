@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 ships together as 0.4.0.
+
 ### Added
 - Google sign-in and email-bound invites (migration `0015_google_sign_in.sql`). The sign-in page has "Đăng nhập với Google": it signs in the account linked to that Google account and never creates one; an unlinked account gets a message, a locked account its own message. Each person can link one Google account in Settings › Account and unlink it; an administrator can unlink anybody's from Members (it also ends that person's sessions; not on your own account). Invites now take an **email** and a role instead of a name: the link is accepted only by a Google account with that verified address, then the person sets a display name, a username and a password (for when Google is down). The old username and password form on the invite page is gone, and invites made before this version cannot be accepted. "Invite a member" needs a working Google client. One callback, `GET /admin/auth/google/callback`, serves sign-in, invite and link (PKCE, `state`, `nonce`; scopes `openid email profile`; a signed `SameSite=Lax` 10-minute flow cookie). Google pages are `no-store` with `Referrer-Policy: same-origin`, request logs hide the invite token and the callback query, and every Google start and the callback respect the sign-in rate limiter per IP (only refusals after a verified flow cookie count, so another site cannot lock a visitor out); invite and link refusals are audited without the email.
 - `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` now serve both Google sign-in and the Drive backup destination. Add the redirect URI `https://<your ADMIN_HOST>/admin/auth/google/callback` to the Google client; see README "Google sign-in and Drive".
@@ -119,7 +121,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Setting some but not all of the four `BACKUP_S3_*` variables stops startup and names the missing ones, instead of silently turning S3 off.
 - Docker: SQLite's temporary files go to `/data/tmp` (`SQLITE_TMPDIR`), and the compose files cap the in-memory `/tmp` at 16m, so a backup's VACUUM of a large database no longer counts against the 256m memory limit.
 - HTML post uploads are streamed to `DATA_DIR/tmp/upload/` and unpacked from there instead of being held whole in memory; a theme check holds the image work slot, so neither adds to an image decode's peak in a 256 MiB container.
-- README: an "Upgrade and roll back" section; the compose files and `.env.example` pin `FEATHERPOST_VERSION=0.3` instead of `latest`.
+- README: an "Upgrade and roll back" section; the compose files and `.env.example` pin `FEATHERPOST_VERSION=0.4` instead of `latest`.
 - Uploads wait at most 30 s for the app-wide upload slot, then answer 503 (API: `upload_busy`); an upload body that sends nothing for 60 s is dropped, so a slow or stalled client no longer holds every other upload.
 - Admin pages and autosave keep working during a long write (a backup snapshot, an import, a vacuum): the session is checked on the read pool, and its idle timer is reset at most every 5 minutes, skipped when the database is busy.
 - Backups need room for the snapshot and its sealed copy to start, and check again before each pack, stopping with `disk_full` instead of filling the disk.

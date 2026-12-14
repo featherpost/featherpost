@@ -129,7 +129,7 @@ fn newer_ignores_prereleases_and_the_same_version() {
 #[tokio::test]
 async fn switched_off_nothing_goes_out() {
     let mut app = app_with(&[]).await;
-    let fake = Fake::new(Ok(release("v0.3.1", false)));
+    let fake = Fake::new(Ok(release("v99.0.1", false)));
     with_fake(&mut app, fake.clone());
     let now = Timestamp::now();
     for hours in [0, 25, 50] {
@@ -145,7 +145,7 @@ async fn switched_off_nothing_goes_out() {
 #[tokio::test]
 async fn switched_on_checks_once_a_day() {
     let mut app = app_with(&[]).await;
-    let fake = Fake::new(Ok(release("v0.3.1", false)));
+    let fake = Fake::new(Ok(release("v99.0.1", false)));
     with_fake(&mut app, fake.clone());
     switch(&app, true).await;
     let now = Timestamp::now();
@@ -165,7 +165,7 @@ async fn switched_on_checks_once_a_day() {
 #[tokio::test]
 async fn one_notice_per_version() {
     let mut app = app_with(&[]).await;
-    let fake = Fake::new(Ok(release("v0.3.1", false)));
+    let fake = Fake::new(Ok(release("v99.0.1", false)));
     with_fake(&mut app, fake.clone());
     switch(&app, true).await;
     let now = Timestamp::now();
@@ -177,17 +177,17 @@ async fn one_notice_per_version() {
     let notices = update_notices(&app).await;
     assert_eq!(notices.len(), 1, "{notices:?}");
     let params: serde_json::Value = serde_json::from_str(&notices[0]).unwrap();
-    assert_eq!(params["version"], "0.3.1");
+    assert_eq!(params["version"], "99.0.1");
     assert_eq!(
         params["url"],
-        "https://github.com/featherpost/featherpost/releases/tag/v0.3.1"
+        "https://github.com/featherpost/featherpost/releases/tag/v99.0.1"
     );
     let latest = updates::latest(&app.db).await.unwrap().unwrap();
-    assert_eq!(latest.version.as_deref(), Some("0.3.1"));
+    assert_eq!(latest.version.as_deref(), Some("99.0.1"));
     assert!(latest.error.is_none());
 
     // A later version raises its own notice.
-    *fake.answer.lock().unwrap() = Ok(release("v0.3.2", false));
+    *fake.answer.lock().unwrap() = Ok(release("v99.0.2", false));
     update_check::tick(&app.state, now + SignedDuration::from_hours(48))
         .await
         .unwrap();
@@ -195,12 +195,12 @@ async fn one_notice_per_version() {
 
     let page = get_signed_in(&app, HOST, "/admin/settings/system", VI).await;
     assert_eq!(page.0, 200);
-    assert!(page.2.contains("0.3.2"), "{}", page.2);
+    assert!(page.2.contains("99.0.2"), "{}", page.2);
     // The page escapes `/` as `&#x2f;`.
-    let link = "https://github.com/featherpost/featherpost/releases/tag/v0.3.2";
+    let link = "https://github.com/featherpost/featherpost/releases/tag/v99.0.2";
     let href = format!(r#"href="{}""#, link.replace('/', "&#x2f;"));
     assert!(page.2.contains(&href), "{}", page.2);
-    assert!(page.2.contains("Có bản 0.3.2"), "{}", page.2);
+    assert!(page.2.contains("Có bản 99.0.2"), "{}", page.2);
 }
 
 #[tokio::test]
@@ -248,7 +248,7 @@ async fn an_up_to_date_check_is_shown_with_its_time() {
 #[tokio::test]
 async fn switching_on_again_checks_at_the_next_tick() {
     let mut app = app_with(&[]).await;
-    let fake = Fake::new(Ok(release("v0.3.1", false)));
+    let fake = Fake::new(Ok(release("v99.0.1", false)));
     with_fake(&mut app, fake.clone());
     let cookie = signed_in(&app).await;
     let post = |body: String| {
@@ -277,6 +277,6 @@ async fn switching_on_again_checks_at_the_next_tick() {
         .await
         .unwrap();
     assert_eq!(fake.calls(), 2);
-    // Still one notice for 0.3.1.
+    // Still one notice for 99.0.1.
     assert_eq!(update_notices(&app).await.len(), 1);
 }

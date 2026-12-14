@@ -21,7 +21,7 @@
 
 services:
   featherpost:
-    image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-0.3}
+    image: ghcr.io/featherpost/featherpost:${FEATHERPOST_VERSION:-0.4}
     restart: unless-stopped
     env_file: .env
     ports:
