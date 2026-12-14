@@ -62,6 +62,49 @@ fn origins_follow_the_mode() {
 }
 
 #[test]
+fn heartbeat_is_optional_https_and_never_quoted() {
+    assert!(cfg(&[]).unwrap().heartbeat.is_none());
+    let heartbeat = cfg(&[("HEARTBEAT_URL", "https://hc-ping.com/5f2c")])
+        .unwrap()
+        .heartbeat
+        .unwrap();
+    assert_eq!(heartbeat.url.expose(), b"https://hc-ping.com/5f2c");
+    assert_eq!(heartbeat.every, std::time::Duration::from_secs(300));
+    let heartbeat = cfg(&[
+        ("HEARTBEAT_URL", "http://127.0.0.1:8000/ping/x"),
+        ("HEARTBEAT_INTERVAL_MINUTES", "1"),
+    ])
+    .unwrap()
+    .heartbeat
+    .unwrap();
+    assert_eq!(heartbeat.every, std::time::Duration::from_secs(60));
+    assert!(format!("{heartbeat:?}").contains("redacted"));
+    for url in [
+        "http://hc-ping.com/secret-uuid",
+        "https://user:secret-uuid@hc-ping.com/x",
+        "https://hc-ping.com/x?k=secret-uuid",
+        "ftp://hc-ping.com/secret-uuid",
+        "secret-uuid",
+    ] {
+        let err = cfg(&[("HEARTBEAT_URL", url)]).unwrap_err().to_string();
+        assert!(err.contains("invalid HEARTBEAT_URL"), "{url}: {err}");
+        assert!(!err.contains("secret-uuid"), "{err}");
+    }
+    for minutes in ["0", "61", "five"] {
+        assert!(
+            cfg(&[
+                ("HEARTBEAT_URL", "https://hc-ping.com/x"),
+                ("HEARTBEAT_INTERVAL_MINUTES", minutes),
+            ])
+            .is_err(),
+            "{minutes}"
+        );
+    }
+    let err = cfg(&[("HEARTBEAT_INTERVAL_MINUTES", "5")]).unwrap_err();
+    assert!(err.to_string().contains("needs HEARTBEAT_URL"), "{err}");
+}
+
+#[test]
 fn metrics_addr_is_optional_and_apart_from_bind_addr() {
     let with = |extra: &[(&str, &str)]| {
         let mut vars = vec![("BIND_ADDR", "127.0.0.1:3000")];

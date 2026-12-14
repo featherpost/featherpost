@@ -41,6 +41,7 @@ src/
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
 │                      rollback, display mode, edit.rs details; takes `HtmlParts`),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
+│                      health (the checks of `/healthz`: database, disk write), heartbeat (pings the outside monitor of `HEARTBEAT_URL`),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo, icon and cover, and the cover position),
 │                      media/ (check.rs image checks; store.rs content-addressed store with metadata removal and the row; refs.rs post references;
 │                      files.rs purge cleanup under the write lock; jobs.rs the media job's view of the table),
@@ -86,7 +87,7 @@ src/
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
 │   └── xml.rs         escaping XML writer for the feed and sitemap
 │                      (the theme engine, public dates and the safe zip reader moved to the `fp-theme` library in M10)
-├── jobs/              scheduler, maintenance, media_variants, storage, notify, update_check, cleanup, backup: see §7
+├── jobs/              scheduler, maintenance, media_variants, storage, notify, update_check, cleanup, backup, heartbeat: see §7
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
@@ -252,6 +253,7 @@ Upload from the library (`POST /admin/media`, one or more files) or the editor (
 | update check (impl., `jobs::update_check`) | first run 60 s after start, then checks every 600 s whether 24 h have passed | only when `update_check` is on: read the latest GitHub release, raise one `update.available` notice per version |
 | cleanup runner (impl., `jobs::cleanup`) | 60 s, and woken when a run starts | run the confirmed items of a storage tool one by one, one run at a time; at start a leftover `running` row becomes `interrupted` |
 | media job (impl., `jobs::media_variants`) | after every store (`Notify`) and at start-up | one row at a time, oldest first, among `variants IS NULL` or `clean = 0` with fewer than 3 attempts: count the attempt, clean a v0.2 file in place, make the WebP variants on a blocking thread (the only image decoder: a 40 MP cap and a pixels budget, 180 MiB by default, `MEDIA_DECODE_BUDGET_MIB`), store the variants JSON or the skip reason, clear the page cache; a row out of attempts is closed with `variant_error` `failed` (or `clean`); stops on graceful shutdown, a cut-off row is retried at the next start |
+| heartbeat (impl., `jobs::heartbeat`, only with `HEARTBEAT_URL`) | 30 s after start, then `HEARTBEAT_INTERVAL_MINUTES` (default 5) | run the checks of `/healthz` (`services::health`) and ping the outside monitor: `<url>` when they pass, `<url>/fail` with `database` or `disk` when not (`services::heartbeat`); tried once, 10 s limit; the first ping that does not get through is a warning, the next are quiet until one gets through |
 | maintenance (impl., `jobs::maintenance`) | 1 h (first run 60 s after start) | every run: delete expired and idle (7 days) sessions, delete used, revoked or expired invite and reset links older than 90 days, notices older than 90 days with their deliveries, old backup runs, remove `.tmp-*` folders older than 1 h (by modification time) directly in `pages/`, `themes/`, `media/` and `tmp/`, remove import sessions (`tmp/import-<32 hex>/`) older than 24 h (by `meta.json`, or the folder's time when it has none), `PRAGMA wal_checkpoint(TRUNCATE)`; daily: `PRAGMA optimize`, and audit rows removed (sign-in failures after 90 days, the rest after two years); weekly: `PRAGMA integrity_check` (a bad result logs an error and raises a critical notice). A failing step is logged and the others still run; stops on graceful shutdown |
 
 At shutdown every job gets the stop signal and they share one 5-second deadline (`docker stop` kills after 10 s); then the database is closed.

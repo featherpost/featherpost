@@ -27,6 +27,7 @@ flowchart LR
     smtp["SMTP server"]
     tg["Telegram Bot API"]
     google["Google OIDC (optional)"]
+    monitor["Heartbeat monitor, e.g. Healthchecks.io (optional)"]
     ghcr["ghcr.io/featherpost/featherpost"]
 
     reader -- "https blog.example.com" --> caddy
@@ -38,6 +39,7 @@ flowchart LR
     app -.-> smtp
     app -.-> tg
     app -.-> google
+    app -. "POST HEARTBEAT_URL" .-> monitor
     litestream -.-> dbf
     litestream -.-> s3
     vps -. "docker compose pull" .-> ghcr

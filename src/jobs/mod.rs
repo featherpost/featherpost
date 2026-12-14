@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod cleanup;
+pub mod heartbeat;
 pub mod maintenance;
 pub mod media_variants;
 pub mod notify;

@@ -7,6 +7,7 @@ use anyhow::{Context, bail};
 
 use super::Secret;
 use super::backup::{BackupConfig, GoogleClient, parse_backup, parse_google};
+use super::heartbeat::{HeartbeatConfig, parse_heartbeat};
 use super::sites::{DeployMode, normalize_host};
 use super::smtp::SmtpUrl;
 
@@ -49,16 +50,20 @@ pub struct Config {
     pub google: Option<GoogleClient>,
     /// Backup destinations and encryption (`BACKUP_*`).
     pub backup: BackupConfig,
+    /// The heartbeat (`HEARTBEAT_URL`, `HEARTBEAT_INTERVAL_MINUTES`); off
+    /// when unset.
+    pub heartbeat: Option<HeartbeatConfig>,
 }
 
 /// The secrets that may also be read from a file named by `<NAME>_FILE`.
-pub const FILE_SECRETS: [&str; 6] = [
+pub const FILE_SECRETS: [&str; 7] = [
     "SESSION_SECRET",
     "GOOGLE_CLIENT_SECRET",
     "BACKUP_S3_SECRET_KEY",
     "BACKUP_PASSPHRASE",
     "SMTP_URL",
     "TELEGRAM_BOT_TOKEN",
+    "HEARTBEAT_URL",
 ];
 
 impl Config {
@@ -158,6 +163,7 @@ impl Config {
 
         let google = parse_google(&non_empty)?;
         let backup = parse_backup(&get, &non_empty)?;
+        let heartbeat = parse_heartbeat(&non_empty)?;
 
         let cfg = Self {
             mode,
@@ -176,6 +182,7 @@ impl Config {
             telegram_bot_token,
             google,
             backup,
+            heartbeat,
         };
         cfg.validate()?;
         Ok(cfg)

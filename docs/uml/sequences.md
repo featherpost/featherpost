@@ -349,6 +349,38 @@ sequenceDiagram
     end
 ```
 
+## 9b. Heartbeat (impl.)
+
+Only when `HEARTBEAT_URL` is set: the server tells an outside monitor it is alive; the monitor alerts the owner when the pings stop.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J as jobs::heartbeat
+    participant H as services::health
+    participant D as db (read pool)
+    participant T as DATA_DIR/tmp
+    participant B as services::heartbeat
+    participant M as outside monitor
+    participant O as owner
+    loop 30 s after start, then every HEARTBEAT_INTERVAL_MINUTES
+        J->>H: check(db, tmp_dir)
+        H->>D: SELECT 1
+        H->>T: write and remove .healthz-{n}
+        H-->>J: ok, or database / disk
+        alt healthy
+            J->>B: POST HEARTBEAT_URL "ok"
+        else database or disk
+            J->>B: POST HEARTBEAT_URL/fail "database" or "disk"
+        end
+        B->>M: one try, 10 s limit, no redirect
+        Note over J,B: A ping that fails is logged without the URL, and the next beat is the retry.
+    end
+    opt no ping within the period and grace time, or a /fail ping
+        M-->>O: alert by email, Telegram or another channel
+    end
+```
+
 ## 10. Reader views a page (impl.)
 
 ```mermaid

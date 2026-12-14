@@ -3,6 +3,7 @@
 mod backup;
 mod dirs;
 mod env;
+mod heartbeat;
 mod sites;
 mod smtp;
 #[cfg(test)]
@@ -12,6 +13,7 @@ pub use backup::{BackupConfig, GoogleClient, S3Config};
 pub use env::{
     Config, DEFAULT_MEDIA_DECODE_BUDGET_MIB, FILE_SECRETS, MEDIA_DECODE_BUDGET_MIB_RANGE,
 };
+pub use heartbeat::HeartbeatConfig;
 pub use sites::{DeployMode, Site, normalize_host};
 pub use smtp::{SmtpSecurity, SmtpUrl};
 

@@ -89,6 +89,8 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
 | `WORKER_THREADS` | `2` | Async worker threads |
 | `METRICS_ADDR` | none | Serve `/metrics` (Prometheus text) on this address only, for example `127.0.0.1:9100`; off when unset. Never on the blog's hosts and without a session, so keep it off the internet |
+| `HEARTBEAT_URL` | none | Ping URL of an outside check such as Healthchecks.io: the server says it is alive every few minutes, and the check alerts you when the pings stop. See [operations](docs/operations.md#1-watching-the-blog) |
+| `HEARTBEAT_INTERVAL_MINUTES` | `5` | Minutes between pings (1 to 60) |
 | `MEDIA_DECODE_BUDGET_MIB` | `180` | Memory (MiB, 64 to 4096) the pixels of one image may take while its smaller sizes are made. The default fits a 256 MiB container; use about 300 for 512 MiB. Pictures over 40 MP get no smaller sizes whatever the value |
 | `LOG_FORMAT` | text (`json` in Docker) | `json` for structured logs |
 | `RUST_LOG` | `info,tower_http=info,sqlx=warn` | Log filter; add `tower_http=debug` for one line per request. Each request's log lines carry the id it answers with in `X-Request-Id` |
@@ -103,7 +105,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 | `BACKUP_S3_PREFIX` | `featherpost/` | Key prefix inside the bucket; a `/` is added at the end if missing |
 | `BACKUP_PASSPHRASE` | none | Encrypts backups; at least 12 characters. Keep a copy: without it a backup cannot be restored |
 
-Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup. Keep `.env` private (`chmod 600 .env`), and put a value containing `$` in single quotes (`BACKUP_PASSPHRASE='a$b c'`): Docker Compose reads `$` as a variable.
+Each secret (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`, `HEARTBEAT_URL`) can instead be read from a file: set `<NAME>_FILE` to its path, as Docker secrets give them. The file wins when both are set; only the line ending at its end is removed, and an unreadable file stops startup. Keep `.env` private (`chmod 600 .env`), and put a value containing `$` in single quotes (`BACKUP_PASSPHRASE='a$b c'`): Docker Compose reads `$` as a variable.
 
 ## CLI
 

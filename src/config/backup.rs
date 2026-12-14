@@ -114,13 +114,9 @@ pub(super) fn parse_backup(
     Ok(BackupConfig { s3, passphrase })
 }
 
-/// `https://` anywhere, or `http://` only to a loopback host. The error
-/// never quotes the value.
-fn parse_s3_endpoint(text: &str) -> anyhow::Result<url::Url> {
-    let expected = "expected https://host, or http:// to localhost / 127.0.0.1 / [::1]";
-    let url = url::Url::parse(text)
-        .map_err(|_| anyhow::anyhow!("invalid BACKUP_S3_ENDPOINT ({expected})"))?;
-    let ok = match url.scheme() {
+/// `https://` to any host, or `http://` only to a loopback host.
+pub(super) fn https_or_loopback(url: &url::Url) -> bool {
+    match url.scheme() {
         "https" => url.host_str().is_some_and(|h| !h.is_empty()),
         "http" => match url.host() {
             Some(url::Host::Domain(d)) => d == "localhost",
@@ -129,8 +125,16 @@ fn parse_s3_endpoint(text: &str) -> anyhow::Result<url::Url> {
             None => false,
         },
         _ => false,
-    };
-    if !ok || !url.username().is_empty() || url.password().is_some() {
+    }
+}
+
+/// [`https_or_loopback`], without a user name or password. The error
+/// never quotes the value.
+fn parse_s3_endpoint(text: &str) -> anyhow::Result<url::Url> {
+    let expected = "expected https://host, or http:// to localhost / 127.0.0.1 / [::1]";
+    let url = url::Url::parse(text)
+        .map_err(|_| anyhow::anyhow!("invalid BACKUP_S3_ENDPOINT ({expected})"))?;
+    if !https_or_loopback(&url) || !url.username().is_empty() || url.password().is_some() {
         bail!("invalid BACKUP_S3_ENDPOINT ({expected}; no user name or password in it)");
     }
     Ok(url)
