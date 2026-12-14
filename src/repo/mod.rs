@@ -16,6 +16,8 @@ pub mod backups;
 pub mod cleanup;
 pub mod html_posts;
 pub mod media;
+mod media_library;
+mod media_processing;
 pub mod notifications;
 mod post_lists;
 mod post_search;
