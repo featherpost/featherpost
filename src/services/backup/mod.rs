@@ -20,6 +20,8 @@ pub mod restore_fetch;
 mod restore_state;
 pub mod retention;
 pub mod run;
+mod run_finish;
+mod run_steps;
 pub mod schedule;
 mod settings;
 mod status;
