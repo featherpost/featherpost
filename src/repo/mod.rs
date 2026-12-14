@@ -16,6 +16,7 @@ mod backup_objects;
 mod backup_snapshot;
 pub mod backups;
 pub mod cleanup;
+mod cleanup_tools;
 pub mod html_posts;
 pub mod media;
 mod media_library;
