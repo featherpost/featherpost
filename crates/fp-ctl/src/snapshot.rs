@@ -100,13 +100,14 @@ fn present(members: &[&str]) -> String {
     )
 }
 
-/// Archive the members present in `/data` to `/out/<archive>`, owned like `/out`. It is
-/// written as `<archive>.part` and renamed only once complete. With no member, write an empty
-/// archive (two zero blocks) by hand: busybox tar refuses to.
+/// Archive the members present in `/data` to `/out/<archive>`, owned like `/out` and readable
+/// by that owner only (it holds the database and `secrets/`). It is written as
+/// `<archive>.part` and renamed only once complete. With no member, write an empty archive
+/// (two zero blocks) by hand: busybox tar refuses to.
 fn tar_script(archive: &str, members: &[&str]) -> String {
     let part = format!("/out/{archive}.part");
     format!(
-        "set -e; cd /data; {}; if [ $# -eq 0 ]; then head -c 1024 /dev/zero | gzip -c > {part}; \
+        "umask 077; set -e; cd /data; {}; if [ $# -eq 0 ]; then head -c 1024 /dev/zero | gzip -c > {part}; \
          else tar -czf {part} \"$@\"; fi; chown \"$(stat -c %u:%g /out)\" {part}; \
          mv {part} /out/{archive}",
         present(members)
@@ -138,6 +139,15 @@ fn size_of(path: &Path) -> u64 {
     fs::read_dir(path)
         .map(|it| it.flatten().map(|e| size_of(&e.path())).sum())
         .unwrap_or(0)
+}
+
+/// Create the folder `path` (and its missing parents) readable by its owner only.
+fn private_dir(path: &Path, recursive: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new()
+        .recursive(recursive)
+        .mode(0o700)
+        .create(path)
 }
 
 fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
@@ -210,9 +220,9 @@ pub fn create(
     let data = std::path::absolute(data_path)?;
     let name = format!("{}-{reason}", stamp(c.r));
     let root = dir.join("snapshots");
-    fs::create_dir_all(&root)?;
+    private_dir(&root, true)?;
     let path = root.join(&name);
-    match fs::create_dir(&path) {
+    match private_dir(&path, false) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(CtlError::Failed(format!("snapshot {name} already exists")));
         }
@@ -414,10 +424,10 @@ pub fn restore(
         mount(&snap_path, "/in", true)?,
     ];
 
-    fs::create_dir_all(dir.join("snapshots"))?;
-    fs::create_dir(&aside_root)
+    private_dir(&dir.join("snapshots"), true)?;
+    private_dir(&aside_root, false)
         .map_err(|e| CtlError::Failed(format!("cannot create {}: {e}", aside_root.display())))?;
-    fs::create_dir(&aside)?;
+    private_dir(&aside, false)?;
 
     let step = ui.step_start("Stopping the app");
     if let Err(err) = c.stop(APP) {
@@ -717,6 +727,39 @@ mod tests {
         .map(|f| fs::metadata(dir.join(f)).unwrap().len())
         .sum();
         assert_eq!(snap.bytes, expected);
+    }
+
+    fn mode_of(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn snapshots_are_private_to_the_owner() {
+        let (_tmp, dir, data) = deployment();
+        let r = FakeRunner::new();
+        r.on("docker", ok(""));
+        let c = Compose::new(&r, &dir);
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let snap = create(&c, &dir, &data, "manual", &mut ui).unwrap();
+        // The archives hold the database and secrets/: the helper writes them 0600.
+        for call in r.calls().iter().filter(|c| c.contains("tar -czf")) {
+            assert!(call.contains(" sh -c umask 077; "), "{call}");
+        }
+        assert!(tar_script("x.tar.gz", FILES).starts_with("umask 077; "));
+        assert_eq!(mode_of(&dir.join("snapshots")), 0o700);
+        assert_eq!(mode_of(&snap.path), 0o700);
+
+        // The folders a restore moves the data into are private too.
+        fs::write(snap.path.join("files.tar.gz"), "f").unwrap();
+        fs::write(snap.path.join("db.tar.gz"), "d").unwrap();
+        let r = FakeRunner::new();
+        healthy(&r, &dir);
+        r.on("docker", ok(""));
+        restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap();
+        let aside = dir.join("snapshots/20261214-114500-before-rollback");
+        assert_eq!(mode_of(&aside), 0o700);
+        assert_eq!(mode_of(&aside.join("data")), 0o700);
     }
 
     #[test]
