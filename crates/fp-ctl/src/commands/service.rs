@@ -113,7 +113,8 @@ pub fn logs(
     let c = Compose::new(ctx.r, &ctx.dir);
     if !errors {
         let code = c.logs_attached(&args)?;
-        return if code == 0 {
+        // Ctrl-C (130) or a signal (-1) ends a followed log; that is how it is meant to end.
+        return if code == 0 || (follow && matches!(code, -1 | 130)) {
             Ok(())
         } else {
             Err(CtlError::Failed(format!(
@@ -331,6 +332,40 @@ mod tests {
                 dir.display()
             )]
         );
+    }
+
+    fn followed(code: i32) -> Result<()> {
+        let (_t, dir) = deployment(5);
+        let r = FakeRunner::new();
+        r.on(
+            "docker",
+            Out {
+                code,
+                stdout: String::new(),
+                stderr: String::new(),
+            },
+        );
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, false);
+        logs(
+            &mut Ctx {
+                dir,
+                r: &r,
+                ui: &mut ui,
+                dry_run: false,
+            },
+            true,
+            false,
+            None,
+            false,
+        )
+    }
+
+    #[test]
+    fn followed_logs_end_cleanly_on_ctrl_c_or_signal() {
+        followed(130).unwrap();
+        followed(-1).unwrap();
+        followed(0).unwrap();
+        assert!(followed(1).is_err());
     }
 
     #[test]

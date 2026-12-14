@@ -57,13 +57,18 @@ fn run(cli: Cli) -> Result<u8> {
         Command::Restart => service::restart(&mut ctx)?,
         Command::Run { args } => {
             let code = service::run(&mut ctx, &args)?;
-            return Ok(code.clamp(0, 255) as u8);
+            return Ok(exit_byte(code));
         }
         Command::Snapshot => service::snapshot(&mut ctx)?,
         Command::Snapshots => service::snapshots(&mut ctx)?,
         _ => unreachable!("filtered above"),
     }
     Ok(0)
+}
+
+/// A child's exit code as a process exit code.
+fn exit_byte(code: i32) -> u8 {
+    if code < 0 { 1 } else { code.min(255) as u8 }
 }
 
 fn main() -> ExitCode {
@@ -74,5 +79,18 @@ fn main() -> ExitCode {
             eprintln!("error: {err}");
             ExitCode::from(exit_code(&err))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exit_byte;
+
+    #[test]
+    fn child_codes_map_to_exit_bytes() {
+        assert_eq!(exit_byte(-1), 1);
+        assert_eq!(exit_byte(0), 0);
+        assert_eq!(exit_byte(3), 3);
+        assert_eq!(exit_byte(300), 255);
     }
 }
