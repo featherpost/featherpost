@@ -24,9 +24,16 @@ const DB: &[&str] = &[
     "secrets",
 ];
 const ARCHIVES: [&str; 2] = ["files.tar.gz", "db.tar.gz"];
-/// Moves every entry of `$1` (dot files too) into `$2`.
+/// Moves every entry of `$1` (dot files too) into `$2`, then fails unless `$1` is empty.
 const MOVE_SCRIPT: &str = "set -e; for f in \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*; do \
-     if [ -e \"$f\" ] || [ -L \"$f\" ]; then mv \"$f\" \"$2\"/; fi; done";
+     if [ -e \"$f\" ] || [ -L \"$f\" ]; then mv \"$f\" \"$2\"/; fi; done; \
+     [ -z \"$(ls -A \"$1\")\" ] || { echo \"the data folder is not empty after the move\" >&2; exit 1; }";
+/// Unpacks both archives into `/data`, refusing to if anything is still there.
+const UNPACK_SCRIPT: &str = "set -e; [ -z \"$(ls -A /data)\" ] || \
+     { echo \"the data folder is not empty; not unpacking over it\" >&2; exit 1; }; \
+     tar -xzpf /in/files.tar.gz -C /data; tar -xzpf /in/db.tar.gz -C /data";
+/// The reason of the folders `restore` moves the current data into.
+const ASIDE_REASON: &str = "before-rollback";
 
 /// One snapshot folder.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -93,14 +100,31 @@ fn present(members: &[&str]) -> String {
     )
 }
 
-/// Archive the members present in `/data` to `/out/<archive>`, owned like `/out`. With no
-/// member, write an empty archive (two zero blocks) by hand: busybox tar refuses to.
+/// Archive the members present in `/data` to `/out/<archive>`, owned like `/out`. It is
+/// written as `<archive>.part` and renamed only once complete. With no member, write an empty
+/// archive (two zero blocks) by hand: busybox tar refuses to.
 fn tar_script(archive: &str, members: &[&str]) -> String {
+    let part = format!("/out/{archive}.part");
     format!(
-        "set -e; cd /data; {}; if [ $# -eq 0 ]; then head -c 1024 /dev/zero | gzip -c > /out/{archive}; \
-         else tar -czf /out/{archive} \"$@\"; fi; chown \"$(stat -c %u:%g /out)\" /out/{archive}",
+        "set -e; cd /data; {}; if [ $# -eq 0 ]; then head -c 1024 /dev/zero | gzip -c > {part}; \
+         else tar -czf {part} \"$@\"; fi; chown \"$(stat -c %u:%g /out)\" {part}; \
+         mv {part} /out/{archive}",
         present(members)
     )
+}
+
+/// Remove `snapshots/<name>` through the helper container: what it holds may belong to root
+/// or to the app's user.
+fn remove_snapshot(r: &dyn Runner, dir: &Path, name: &str) -> Result<()> {
+    let root = std::path::absolute(dir)?.join("snapshots");
+    let target = format!("/s/{name}");
+    helper(
+        r,
+        &[mount(&root, "/s", false)?],
+        &["rm", "-rf", &target],
+        "removing",
+    )
+    .map(drop)
 }
 
 /// Total size of the files under `path` (what cannot be read counts as nothing).
@@ -145,11 +169,12 @@ fn inside(raw: &str) -> Option<PathBuf> {
     (!out.as_os_str().is_empty()).then_some(out)
 }
 
-/// What phase 3 copies: `.env`, `docker-compose.yml`, the Caddyfile in use and `caddy.d/`.
+/// What phase 3 copies: `.env`, `docker-compose.yml`, and with Caddy as the proxy the
+/// Caddyfile in use and `caddy.d/`.
 fn config_files(dir: &Path, ui: &mut Ui) -> Vec<PathBuf> {
     let mut files = vec![PathBuf::from(".env"), PathBuf::from("docker-compose.yml")];
     let proxy = CtlFile::load(dir).ok().flatten().map(|f| f.proxy);
-    if proxy != Some(Proxy::None) {
+    if proxy == Some(Proxy::Caddy) {
         let env = fs::read_to_string(dir.join(".env")).unwrap_or_default();
         let raw = envfile::EnvFile::parse(&env)
             .get("CADDYFILE")
@@ -160,8 +185,8 @@ fn config_files(dir: &Path, ui: &mut Ui) -> Vec<PathBuf> {
                 "CADDYFILE={raw} is outside the deployment folder; it is not in the snapshot"
             )),
         }
+        files.push(PathBuf::from("caddy.d"));
     }
-    files.push(PathBuf::from("caddy.d"));
     files.retain(|f| dir.join(f).exists());
     files
 }
@@ -194,8 +219,9 @@ pub fn create(
         other => other?,
     }
     if let Err(err) = phases(c, &dir, &data, &path, ui) {
-        // The folder is new and ours: a half-made snapshot must not be restored later.
-        if let Err(rm) = fs::remove_dir_all(&path) {
+        // The folder is new and ours. Its archives never got their final names, so it cannot
+        // be mistaken for a snapshot even if this removal fails.
+        if let Err(rm) = remove_snapshot(c.r, &dir, &name) {
             ui.warn(&format!(
                 "could not remove the incomplete snapshot {}: {rm}",
                 path.display()
@@ -261,8 +287,8 @@ fn phases(c: &Compose, dir: &Path, data: &Path, path: &Path, ui: &mut Ui) -> Res
     Ok(())
 }
 
-/// The snapshots, newest first. Only folders named `<yyyymmdd-hhmmss>-<reason>` count.
-pub fn list(dir: &Path) -> Result<Vec<Snapshot>> {
+/// The folders under `snapshots/` named `<yyyymmdd-hhmmss>-<reason>`: (path, name, reason).
+fn named_folders(dir: &Path) -> Result<Vec<(PathBuf, String, String)>> {
     let entries = match fs::read_dir(dir.join("snapshots")) {
         Ok(it) => it,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -277,22 +303,44 @@ pub fn list(dir: &Path) -> Result<Vec<Snapshot>> {
         let Some(name) = e.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if let Some(reason) = reason_of(&name) {
-            out.push(Snapshot {
-                reason: reason.to_string(),
-                bytes: size_of(&e.path()),
-                path: e.path(),
-                name,
-            });
+        if let Some(reason) = reason_of(&name).map(str::to_string) {
+            out.push((e.path(), name, reason));
         }
     }
-    out.sort_by(|a, b| b.name.cmp(&a.name));
+    out.sort_by(|a, b| b.1.cmp(&a.1));
     Ok(out)
 }
 
-/// Remove all but the `keep` newest snapshots; `protect` is never removed (and does not count
-/// toward `keep`). Returns the names removed, newest first.
-pub fn prune(dir: &Path, keep: u32, protect: &str) -> Result<Vec<String>> {
+/// The complete snapshots (both archives under their final names), newest first. Folders a
+/// restore moved data into are not snapshots: see [`list_aside`].
+pub fn list(dir: &Path) -> Result<Vec<Snapshot>> {
+    Ok(named_folders(dir)?
+        .into_iter()
+        .filter(|(path, _, reason)| {
+            reason != ASIDE_REASON && ARCHIVES.iter().all(|a| path.join(a).is_file())
+        })
+        .map(|(path, name, reason)| Snapshot {
+            bytes: size_of(&path),
+            path,
+            name,
+            reason,
+        })
+        .collect())
+}
+
+/// The `<stamp>-before-rollback` folders a restore moved data into, newest first.
+pub fn list_aside(dir: &Path) -> Result<Vec<PathBuf>> {
+    Ok(named_folders(dir)?
+        .into_iter()
+        .filter(|(_, _, reason)| reason == ASIDE_REASON)
+        .map(|(path, _, _)| path)
+        .collect())
+}
+
+/// Remove all but the `keep` newest snapshots, through the helper container; `protect` is
+/// never removed (and does not count toward `keep`), nor is any folder of [`list_aside`].
+/// Returns the names removed, newest first.
+pub fn prune(r: &dyn Runner, dir: &Path, keep: u32, protect: &str) -> Result<Vec<String>> {
     let mut kept = 0;
     let mut removed = Vec::new();
     for s in list(dir)? {
@@ -303,7 +351,7 @@ pub fn prune(dir: &Path, keep: u32, protect: &str) -> Result<Vec<String>> {
             kept += 1;
             continue;
         }
-        fs::remove_dir_all(&s.path).map_err(|e| {
+        remove_snapshot(r, dir, &s.name).map_err(|e| {
             CtlError::Failed(format!("cannot remove snapshot {}: {e}", s.path.display()))
         })?;
         removed.push(s.name);
@@ -330,12 +378,42 @@ pub fn restore(
             )));
         }
     }
-    let dir = std::path::absolute(dir)?;
-    let data = std::path::absolute(data_path)?;
-    let snap_path = std::path::absolute(&snap.path)?;
-    let aside_rel = PathBuf::from("snapshots").join(format!("{}-before-rollback", stamp(c.r)));
+    // Canonical paths: a symlink or `..` in DATA_PATH must not hide the data from the move.
+    let dir = fs::canonicalize(dir)?;
+    let data = fs::canonicalize(data_path)?;
+    let snap_path = fs::canonicalize(&snap.path)?;
+    if dir.starts_with(&data) {
+        return Err(CtlError::Usage(format!(
+            "the data folder {} holds the deployment folder; restore cannot move it aside",
+            data.display()
+        )));
+    }
+    let aside_rel = PathBuf::from("snapshots").join(format!("{}-{ASIDE_REASON}", stamp(c.r)));
     let aside_root = dir.join(&aside_rel);
     let aside = aside_root.join("data");
+
+    // Every mount is checked before anything changes.
+    let (move_mounts, src, dst) = match data.strip_prefix(&dir) {
+        // Same mount for both ends, so `mv` renames instead of copying.
+        Ok(rel) => (
+            vec![mount(&dir, "/w", false)?],
+            format!("/w/{}", rel.display()),
+            format!("/w/{}/data", aside_rel.display()),
+        ),
+        Err(_) => (
+            vec![
+                mount(&data, "/data", false)?,
+                mount(&aside, "/aside", false)?,
+            ],
+            "/data".to_string(),
+            "/aside".to_string(),
+        ),
+    };
+    let unpack_mounts = [
+        mount(&data, "/data", false)?,
+        mount(&snap_path, "/in", true)?,
+    ];
+
     fs::create_dir_all(dir.join("snapshots"))?;
     fs::create_dir(&aside_root)
         .map_err(|e| CtlError::Failed(format!("cannot create {}: {e}", aside_root.display())))?;
@@ -350,76 +428,58 @@ pub fn restore(
     }
     ui.step_ok(step, "");
 
-    let recover = |doing: &str, err: CtlError, stopped: bool| {
+    const STOPPED: &str = " The app is left stopped.";
+    let recover = |doing: &str, err: CtlError, partial: bool, tail: &str| {
+        let partial = if partial {
+            format!(" (part of it may still be in {})", data.display())
+        } else {
+            String::new()
+        };
         CtlError::Failed(format!(
             "restore failed while {doing}: {err}\nNothing was deleted. The data that was in \
-             place is in {}; the snapshot is in {}.{}",
+             place is in {}{partial}; the snapshot is in {}.{tail}",
             aside.display(),
             snap_path.display(),
-            if stopped {
-                " The app is left stopped."
-            } else {
-                ""
-            }
         ))
     };
 
     let step = ui.step_start("Moving the current data aside");
-    let moved = match data.strip_prefix(&dir) {
-        // Same mount for both ends, so `mv` renames instead of copying.
-        Ok(rel) if !rel.as_os_str().is_empty() => {
-            let src = format!("/w/{}", rel.display());
-            let dst = format!("/w/{}/data", aside_rel.display());
-            let mounts = [mount(&dir, "/w", false)?];
-            helper(
-                c.r,
-                &mounts,
-                &["sh", "-c", MOVE_SCRIPT, "sh", &src, &dst],
-                "moving",
-            )
-        }
-        _ => {
-            let mounts = [
-                mount(&data, "/data", false)?,
-                mount(&aside, "/aside", false)?,
-            ];
-            let args = ["sh", "-c", MOVE_SCRIPT, "sh", "/data", "/aside"];
-            helper(c.r, &mounts, &args, "moving")
-        }
-    };
-    if let Err(err) = moved {
+    let args = ["sh", "-c", MOVE_SCRIPT, "sh", &src, &dst];
+    if let Err(err) = helper(c.r, &move_mounts, &args, "moving") {
         ui.step_fail(step, "");
-        return Err(recover("moving the current data aside", err, true));
+        return Err(recover("moving the current data aside", err, true, STOPPED));
     }
     ui.step_ok(step, &aside.display().to_string());
 
     let step = ui.step_start(&format!("Unpacking snapshot {}", snap.name));
-    let mounts = [
-        mount(&data, "/data", false)?,
-        mount(&snap_path, "/in", true)?,
-    ];
-    let script = "set -e; tar -xzpf /in/files.tar.gz -C /data; tar -xzpf /in/db.tar.gz -C /data";
-    if let Err(err) = helper(c.r, &mounts, &["sh", "-c", script], "unpacking") {
+    let args = ["sh", "-c", UNPACK_SCRIPT];
+    if let Err(err) = helper(c.r, &unpack_mounts, &args, "unpacking") {
         ui.step_fail(step, "");
-        return Err(recover("unpacking the snapshot", err, true));
+        return Err(recover("unpacking the snapshot", err, false, STOPPED));
     }
     ui.step_ok(step, "");
 
     let step = ui.step_start("Putting back the configuration");
     if let Err(err) = put_back_config(&snap_path.join("config"), &dir, Path::new("")) {
         ui.step_fail(step, "");
-        return Err(recover("putting back the configuration", err, true));
+        return Err(recover(
+            "putting back the configuration",
+            err,
+            false,
+            STOPPED,
+        ));
     }
     ui.step_ok(step, "");
 
     let step = ui.step_start("Starting the app");
     if let Err(err) = c.start(APP) {
         ui.step_fail(step, "");
-        return Err(recover("starting the app", err, false));
+        let tail = " The app did not start; the blog is probably down.";
+        return Err(recover("starting the app", err, false, tail));
     }
     ui.step_ok(step, "");
     c.wait_healthy(APP, ui)
-        .map_err(|err| recover("waiting for the app", err, false))
+        .map_err(|err| recover("waiting for the app", err, false, ""))
 }
 
 /// Copy every file under `config/` back to the deployment folder (write then rename). Files
@@ -505,15 +565,21 @@ mod tests {
         }
     }
 
-    /// A deployment folder with its configuration files and a data folder inside it.
+    /// A deployment folder (proxy: caddy) with its configuration files and a data folder
+    /// inside it. The path is canonical, as `restore` sees it.
     fn deployment() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path().to_path_buf();
+        let dir = tmp.path().canonicalize().unwrap();
         let data = dir.join("data");
         fs::create_dir_all(&data).unwrap();
         fs::write(
             dir.join(".env"),
             "CADDYFILE=./Caddyfile.split\nSESSION_SECRET=s\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("fpostctl.toml"),
+            "proxy = \"caddy\"\nmode = \"split\"\nchannel = \"stable\"\n",
         )
         .unwrap();
         fs::write(dir.join("docker-compose.yml"), "services: {}\n").unwrap();
@@ -522,6 +588,10 @@ mod tests {
         fs::create_dir_all(dir.join("caddy.d")).unwrap();
         fs::write(dir.join("caddy.d/site.caddy"), "# mine\n").unwrap();
         (tmp, dir, data)
+    }
+
+    fn compose_prefix(dir: &Path, sub: &str) -> String {
+        format!("docker compose --project-directory {} {sub}", dir.display())
     }
 
     /// The calls that matter for ordering, as short labels.
@@ -539,6 +609,8 @@ mod tests {
                     && c.contains("db.tar.gz")
                 {
                     Some("tar db")
+                } else if c.starts_with("docker run") && c.contains(" rm -rf ") {
+                    Some("rm")
                 } else if c.starts_with("docker run") && c.contains("mv ") {
                     Some("move aside")
                 } else if c.starts_with("docker run") && c.contains("tar -xzpf") {
@@ -558,9 +630,16 @@ mod tests {
 
     fn healthy(r: &FakeRunner, dir: &Path) {
         r.on(
-            &format!("docker compose --project-directory {} ps", dir.display()),
+            &compose_prefix(dir, "ps"),
             ok("{\"Service\":\"featherpost\",\"State\":\"running\",\"Health\":\"healthy\"}\n"),
         );
+    }
+
+    fn rm_call(dir: &Path, name: &str) -> String {
+        format!(
+            "docker run --rm -v {}/snapshots:/s alpine:3 rm -rf /s/{name}",
+            dir.display()
+        )
     }
 
     #[test]
@@ -596,12 +675,22 @@ mod tests {
         // valid (empty) one.
         assert!(!files.contains("-T /dev/null"), "{files}");
         assert!(
-            files.contains("head -c 1024 /dev/zero | gzip -c > /out/files.tar.gz"),
+            files.contains("head -c 1024 /dev/zero | gzip -c > /out/files.tar.gz.part"),
+            "{files}"
+        );
+        // Written under a temporary name, renamed into place only at the end.
+        assert!(files.contains("tar -czf /out/files.tar.gz.part"), "{files}");
+        assert!(
+            files.ends_with("; mv /out/files.tar.gz.part /out/files.tar.gz"),
             "{files}"
         );
         let db = calls.iter().find(|c| c.contains("db.tar.gz")).unwrap();
         assert!(
             db.contains("featherpost.db featherpost.db-wal featherpost.db-shm secrets"),
+            "{db}"
+        );
+        assert!(
+            db.ends_with("; mv /out/db.tar.gz.part /out/db.tar.gz"),
             "{db}"
         );
 
@@ -613,6 +702,7 @@ mod tests {
         assert!(cfg.join("docker-compose.yml").is_file());
         assert!(cfg.join("Caddyfile.split").is_file());
         assert!(!cfg.join("Caddyfile.single").exists());
+        assert!(!cfg.join("fpostctl.toml").exists());
         assert_eq!(
             fs::read_to_string(cfg.join("caddy.d/site.caddy")).unwrap(),
             "# mine\n"
@@ -635,6 +725,7 @@ mod tests {
         let r = FakeRunner::new();
         r.on("docker run", ok(""));
         r.on("docker run", fail("tar: short write"));
+        r.on("docker run", ok(""));
         r.on("docker compose", ok(""));
         let c = Compose::new(&r, &dir);
         let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
@@ -642,26 +733,48 @@ mod tests {
 
         assert!(matches!(err, CtlError::Failed(_)));
         assert!(err.to_string().contains("short write"), "{err}");
-        assert_eq!(labels(&r), vec!["tar files", "stop", "tar db", "start"]);
-        // The half-made snapshot is not left behind to be restored later.
+        assert_eq!(
+            labels(&r),
+            vec!["tar files", "stop", "tar db", "start", "rm"]
+        );
+        // The half-made snapshot is removed through the helper (its files may belong to
+        // root), and until then it never looks complete.
+        assert_eq!(
+            r.calls().last().unwrap(),
+            &rm_call(&dir, "20261214-114500-manual")
+        );
         assert!(list(&dir).unwrap().is_empty());
     }
 
     #[test]
-    fn snapshot_skips_caddyfile_without_proxy_and_missing_files() {
+    fn snapshot_starts_app_again_when_stop_fails() {
+        let (_tmp, dir, data) = deployment();
+        let r = FakeRunner::new();
+        r.on(&compose_prefix(&dir, "stop"), fail("cannot stop container"));
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = create(&Compose::new(&r, &dir), &dir, &data, "manual", &mut ui).unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)));
+        assert!(err.to_string().contains("cannot stop container"), "{err}");
+        assert_eq!(labels(&r), vec!["tar files", "stop", "start", "rm"]);
+    }
+
+    #[test]
+    fn snapshot_skips_caddy_files_without_proxy_and_missing_files() {
         let (_tmp, dir, data) = deployment();
         fs::write(
             dir.join("fpostctl.toml"),
             "proxy = \"none\"\nmode = \"split\"\nchannel = \"stable\"\n",
         )
         .unwrap();
-        fs::remove_dir_all(dir.join("caddy.d")).unwrap();
+        fs::remove_file(dir.join("docker-compose.yml")).unwrap();
         let r = FakeRunner::new();
         r.on("docker", ok(""));
         let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
         let snap = create(&Compose::new(&r, &dir), &dir, &data, "manual", &mut ui).unwrap();
         let cfg = snap.path.join("config");
         assert!(cfg.join(".env").is_file());
+        assert!(!cfg.join("docker-compose.yml").exists());
         assert!(!cfg.join("Caddyfile.split").exists());
         assert!(!cfg.join("caddy.d").exists());
     }
@@ -676,10 +789,12 @@ mod tests {
         assert!(r.calls().is_empty());
     }
 
+    /// A complete snapshot folder.
     fn make(dir: &Path, name: &str) {
         let p = dir.join("snapshots").join(name);
         fs::create_dir_all(&p).unwrap();
-        fs::write(p.join("db.tar.gz"), "12345").unwrap();
+        fs::write(p.join("files.tar.gz"), "12").unwrap();
+        fs::write(p.join("db.tar.gz"), "345").unwrap();
     }
 
     #[test]
@@ -690,6 +805,14 @@ mod tests {
         make(dir, "20261210-120000-before-update");
         make(dir, "notes");
         fs::write(dir.join("snapshots/20261211-000000-file"), "x").unwrap();
+        // Incomplete: an archive still under its temporary name.
+        let partial = dir.join("snapshots/20261212-000000-manual");
+        fs::create_dir_all(&partial).unwrap();
+        fs::write(partial.join("files.tar.gz"), "1").unwrap();
+        fs::write(partial.join("db.tar.gz.part"), "1").unwrap();
+        // Data moved aside by a restore: not a snapshot.
+        fs::create_dir_all(dir.join("snapshots/20261213-000000-before-rollback/data")).unwrap();
+
         let got = list(dir).unwrap();
         let names: Vec<_> = got.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(
@@ -702,14 +825,38 @@ mod tests {
     }
 
     #[test]
-    fn prune_keeps_n_and_never_the_protected_one() {
+    fn list_aside_finds_the_folders_restore_moved_data_into() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        for d in 1..=6 {
-            make(dir, &format!("202612{d:02}-000000-manual"));
+        make(dir, "20261201-090000-manual");
+        for n in [
+            "20261203-000000-before-rollback",
+            "20261205-000000-before-rollback",
+        ] {
+            fs::create_dir_all(dir.join("snapshots").join(n).join("data")).unwrap();
         }
-        make(dir, "notes");
-        let removed = prune(dir, 2, "20261201-000000-manual").unwrap();
+        assert_eq!(
+            list_aside(dir).unwrap(),
+            vec![
+                dir.join("snapshots/20261205-000000-before-rollback"),
+                dir.join("snapshots/20261203-000000-before-rollback"),
+            ]
+        );
+        assert!(list_aside(&dir.join("nowhere")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn prune_keeps_n_and_never_the_protected_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        for d in 1..=6 {
+            make(&dir, &format!("202612{d:02}-000000-manual"));
+        }
+        make(&dir, "notes");
+        fs::create_dir_all(dir.join("snapshots/20261130-000000-before-rollback/data")).unwrap();
+        let r = FakeRunner::new();
+        r.on("docker run", ok(""));
+        let removed = prune(&r, &dir, 2, "20261201-000000-manual").unwrap();
         assert_eq!(
             removed,
             vec![
@@ -718,17 +865,32 @@ mod tests {
                 "20261202-000000-manual"
             ]
         );
-        let left: Vec<_> = list(dir).unwrap().into_iter().map(|s| s.name).collect();
+        // Removed through the helper container; folders moved aside by a restore are never
+        // touched.
         assert_eq!(
-            left,
+            r.calls(),
             vec![
-                "20261206-000000-manual",
-                "20261205-000000-manual",
-                "20261201-000000-manual"
+                rm_call(&dir, "20261204-000000-manual"),
+                rm_call(&dir, "20261203-000000-manual"),
+                rm_call(&dir, "20261202-000000-manual"),
             ]
         );
-        assert!(dir.join("snapshots/notes").is_dir());
-        assert!(prune(dir, 5, "").unwrap().is_empty());
+        let r = FakeRunner::new();
+        assert!(prune(&r, &dir, 10, "").unwrap().is_empty());
+        assert!(r.calls().is_empty());
+    }
+
+    #[test]
+    fn prune_reports_a_folder_it_cannot_remove() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        make(dir, "20261201-000000-manual");
+        let r = FakeRunner::new();
+        r.on("docker run", fail("rm: permission denied"));
+        let err = prune(&r, dir, 0, "").unwrap_err();
+        assert!(matches!(err, CtlError::Failed(_)));
+        assert!(err.to_string().contains("20261201-000000-manual"), "{err}");
+        assert!(err.to_string().contains("permission denied"), "{err}");
     }
 
     /// A snapshot as `create` leaves it, with an older configuration.
@@ -740,6 +902,23 @@ mod tests {
         fs::write(path.join("config/.env"), "FEATHERPOST_VERSION=0.4.2\n").unwrap();
         fs::write(path.join("config/caddy.d/site.caddy"), "# old\n").unwrap();
         list(dir).unwrap().remove(0)
+    }
+
+    const ASIDE: &str = "snapshots/20261214-114500-before-rollback/data";
+
+    /// Nothing was deleted: the moved-aside folder, the snapshot and its archives remain.
+    fn nothing_deleted(dir: &Path, snap: &Snapshot) {
+        assert!(dir.join(ASIDE).is_dir());
+        assert!(snap.path.join("files.tar.gz").is_file());
+        assert!(snap.path.join("db.tar.gz").is_file());
+    }
+
+    fn names_both(msg: &str, dir: &Path, snap: &Snapshot) {
+        assert!(
+            msg.contains(&dir.join(ASIDE).display().to_string()),
+            "{msg}"
+        );
+        assert!(msg.contains(&snap.path.display().to_string()), "{msg}");
     }
 
     #[test]
@@ -756,22 +935,33 @@ mod tests {
             labels(&r),
             vec!["stop", "move aside", "unpack", "start", "ps"]
         );
-        let aside = dir.join("snapshots/20261214-114500-before-rollback/data");
-        assert!(aside.is_dir());
+        assert!(dir.join(ASIDE).is_dir());
         let calls = r.calls();
+        // Default layout: one mount, so `mv` renames within it.
         let mv = calls.iter().find(|c| c.contains("mv ")).unwrap();
+        assert_eq!(
+            mv,
+            &format!(
+                "docker run --rm -v {}:/w alpine:3 sh -c {MOVE_SCRIPT} sh /w/data /w/{ASIDE}",
+                dir.display()
+            )
+        );
         assert!(
-            mv.contains(&data.display().to_string()) || mv.contains(":/w"),
-            "{mv}"
+            MOVE_SCRIPT.contains("[ -z \"$(ls -A \"$1\")\" ]"),
+            "the move checks that the data folder is empty"
         );
         let unpack = calls.iter().find(|c| c.contains("tar -xzpf")).unwrap();
         assert!(
-            unpack.contains(&format!("-v {}:/data ", data.display())),
+            unpack.contains(&format!(
+                "-v {}:/data -v {}:/in:ro alpine:3 sh -c ",
+                data.display(),
+                snap.path.display()
+            )),
             "{unpack}"
         );
         assert!(
-            unpack.contains(&format!("-v {}:/in:ro", snap.path.display())),
-            "{unpack}"
+            unpack.contains("[ -z \"$(ls -A /data)\" ] || "),
+            "unpacks only into an empty folder: {unpack}"
         );
         assert!(
             unpack.contains("files.tar.gz") && unpack.contains("db.tar.gz"),
@@ -790,6 +980,23 @@ mod tests {
     }
 
     #[test]
+    fn restore_sees_through_a_symlinked_data_path() {
+        let (tmp, dir, data) = deployment();
+        let snap = saved(&dir);
+        let link = tmp.path().join("data-link");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        let r = FakeRunner::new();
+        healthy(&r, &dir);
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let odd = dir.join("caddy.d/../data-link");
+        fs::rename(&link, dir.join("data-link")).unwrap();
+        restore(&Compose::new(&r, &dir), &dir, &odd, &snap, &mut ui).unwrap();
+        let mv = r.calls().into_iter().find(|c| c.contains("mv ")).unwrap();
+        assert!(mv.ends_with(&format!(" sh /w/data /w/{ASIDE}")), "{mv}");
+    }
+
+    #[test]
     fn restore_failure_after_moving_names_both_folders_and_deletes_nothing() {
         let (_tmp, dir, data) = deployment();
         let snap = saved(&dir);
@@ -802,19 +1009,125 @@ mod tests {
 
         assert!(matches!(err, CtlError::Failed(_)));
         let msg = err.to_string();
-        let aside = dir.join("snapshots/20261214-114500-before-rollback/data");
-        assert!(msg.contains(&aside.display().to_string()), "{msg}");
-        assert!(msg.contains(&snap.path.display().to_string()), "{msg}");
+        names_both(&msg, &dir, &snap);
         assert!(msg.contains("invalid magic"), "{msg}");
+        assert!(msg.contains("The app is left stopped."), "{msg}");
         assert_eq!(labels(&r), vec!["stop", "move aside", "unpack"]);
-        assert!(aside.is_dir());
-        assert!(snap.path.join("db.tar.gz").is_file());
+        nothing_deleted(&dir, &snap);
         // The configuration was not touched either.
         assert!(
             fs::read_to_string(dir.join(".env"))
                 .unwrap()
                 .contains("CADDYFILE")
         );
+    }
+
+    #[test]
+    fn restore_never_unpacks_when_the_data_folder_is_not_empty_after_the_move() {
+        let (_tmp, dir, data) = deployment();
+        let snap = saved(&dir);
+        let r = FakeRunner::new();
+        r.on(
+            "docker run",
+            fail("the data folder is not empty after the move"),
+        );
+        r.on("docker compose", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap_err();
+
+        assert_eq!(labels(&r), vec!["stop", "move aside"]);
+        let msg = err.to_string();
+        names_both(&msg, &dir, &snap);
+        assert!(msg.contains("not empty"), "{msg}");
+        assert!(
+            msg.contains(&format!("(part of it may still be in {})", data.display())),
+            "{msg}"
+        );
+        assert!(msg.contains("The app is left stopped."), "{msg}");
+        nothing_deleted(&dir, &snap);
+    }
+
+    #[test]
+    fn restore_failure_putting_back_config_deletes_nothing() {
+        let (_tmp, dir, data) = deployment();
+        let snap = saved(&dir);
+        // `caddy.d` is a file now, so the saved `caddy.d/site.caddy` cannot go back.
+        fs::remove_dir_all(dir.join("caddy.d")).unwrap();
+        fs::write(dir.join("caddy.d"), "not a folder").unwrap();
+        let r = FakeRunner::new();
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap_err();
+
+        assert_eq!(labels(&r), vec!["stop", "move aside", "unpack"]);
+        let msg = err.to_string();
+        assert!(msg.contains("putting back the configuration"), "{msg}");
+        assert!(msg.contains("The app is left stopped."), "{msg}");
+        names_both(&msg, &dir, &snap);
+        nothing_deleted(&dir, &snap);
+    }
+
+    #[test]
+    fn restore_failure_starting_the_app_says_it_is_down() {
+        let (_tmp, dir, data) = deployment();
+        let snap = saved(&dir);
+        let r = FakeRunner::new();
+        r.on(
+            &compose_prefix(&dir, "start"),
+            fail("port is already allocated"),
+        );
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap_err();
+
+        assert_eq!(labels(&r), vec!["stop", "move aside", "unpack", "start"]);
+        let msg = err.to_string();
+        assert!(msg.contains("port is already allocated"), "{msg}");
+        assert!(
+            msg.contains("The app did not start; the blog is probably down."),
+            "{msg}"
+        );
+        names_both(&msg, &dir, &snap);
+        nothing_deleted(&dir, &snap);
+    }
+
+    #[test]
+    fn restore_failure_waiting_for_health_deletes_nothing() {
+        let (_tmp, dir, data) = deployment();
+        let snap = saved(&dir);
+        let r = FakeRunner::new();
+        r.on(
+            &compose_prefix(&dir, "ps"),
+            ok("{\"Service\":\"featherpost\",\"State\":\"running\",\"Health\":\"unhealthy\"}\n"),
+        );
+        r.on(&compose_prefix(&dir, "logs"), ok("schema too new\n"));
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = restore(&Compose::new(&r, &dir), &dir, &data, &snap, &mut ui).unwrap_err();
+
+        assert_eq!(
+            labels(&r),
+            vec!["stop", "move aside", "unpack", "start", "ps"]
+        );
+        let msg = err.to_string();
+        assert!(msg.contains("waiting for the app"), "{msg}");
+        assert!(msg.contains("schema too new"), "{msg}");
+        names_both(&msg, &dir, &snap);
+        nothing_deleted(&dir, &snap);
+    }
+
+    #[test]
+    fn restore_checks_every_mount_before_stopping_the_app() {
+        let (tmp, dir, _data) = deployment();
+        let snap = saved(&dir);
+        let bad = tmp.path().join("da:ta");
+        fs::create_dir_all(&bad).unwrap();
+        let r = FakeRunner::new();
+        r.on("docker", ok(""));
+        let (mut ui, _cap) = Ui::capture(Mode::Plain, true);
+        let err = restore(&Compose::new(&r, &dir), &dir, &bad, &snap, &mut ui).unwrap_err();
+        assert!(matches!(err, CtlError::Usage(_)), "{err}");
+        assert!(r.calls().is_empty(), "{:?}", r.calls());
     }
 
     #[test]
