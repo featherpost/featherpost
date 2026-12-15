@@ -78,6 +78,19 @@ docker compose logs featherpost | grep setup   # the one-time /admin/setup?token
 
 Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`, and read the proxy settings at its top (forwarded headers, and bodies up to 110 MB: Nginx accepts 1 MB by default).
 
+### Deploy with fpostctl
+
+`fpostctl` does the steps above for you, and updates the server later with a snapshot and an automatic rollback. Download it from the releases tagged `fpostctl-vX.Y.Z`, then, on the server:
+
+```bash
+fpostctl init                  # asks a few questions, writes the folder, starts the server
+fpostctl status
+fpostctl update                # snapshot, pull, restart, wait for health; rolls back by itself on failure
+fpostctl --host me@blog.example.com status   # the same from your own machine, over SSH
+```
+
+`init` needs a terminal. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](crates/fp-ctl/README.md) for every command.
+
 ## Configuration
 
 | Variable | Default | Description |

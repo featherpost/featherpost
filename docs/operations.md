@@ -164,3 +164,34 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
 
 Keep `.env` readable only by its owner (`chmod 600 .env`), or move secrets to
 files with the `<NAME>_FILE` variables.
+
+## 7. With fpostctl
+
+If you deployed with [`fpostctl`](../crates/fp-ctl/README.md), these commands do
+the same work as the docker commands above. Add `--dir` if the folder is not
+`/srv/featherpost`, or `--host <user@server>` to run from your own machine.
+
+| Task | Command |
+|------|---------|
+| Is the blog up? | `fpostctl status` |
+| Logs, errors only, the last hour | `fpostctl logs --errors --since 1h` (`-f` follows, `--caddy` shows the proxy) |
+| Check `.env` and the Compose file (5, 6) | `fpostctl config check` |
+| Restart after changing `.env` (5, 6) | `fpostctl restart` (a new container, so the new values apply) |
+| Stop and start the blog (3) | `fpostctl stop`, `fpostctl start` |
+| Look for a new version | `fpostctl update --check` (exit 10 when there is one) |
+| Upgrade | `fpostctl update` |
+| Roll back the last upgrade | `fpostctl rollback` |
+| Copy the data before a risky change | `fpostctl snapshot` |
+| List the copies | `fpostctl snapshots` |
+| Restore a damaged database (3) | `fpostctl restore <snapshot>` (also puts back the snapshot's `.env`, Compose file and Caddyfile, and runs the version it names), or `fpostctl restore --from drive` (or `s3`) for an off-site backup, or `fpostctl restore --file featherpost-<stamp>.zip` for a full copy |
+| Run a server command | `fpostctl run -- create-admin` |
+
+An update pulls the new image, then takes a snapshot. The blog is down only
+while the database is copied. `fpostctl` then waits up to 180 s for the container to be healthy and
+up to 60 s for each host's `/healthz`, and rolls back by itself if either
+fails. Snapshots sit in `snapshots/` in the deployment folder; the newest 5
+are kept. They are on the same disk as the blog, so they do not replace the
+off-site backups (see [Backups](../README.md#backups)).
+
+What has no command: the disk (2), alerts (4), host names (5, apart from
+`config check` and `restart`) and the admin's own settings. Use the steps above.

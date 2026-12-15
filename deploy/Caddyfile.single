@@ -4,6 +4,7 @@
 }
 
 {$PUBLIC_HOST} {
+	import /etc/caddy/custom/*.caddy
 	encode zstd gzip
 	header {
 		-Server
