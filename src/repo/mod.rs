@@ -10,6 +10,7 @@ macro_rules! cover_json {
     };
 }
 
+pub mod about;
 pub mod account_links;
 pub mod audit;
 mod backup_objects;

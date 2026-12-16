@@ -31,11 +31,14 @@ pub struct PostRow {
     pub current_html_version_id: Option<i64>,
     /// `media.id` of the cover image.
     pub cover_media_id: Option<i64>,
+    /// `post`, `about` (the About page) or `about_old` (a replaced About
+    /// page, always in the trash).
+    pub placement: String,
 }
 
-const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
+pub(super) const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
                        current_revision_id, deleted_at, created_at, updated_at, display_mode, \
-                       current_html_version_id, cover_media_id";
+                       current_html_version_id, cover_media_id, placement";
 
 /// Create an empty draft; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Result<i64> {

@@ -51,7 +51,8 @@ pub async fn unindex(db: impl SqliteExecutor<'_>, id: i64) -> anyhow::Result<()>
 /// Post IDs matching an FTS5 query (built by `services::search::fts_query`),
 /// best match first, and the total number of matches. `published_only` keeps
 /// published posts; `exclude_trashed` drops trashed ones (implied by
-/// `published_only`); `author_id` keeps one author's posts.
+/// `published_only`); `author_id` keeps one author's posts. The About page
+/// is never found.
 pub async fn search<'c, E>(
     db: E,
     fts_query: &str,
@@ -73,7 +74,7 @@ where
     };
     let from = format!(
         "FROM posts_fts JOIN posts ON posts.id = posts_fts.rowid WHERE posts_fts MATCH ?1{filter} \
-         AND (?2 IS NULL OR posts.author_id = ?2)"
+         AND posts.placement = 'post' AND (?2 IS NULL OR posts.author_id = ?2)"
     );
     let ids = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT posts.id {from} ORDER BY bm25(posts_fts), posts.id DESC LIMIT ?3 OFFSET ?4"

@@ -294,7 +294,7 @@ mod tests {
         assert!(seq(&db).await > after_user);
     }
 
-    const CONTENT_TABLES: [&str; 11] = [
+    const CONTENT_TABLES: [&str; 12] = [
         "users",
         "user_identities",
         "posts",
@@ -306,6 +306,7 @@ mod tests {
         "html_page_versions",
         "media",
         "post_media",
+        "about_page",
     ];
 
     #[tokio::test]
@@ -326,7 +327,7 @@ mod tests {
             let name = format!("settings_content_{event}");
             assert!(names.contains(&name), "missing trigger {name}");
         }
-        assert_eq!(names.len(), CONTENT_TABLES.len() * 3 + 3);
+        assert_eq!(names.len(), CONTENT_TABLES.len() * 3 + 3 + 3);
     }
 
     #[tokio::test]

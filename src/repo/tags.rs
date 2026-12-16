@@ -81,6 +81,7 @@ pub async fn published_with_counts(
          JOIN post_tags ON post_tags.tag_id = tags.id \
          JOIN posts ON posts.id = post_tags.post_id \
          WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
+         AND posts.placement = 'post' \
          GROUP BY tags.id ORDER BY count DESC, tags.name COLLATE NOCASE, tags.id",
     )
     .fetch_all(db)

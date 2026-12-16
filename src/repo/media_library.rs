@@ -140,22 +140,25 @@ pub struct UsedBy {
 }
 
 /// Up to `limit` posts using media `id` (most recently updated first) and
-/// how many there are in all.
+/// how many there are in all. The About page (and a replaced one) is
+/// listed only with `about`.
 pub async fn used_by(
     conn: &mut SqliteConnection,
     id: i64,
     author_id: Option<i64>,
     limit: i64,
+    about: bool,
 ) -> anyhow::Result<(Vec<UsedBy>, i64)> {
     const USERS: &str = "SELECT post_id FROM post_media WHERE media_id = ?1 \
          UNION SELECT id FROM posts WHERE cover_media_id = ?1";
-    const FILTER: &str = "(?2 IS NULL OR author_id = ?2)";
+    const FILTER: &str = "(?2 IS NULL OR author_id = ?2) AND (placement = 'post' OR ?3)";
     let posts = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, title, kind FROM posts WHERE id IN ({USERS}) AND {FILTER} \
-         ORDER BY updated_at DESC, id DESC LIMIT ?3"
+         ORDER BY updated_at DESC, id DESC LIMIT ?4"
     )))
     .bind(id)
     .bind(author_id)
+    .bind(about)
     .bind(limit)
     .fetch_all(&mut *conn)
     .await
@@ -165,6 +168,7 @@ pub async fn used_by(
     )))
     .bind(id)
     .bind(author_id)
+    .bind(about)
     .fetch_one(&mut *conn)
     .await
     .with_context(|| format!("cannot count the posts using media {id}"))?;
