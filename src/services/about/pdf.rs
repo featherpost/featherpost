@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::AboutParts;
+use super::{AboutParts, Owned};
 use crate::repo;
 use crate::repo::about::AboutRow;
 use crate::security::permissions::Perm;
@@ -61,7 +61,7 @@ fn internal(err: impl std::fmt::Display) -> ServiceError {
 }
 
 /// The row's PDF, with whether its file is on disk.
-pub(super) async fn from_row(parts: &AboutParts<'_>, row: &AboutRow) -> Option<Pdf> {
+pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
     let (sha256, name, size, uploaded_at) = (
         row.pdf_sha256.clone()?,
         row.pdf_name.clone()?,
@@ -73,7 +73,7 @@ pub(super) async fn from_row(parts: &AboutParts<'_>, row: &AboutRow) -> Option<P
         (Some(changed), Some(checked)) => changed > checked,
         _ => false,
     };
-    let path = pdf_path(&parts.pages_dir, &sha256);
+    let path = pdf_path(pages_dir, &sha256);
     let missing = !tokio::fs::metadata(&path)
         .await
         .map(|m| m.is_file())
@@ -95,7 +95,7 @@ pub async fn published_pdf(parts: &AboutParts<'_>) -> Result<Option<(Pdf, PathBu
         return Ok(None);
     }
     let row = repo::about::get(&parts.db.read).await?;
-    let Some(pdf) = from_row(parts, &row).await else {
+    let Some(pdf) = from_row(&parts.pages_dir, &row).await else {
         return Ok(None);
     };
     if pdf.missing {
@@ -116,13 +116,10 @@ fn clean_name(name: &str) -> String {
         Some(ext) if ext.eq_ignore_ascii_case(".pdf") => &base[..base.len() - 4],
         _ => base,
     };
-    let stem = stem.trim().trim_start_matches('.');
-    let stem: String = if stem.is_empty() {
-        "cv".to_string()
-    } else {
-        stem.chars().take(NAME_MAX - 4).collect()
-    };
-    format!("{}.pdf", stem.trim_end())
+    let stem = stem.trim().trim_start_matches('.').trim_start();
+    let stem: String = stem.chars().take(NAME_MAX - 4).collect();
+    let stem = stem.trim_end();
+    format!("{}.pdf", if stem.is_empty() { "cv" } else { stem })
 }
 
 /// A PDF checked and copied to a temporary file in `pages/cv/`.
@@ -185,10 +182,10 @@ fn stage(pages_dir: &Path, upload: &Path) -> Result<Staged, ServiceError> {
 
 /// Remove the file of `sha256` unless the row names it now. Failures are
 /// logged: a leftover file is an orphan, nothing worse.
-async fn remove_unnamed(parts: &AboutParts<'_>, sha256: &str) {
-    match repo::cleanup::cv_named(&parts.db.read, sha256).await {
+async fn remove_unnamed(owned: &Owned, sha256: &str) {
+    match repo::cleanup::cv_named(&owned.db.read, sha256).await {
         Ok(false) => {
-            let path = pdf_path(&parts.pages_dir, sha256);
+            let path = pdf_path(&owned.pages_dir, sha256);
             if let Err(err) = tokio::fs::remove_file(&path).await
                 && err.kind() != std::io::ErrorKind::NotFound
             {
@@ -200,9 +197,22 @@ async fn remove_unnamed(parts: &AboutParts<'_>, sha256: &str) {
     }
 }
 
+/// Make the rename of a file into `pages/cv/` durable, as far as the
+/// platform allows.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(dir) {
+        // Best effort: the rename is done; syncing only makes it durable sooner.
+        let _ = dir.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 /// Store the file at `upload` as the page's PDF under `name` (which is
 /// cleaned). Works with a draft page and with no page at all. The old file
-/// goes once the row names the new one.
+/// goes once the row names the new one. Runs to its end even when the
+/// caller goes away.
 pub async fn set_pdf(
     parts: &AboutParts<'_>,
     actor: &User,
@@ -210,23 +220,42 @@ pub async fn set_pdf(
     upload: &Path,
 ) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let name = clean_name(name);
-    let (pages_dir, source) = (parts.pages_dir.clone(), upload.to_path_buf());
-    let staged = tokio::task::spawn_blocking(move || stage(&pages_dir, &source))
-        .await
-        .map_err(internal)??;
+    let (owned, actor) = (parts.owned(), actor.clone());
+    let (name, source) = (clean_name(name), upload.to_path_buf());
+    detached(async move {
+        let pages_dir = owned.pages_dir.clone();
+        let staged = tokio::task::spawn_blocking(move || stage(&pages_dir, &source))
+            .await
+            .map_err(internal)??;
+        let result = store(&owned, &actor, &name, &staged).await;
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&staged.tmp).await;
+        }
+        result
+    })
+    .await
+}
 
+/// The locked part of [`set_pdf`]. The write connection is taken before
+/// the file moves into place, so the orphan tool (which holds it while it
+/// checks and deletes) can never see the file without the row.
+async fn store(
+    owned: &Owned,
+    actor: &User,
+    name: &str,
+    staged: &Staged,
+) -> Result<(), ServiceError> {
     let _change = CHANGE.lock().await;
-    let target = pdf_path(&parts.pages_dir, &staged.sha256);
-    if let Err(err) = tokio::fs::rename(&staged.tmp, &target).await {
-        let _ = tokio::fs::remove_file(&staged.tmp).await;
-        return Err(internal(err));
-    }
+    let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let target = pdf_path(&owned.pages_dir, &staged.sha256);
+    tokio::fs::rename(&staged.tmp, &target)
+        .await
+        .map_err(internal)?;
+    sync_dir(&cv_dir(&owned.pages_dir));
     let size = i64::try_from(staged.size).unwrap_or(i64::MAX);
-    let committed = async {
-        let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
+    let written = async {
         let old = repo::about::get(&mut *tx).await?.pdf_sha256;
-        repo::about::set_pdf(&mut *tx, &staged.sha256, &name, size).await?;
+        repo::about::set_pdf(&mut *tx, &staged.sha256, name, size).await?;
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),
@@ -235,22 +264,24 @@ pub async fn set_pdf(
             &json!({ "name": name, "size": size }),
         )
         .await?;
-        tx.commit().await.map_err(anyhow::Error::from)?;
-        Ok::<_, ServiceError>(old)
+        Ok::<_, anyhow::Error>(old)
     }
     .await;
+    let committed = match written {
+        Ok(old) => tx.commit().await.map(|()| old).map_err(anyhow::Error::from),
+        Err(err) => Err(err),
+    };
     let old = match committed {
         Ok(old) => old,
         Err(err) => {
-            // The row does not name the new file: drop it unless it is the
-            // one the row still names.
-            remove_unnamed(parts, &staged.sha256).await;
-            return Err(err);
+            // The row does not name the new file (unless it already did).
+            remove_unnamed(owned, &staged.sha256).await;
+            return Err(err.into());
         }
     };
-    parts.pages.clear_pages();
+    owned.pages.clear_pages();
     if let Some(old) = old.filter(|old| *old != staged.sha256) {
-        remove_unnamed(parts, &old).await;
+        remove_unnamed(owned, &old).await;
     }
     Ok(())
 }
@@ -258,44 +289,60 @@ pub async fn set_pdf(
 /// Remove the PDF (row and file). Nothing to remove is not an error.
 pub async fn remove_pdf(parts: &AboutParts<'_>, actor: &User) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let _change = CHANGE.lock().await;
-    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    let Some(old) = repo::about::get(&mut *tx).await?.pdf_sha256 else {
-        return Ok(());
-    };
-    repo::about::clear_pdf(&mut *tx).await?;
-    repo::audit::insert(
-        &mut *tx,
-        Some(actor.id),
-        "about.pdf_removed",
-        Some("about_page"),
-        &json!({}),
-    )
-    .await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    parts.pages.clear_pages();
-    remove_unnamed(parts, &old).await;
-    Ok(())
+    let (owned, actor) = (parts.owned(), actor.clone());
+    detached(async move {
+        let _change = CHANGE.lock().await;
+        let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
+        let Some(old) = repo::about::get(&mut *tx).await?.pdf_sha256 else {
+            return Ok(());
+        };
+        repo::about::clear_pdf(&mut *tx).await?;
+        repo::audit::insert(
+            &mut *tx,
+            Some(actor.id),
+            "about.pdf_removed",
+            Some("about_page"),
+            &json!({}),
+        )
+        .await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        owned.pages.clear_pages();
+        remove_unnamed(&owned, &old).await;
+        Ok(())
+    })
+    .await
 }
 
 /// Say the PDF still matches the page ("the PDF is still right").
 pub async fn confirm_pdf(parts: &AboutParts<'_>, actor: &User) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    if !repo::about::confirm_pdf(&mut *tx).await? {
-        return Err(ServiceError::NotFound);
-    }
-    repo::audit::insert(
-        &mut *tx,
-        Some(actor.id),
-        "about.pdf_confirmed",
-        Some("about_page"),
-        &json!({}),
-    )
-    .await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    parts.pages.clear_pages();
-    Ok(())
+    let (owned, actor) = (parts.owned(), actor.clone());
+    detached(async move {
+        let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
+        if !repo::about::confirm_pdf(&mut *tx).await? {
+            return Err(ServiceError::NotFound);
+        }
+        repo::audit::insert(
+            &mut *tx,
+            Some(actor.id),
+            "about.pdf_confirmed",
+            Some("about_page"),
+            &json!({}),
+        )
+        .await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        owned.pages.clear_pages();
+        Ok(())
+    })
+    .await
+}
+
+/// Run `work` to its end on its own task: a client that goes away drops
+/// the caller, not the change.
+pub(super) async fn detached<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, ServiceError>> + Send + 'static,
+) -> Result<T, ServiceError> {
+    tokio::spawn(work).await.map_err(internal)?
 }
 
 #[cfg(test)]
@@ -309,6 +356,9 @@ mod tests {
         assert_eq!(clean_name(""), "cv.pdf");
         assert_eq!(clean_name("  .pdf "), "cv.pdf");
         assert_eq!(clean_name("..."), "cv.pdf");
+        assert_eq!(clean_name(&format!(". {}a", " ".repeat(130))), "a.pdf");
+        assert_eq!(clean_name(&format!("{}a", " ".repeat(130))), "a.pdf");
+        assert_eq!(clean_name(&format!("{}a", ".".repeat(116))), "a.pdf");
         assert_eq!(clean_name("résumé"), "résumé.pdf");
         let long = clean_name(&"a".repeat(200));
         assert_eq!(long.chars().count(), 120);

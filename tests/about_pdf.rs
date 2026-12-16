@@ -520,3 +520,114 @@ async fn audit_rows() {
         ]
     );
 }
+
+#[tokio::test]
+async fn the_orphan_run_removes_a_stray_and_keeps_the_named_pdf() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let bytes = pdf("named");
+    put(&app, &admin, "a.pdf", &bytes).await.unwrap();
+    let current = cv_dir(&app).join(format!("{}.pdf", sha(&bytes)));
+    let stray_hash = sha(b"stray");
+    let stray = cv_dir(&app).join(format!("{stray_hash}.pdf"));
+    std::fs::write(&stray, b"%PDF-stray").unwrap();
+    age(&current, 2 * HOUR);
+    age(&stray, 2 * HOUR);
+
+    let key = format!("pages/cv/{}.pdf", sha(&bytes));
+    let kept = cleanup::run_one(&app.state, Tool::Orphans, &key, Some(admin.id))
+        .await
+        .unwrap();
+    assert!(matches!(kept, cleanup::Outcome::Skipped));
+    assert!(current.is_file());
+    let key = format!("pages/cv/{stray_hash}.pdf");
+    let gone = cleanup::run_one(&app.state, Tool::Orphans, &key, Some(admin.id))
+        .await
+        .unwrap();
+    assert!(matches!(gone, cleanup::Outcome::Done { .. }));
+    assert!(!stray.exists() && current.is_file());
+}
+
+#[tokio::test]
+async fn a_fresh_upload_over_an_old_stray_is_not_removed() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let bytes = pdf("again");
+    std::fs::create_dir_all(cv_dir(&app)).unwrap();
+    let path = cv_dir(&app).join(format!("{}.pdf", sha(&bytes)));
+    std::fs::write(&path, &bytes).unwrap();
+    age(&path, 2 * HOUR);
+    put(&app, &admin, "a.pdf", &bytes).await.unwrap();
+    let key = format!("pages/cv/{}.pdf", sha(&bytes));
+    let out = cleanup::run_one(&app.state, Tool::Orphans, &key, Some(admin.id))
+        .await
+        .unwrap();
+    assert!(matches!(out, cleanup::Outcome::Skipped));
+    assert!(!stored(&app, &admin).await.unwrap().missing);
+}
+
+#[tokio::test]
+async fn two_uploads_of_the_same_bytes_keep_the_file() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let bytes = pdf("twin");
+    let parts = app.state.about_parts();
+    let dir = tempfile::tempdir().unwrap();
+    let path = upload(&dir, &bytes);
+    let (a, b) = tokio::join!(
+        about::set_pdf(&parts, &admin, "a.pdf", &path),
+        about::set_pdf(&parts, &admin, "b.pdf", &path)
+    );
+    a.unwrap();
+    b.unwrap();
+    let now = stored(&app, &admin).await.unwrap();
+    assert!(!now.missing);
+    assert_eq!(files(&app), [format!("{}.pdf", sha(&bytes))]);
+}
+
+fn cached() -> featherpost::page_cache::CachedPage {
+    featherpost::page_cache::CachedPage {
+        status: 200,
+        content_type: "text/html",
+        body: bytes::Bytes::from_static(b"x"),
+        etag: "\"x\"".into(),
+        csp: None,
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_request_still_ends_consistent() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let (old, new) = (pdf("old"), pdf("new"));
+    put(&app, &admin, "old.pdf", &old).await.unwrap();
+    app.state.pages.insert("/about".into(), cached());
+
+    let parts = app.state.about_parts();
+    let dir = tempfile::tempdir().unwrap();
+    let path = upload(&dir, &new);
+    // Polled once, then dropped, as when the client disconnects.
+    let early = tokio::time::timeout(
+        Duration::ZERO,
+        about::set_pdf(&parts, &admin, "new.pdf", &path),
+    )
+    .await;
+    assert!(early.is_err());
+
+    let mut done = false;
+    for _ in 0..200 {
+        if stored(&app, &admin).await.unwrap().name == "new.pdf"
+            && !files(&app).contains(&format!("{}.pdf", sha(&old)))
+        {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(done, "the change did not finish");
+    let now = stored(&app, &admin).await.unwrap();
+    assert_eq!(now.sha256, sha(&new));
+    assert!(!now.missing);
+    assert_eq!(files(&app), [format!("{}.pdf", sha(&new))]);
+    assert!(app.state.pages.get("/about").is_none());
+}

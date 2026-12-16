@@ -5,6 +5,7 @@
 mod pdf;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::json;
 
@@ -22,7 +23,25 @@ pub struct AboutParts<'a> {
     pub db: &'a Db,
     /// `DATA_DIR/pages`.
     pub pages_dir: PathBuf,
-    pub pages: &'a dyn ClearPages,
+    /// Owned, so a change can finish on its own task (see [`pdf::detached`]).
+    pub pages: Arc<dyn ClearPages>,
+}
+
+/// What a change that outlives its caller owns.
+pub(crate) struct Owned {
+    db: Db,
+    pages_dir: PathBuf,
+    pages: Arc<dyn ClearPages>,
+}
+
+impl AboutParts<'_> {
+    fn owned(&self) -> Owned {
+        Owned {
+            db: self.db.clone(),
+            pages_dir: self.pages_dir.clone(),
+            pages: self.pages.clone(),
+        }
+    }
 }
 
 /// The page's content, as the admin section shows it.
@@ -87,7 +106,7 @@ pub async fn overview(parts: &AboutParts<'_>, actor: &User) -> Result<Overview, 
         }
         None => None,
     };
-    let pdf = pdf::from_row(parts, &row).await;
+    let pdf = pdf::from_row(&parts.pages_dir, &row).await;
     Ok(Overview { content, pdf })
 }
 
@@ -95,23 +114,27 @@ pub async fn overview(parts: &AboutParts<'_>, actor: &User) -> Result<Overview, 
 /// page exists already, its ID (two calls at once make one page).
 pub async fn start_blank(parts: &AboutParts<'_>, actor: &User) -> Result<i64, ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    // The one write connection serialises this, so the check below holds
-    // until the commit.
-    let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
-    if let Some(post) = repo::about::find_post(&mut *tx).await? {
-        return Ok(post.id);
-    }
-    let id = posts::create_in(&mut tx, actor).await?;
-    repo::about::set_placement(&mut *tx, id, "about").await?;
-    repo::audit::insert(
-        &mut *tx,
-        Some(actor.id),
-        "about.created",
-        Some(&format!("post:{id}")),
-        &json!({ "how": "blank" }),
-    )
-    .await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
-    parts.pages.clear_pages();
-    Ok(id)
+    let (owned, actor) = (parts.owned(), actor.clone());
+    pdf::detached(async move {
+        // The one write connection serialises this, so the check below
+        // holds until the commit.
+        let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
+        if let Some(post) = repo::about::find_post(&mut *tx).await? {
+            return Ok(post.id);
+        }
+        let id = posts::create_in(&mut tx, &actor).await?;
+        repo::about::set_placement(&mut *tx, id, "about").await?;
+        repo::audit::insert(
+            &mut *tx,
+            Some(actor.id),
+            "about.created",
+            Some(&format!("post:{id}")),
+            &json!({ "how": "blank" }),
+        )
+        .await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        owned.pages.clear_pages();
+        Ok(id)
+    })
+    .await
 }

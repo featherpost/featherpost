@@ -233,7 +233,7 @@ impl AppState {
         crate::services::about::AboutParts {
             db: &self.db,
             pages_dir: self.cfg.pages_dir(),
-            pages: self.pages.as_ref(),
+            pages: self.pages.clone(),
         }
     }
 
