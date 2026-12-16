@@ -32,10 +32,13 @@ static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// The stored PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pdf {
+    /// Hex SHA-256 of the file, which is also its name on disk.
     pub sha256: String,
     /// The uploaded file's cleaned name.
     pub name: String,
+    /// Size in bytes.
     pub size: i64,
+    /// UTC stamp of the upload.
     pub uploaded_at: String,
     /// The page changed after the PDF was uploaded or last confirmed.
     pub stale: bool,
@@ -116,7 +119,8 @@ fn clean_name(name: &str) -> String {
         Some(ext) if ext.eq_ignore_ascii_case(".pdf") => &base[..base.len() - 4],
         _ => base,
     };
-    let stem = stem.trim().trim_start_matches('.').trim_start();
+    // Dots and spaces in any mix (". .") must not leave a hidden name.
+    let stem = stem.trim_start_matches(['.', ' ']).trim_start();
     let stem: String = stem.chars().take(NAME_MAX - 4).collect();
     let stem = stem.trim_end();
     format!("{}.pdf", if stem.is_empty() { "cv" } else { stem })
@@ -174,6 +178,7 @@ fn stage(pages_dir: &Path, upload: &Path) -> Result<Staged, ServiceError> {
     match copy() {
         Ok((sha256, size)) => Ok(Staged { tmp, sha256, size }),
         Err(err) => {
+            // Best effort: the refusal is what matters, and a leftover is swept with the orphans.
             let _ = std::fs::remove_file(&tmp);
             Err(err)
         }
@@ -198,7 +203,7 @@ async fn remove_unnamed(owned: &Owned, sha256: &str) {
 }
 
 /// Make the rename of a file into `pages/cv/` durable, as far as the
-/// platform allows.
+/// platform allows. Blocking: call it through `spawn_blocking`.
 fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     if let Ok(dir) = std::fs::File::open(dir) {
@@ -229,6 +234,7 @@ pub async fn set_pdf(
             .map_err(internal)??;
         let result = store(&owned, &actor, &name, &staged).await;
         if result.is_err() {
+            // Best effort: a leftover temporary file is swept with the orphans.
             let _ = tokio::fs::remove_file(&staged.tmp).await;
         }
         result
@@ -251,7 +257,9 @@ async fn store(
     tokio::fs::rename(&staged.tmp, &target)
         .await
         .map_err(internal)?;
-    sync_dir(&cv_dir(&owned.pages_dir));
+    let dir = cv_dir(&owned.pages_dir);
+    // Best effort, like the sync itself: the file is in place either way.
+    let _ = tokio::task::spawn_blocking(move || sync_dir(&dir)).await;
     let size = i64::try_from(staged.size).unwrap_or(i64::MAX);
     let written = async {
         let old = repo::about::get(&mut *tx).await?.pdf_sha256;
@@ -356,6 +364,8 @@ mod tests {
         assert_eq!(clean_name(""), "cv.pdf");
         assert_eq!(clean_name("  .pdf "), "cv.pdf");
         assert_eq!(clean_name("..."), "cv.pdf");
+        assert_eq!(clean_name(". ."), "cv.pdf");
+        assert_eq!(clean_name(". .x"), "x.pdf");
         assert_eq!(clean_name(&format!(". {}a", " ".repeat(130))), "a.pdf");
         assert_eq!(clean_name(&format!("{}a", " ".repeat(130))), "a.pdf");
         assert_eq!(clean_name(&format!("{}a", ".".repeat(116))), "a.pdf");

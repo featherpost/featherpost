@@ -180,6 +180,9 @@ async fn neighbours() {
     let (prev, next) = posts::neighbours(&w.app.db, older).await.unwrap();
     assert!(prev.is_none());
     assert_eq!(next.unwrap().slug, "normal");
+    // The page itself has no neighbours, even between two published posts.
+    let (prev, next) = posts::neighbours(&w.app.db, w.about).await.unwrap();
+    assert!(prev.is_none() && next.is_none());
 }
 
 #[tokio::test]
@@ -416,5 +419,12 @@ async fn used_in_hides_about_from_editor() {
     let (posts, total) = used(Some(&w.admin)).await;
     assert_eq!((posts.len(), total), (2, 2));
     let (posts, total) = used(None).await;
+    assert_eq!((posts.len(), total), (2, 2));
+
+    // A replaced page (`about_old`) is hidden from the editor as well.
+    replace(&w).await;
+    let (posts, total) = used(Some(&editor)).await;
+    assert_eq!((ids(&posts, |p| p.id), total), (vec![w.normal], 1));
+    let (posts, total) = used(Some(&w.admin)).await;
     assert_eq!((posts.len(), total), (2, 2));
 }

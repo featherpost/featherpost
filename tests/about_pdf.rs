@@ -68,9 +68,18 @@ async fn stale(app: &TestApp, actor: &User) -> bool {
     stored(app, actor).await.unwrap().stale
 }
 
-/// Let the clock move on: stamps have millisecond resolution.
-async fn tick() {
-    tokio::time::sleep(Duration::from_millis(5)).await;
+/// Move the stored stamps an hour back, so the next change is newer than
+/// them (stamps have millisecond resolution; no waiting for the clock).
+async fn rewind(app: &TestApp) {
+    sqlx::query(
+        "UPDATE about_page SET \
+         content_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', content_changed_at, '-1 hour'), \
+         pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', pdf_checked_at, '-1 hour') \
+         WHERE id = 1",
+    )
+    .execute(&app.db.write)
+    .await
+    .unwrap();
 }
 
 fn refused(result: Result<(), ServiceError>, key: &str) {
@@ -210,12 +219,11 @@ async fn stale_follows_the_content() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     let id = about_post(&app, "text", false).await;
-    tick().await;
     put(&app, &admin, "a.pdf", &pdf("s")).await.unwrap();
     assert!(!stale(&app, &admin).await);
 
     // A save.
-    tick().await;
+    rewind(&app).await;
     posts::save(
         &app.db,
         &admin,
@@ -233,14 +241,14 @@ async fn stale_follows_the_content() {
     .unwrap();
     assert!(stale(&app, &admin).await);
 
-    tick().await;
+    rewind(&app).await;
     about::confirm_pdf(&app.state.about_parts(), &admin)
         .await
         .unwrap();
     assert!(!stale(&app, &admin).await);
 
     // Publishing and unpublishing change no content.
-    tick().await;
+    rewind(&app).await;
     posts::publish(&app.db, &admin, id).await.unwrap();
     posts::unpublish(&app.db, &admin, id).await.unwrap();
     assert!(!stale(&app, &admin).await);
@@ -260,7 +268,7 @@ async fn stale_after_an_html_version_and_a_rollback() {
     put(&app, &admin, "a.pdf", &pdf("h")).await.unwrap();
     assert!(!stale(&app, &admin).await);
 
-    tick().await;
+    rewind(&app).await;
     let second = repo::html_posts::insert(
         &app.db.write,
         &repo::html_posts::NewVersion {
@@ -283,14 +291,14 @@ async fn stale_after_an_html_version_and_a_rollback() {
         .unwrap();
     assert!(stale(&app, &admin).await);
 
-    tick().await;
+    rewind(&app).await;
     about::confirm_pdf(&app.state.about_parts(), &admin)
         .await
         .unwrap();
     assert!(!stale(&app, &admin).await);
 
     // A rollback points the page at the first version again.
-    tick().await;
+    rewind(&app).await;
     repo::posts::set_current_html_version(&app.db.write, id, first)
         .await
         .unwrap();
@@ -614,15 +622,16 @@ async fn a_dropped_request_still_ends_consistent() {
     .await;
     assert!(early.is_err());
 
+    // The change runs on its own task: give it turns until it is done.
     let mut done = false;
-    for _ in 0..200 {
+    for _ in 0..1_000_000 {
         if stored(&app, &admin).await.unwrap().name == "new.pdf"
             && !files(&app).contains(&format!("{}.pdf", sha(&old)))
         {
             done = true;
             break;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::task::yield_now().await;
     }
     assert!(done, "the change did not finish");
     let now = stored(&app, &admin).await.unwrap();

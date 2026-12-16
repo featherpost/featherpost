@@ -13,12 +13,18 @@ pub struct AboutRow {
     pub content_changed_at: Option<String>,
     /// File name of the last upload and the revision or version it made.
     pub source_name: Option<String>,
+    /// ID of that revision or HTML version; `None` while `source_name` is.
     pub source_content_id: Option<i64>,
     /// The PDF: all five fields are set or none.
+    /// Hex SHA-256 of the file, which is also its name on disk.
     pub pdf_sha256: Option<String>,
+    /// The uploaded file's cleaned name.
     pub pdf_name: Option<String>,
+    /// Size in bytes.
     pub pdf_size: Option<i64>,
+    /// UTC stamp of the upload.
     pub pdf_uploaded_at: Option<String>,
+    /// UTC stamp of the upload or of the last "the PDF is still right".
     pub pdf_checked_at: Option<String>,
 }
 
