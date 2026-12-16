@@ -3,8 +3,9 @@
 //! `local` mode.
 //!
 //! - `GET {base}/{post_id}/v{n}/{*path}`: the current version of a
-//!   published post that is not in the trash, cached for a year
-//!   (versions never change); anything else is a plain `404`.
+//!   published post that is not in the trash, cached for 5 minutes (a
+//!   version never changes, but it can stop being public); anything else
+//!   is a plain `404`.
 //! - `GET {base}/t/{token}/{*path}`: any version of a post that is not in
 //!   the trash, behind a signed page preview token (`no-store`).
 //! - `GET {base}/_featherpost/resize.js`: the script added to every served

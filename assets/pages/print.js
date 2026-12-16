@@ -67,6 +67,19 @@
   var hint = document.createElement("span");
   hint.textContent = texts.hint;
   host.attachShadow({ mode: "open" }).append(style, button, hint);
+
+  // Room below the page, so the bar covers none of it; paper is untouched.
+  // The rule stands inside the bar's element and goes away with it.
+  var room = document.createElement("style");
+  function keepRoom() {
+    room.textContent =
+      "@media screen{html{padding-bottom:" + host.offsetHeight + "px!important}}";
+  }
+  host.append(room);
   // Beside the body, so the page's layout does not change.
   document.documentElement.append(host);
+  keepRoom();
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(keepRoom).observe(host);
+  }
 })();

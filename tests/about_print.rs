@@ -229,7 +229,7 @@ async fn markdown_print_page() {
 }
 
 #[tokio::test]
-async fn print_page_keeps_images_and_links_and_names_videos() {
+async fn print_page_keeps_images_and_links_and_leaves_videos_out() {
     let app = app_with(&[]).await;
     let id = about_post(&app, "text", true).await;
     let code = "<img loading=\"lazy\"> <div class=\"embed\"><iframe src=\"x\"></iframe></div>";
@@ -251,13 +251,8 @@ async fn print_page_keeps_images_and_links_and_names_videos() {
     .await;
     let (status, _, body) = get(&app, HOST, PRINT).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!body.contains("<iframe"), "{body}");
-    for video in [
-        "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ",
-        "https://player.vimeo.com/video/76979871",
-    ] {
-        let link = format!("<p class=\"video\"><a href=\"{video}\">{video}</a></p>");
-        assert!(body.contains(&link), "{body}");
+    for video in ["<iframe", "class=\"embed\"><iframe", "youtube", "vimeo"] {
+        assert!(!body.contains(video), "{video}: {body}");
     }
     // Off-screen images must be there before the dialog opens.
     let image = body.find("<img src=\"https://img.example/a.png\"").unwrap();
@@ -410,6 +405,20 @@ async fn a_hidden_about_page_never_opens_dialogs() {
         let reply = blog.page(&format!("/{id}/v1/index.html?print=1")).await;
         assert_eq!(reply.1["content-security-policy"], blog.csp);
         assert!(!reply.2.contains("print.js"));
+    }
+}
+
+/// The wider policy goes with the page only, never with an error.
+#[tokio::test]
+async fn a_missing_entry_file_is_404_with_the_normal_policy() {
+    for blog in blogs().await {
+        let id = html_about(&blog.app, true).await;
+        let dir = html_posts::version_dir(&blog.app.state.cfg.pages_dir(), id, 1);
+        std::fs::remove_file(dir.join("index.html")).unwrap();
+        let reply = blog.page(&format!("/{id}/v1/index.html?print=1")).await;
+        assert_eq!(reply.0, StatusCode::NOT_FOUND);
+        assert_eq!(reply.1["content-security-policy"], blog.csp);
+        assert_eq!(reply.1["cache-control"], "no-store");
     }
 }
 

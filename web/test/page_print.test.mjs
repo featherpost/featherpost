@@ -32,6 +32,7 @@ function element(name) {
     name,
     children: [],
     textContent: "",
+    offsetHeight: 56,
     append(...nodes) {
       node.children.push(...nodes);
     },
@@ -59,7 +60,15 @@ function run({ print = () => {}, fonts } = {}) {
     createElement: element,
     fonts,
   };
-  vm.runInNewContext(SOURCE, { window: page.window, document });
+  class ResizeObserver {
+    constructor(callback) {
+      page.resized = callback;
+    }
+    observe(node) {
+      page.observed = node;
+    }
+  }
+  vm.runInNewContext(SOURCE, { window: page.window, document, ResizeObserver });
   return page;
 }
 
@@ -111,6 +120,23 @@ test("the bar is hidden on paper", () => {
   const { style } = bar(run());
   assert.equal(style.name, "style");
   assert.ok(style.textContent.endsWith("@media print{:host{display:none!important}}"));
+});
+
+test("the page keeps room for the bar, on screen only", () => {
+  const page = run();
+  const host = page.root.children[0];
+  const room = (height) => `@media screen{html{padding-bottom:${height}px!important}}`;
+  // Inside the bar's element: when that is removed, the rule goes with it.
+  const [rule] = host.children;
+  assert.equal(rule.name, "style");
+  assert.equal(rule.textContent, room(56));
+  // It follows the bar: two lines on a phone, none when it is hidden.
+  assert.equal(page.observed, host);
+  for (const height of [76, 0]) {
+    host.offsetHeight = height;
+    page.resized();
+    assert.equal(rule.textContent, room(height));
+  }
 });
 
 test("a print() that throws leaves the bar in place", () => {

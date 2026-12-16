@@ -31,7 +31,7 @@ const VIDEO_END: &str = "</iframe></div>";
 /// its margins as padding; on paper `@page` gives them.
 const STYLE: &str = "@page{size:A4;margin:20mm}\
 :root{color-scheme:light}\
-body{max-width:170mm;margin:0 auto;padding:20mm 20px 96px;background:#fff;color:#15171c;\
+body{max-width:170mm;margin:0 auto;padding:20mm 20px;background:#fff;color:#15171c;\
 font:calc(16px * var(--font-scale,1))/1.5 var(--font-body,Literata,Georgia,\"Times New Roman\",serif);\
 overflow-wrap:break-word}\
 h1,h2,h3,h4{font-family:var(--font-heading,Literata,Georgia,\"Times New Roman\",serif);\
@@ -98,29 +98,20 @@ fn page(language: SiteLanguage, fonts: &FontChoice, title: &str, body: &str) -> 
     )
 }
 
-/// The stored body `html` for paper: a video becomes its address, and
-/// images load at once, since the dialog may open before a reader scrolls
-/// to them. The markup looked for holds quotes or angle brackets that the
-/// sanitiser escapes in text and attributes, so only real tags match.
+/// The stored body `html` for paper: videos are left out, and images load
+/// at once, since the dialog may open before a reader scrolls to them. The
+/// markup looked for holds quotes or angle brackets that the sanitiser
+/// escapes in text and attributes, so only real tags match.
 fn for_paper(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some((before, video)) = rest.split_once(VIDEO_START) {
-        out.push_str(before);
-        let parts = video
-            .split_once('"')
-            .and_then(|(src, tail)| Some((src, tail.split_once(VIDEO_END)?.1)));
-        let Some((src, after)) = parts else {
-            // Not the form the renderer writes: keep the text; the page's
-            // policy loads no frame.
-            out.push_str(VIDEO_START);
-            rest = video;
+        // Not the form the renderer writes: keep the text; the page's
+        // policy loads no frame.
+        let Some((_, after)) = video.split_once(VIDEO_END) else {
             break;
         };
-        // `src` is already escaped for an attribute.
-        out.push_str(&format!(
-            "<p class=\"video\"><a href=\"{src}\">{src}</a></p>"
-        ));
+        out.push_str(before);
         rest = after;
     }
     out.push_str(rest);
@@ -144,15 +135,11 @@ mod tests {
     }
 
     #[test]
-    fn videos_become_links_and_the_text_around_them_stays() {
-        let video = |src: &str| format!("{VIDEO_START}{src}\" title=\"Video\">{VIDEO_END}");
-        let html = format!("<p>a</p>{}<p>b</p>{}", video("https://v/1"), video("x"));
-        assert_eq!(
-            for_paper(&html),
-            "<p>a</p><p class=\"video\"><a href=\"https://v/1\">https://v/1</a></p>\
-             <p>b</p><p class=\"video\"><a href=\"x\">x</a></p>"
-        );
-        for other in ["<p>a</p>", &format!("{VIDEO_START}cut <p>c</p>")] {
+    fn videos_are_left_out_and_the_text_around_them_stays() {
+        let video = format!("{VIDEO_START}https://v/1\" title=\"Video\">{VIDEO_END}");
+        let html = format!("<p>a</p>{video}<p>b</p>{video}");
+        assert_eq!(for_paper(&html), "<p>a</p><p>b</p>");
+        for other in ["<p>a</p>", &format!("<p>b</p>{VIDEO_START}cut <p>c</p>")] {
             assert_eq!(for_paper(other), other);
         }
     }
