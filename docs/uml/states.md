@@ -26,15 +26,17 @@ stateDiagram-v2
     trashed --> [*] : purge (confirmed, audited)
 ```
 
-The About page (`posts.placement`) is never scheduled. Uploading content of the other kind swaps the row:
+`posts.placement` says whether a row is an ordinary post (`post`), the About page (`about`, at most one) or a page replaced by one of the other kind (`about_old`, always in the trash). The About page is never scheduled or trashed. Uploading content of the other kind swaps the row:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> about : started blank, or first upload (draft)
+    [*] --> post : create
+    post --> about : started blank, or first upload (the new row is a draft)
     about --> about : upload of the same kind (new revision or version, status kept)
-    about --> about_old : upload of the other kind (draft, in trash; the new row takes its status and date)
+    about --> about_old : upload of the other kind (old row: draft, in trash; the new row takes its status and date)
     about_old --> post : restore (ordinary draft)
     about_old --> [*] : purge
+    post --> [*] : purge (see Post)
 ```
 
 Rules: public queries show only `published` posts with `deleted_at IS NULL`; a scheduled post that is trashed is not published by the scheduler; nothing reaches the final state automatically.

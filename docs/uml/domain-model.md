@@ -18,6 +18,7 @@ erDiagram
     posts ||--o{ post_media : ""
     media ||--o{ post_media : ""
     media |o--o{ posts : "is cover of"
+    posts |o..o| about_page : "holds it (placement about)"
 
     users {
         int id PK
@@ -53,6 +54,18 @@ erDiagram
         int current_revision_id FK
         int current_html_version_id FK "HTML posts"
         text deleted_at
+        text placement "post, about, about_old"
+    }
+    about_page {
+        int id PK "always 1"
+        text content_changed_at "set by triggers"
+        text source_name "last upload"
+        int source_content_id "its revision or version"
+        text pdf_sha256 "file pages/cv/sha256.pdf"
+        text pdf_name
+        int pdf_size
+        text pdf_uploaded_at
+        text pdf_checked_at "stale when content is newer"
     }
     post_revisions {
         int id PK
@@ -103,6 +116,8 @@ erDiagram
         text detail "JSON"
     }
 ```
+
+`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page replaced by one of the other kind (always in the trash). `about_page` has one row with the page's upload and PDF details.
 
 Tables without relationships: `settings` (key/value), `fonts`, `notifications`, `posts_fts` (FTS5 index over posts).
 
