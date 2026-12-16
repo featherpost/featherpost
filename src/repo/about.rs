@@ -83,6 +83,49 @@ pub async fn set_source(
     Ok(())
 }
 
+/// Store the PDF (`sha256`, file `name`, `size`), uploaded and checked now.
+pub async fn set_pdf(
+    db: impl SqliteExecutor<'_>,
+    sha256: &str,
+    name: &str,
+    size: i64,
+) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE about_page SET pdf_sha256 = ?, pdf_name = ?, pdf_size = ?, \
+         pdf_uploaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
+         pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 1",
+    )
+    .bind(sha256)
+    .bind(name)
+    .bind(size)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Forget the PDF.
+pub async fn clear_pdf(db: impl SqliteExecutor<'_>) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE about_page SET pdf_sha256 = NULL, pdf_name = NULL, pdf_size = NULL, \
+         pdf_uploaded_at = NULL, pdf_checked_at = NULL WHERE id = 1",
+    )
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Say the PDF still matches the page, as of now. `false` when there is
+/// no PDF.
+pub async fn confirm_pdf(db: impl SqliteExecutor<'_>) -> anyhow::Result<bool> {
+    let done = sqlx::query(
+        "UPDATE about_page SET pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE id = 1 AND pdf_sha256 IS NOT NULL",
+    )
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

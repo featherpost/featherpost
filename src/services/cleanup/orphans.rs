@@ -6,14 +6,17 @@
 //!   a variant `<sha256>-<w>.webp` of a row's `sha256`;
 //! - **pages:** a folder `pages/<id>` with no HTML post `id` (trashed or
 //!   not), a folder `pages/<id>/v<n>` with no version row;
+//! - **cv:** a file in `pages/cv/` that is not the About page's PDF
+//!   (`<sha256>.pdf`, named by `about_page`);
 //! - **themes:** a folder `themes/<name>` with no installed version, a
 //!   folder `themes/<name>/<version>` with no `themes` row (an install
 //!   cut off before its row, a delete whose folder removal failed);
 //! - a leftover `.tmp-*` entry directly in `media/`, `media/<aa>/`,
-//!   `pages/`, `pages/<id>/` or `themes/`.
+//!   `pages/`, `pages/<id>/`, `pages/cv/` or `themes/`.
 //!
 //! Anything modified less than [`MIN_AGE`] ago is never listed (an upload
-//! in progress). Links are never followed nor listed, and the walk stops
+//! in progress; a new PDF is named by its row within moments, long before
+//! that). Links are never followed nor listed, and the walk stops
 //! after [`SCAN_MAX`] entries. Keys are paths relative to `DATA_DIR`
 //! (`media/ab/x.webp`, `pages/12/v3`); a key of another form is refused.
 //! The run checks each key again under the same rules, holding the only
@@ -49,6 +52,8 @@ pub(super) enum Candidate {
     PostDir(i64),
     /// `pages/<id>/v<n>`: a folder.
     VersionDir(i64, i64),
+    /// `pages/cv/<sha256>.pdf`: the hash.
+    CvFile(String),
     /// `themes/<name>`: a folder.
     ThemeName(String),
     /// `themes/<name>/<version>`: a folder.
@@ -63,6 +68,7 @@ impl Candidate {
             Candidate::MediaFile { .. } => "storage.orphan_media",
             Candidate::PostDir(_) => "storage.orphan_post",
             Candidate::VersionDir(..) => "storage.orphan_version",
+            Candidate::CvFile(_) => "storage.orphan_cv",
             Candidate::ThemeName(_) | Candidate::ThemeVersion(..) => "storage.orphan_theme",
             Candidate::Temp => "storage.orphan_temp",
         }
@@ -115,6 +121,8 @@ pub(super) fn parse_key(key: &str) -> Option<(&str, Candidate)> {
                 }
             }
         }
+        ["pages", "cv", name] if temp(name) => Candidate::Temp,
+        ["pages", "cv", name] => Candidate::CvFile(cv_hash(name)?.to_string()),
         ["pages", id] => Candidate::PostDir(number(id)?),
         ["pages", id, name] => {
             number(id)?;
@@ -128,6 +136,16 @@ pub(super) fn parse_key(key: &str) -> Option<(&str, Candidate)> {
         _ => return None,
     };
     Some((parts[0], candidate))
+}
+
+/// The hash in a PDF file name `<64 hex>.pdf`.
+pub(super) fn cv_hash(name: &str) -> Option<&str> {
+    let hash = name.strip_suffix(".pdf")?;
+    (hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(hash)
 }
 
 /// Whether `key` names something this tool may remove.
@@ -151,7 +169,7 @@ pub(super) fn removable(path: &Path, candidate: &Candidate, now: SystemTime) -> 
     let meta = std::fs::symlink_metadata(path).ok()?;
     let kind = meta.file_type();
     let fits = match candidate {
-        Candidate::MediaFile { .. } => kind.is_file(),
+        Candidate::MediaFile { .. } | Candidate::CvFile(_) => kind.is_file(),
         Candidate::PostDir(_)
         | Candidate::VersionDir(..)
         | Candidate::ThemeName(_)
@@ -279,6 +297,7 @@ pub async fn run_one(state: &impl CleanupSource, key: &str) -> anyhow::Result<Ou
                     None => false,
                 }
         }
+        Candidate::CvFile(hash) => repo::cleanup::cv_named(&mut *conn, hash).await?,
         Candidate::PostDir(id) => repo::cleanup::html_post_exists(&mut *conn, *id).await?,
         Candidate::VersionDir(id, n) => repo::cleanup::version_exists(&mut *conn, *id, *n).await?,
         Candidate::ThemeName(name) => repo::cleanup::theme_exists(&mut *conn, name, None).await?,
@@ -340,6 +359,12 @@ mod tests {
             "pages/1/x",
             "pages/1/v01",
             "pages/1/v2/x",
+            "pages/cv",
+            "pages/cv/x.pdf",
+            "pages/cv/notes.txt",
+            "pages/cv/ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789.pdf",
+            "pages/cv/.tmp-",
+            "pages/cv/a/b.pdf",
             "themes/Paper",
             "themes/paper/1.0",
             "themes/paper/01.0.0",
@@ -363,6 +388,11 @@ mod tests {
             parse_key("pages/12/v3").unwrap().1,
             Candidate::VersionDir(12, 3)
         );
+        let hash = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            parse_key(&format!("pages/cv/{hash}.pdf")).unwrap().1,
+            Candidate::CvFile(hash)
+        );
         assert_eq!(
             parse_key("themes/paper").unwrap().1,
             Candidate::ThemeName("paper".into())
@@ -376,6 +406,7 @@ mod tests {
             "media/ab/.tmp-a",
             "pages/.tmp-a",
             "pages/4/.tmp-a",
+            "pages/cv/.tmp-a",
             "themes/.tmp-a",
         ] {
             assert_eq!(parse_key(key).unwrap().1, Candidate::Temp, "{key}");

@@ -19,7 +19,7 @@ pub use edit::{
     Draft, Editable, autosave, create, create_with, get, get_for_edit, restore_revision, revision,
     revisions, save, set_cover,
 };
-pub(crate) use edit::{Imported, create_imported};
+pub(crate) use edit::{Imported, create_imported, create_in};
 pub(crate) use fields::{Meta, check_meta, derive_slug, write_meta};
 pub use lifecycle::{
     publish, publish_due, purge, purge_as, restore, schedule, trash, unpublish, unschedule,

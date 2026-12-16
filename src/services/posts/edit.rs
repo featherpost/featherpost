@@ -51,10 +51,21 @@ pub struct Editable {
 /// Create an empty draft; returns its ID.
 pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     access::require(actor, Perm::PostCreate)?;
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = create_in(&mut tx, actor).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
+/// Create an empty draft and its first revision inside `tx` (not
+/// committed); the caller has checked who may create. Returns its ID.
+pub(crate) async fn create_in(
+    tx: &mut SqliteConnection,
+    actor: &User,
+) -> Result<i64, ServiceError> {
     let rendered = render(doc::empty_doc())?;
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
-    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let id = repo::posts::insert(&mut *tx, actor.id).await?;
     let revision = repo::revisions::insert(
         &mut *tx,
@@ -62,7 +73,6 @@ pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     )
     .await?;
     repo::posts::set_current_revision(&mut *tx, id, revision).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(id)
 }
 

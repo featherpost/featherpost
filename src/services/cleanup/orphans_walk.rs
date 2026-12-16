@@ -20,6 +20,8 @@ use crate::repo;
 struct Known {
     paths: HashSet<String>,
     hashes: HashSet<String>,
+    /// The hash of the About page's PDF.
+    cv: Option<String>,
     html_posts: HashSet<i64>,
     versions: HashSet<(i64, i64)>,
     themes: HashSet<(String, String)>,
@@ -33,6 +35,7 @@ impl Known {
                 self.paths.contains(&format!("{folder}/{name}"))
                     || variant_hash(name).is_some_and(|h| self.hashes.contains(h))
             }
+            Candidate::CvFile(hash) => self.cv.as_deref() == Some(hash),
             Candidate::PostDir(id) => self.html_posts.contains(id),
             Candidate::VersionDir(id, n) => self.versions.contains(&(*id, *n)),
             Candidate::ThemeName(name) => self.themes.iter().any(|(n, _)| n == name),
@@ -50,6 +53,7 @@ async fn known(db: &Db) -> anyhow::Result<Known> {
         known.hashes.insert(hash);
         known.paths.insert(path);
     }
+    known.cv = repo::about::get(&db.read).await?.pdf_sha256;
     known.html_posts = repo::cleanup::html_post_ids(&db.read)
         .await?
         .into_iter()
@@ -133,6 +137,12 @@ fn scan(roots: &Roots, known: &Known, now: SystemTime) -> Vec<Found> {
     for (name, is_dir) in entries(pages_dir, &mut budget) {
         if name.starts_with(TEMP_PREFIX) {
             check("pages", pages_dir, &name);
+            continue;
+        }
+        if name == "cv" && is_dir {
+            for (file, _) in entries(&pages_dir.join(&name), &mut budget) {
+                check("pages", pages_dir, &format!("cv/{file}"));
+            }
             continue;
         }
         let Some(id) = number(&name).filter(|_| is_dir) else {

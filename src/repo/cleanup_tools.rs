@@ -286,3 +286,12 @@ pub async fn sha256_exists(db: impl SqliteExecutor<'_>, sha256: &str) -> anyhow:
         .await
         .context("cannot read media by hash")
 }
+
+/// Whether the About page's PDF has hash `sha256`.
+pub async fn cv_named(db: impl SqliteExecutor<'_>, sha256: &str) -> anyhow::Result<bool> {
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM about_page WHERE pdf_sha256 = ?)")
+        .bind(sha256)
+        .fetch_one(db)
+        .await
+        .context("cannot read the About page PDF")
+}

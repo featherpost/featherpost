@@ -6,7 +6,7 @@ use anyhow::Context;
 use sqlx::SqliteExecutor;
 
 pub use super::cleanup_tools::{
-    MediaBytes, TrashedPost, UnusedMedia, VersionBytes, free_pages, html_post_exists,
+    MediaBytes, TrashedPost, UnusedMedia, VersionBytes, cv_named, free_pages, html_post_exists,
     html_post_ids, largest_media, largest_versions, media_names, sha256_exists, theme_exists,
     theme_keys, trash_bytes, trashed_post, trashed_posts, unused_media, unused_media_bytes, vacuum,
     version_exists, version_keys,
