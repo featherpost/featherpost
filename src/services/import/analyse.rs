@@ -250,7 +250,7 @@ fn analyse_markdown(
         .unpacked
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = prepare(dir, &unpacked.files, entry)?;
+    let prepared = prepare(dir, &unpacked.files, entry, meta.target)?;
     let urls = prepared
         .images
         .iter()

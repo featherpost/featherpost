@@ -40,8 +40,18 @@ fn conv_bytes(md: &[u8]) -> Result<Converted, MarkdownError> {
         &mut test_resolve,
         &Options {
             missing_label: &label,
+            leading_h1_is_title: false,
         },
     )
+}
+
+/// Convert with `leading_h1_is_title`.
+fn conv_leading(md: &str) -> Converted {
+    let opts = Options {
+        missing_label: &label,
+        leading_h1_is_title: true,
+    };
+    convert(md.as_bytes(), &mut test_resolve, &opts).unwrap()
 }
 
 fn conv(md: &str) -> Converted {
@@ -124,6 +134,36 @@ fn several_h1_shift_every_level() {
         c.doc["content"],
         json!([h(2, "A"), h(3, "B"), h(2, "C"), h(4, "D"), h(4, "E")])
     );
+}
+
+#[test]
+fn the_first_of_several_h1_is_the_title_when_asked() {
+    let c = conv_leading("# A\n\n## B\n\n# C\n\n### D\n\n#### E");
+    assert_eq!(c.title.as_deref(), Some("A"));
+    assert_eq!(
+        c.doc["content"],
+        json!([h(3, "B"), h(2, "C"), h(4, "D"), h(4, "E")])
+    );
+    // Another front matter title still wins, and the h1 stays.
+    let c = conv_leading("---\ntitle: Front\n---\n# A\n\n# C");
+    assert_eq!(c.title.as_deref(), Some("Front"));
+    assert_eq!(c.doc["content"], json!([h(2, "A"), h(2, "C")]));
+    // The same title is said once.
+    let c = conv_leading("---\ntitle: A\n---\n# A\n\n# C");
+    assert_eq!(c.title.as_deref(), Some("A"));
+    assert_eq!(c.doc["content"], json!([h(2, "C")]));
+}
+
+#[test]
+fn asking_for_the_first_h1_changes_no_other_file() {
+    for md in [
+        "# A\n\n## B",
+        "intro\n\n# A\n\n# B",
+        "## A\n\n# B\n\n# C",
+        "text",
+    ] {
+        assert_eq!(conv_leading(md), conv(md), "{md}");
+    }
 }
 
 #[test]
@@ -485,6 +525,7 @@ fn wikilink_images_and_links() {
         &mut resolve,
         &Options {
             missing_label: &label,
+            leading_h1_is_title: false,
         },
     )
     .unwrap();
@@ -641,6 +682,7 @@ fn size_limits() {
     let mut resolve = test_resolve;
     let opts = Options {
         missing_label: &label,
+        leading_h1_is_title: false,
     };
     let mut b = Builder::new(&mut resolve, &opts, HashSet::new(), false, false);
     let mut events = 0;

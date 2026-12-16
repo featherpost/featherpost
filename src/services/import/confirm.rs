@@ -300,7 +300,7 @@ fn store_images(
         .unpacked
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = images::prepare(dir, &unpacked.files, &entry)?;
+    let prepared = images::prepare(dir, &unpacked.files, &entry, meta.target)?;
     let files_dir = dir.join(FILES);
     let mut urls = HashMap::new();
     let mut images = Vec::new();

@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::http::{Method, StatusCode};
 use common::*;
@@ -131,6 +131,33 @@ async fn audited(app: &TestApp, action: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Level and text of the top-level headings of an editor document.
+fn headings(content_json: &str) -> Vec<(i64, String)> {
+    let doc: serde_json::Value = serde_json::from_str(content_json).unwrap();
+    let blocks = doc["content"].as_array().unwrap().iter();
+    blocks
+        .filter(|block| block["type"] == "heading")
+        .map(|block| {
+            let text = block["content"][0]["text"].as_str().unwrap();
+            (block["attrs"]["level"].as_i64().unwrap(), text.to_string())
+        })
+        .collect()
+}
+
+/// Every file and folder under `dir`, sorted.
+fn tree(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(tree(&path));
+        }
+        found.push(path);
+    }
+    found.sort();
+    found
+}
+
 fn not_found<T: std::fmt::Debug>(result: Result<T, ServiceError>) {
     assert!(matches!(result, Err(ServiceError::NotFound)), "{result:?}");
 }
@@ -187,6 +214,11 @@ async fn show(app: &TestApp, cookie: &str, path: &str) -> Reply {
 
 async fn submit(app: &TestApp, cookie: &str, path: &str) -> Reply {
     post_form_from(app, HOST, path, cookie, &format!("_csrf={CSRF}"), &[], None).await
+}
+
+fn tab_title(body: &str) -> &str {
+    let (_, rest) = body.split_once("<title>").unwrap();
+    rest.split_once("</title>").unwrap().0
 }
 
 fn location(reply: &Reply) -> &str {
@@ -381,6 +413,32 @@ async fn title_and_summary_rules() {
         ),
         (Some("html"), ABOUT_TITLE, "a.html", HTML, ABOUT_TITLE, KEPT),
         (Some("text"), ABOUT_TITLE, "a.html", HTML, ABOUT_TITLE, KEPT),
+        // The first of several h1 is the title too, as in many CVs.
+        (
+            Some("text"),
+            ABOUT_TITLE,
+            "a.md",
+            b"# Jane Doe\n\n# Experience\n\n# Education",
+            "Jane Doe",
+            KEPT,
+        ),
+        // An empty value states nothing.
+        (
+            Some("text"),
+            ABOUT_TITLE,
+            "a.md",
+            b"---\ntitle: \"\"\nsummary:\n---\ntext",
+            ABOUT_TITLE,
+            KEPT,
+        ),
+        (
+            Some("text"),
+            ABOUT_TITLE,
+            "a.md",
+            b"---\ntitle: \"\"\nsummary: \"\"\n---\n# Heading\n\ntext",
+            "Heading",
+            KEPT,
+        ),
         // A page written in the editor may not have a title yet.
         (Some("text"), "", "a.html", HTML, "Page title", KEPT),
         (Some("html"), "", "a.html", HTML, "Page title", KEPT),
@@ -413,6 +471,36 @@ async fn title_and_summary_rules() {
             "{case}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_first_of_several_h1_leaves_the_text() {
+    let md = b"# Jane Doe\n\n# Experience\n\n## Acme\n\n# Education";
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    put(&app, &admin, "cv.md", md).await;
+    let page = page(&app).await;
+    assert_eq!(page.title, "Jane Doe");
+    let revision = posts::revision(&app.db, &admin, page.id, page.current_revision_id.unwrap())
+        .await
+        .unwrap();
+    let rest = [(2, "Experience"), (3, "Acme"), (2, "Education")]
+        .map(|(level, text)| (level, text.to_string()));
+    assert_eq!(headings(&revision.content_json), rest);
+
+    // An ordinary import keeps every h1 and falls back to the file name.
+    let id = start(&app, &admin, "cv.md", md, Target::Post)
+        .await
+        .unwrap();
+    let created = confirm(&app, &admin, &id).await.unwrap();
+    let made = post(&app, created.post_id).await;
+    assert_eq!(made.title, "cv");
+    let revision = posts::revision(&app.db, &admin, made.id, made.current_revision_id.unwrap())
+        .await
+        .unwrap();
+    let kept = headings(&revision.content_json);
+    assert_eq!(kept[0], (2, "Jane Doe".to_string()));
+    assert_eq!(kept[1..], rest);
 }
 
 #[tokio::test]
@@ -466,6 +554,10 @@ async fn check_step_says_what_will_happen() {
         assert_eq!(body.contains(LIVE), published, "{case}");
         assert_eq!(body.contains(TRASH), swaps, "{case}");
         assert!(body.contains("Use for the About page"), "{case}");
+        assert!(
+            tab_title(&body).contains("Content of the About page"),
+            "{case}"
+        );
         assert!(!body.contains("Create draft"), "{case}");
 
         let id = path.strip_prefix("/admin/import/").unwrap();
@@ -516,13 +608,33 @@ async fn step_one_keeps_the_target() {
     let (status, _, body) = show(&app, &cookie, "/admin/import?target=about").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(field), "{body}");
+    assert!(tab_title(&body).contains("Content of the About page"));
     let (_, _, plain) = show(&app, &cookie, "/admin/import").await;
     assert!(!plain.contains(field));
+    assert!(!tab_title(&plain).contains("About"));
 
     // A refused upload shows the same step again, still for the page.
     let (status, _, body) = upload(&app, &cookie, "cv.docx", b"PK").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(body.contains(field), "{body}");
+}
+
+#[tokio::test]
+async fn unfinished_imports_say_what_they_are_for() {
+    const LABEL: &str = r#"<span class="chip">About page</span>"#;
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let cookie = another_session(&app).await;
+    start(&app, &admin, "note.md", MD, Target::Post)
+        .await
+        .unwrap();
+    let (_, _, body) = show(&app, &cookie, "/admin/import").await;
+    assert!(body.contains("note.md") && !body.contains(LABEL), "{body}");
+    start(&app, &admin, "cv.md", MD, Target::About)
+        .await
+        .unwrap();
+    let (_, _, body) = show(&app, &cookie, "/admin/import").await;
+    assert_eq!(body.matches(LABEL).count(), 1, "{body}");
 }
 
 #[tokio::test]
@@ -658,9 +770,131 @@ async fn old_session_without_target_is_a_post() {
     assert_eq!(page(&app).await.id, about_id);
 }
 
+/// A failure after the new files are in place: nothing of them is left, the
+/// page is as it was, and the same session can be confirmed again.
+#[tokio::test]
+async fn a_failed_html_confirm_leaves_the_page_alone() {
+    for kind in ["html", "text"] {
+        let app = app_with(&[]).await;
+        let admin = admin(&app).await;
+        // Uploaded, so the HTML page has its version on disk.
+        let first: (&str, &[u8]) = match kind {
+            "html" => ("old.html", b"<title>Old</title><p>Old</p>"),
+            _ => ("old.md", b"# Old\n\ntext"),
+        };
+        let old_id = put(&app, &admin, first.0, first.1).await.post_id;
+        posts::publish(&app.db, &admin, old_id).await.unwrap();
+        let before = page(&app).await;
+        let id = start(&app, &admin, "cv.html", HTML, Target::About)
+            .await
+            .unwrap();
+        let pages = data_dir(&app).join("pages");
+        let files = tree(&pages);
+        // The source is recorded after the files moved, before the commit.
+        sqlx::query(
+            "CREATE TRIGGER refuse_source BEFORE UPDATE OF source_name ON about_page \
+             BEGIN SELECT RAISE(ABORT, 'refused'); END",
+        )
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+
+        let failed = confirm(&app, &admin, &id).await;
+        assert!(
+            matches!(failed, Err(ServiceError::Internal(_))),
+            "{failed:?}"
+        );
+        assert_eq!(tree(&pages), files, "{kind}");
+        let after = page(&app).await;
+        assert_eq!(
+            (after.id, after.status.as_str(), after.deleted_at),
+            (old_id, "published", None)
+        );
+        assert_eq!(
+            (after.current_revision_id, after.current_html_version_id),
+            (before.current_revision_id, before.current_html_version_id)
+        );
+        let posts: i64 = sqlx::query_scalar("SELECT count(*) FROM posts")
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+        assert_eq!(posts, 1);
+        open_report(&app, &admin, &id).await;
+
+        sqlx::query("DROP TRIGGER refuse_source")
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+        confirm(&app, &admin, &id).await.unwrap();
+        assert_ne!(tree(&pages), files, "{kind}");
+    }
+}
+
+/// Confirm without the app-wide upload slot, which would run the confirms
+/// one after the other: only the write transaction orders these.
+async fn confirm_unslotted(app: &TestApp, actor: &User, id: &str) -> Result<Created, ServiceError> {
+    static PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let parts = app.state.import_parts(jiff::tz::TimeZone::UTC);
+    let permit = PERMITS.acquire().await.unwrap();
+    import::confirm(&parts, actor, permit, id, Locale::En).await
+}
+
+/// The page changes kind while a confirm waits for the write connection: the
+/// confirm must go by the page it finds then, not by the one before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_confirm_goes_by_the_page_at_its_turn() {
+    for (kind, name, bytes) in [("html", "cv.html", HTML), ("text", "cv.md", MD)] {
+        let app = std::sync::Arc::new(app_with(&[]).await);
+        let admin = admin(&app).await;
+        let first = about_post(&app, kind, true).await;
+        let id = start(&app, &admin, name, bytes, Target::About)
+            .await
+            .unwrap();
+
+        let mut tx = app.db.write.begin().await.unwrap();
+        let waiting = tokio::spawn({
+            let (app, admin) = (app.clone(), admin.clone());
+            async move { confirm(&app, &admin, &id).await }
+        });
+        // Turns for the confirm to come as far as it can. Too few would
+        // only make this test prove less, never fail.
+        for _ in 0..500 {
+            repo::about::find_post(&app.db.read).await.unwrap();
+        }
+        assert!(!waiting.is_finished());
+        repo::about::set_placement(&mut *tx, first, "about_old")
+            .await
+            .unwrap();
+        repo::posts::set_deleted(&mut *tx, first, Some(PUBLISHED_AT))
+            .await
+            .unwrap();
+        let second = match kind {
+            "html" => repo::posts::insert(&mut *tx, admin.id).await,
+            _ => repo::posts::insert_html(&mut *tx, admin.id).await,
+        }
+        .unwrap();
+        repo::about::set_placement(&mut *tx, second, "about")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+
+        let created = waiting.await.unwrap().unwrap();
+        let page = page(&app).await;
+        assert_eq!(page.id, created.post_id, "{kind}");
+        assert_eq!(page.kind, kind);
+        assert!(page.id != first && page.id != second, "{kind}");
+        let replaced = post(&app, second).await;
+        assert_eq!(replaced.placement, "about_old", "{kind}");
+        assert!(replaced.deleted_at.is_some(), "{kind}");
+    }
+}
+
+/// The order is up to the scheduler, so each start is raced a few times.
+/// This shows that overlapping confirms end well; that each reads the page
+/// at its turn is shown by the test above.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_confirms_keep_one_about_page() {
-    for before in [None, Some("text"), Some("html")] {
+    for before in [None, Some("text"), Some("html")].repeat(4) {
         let app = app_with(&[]).await;
         let admin = admin(&app).await;
         if let Some(kind) = before {
@@ -672,7 +906,10 @@ async fn concurrent_confirms_keep_one_about_page() {
         let html = start(&app, &admin, "cv.html", HTML, Target::About)
             .await
             .unwrap();
-        let (a, b) = tokio::join!(confirm(&app, &admin, &md), confirm(&app, &admin, &html));
+        let (a, b) = tokio::join!(
+            confirm_unslotted(&app, &admin, &md),
+            confirm_unslotted(&app, &admin, &html)
+        );
         let made = [a.unwrap().post_id, b.unwrap().post_id];
 
         let rows: Vec<(i64, String, String, bool)> = sqlx::query_as(

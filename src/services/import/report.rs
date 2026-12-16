@@ -260,6 +260,7 @@ pub enum ReportState {
 pub struct SessionSummary {
     pub id: String,
     pub name: String,
+    pub target: Target,
     pub kind: Option<Kind>,
     pub entry: Option<String>,
     /// RFC 3339 (UTC).

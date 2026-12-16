@@ -77,6 +77,7 @@ pub(super) async fn render_upload(
                 url => report_url(&s.id),
                 cancel_url => format!("{}/cancel", report_url(&s.id)),
                 name => s.name,
+                about => s.target == Target::About,
                 fallback => fallback_time(&s.created_at),
                 created_at => s.created_at,
             }

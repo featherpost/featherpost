@@ -204,7 +204,7 @@ fn add_files_blocking(
         .unpacked
         .clone()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = images::prepare(dir, &unpacked.files, &entry)?;
+    let prepared = images::prepare(dir, &unpacked.files, &entry, meta.target)?;
     // Lower-case file name → the distinct places missing images were
     // looked for, and the files whose check failed (replaced when added).
     let mut wanted: HashMap<String, Vec<String>> = HashMap::new();

@@ -69,6 +69,7 @@ pub async fn open_sessions(
                     .then_some(SessionSummary {
                         id,
                         name: meta.name,
+                        target: meta.target,
                         kind: meta.kind,
                         entry: meta.entry,
                         created_at: meta.created_at,

@@ -12,7 +12,7 @@
 //! | Markdown | JSON |
 //! |---|---|
 //! | paragraph | `paragraph` |
-//! | heading | `heading`: a single h1 that is the first block becomes the title and is removed (unless the front matter has another title); then h1→2, h2→2, h3→3, h4–h6→4. With several h1, h1→2, h2→3, h3+→4 |
+//! | heading | `heading`: a single h1 that is the first block becomes the title and is removed (unless the front matter has another title); then h1→2, h2→2, h3→3, h4–h6→4. With several h1, h1→2, h2→3, h3+→4, and none becomes the title, unless [`Options::leading_h1_is_title`]: then the h1 that is the first block does, as a single one would |
 //! | emphasis, strong, strikethrough, inline code | marks `italic`, `bold`, `strike`, `code` (alone) |
 //! | link, autolink, reference link, bare `http(s)://` | mark `link` when [`doc`] would keep the target; else the text only (listed in `links_dropped`) |
 //! | soft / hard break, `<br>` | a space / `hardBreak` |

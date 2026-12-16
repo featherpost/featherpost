@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, stepper %}
-{% block title %}{{ t("import.title") }}{% endblock %}
+{% block title %}{{ t("import.about_title" if about else "import.title") }}{% endblock %}
 {% block head %}
 <script src="{{ asset_url('import.js') }}" defer></script>
 {%- endblock %}
@@ -106,7 +106,7 @@
 <ul>
 {%- for s in sessions %}
 <li>
-<span class="import-session-text"><strong>{{ s.name }}</strong><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
+<span class="import-session-text"><span><strong>{{ s.name }}</strong>{% if s.about %} <span class="chip">{{ t("about.page") }}</span>{% endif %}</span><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
 <span class="import-session-actions">
 <a class="button" href="{{ s.url }}">{{ t("import.open") }}</a>
 <form method="post" action="{{ s.cancel_url }}">

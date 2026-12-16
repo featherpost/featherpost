@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, stepper, more, path %}
-{% block title %}{{ t("import.title") }}{% endblock %}
+{% block title %}{{ t("import.about_title" if report.about else "import.title") }}{% endblock %}
 {% block head %}
 <script src="{{ asset_url('import.js') }}" defer></script>
 {%- endblock %}
