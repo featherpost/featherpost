@@ -91,7 +91,7 @@ Ctrl+C.
 | `/`, `/posts`, `/page/2` | the front page; page 2 |
 | `/posts/mot-ngay`, `/posts/kitchen-sink`, `/posts/trang-html` | a post; every block type; an HTML post |
 | `/preview/42` | a post preview |
-| `/about`, `/about-html` | the About page as text and as HTML, when the theme has `about.html` |
+| `/about`, `/about-html`, `/about-preview` | the About page as text, as HTML and as a preview, when the theme has `about.html` |
 | `/tags`, `/tags/ha-noi` | all tags; a tag |
 | `/search?q=ha+noi`, `/search` | search with and without a query |
 | anything else | the 404 page |

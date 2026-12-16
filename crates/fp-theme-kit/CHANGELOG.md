@@ -9,8 +9,9 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 - The starter theme has `about.html` (the About page with its download or
   print button) and the About menu item.
-- `fpost-theme dev` shows the About page at `/about` (text) and
-  `/about-html` (HTML) when the theme has `about.html`.
+- `fpost-theme dev` shows the About page at `/about` (text),
+  `/about-html` (HTML) and `/about-preview` (a preview, whose button has no
+  address) when the theme has `about.html`.
 - `fpost-theme dev` serves the sample site cover at `/site/cover-….jpg`;
   the "Site logo and icon" setting is now "Site logo, icon and cover".
 - The starter theme shows `site.cover` on the front page (and in

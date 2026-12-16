@@ -175,6 +175,10 @@ fn the_about_page_shows_both_buttons() {
     let html = render("about-html", SiteLanguage::Vi);
     assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
     assert!(html.contains("<h1>Giới thiệu</h1>"), "{html}");
+    // A preview's button has no address.
+    let preview = render("about-preview", SiteLanguage::En);
+    assert!(preview.contains("aria-disabled=\"true\""), "{preview}");
+    assert!(!preview.contains("\"none\""), "{preview}");
 }
 
 #[test]

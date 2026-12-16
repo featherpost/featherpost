@@ -43,7 +43,7 @@ pub struct SamplePage {
 }
 
 /// Every sample page, in the order the check renders them, with the
-/// `section` of each. A theme without `about.html` skips its two.
+/// `section` of each. A theme without `about.html` skips its three.
 const PAGES: &[(SamplePage, &str)] = &[
     (
         page_of("home", "index.html", "front page with a lead post", "/"),
@@ -124,6 +124,15 @@ const PAGES: &[(SamplePage, &str)] = &[
             "/about-html",
         ),
         "about",
+    ),
+    (
+        page_of(
+            "about-preview",
+            "about.html",
+            "About page preview",
+            "/about-preview",
+        ),
+        "home",
     ),
     (
         page_of("not-found", "404.html", "page not found", "/missing"),
@@ -587,7 +596,10 @@ mod tests {
                 sample.page.label
             );
             if sample.page.template == "about.html" {
-                assert_eq!(ctx.get_attr("section").unwrap().as_str(), Some("about"));
+                // Like the server's preview address, which is no menu section.
+                let preview = ctx.get_attr("preview").unwrap().is_true();
+                let section = if preview { "home" } else { "about" };
+                assert_eq!(ctx.get_attr("section").unwrap().as_str(), Some(section));
                 let about = ctx.get_attr("about").unwrap();
                 assert_eq!(keys(&about), set(&["button"]));
                 assert_eq!(
@@ -832,6 +844,7 @@ mod tests {
                 ("search-empty", "search.html", "/search"),
                 ("about", "about.html", "/about"),
                 ("about-html", "about.html", "/about-html"),
+                ("about-preview", "about.html", "/about-preview"),
                 ("not-found", "404.html", "/missing"),
             ]
         );
@@ -865,7 +878,7 @@ mod tests {
         assert!(pages.iter().all(|page| page.template != "about.html"));
         let builtin = Theme::load_builtin().unwrap();
         assert!(builtin.has_template("about.html"));
-        assert_eq!(pages.len() + 2, builtin.sample_pages().len());
+        assert_eq!(pages.len() + 3, builtin.sample_pages().len());
     }
 
     #[test]
@@ -898,6 +911,14 @@ mod tests {
             html.contains("<div class=\"fp-html-frame\"><iframe"),
             "{html}"
         );
+        // A preview's button leads nowhere: no `href` at all.
+        let preview = render("about-preview", SiteLanguage::En);
+        assert!(preview.contains("Preview, not published."), "{preview}");
+        assert!(
+            preview.contains("<a class=\"button about-button\" aria-disabled=\"true\">"),
+            "{preview}"
+        );
+        assert!(!preview.contains("\"none\""), "{preview}");
         // Without the page there is no menu item.
         let missing = render("not-found", SiteLanguage::En);
         assert!(!missing.contains(">About</a>"), "{missing}");

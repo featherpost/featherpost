@@ -200,12 +200,13 @@ fn about_post(html: bool, frame_base: &str) -> Value {
 }
 
 /// `about` of `about.html`: the download button with a PDF, else the print
-/// button.
-fn about(pdf: bool) -> Value {
+/// button. In a preview the button has no address.
+fn about(pdf: bool, preview: bool) -> Value {
+    let url = if pdf { "/about/cv.pdf" } else { "/about/print" };
     context! {
         button => context! {
             kind => if pdf { "pdf" } else { "print" },
-            url => if pdf { "/about/cv.pdf" } else { "/about/print" },
+            url => (!preview).then_some(url),
             size_bytes => pdf.then_some(182_000),
             updated_at => pdf.then_some("2026-12-01T23:30:00Z"),
         },
@@ -280,12 +281,17 @@ pub(super) fn vars(id: &str, frame_base: &str) -> Value {
         "about" => context! {
             post => about_post(false, frame_base),
             preview => false,
-            about => about(true),
+            about => about(true, false),
         },
         "about-html" => context! {
             post => about_post(true, frame_base),
             preview => false,
-            about => about(false),
+            about => about(false, false),
+        },
+        "about-preview" => context! {
+            post => about_post(false, frame_base),
+            preview => true,
+            about => about(false, true),
         },
         _ => context! {},
     }

@@ -99,7 +99,7 @@ check renders. Nothing comes from a database, and nothing is written.
 | `/posts/kitchen-sink` | a post with every block the editor makes: style each one |
 | `/posts/trang-html` | an HTML post: the theme's frame around a tall placeholder page |
 | `/preview/42` | a post preview, with the preview banner |
-| `/about`, `/about-html` | the About page as text with a PDF, and as HTML without one (the 404 page when the theme has no `about.html`) |
+| `/about`, `/about-html`, `/about-preview` | the About page as text with a PDF, as HTML without one, and as a preview whose button has no address (the 404 page when the theme has no `about.html`) |
 | `/tags`, `/tags/ha-noi` | every tag; the posts with one tag |
 | `/search?q=ha+noi`, `/search` | search with results; the empty search form |
 | `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
@@ -194,7 +194,7 @@ Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
   files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
   zip       70.3 KiB (limit 20 MiB)
-  samples   13 pages x 2 option sets x 2 languages x 2 brandings = 104 renders
+  samples   14 pages x 2 option sets x 2 languages x 2 brandings = 112 renders
 OK: the admin will accept this theme
 ```
 
@@ -203,8 +203,8 @@ Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
   files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
   zip       70.3 KiB (limit 20 MiB)
-error: templates/post.html:14: undefined value: `post.titel` is undefined
-   14 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
+error: templates/post.html:16: undefined value: `post.titel` is undefined
+   16 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
   in sample "post with outline, tags and neighbours" (en)
 FAILED: the admin would refuse this theme
 ```
@@ -247,9 +247,9 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
   "stats": {
     "files": 17,
     "limits": { "files": 500, "ratio": 100, "unpacked_bytes": 52428800, "zip_bytes": 20971520 },
-    "sample_renders": 104,
-    "unpacked_bytes": 32790,
-    "zip_bytes": 15553
+    "sample_renders": 112,
+    "unpacked_bytes": 39055,
+    "zip_bytes": 17879
   },
   "theme": { "contract": "1", "name": "my-theme", "options": 4, "version": "0.1.0" },
   "warnings": [
@@ -342,7 +342,7 @@ theme zip before uploading it.
 
 ```bash
 fpost-theme pack my-theme
-# Wrote my-theme-0.1.0.zip (70.3 KiB, sha256 152dc660…)
+# Wrote my-theme-0.1.0.zip (70.3 KiB, sha256 3574fd98…)
 ```
 
 `fpost-theme pack` checks the folder, then writes the zip it checked as
@@ -401,7 +401,7 @@ each change you want to upload:
 
 | Message | Cause | Fix |
 |---------|-------|-----|
-| ``error: templates/post.html:14: undefined value: `post.titel` is undefined`` | A variable that does not exist on this page (a typo, or a variable of another template), or an optional value read without a test | Check the name in [themes §5](themes.md#5-context-variables). Guard optional values: `{% if post.summary %}`, `{% if site.logo %}`. The `in sample …` line says which page and options failed. |
+| ``error: templates/post.html:16: undefined value: `post.titel` is undefined`` | A variable that does not exist on this page (a typo, or a variable of another template), or an optional value read without a test | Check the name in [themes §5](themes.md#5-context-variables). Guard optional values: `{% if post.summary %}`, `{% if site.logo %}`. The `in sample …` line says which page and options failed. |
 | `warning: locales/en.toml: no string "nav.articles"; the page shows the key instead` | `t('nav.articles')` names a key that is not in the catalog | Add the key to both `locales/en.toml` and `locales/vi.toml` (they must have the same keys). |
 | `error: templates/base.html:78: <script> is not allowed; themes may not run scripts` | A `<script>` element, an `on…=` attribute or a `.js` file | Themes run no JavaScript (the public pages block it anyway). Use HTML for interactive parts: `<details>` and `<summary>` for a menu. |
 | `error: notes.md: file not allowed in a theme` | A file outside the allowed list: notes, sources, a `.psd`, an unlisted font type | Move it out of the folder, or start its name with `.` so the walk skips it. The allowed files are in [themes §10](themes.md#zip-rules). |

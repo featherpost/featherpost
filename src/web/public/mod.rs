@@ -31,8 +31,8 @@ use theme_render::render;
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
 /// the query), assets (already in memory), the About page's PDF and 404s do
-/// not. A theme preview
-/// cookie switches the theme for its browser ([`theme_preview`]).
+/// not. A theme preview cookie switches the theme for its browser
+/// ([`theme_preview`]).
 pub fn routes(state: &AppState) -> Router<AppState> {
     let cached = Router::new()
         .merge(home::routes())

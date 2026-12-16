@@ -318,12 +318,20 @@ async fn pdf_headers() {
         "cache-control",
         "content-security-policy",
         "content-disposition",
+        "x-content-type-options",
     ] {
         assert_eq!(again.get(name), headers.get(name), "{name}");
     }
     let old = [("if-none-match", b"\"0000\"".as_slice())];
     let (status, _, _) = get_with(&app, BLOG, "/about/cv.pdf", &old).await;
     assert_eq!(status, StatusCode::OK);
+    // No range support: the whole file, and the header says so.
+    let range = [("range", b"bytes=0-3".as_slice())];
+    let (status, ranged, body) = get_with(&app, BLOG, "/about/cv.pdf", &range).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.as_bytes(), PDF);
+    assert_eq!(ranged["accept-ranges"], "none");
+    assert!(!ranged.contains_key("content-range"));
     let head = send(&app, Method::HEAD, BLOG, "/about/cv.pdf", &[], "", None).await;
     assert_eq!(head.0, StatusCode::OK);
     assert!(head.2.is_empty());

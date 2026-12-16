@@ -42,6 +42,7 @@ fn sample_for(path: &str, query: Option<&str>) -> &'static str {
         ["tags", slug] | ["tags", slug, "page", _] if !slug.is_empty() => "tag",
         ["about"] => "about",
         ["about-html"] => "about-html",
+        ["about-preview"] => "about-preview",
         ["search"] => {
             let has_query = query
                 .unwrap_or_default()
@@ -245,6 +246,7 @@ mod tests {
             ("/search", Some("a=1&q=ha+noi"), "search"),
             ("/about", None, "about"),
             ("/about-html", None, "about-html"),
+            ("/about-preview", None, "about-preview"),
             ("/about/x", None, "not-found"),
             ("/feed.xml", None, "not-found"),
             ("/page", None, "not-found"),
