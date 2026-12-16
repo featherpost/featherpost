@@ -26,13 +26,16 @@ use crate::render::xml::{escape_attr, escape_text};
 /// a finite number, and clamps the height to 300–20 000 px.
 pub const LISTENER_JS: &str = r#"(function(){var s=document.currentScript,d=s&&s.previousElementSibling,f=d&&d.querySelector("iframe");if(!f)return;window.addEventListener("message",function(event){var m=event.data;if(event.source!==f.contentWindow||!m||m.featherpost!=="height"||typeof m.value!=="number"||!isFinite(m.value))return;f.style.height=Math.round(Math.min(20000,Math.max(300,m.value)))+"px";});})();"#;
 
-static LISTENER_HASH: LazyLock<String> = LazyLock::new(|| {
-    let digest = Sha256::digest(LISTENER_JS.as_bytes());
+static LISTENER_HASH: LazyLock<String> = LazyLock::new(|| script_hash(LISTENER_JS));
+
+/// The CSP source that allows exactly the inline script `source`.
+pub(crate) fn script_hash(source: &str) -> String {
+    let digest = Sha256::digest(source.as_bytes());
     format!(
         "'sha256-{}'",
         base64::engine::general_purpose::STANDARD.encode(digest)
     )
-});
+}
 
 /// The CSP source of [`LISTENER_JS`]: `'sha256-…'`, computed once.
 pub fn listener_hash() -> &'static str {

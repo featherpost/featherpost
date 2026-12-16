@@ -95,6 +95,14 @@ impl HtmlVersion {
     }
 }
 
+/// A version readers may open (see [`public_version`]).
+#[derive(Clone, Debug)]
+pub struct PublicVersion {
+    pub version: HtmlVersion,
+    /// Whether its post is the About page.
+    pub is_about: bool,
+}
+
 /// What the public site needs to show an HTML post: which file of which
 /// version to frame, and how.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -216,7 +224,7 @@ pub async fn public_version(
     db: &Db,
     post_id: i64,
     version: i64,
-) -> Result<Option<HtmlVersion>, ServiceError> {
+) -> Result<Option<PublicVersion>, ServiceError> {
     let Some(post) = repo::posts::find(&db.read, post_id).await? else {
         return Ok(None);
     };
@@ -226,7 +234,10 @@ pub async fn public_version(
     Ok(repo::html_posts::find(&db.read, post_id, version)
         .await?
         .filter(|row| post.current_html_version_id == Some(row.id))
-        .map(|row| HtmlVersion::from_row(row, post.current_html_version_id)))
+        .map(|row| PublicVersion {
+            version: HtmlVersion::from_row(row, post.current_html_version_id),
+            is_about: post.placement == "about",
+        }))
 }
 
 /// Choose how an HTML post is shown.

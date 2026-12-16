@@ -95,7 +95,7 @@ src/
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public/        home, posts, about (the About page and its PDF download), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page and its PDF download), about_print (its print version), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
@@ -107,7 +107,7 @@ src/
     ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), page and preview URLs, isolation headers
-    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards)
+    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection, the print version of the About page (files streamed; the scripts go before the last `</body>`, found by reading the file backwards)
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
     └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page, info) + blog_logo.rs (logo, icon and cover) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), dashboard.rs, more.rs, assets.rs,
@@ -129,7 +129,7 @@ tests/                 HTTP integration tests (tower::ServiceExt::oneshot agains
 themes/default/        the built-in theme (theme.toml, templates, locales, assets with self-hosted fonts), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
-assets/pages/          resize.js, added to every served page of an HTML post, embedded in the binary
+assets/pages/          resize.js, added to every served page of an HTML post, and print.js, for the print version of the About page; embedded in the binary
 tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)

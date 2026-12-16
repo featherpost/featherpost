@@ -67,7 +67,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 | Boundary | Mechanism |
 |----------|-----------|
-| HTML posts vs. everything else | Served by the app from `PAGES_HOST` (split) or under `/p/` (single, local), with CSP `sandbox` in every mode; embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host; the frame's height comes from an injected script and one hashed listener on the post page, the only script a public page may run |
+| HTML posts vs. everything else | Served by the app from `PAGES_HOST` (split) or under `/p/` (single, local), with CSP `sandbox` in every mode; embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host; the frame's height comes from an injected script and one hashed listener on the post page; apart from it, only the print version of the About page runs a script, also fixed and allowed by its hash |
 | Theme JavaScript vs. admin | Admin lives on its own origin; the session cookie (`__Host-session`) is host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
 | Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |

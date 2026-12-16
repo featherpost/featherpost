@@ -13,7 +13,7 @@ use axum::routing::get;
 use minijinja::{Value, context};
 
 use super::posts::{Framed, html_value, outline_value, page_src};
-use super::{Request, finish, headers, url};
+use super::{Request, about_print, finish, headers, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::doc::Heading;
@@ -30,7 +30,6 @@ use fp_theme::SiteLanguage;
 /// The page's address.
 pub(super) const PATH: &str = "/about";
 const PDF_PATH: &str = "/about/cv.pdf";
-const PRINT_PATH: &str = "/about/print";
 
 /// The optional template of the theme contract.
 const TEMPLATE: &str = "about.html";
@@ -198,7 +197,7 @@ fn button_path(has_pdf: bool, preview: bool) -> Option<&'static str> {
     match (preview, has_pdf) {
         (true, _) => None,
         (false, true) => Some(PDF_PATH),
-        (false, false) => Some(PRINT_PATH),
+        (false, false) => Some(about_print::PATH),
     }
 }
 

@@ -1,6 +1,8 @@
 //! Headers of public HTML pages: the public Content Security Policy,
 //! `Cache-Control` and the `ETag` / `If-None-Match` revalidation.
 
+use std::sync::LazyLock;
+
 use axum::body::Bytes;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -10,6 +12,7 @@ use crate::error::AppError;
 use crate::page_cache::CachedPage;
 pub use crate::page_cache::etag;
 use crate::web::frame;
+use crate::web::pages::PRINT_JS;
 
 /// Public pages run no script, and `script-src 'none'` blocks all of it, even
 /// same-origin files. `'unsafe-inline'` styles are needed for the
@@ -101,6 +104,21 @@ pub fn cached(request: &HeaderMap, page: &CachedPage) -> Response {
 pub fn html_post_csp(cfg: &Config, listener: bool) -> String {
     let script = listener.then(frame::listener_hash);
     frame::extend_csp(PUBLIC_CSP, &frame::frame_source(cfg), script)
+}
+
+/// The policy of the About page's print page: its styles, the blog's fonts
+/// and the images of the text, and [`PRINT_JS`] as the only script, by its
+/// hash. No frames, forms or embedding.
+pub(super) fn print_page_csp() -> String {
+    static CSP: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "default-src 'none'; script-src {}; style-src 'self' 'unsafe-inline'; \
+             img-src 'self' https: http: data:; font-src 'self'; base-uri 'none'; \
+             form-action 'none'; frame-ancestors 'none'",
+            frame::script_hash(PRINT_JS)
+        )
+    });
+    CSP.clone()
 }
 
 fn revalidated(
