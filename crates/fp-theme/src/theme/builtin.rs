@@ -32,6 +32,7 @@ pub(super) static BUILTIN: &[ThemeFile] = &[
     theme_file!("templates/_paging.html"),
     theme_file!("templates/index.html"),
     theme_file!("templates/post.html"),
+    theme_file!("templates/about.html"),
     theme_file!("templates/tag.html"),
     theme_file!("templates/tags.html"),
     theme_file!("templates/search.html"),

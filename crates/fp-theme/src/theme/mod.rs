@@ -41,7 +41,8 @@ pub use samples::{CHECK_FRAME_BASE, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL, Samp
 /// The theme contract version this build understands.
 pub const CONTRACT_VERSION: &str = "1";
 
-/// Templates every theme must provide.
+/// Templates every theme must provide. `about.html` is optional and not
+/// listed: see [`Theme::has_template`].
 pub const CONTRACT_TEMPLATES: &[&str] = &[
     "base.html",
     "index.html",

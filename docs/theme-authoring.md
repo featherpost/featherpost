@@ -60,6 +60,7 @@ my-theme/
 │   ├── base.html       the frame every page shares (head, masthead, menu, footer)
 │   ├── index.html      the home page and the next pages of posts
 │   ├── post.html       one post, its preview, and HTML posts
+│   ├── about.html      the About page and its button (optional)
 │   ├── tag.html        the posts with one tag
 │   ├── tags.html       every tag
 │   ├── search.html     the search form and its results
@@ -98,6 +99,7 @@ check renders. Nothing comes from a database, and nothing is written.
 | `/posts/kitchen-sink` | a post with every block the editor makes: style each one |
 | `/posts/trang-html` | an HTML post: the theme's frame around a tall placeholder page |
 | `/preview/42` | a post preview, with the preview banner |
+| `/about`, `/about-html` | the About page as text with a PDF, and as HTML without one (the 404 page when the theme has no `about.html`) |
 | `/tags`, `/tags/ha-noi` | every tag; the posts with one tag |
 | `/search?q=ha+noi`, `/search` | search with results; the empty search form |
 | `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
@@ -190,17 +192,17 @@ first error. It lists every warning. For example, for a theme made with
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       68.0 KiB (limit 20 MiB)
-  samples   11 pages x 2 option sets x 2 languages x 2 brandings = 88 renders
+  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       70.3 KiB (limit 20 MiB)
+  samples   13 pages x 2 option sets x 2 languages x 2 brandings = 104 renders
 OK: the admin will accept this theme
 ```
 
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       68.0 KiB (limit 20 MiB)
+  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       70.3 KiB (limit 20 MiB)
 error: templates/post.html:14: undefined value: `post.titel` is undefined
    14 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
   in sample "post with outline, tags and neighbours" (en)
@@ -243,9 +245,9 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
   "ok": true,
   "skipped": [],
   "stats": {
-    "files": 16,
+    "files": 17,
     "limits": { "files": 500, "ratio": 100, "unpacked_bytes": 52428800, "zip_bytes": 20971520 },
-    "sample_renders": 88,
+    "sample_renders": 104,
     "unpacked_bytes": 32790,
     "zip_bytes": 15553
   },
@@ -340,7 +342,7 @@ theme zip before uploading it.
 
 ```bash
 fpost-theme pack my-theme
-# Wrote my-theme-0.1.0.zip (68.0 KiB, sha256 152dc660…)
+# Wrote my-theme-0.1.0.zip (70.3 KiB, sha256 152dc660…)
 ```
 
 `fpost-theme pack` checks the folder, then writes the zip it checked as

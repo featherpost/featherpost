@@ -233,6 +233,34 @@ async fn the_html_post_frames_the_kit_placeholder() {
     assert!(frame.header(header::CONTENT_TYPE).starts_with("text/html"));
 }
 
+#[tokio::test]
+async fn the_about_samples_show_when_the_theme_has_the_template() {
+    // The fixture has no `about.html`: the address is a missing page.
+    let kit = kit();
+    for uri in ["/about", "/about-html"] {
+        let got = get(&kit.app, uri).await;
+        assert_eq!(got.status, StatusCode::NOT_FOUND, "{uri}");
+        assert!(got.body.contains("<!-- minimal:404.html -->"), "{uri}");
+    }
+    fs::write(
+        kit.dir.join("templates/about.html"),
+        "<!-- about {{ about.button.kind }} -->{{ post.body_html|safe }}",
+    )
+    .unwrap();
+    let text = get(&kit.app, "/about").await;
+    assert_eq!(text.status, StatusCode::OK);
+    assert!(text.body.contains("<!-- about pdf -->"), "{}", text.body);
+    assert_eq!(text.header(header::CONTENT_SECURITY_POLICY), PUBLIC_CSP);
+    let html = get(&kit.app, "/about-html").await;
+    assert_eq!(html.status, StatusCode::OK);
+    assert!(html.body.contains("<!-- about print -->"), "{}", html.body);
+    assert!(html.body.contains("/_kit/pages/7/v2/index.html"));
+    assert_eq!(
+        html.header(header::CONTENT_SECURITY_POLICY),
+        fp_theme::csp::extend_csp(PUBLIC_CSP, "'self'", None)
+    );
+}
+
 /// The first `/assets/…` URL in `html`.
 fn asset_url(html: &str) -> String {
     let start = html.find("/assets/").expect("an asset URL");

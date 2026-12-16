@@ -1,6 +1,7 @@
 //! The About page: the post that holds it (made by an import or written
-//! in the editor) and its optional PDF. Everything here is for users who
-//! manage the blog; any other user meets `NotFound`.
+//! in the editor) and its optional PDF. What takes an `actor` is for users
+//! who manage the blog; any other user meets `NotFound`. The rest is what
+//! readers and signed previews get.
 
 mod blank;
 mod overview;
@@ -13,8 +14,11 @@ use crate::db::Db;
 use crate::services::ClearPages;
 
 pub use blank::start_blank;
+pub use overview::is_published;
 pub use overview::{Content, Overview, overview};
-pub use pdf::{PDF_MAX, Pdf, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf};
+pub use pdf::{
+    PDF_MAX, Pdf, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf, stored_pdf,
+};
 
 /// The parts of the application state the About page services work on
 /// (see `AppState::about_parts`).

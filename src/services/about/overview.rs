@@ -1,6 +1,7 @@
 //! What Blog › About shows: the page's content and its PDF.
 
 use super::{AboutParts, Pdf, pdf};
+use crate::db::Db;
 use crate::repo;
 use crate::security::permissions::Perm;
 use crate::services::users::User;
@@ -36,6 +37,11 @@ pub struct Overview {
     pub content: Option<Content>,
     /// `None` while there is no PDF.
     pub pdf: Option<Pdf>,
+}
+
+/// Whether readers can open the page now.
+pub async fn is_published(db: &Db) -> Result<bool, ServiceError> {
+    Ok(repo::about::is_published(&db.read).await?)
 }
 
 /// The page and its PDF.

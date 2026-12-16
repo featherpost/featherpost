@@ -161,6 +161,23 @@ fn the_wide_width_changes_the_page() {
 }
 
 #[test]
+fn the_about_page_shows_both_buttons() {
+    let theme = starter_theme();
+    let options = theme.resolve_options(&serde_json::Value::Null);
+    let render = |id: &str, language| {
+        theme
+            .render_sample(id, language, true, &options, CHECK_FRAME_BASE)
+            .unwrap()
+    };
+    let text = render("about", SiteLanguage::En);
+    assert!(text.contains("Download CV (PDF)"), "{text}");
+    assert!(text.contains("aria-current=\"page\">About</a>"), "{text}");
+    let html = render("about-html", SiteLanguage::Vi);
+    assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
+    assert!(html.contains("<h1>Giới thiệu</h1>"), "{html}");
+}
+
+#[test]
 fn new_theme_writes_a_renamed_starter_that_passes() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("my-blog");

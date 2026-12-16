@@ -95,7 +95,7 @@ src/
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
-    ├── public/        home, posts, tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page and its PDF download), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr

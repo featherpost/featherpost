@@ -1,0 +1,43 @@
+{#- about.html: the About page (/about) and its preview. Optional: without
+    this file the server uses post.html and puts the button at the start of
+    post.body_html, in an element with the class fp-about-action.
+
+    Reads (besides what base.html reads):
+      post      as in post.html: title, summary, body_html, kind, html?
+      about     button: the one button for readers
+                  kind        "pdf" (download) or "print" (print version)
+                  url         where it leads, or none in a preview
+                  size_bytes  the PDF's size, only for "pdf"
+                  updated_at  when the PDF was uploaded, only for "pdf"
+      preview   true on a preview link: show a banner, no canonical -#}
+{% extends "base.html" %}
+{% block title %}{{ post.title }} · {{ site.title }}{% endblock %}
+{% block meta %}
+{% if post.summary %}<meta name="description" content="{{ post.summary }}">
+{% endif %}<meta property="og:title" content="{{ post.title }}">
+<meta property="og:type" content="website">
+{%- endblock %}
+{% block canonical %}{% if not preview %}{{ super() }}{% endif %}{% endblock %}
+{% block content %}
+{% set button = about.button %}
+{% if preview %}<p class="preview-banner" role="note">{{ t('preview.banner') }}</p>
+{% endif %}
+<article class="about">
+<header class="post-header">
+{#- An uploaded HTML page shows its own title inside the frame. #}
+<h1>{% if post.html %}{{ t('nav.about') }}{% else %}{{ post.title }}{% endif %}</h1>
+<p class="about-action">
+{#- The print version opens in a new tab. In a preview there is no address
+    to open: the button shows, but does nothing. #}
+<a class="about-button"{% if not button.url %} aria-disabled="true"{% else %} href="{{ button.url }}"{% if button.kind == "print" %} target="_blank" rel="noopener"{% endif %}{% endif %}>
+{%- if button.kind == "pdf" %}{{ t('about.download') }}{% else %}{{ t('about.print') }}{% endif %}</a>
+{% if button.kind == "pdf" %}<span class="entry-meta">{% if button.size_bytes >= 1000000 %}{{ (button.size_bytes / 1000000)|round|int }} MB{% else %}{{ [(button.size_bytes / 1000)|round|int, 1]|max }} kB{% endif %} · {{ t('about.updated', date=button.updated_at|date) }}</span>
+{% endif %}</p>
+</header>
+{#- body_html is already sanitised, as in post.html; for an HTML page it is
+    the server's frame around it. #}
+<div class="prose">
+{{ post.body_html|safe }}
+</div>
+</article>
+{% endblock %}

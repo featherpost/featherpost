@@ -25,6 +25,7 @@ font settings and falls back to the reader's own system fonts.
 | `templates/base.html` | The frame every page shares: head, masthead, menu, footer. Uses the `accent`, `width` and `footer_note` options. |
 | `templates/index.html` | The home page and the next pages of posts. |
 | `templates/post.html` | One post, its preview, and uploaded HTML pages. |
+| `templates/about.html` | The About page, with its download or print button. Optional: without it the page uses `post.html`. |
 | `templates/tag.html`, `templates/tags.html` | The posts with one tag, and every tag. |
 | `templates/search.html` | The search form and its results. |
 | `templates/404.html` | Page not found. |

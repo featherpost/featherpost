@@ -29,7 +29,8 @@ pub use listing::{AdminFilter, AuthorFilter, Page, PostListItem, list_admin, sea
 pub use preview::{PreviewPost, check_preview_link, check_previewable, preview};
 pub use public::{
     PostLink, PublicPost, SitemapEntry, last_change, latest_for_feed, list_published,
-    list_published_by_tag, neighbours, published_by_slug, search_published, sitemap_entries,
+    list_published_by_tag, neighbours, published_about, published_by_slug, search_published,
+    sitemap_entries,
 };
 
 /// Most characters in a post title.

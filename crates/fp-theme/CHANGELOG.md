@@ -7,6 +7,15 @@ published; versions follow semver for the code that depends on it.
 
 ### Added
 
+- Contract v1 gains the About page: the optional template `about.html`
+  (`post`, `preview`, `about.button { kind, url, size_bytes, updated_at }`),
+  optional `nav.about`, `section` `about`, and the class `fp-about-action`
+  on the button the server adds for a theme without the template.
+  `Theme::has_template` tells whether a theme has it. Two samples, `about`
+  (text, with a PDF) and `about-html` (HTML, print button), are rendered
+  only for themes with the template; a theme without it still passes.
+- The built-in theme has `about.html`, the menu item and the strings
+  `nav.about`, `about.download`, `about.print` and `about.updated`.
 - Contract v1 gains optional `site.cover`
   (`{ url, width, height, position, share_url }`): the blog's cover image,
   for the front page. The samples give it to the site together with the

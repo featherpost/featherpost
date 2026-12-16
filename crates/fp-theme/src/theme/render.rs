@@ -149,6 +149,12 @@ impl Theme {
         options::validate(&self.options, form)
     }
 
+    /// Whether the theme has the template `name`, for the optional ones
+    /// (`about.html`).
+    pub fn has_template(&self, name: &str) -> bool {
+        self.env.get_template(name).is_ok()
+    }
+
     /// Render a contract template with `ctx` (which must hold `site`). A
     /// page larger than [`MAX_OUTPUT`] is an error, not a huge string.
     pub fn render(&self, template: &str, ctx: Value) -> Result<String, ThemeError> {

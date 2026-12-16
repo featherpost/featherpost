@@ -20,7 +20,7 @@ pub use fp_theme::csp::PUBLIC_CSP;
 
 /// True when an `If-None-Match` header lists `etag` (or is `*`). Weak
 /// validators (`W/"..."`) match too, as RFC 9110 asks for GET.
-fn matches(headers: &HeaderMap, etag: &str) -> bool {
+pub(super) fn matches(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get_all(header::IF_NONE_MATCH)
         .iter()

@@ -53,6 +53,17 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
     Ok(Some(public_post(db, post).await?))
 }
 
+/// The About page while it is published; `None` otherwise.
+pub async fn published_about(db: &Db) -> Result<Option<PublicPost>, ServiceError> {
+    let published = repo::about::find_post(&db.read)
+        .await?
+        .filter(|post| post.status == "published" && post.deleted_at.is_none());
+    match published {
+        Some(post) => Ok(Some(public_post(db, post).await?)),
+        None => Ok(None),
+    }
+}
+
 /// The theme's view of a published post.
 async fn public_post(db: &Db, post: repo::posts::PostRow) -> Result<PublicPost, ServiceError> {
     if post.kind == "html" {

@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, header};
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
-use super::{render, theme_preview, url};
+use super::{about, render, theme_preview, url};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::error::AppError;
@@ -19,7 +19,7 @@ use fp_theme::Theme;
 
 /// The menu section a path belongs to, for marking the current menu item:
 /// `posts` (the post list, its pages and single posts), `tags`, `search`,
-/// or `home` for the front page.
+/// `about`, or `home` for the front page.
 pub fn section(path: &str) -> &'static str {
     if path == "/posts" || path.starts_with("/posts/") || path.starts_with("/page/") {
         "posts"
@@ -27,67 +27,10 @@ pub fn section(path: &str) -> &'static str {
         "tags"
     } else if path == "/search" {
         "search"
+    } else if path == about::PATH {
+        "about"
     } else {
         "home"
-    }
-}
-
-/// The context every theme template receives (`site`, `nav`, `section`,
-/// `canonical`, `theme_name`, `year`, `options`); page handlers add their
-/// own variables to it. `saved_options` are the saved options of `theme`'s
-/// name (`null` for none).
-pub fn base_ctx(
-    theme: &Theme,
-    saved_options: &serde_json::Value,
-    site: &Site,
-    branding: &Branding,
-    fonts: &FontChoice,
-    base_url: &str,
-    path: &str,
-) -> Value {
-    let year = site.timezone.to_datetime(jiff::Timestamp::now()).year();
-    context! {
-        site => context! {
-            title => site.title.as_str(),
-            description => site.description.as_str(),
-            language => site.language.code(),
-            timezone_name => site.timezone_name.as_str(),
-            base_url => url(base_url.to_string()),
-            fonts => context! {
-                heading => fonts.heading.map(|f| f.name),
-                body => fonts.body.map(|f| f.name),
-                scale => fonts.scale.code(),
-            },
-            logo => branding.logo.as_ref().map(|logo| context! {
-                url => url(logo.url()),
-                width => logo.width,
-                height => logo.height,
-            }),
-            icon => branding.icon.as_ref().map(|icon| context! {
-                url => url(icon.url()),
-                // A server constant (`image/png`…): safe, so `/` is not escaped.
-                type => Value::from_safe_string(icon.format.content_type().to_string()),
-            }),
-            cover => branding.cover.as_ref().map(|cover| context! {
-                url => url(cover.url()),
-                width => cover.width,
-                height => cover.height,
-                position => branding.cover_position.as_str(),
-                share_url => url(format!("{base_url}{}", cover.url())),
-            }),
-        },
-        nav => context! {
-            home => url("/".to_string()),
-            posts => url("/posts".to_string()),
-            tags => url("/tags".to_string()),
-            search => url("/search".to_string()),
-            feed => url("/feed.xml".to_string()),
-        },
-        section => section(path.split('?').next().unwrap_or(path)),
-        canonical => url(format!("{base_url}{path}")),
-        theme_name => theme.name(),
-        year => year,
-        options => Value::from(Serde(theme.resolve_options(saved_options))),
     }
 }
 
@@ -125,6 +68,8 @@ pub(super) struct Request {
     pub(super) theme: Arc<Theme>,
     /// The saved options of `theme`'s name.
     options: serde_json::Value,
+    /// Whether the About page is live: the menu and the sitemap list it.
+    pub(super) about_published: bool,
 }
 
 impl Request {
@@ -136,6 +81,7 @@ impl Request {
         let base = base_url(&state.cfg, host);
         let theme = theme_preview::current().unwrap_or_else(|| state.theme());
         let options = services::themes::saved_options(&state.db.read, theme.name()).await?;
+        let about_published = services::about::is_published(&state.db).await?;
         Ok(Self {
             site,
             branding,
@@ -143,20 +89,66 @@ impl Request {
             base,
             theme,
             options,
+            about_published,
         })
     }
 
-    /// [`base_ctx`] for the page at `path`.
+    /// The context every theme template receives (`site`, `nav`, `section`,
+    /// `canonical`, `theme_name`, `year`, `options`) for the page at `path`;
+    /// page handlers add their own variables to it.
     pub(super) fn ctx(&self, path: &str) -> Value {
-        base_ctx(
-            &self.theme,
-            &self.options,
-            &self.site,
-            &self.branding,
-            &self.fonts,
-            &self.base,
-            path,
-        )
+        let Self {
+            site,
+            branding,
+            fonts,
+            base,
+            ..
+        } = self;
+        let year = site.timezone.to_datetime(jiff::Timestamp::now()).year();
+        context! {
+            site => context! {
+                title => site.title.as_str(),
+                description => site.description.as_str(),
+                language => site.language.code(),
+                timezone_name => site.timezone_name.as_str(),
+                base_url => url(base.clone()),
+                fonts => context! {
+                    heading => fonts.heading.map(|f| f.name),
+                    body => fonts.body.map(|f| f.name),
+                    scale => fonts.scale.code(),
+                },
+                logo => branding.logo.as_ref().map(|logo| context! {
+                    url => url(logo.url()),
+                    width => logo.width,
+                    height => logo.height,
+                }),
+                icon => branding.icon.as_ref().map(|icon| context! {
+                    url => url(icon.url()),
+                    // A server constant (`image/png`…): safe, so `/` is not escaped.
+                    type => Value::from_safe_string(icon.format.content_type().to_string()),
+                }),
+                cover => branding.cover.as_ref().map(|cover| context! {
+                    url => url(cover.url()),
+                    width => cover.width,
+                    height => cover.height,
+                    position => branding.cover_position.as_str(),
+                    share_url => url(format!("{base}{}", cover.url())),
+                }),
+            },
+            nav => context! {
+                home => url("/".to_string()),
+                posts => url("/posts".to_string()),
+                tags => url("/tags".to_string()),
+                about => self.about_published.then(|| url(about::PATH.to_string())),
+                search => url("/search".to_string()),
+                feed => url("/feed.xml".to_string()),
+            },
+            section => section(path.split('?').next().unwrap_or(path)),
+            canonical => url(format!("{base}{path}")),
+            theme_name => self.theme.name(),
+            year => year,
+            options => Value::from(Serde(self.theme.resolve_options(&self.options))),
+        }
     }
 
     /// Render `template` with this request's theme (see [`render`]).

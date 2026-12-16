@@ -91,22 +91,28 @@ pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
     })
 }
 
+/// The PDF while its file is on disk, whatever the page's status; `None`
+/// otherwise (a missing file is logged). The page and its signed preview
+/// show it; [`published_pdf`] is the one to serve.
+pub async fn stored_pdf(parts: &AboutParts<'_>) -> Result<Option<Pdf>, ServiceError> {
+    let row = repo::about::get(&parts.db.read).await?;
+    let pdf = from_row(&parts.pages_dir, &row).await;
+    if let Some(pdf) = pdf.as_ref().filter(|pdf| pdf.missing) {
+        tracing::warn!(sha256 = %pdf.sha256, "the About page PDF is missing on disk");
+    }
+    Ok(pdf.filter(|pdf| !pdf.missing))
+}
+
 /// The PDF and its path while the page is published and the file is on
-/// disk; `None` otherwise (a missing file is logged).
+/// disk; `None` otherwise.
 pub async fn published_pdf(parts: &AboutParts<'_>) -> Result<Option<(Pdf, PathBuf)>, ServiceError> {
     if !repo::about::is_published(&parts.db.read).await? {
         return Ok(None);
     }
-    let row = repo::about::get(&parts.db.read).await?;
-    let Some(pdf) = from_row(&parts.pages_dir, &row).await else {
-        return Ok(None);
-    };
-    if pdf.missing {
-        tracing::warn!(sha256 = %pdf.sha256, "the About page PDF is missing on disk");
-        return Ok(None);
-    }
-    let path = pdf_path(&parts.pages_dir, &pdf.sha256);
-    Ok(Some((pdf, path)))
+    Ok(stored_pdf(parts).await?.map(|pdf| {
+        let path = pdf_path(&parts.pages_dir, &pdf.sha256);
+        (pdf, path)
+    }))
 }
 
 /// A file name for the PDF: no path, no control characters, at most
