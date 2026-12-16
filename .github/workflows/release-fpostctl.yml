@@ -86,11 +86,13 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum fpostctl-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+      # The section ends at the next version or at the link list that closes the file.
       - name: Notes from the crate's changelog
         run: |
           version="${GITHUB_REF_NAME#fpostctl-v}"
           awk -v v="$version" '
             /^## \[/ { if (on) exit; on = index($0, "[" v "]") }
+            on && /^\[[^]]+\]: / { exit }
             on' crates/fp-ctl/CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "::error::no section [$version] in crates/fp-ctl/CHANGELOG.md"; exit 1; }
       - name: Create the release
