@@ -36,6 +36,19 @@ pub struct PostRow {
     pub placement: String,
 }
 
+impl PostRow {
+    /// Whether this is the About page.
+    pub fn is_about(&self) -> bool {
+        self.placement == "about"
+    }
+
+    /// Whether only administrators may see it: the About page or a
+    /// replaced one.
+    pub fn for_admins_only(&self) -> bool {
+        matches!(self.placement.as_str(), "about" | "about_old")
+    }
+}
+
 pub(super) const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
                        current_revision_id, deleted_at, created_at, updated_at, display_mode, \
                        current_html_version_id, cover_media_id, placement";

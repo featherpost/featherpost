@@ -17,8 +17,12 @@ pub(super) const EDIT: (Perm, Perm) = (Perm::PostEditOwn, Perm::PostEditAny);
 pub(super) const PUBLISH: (Perm, Perm) = (Perm::PostPublishOwn, Perm::PostPublishAny);
 
 /// `NotFound` unless `actor` may see `post`: their own, or anybody's for a
-/// role that edits anybody's posts.
+/// role that edits anybody's posts. The About page and its replaced
+/// versions are for those who manage the blog only.
 pub(crate) fn check_visible(actor: &User, post: &Post) -> Result<(), ServiceError> {
+    if post.for_admins_only() {
+        access::require(actor, Perm::BlogManage)?;
+    }
     access::require_post(actor, post.author_id, Perm::PostEditOwn, Perm::PostEditAny)
 }
 

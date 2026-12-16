@@ -317,6 +317,9 @@ pub async fn set_cover(
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, EDIT).await?;
+    if post.is_about() && cover.is_some() {
+        return Err(ServiceError::Conflict("about_page"));
+    }
     check_cover(&mut tx, cover).await?;
     write_cover(&mut tx, actor, &post, cover).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
