@@ -1,12 +1,12 @@
-# Rust checks for every pull request that can change the server, and for
-# every push to main: a squash merge is tested against the main of its
-# PR's last run, so main itself is checked once more after it moves. The
-# weekly run keeps the build cache warm (PRs restore from main's cache)
-# and picks up new RustSec advisories.
+# Rust checks for every pull request that can change the server. A merge to
+# main is not checked again: the PR's run tested the code merged with main,
+# and a release tag runs every check on its commit. The weekly run checks
+# main, keeps the build cache warm (PRs restore from main's cache) and picks
+# up new RustSec advisories; start one by hand after merging PRs that touch
+# the same code.
 name: CI
 
-# Everything except docs and the editor sources (a later line wins). Keep
-# the two lists the same.
+# Everything except docs and the editor sources (a later line wins).
 on:
   pull_request:
     paths:
@@ -22,25 +22,10 @@ on:
       - "!.github/workflows/web.yml"
       - "!.github/workflows/docker.yml"
       - "!.github/workflows/release-image.yml"
-  push:
-    branches: [main]
-    paths:
-      - "**"
-      - "!docs/**"
-      - "!**/*.md"
-      - "crates/fp-theme-kit/starter/**"
-      - "!LICENSE-*"
-      - "!web/**"
-      - "web/schema.json"
-      - "web/src/editor.css"
-      - "!.github/dependabot.yml"
-      - "!.github/workflows/web.yml"
-      - "!.github/workflows/docker.yml"
-      - "!.github/workflows/release-image.yml"
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
-  # release-image.yml runs every check on the tagged commit first.
+  # The release workflows run every check on the tagged commit first.
   workflow_call:
 
 permissions:
@@ -48,7 +33,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # A newer push to a PR replaces its run; every main commit is checked.
+  # A newer push to a PR replaces its run; other runs finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
