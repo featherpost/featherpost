@@ -15,7 +15,9 @@ use crate::services::search::fold_d;
 use crate::services::slugs::valid_slug;
 use crate::services::users::User;
 
-use super::checks::{EDIT, audit, check, check_visible, editable_post, editable_text_post};
+use super::checks::{
+    EDIT, audit, check, check_visible, editable_post, editable_text_post, refuse_about,
+};
 use super::fields::{
     Meta, check_cover, check_meta, fonts_json, new_revision, outline_json, render, save_in,
     valid_title, write_cover, write_meta,
@@ -317,8 +319,8 @@ pub async fn set_cover(
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, EDIT).await?;
-    if post.is_about() && cover.is_some() {
-        return Err(ServiceError::Conflict("about_page"));
+    if cover.is_some() {
+        refuse_about(&post)?;
     }
     check_cover(&mut tx, cover).await?;
     write_cover(&mut tx, actor, &post, cover).await?;

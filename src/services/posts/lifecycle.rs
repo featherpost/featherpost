@@ -16,7 +16,7 @@ use crate::services::notifications::{self, Channels, Severity};
 use crate::services::users::User;
 
 use super::Post;
-use super::checks::{PUBLISH, audit, check, editable_post};
+use super::checks::{PUBLISH, audit, check, editable_post, refuse_about};
 use super::fields::derive_slug;
 
 /// Publish now. Needs a title; derives a slug if there is none.
@@ -256,14 +256,6 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
     }
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(due)
-}
-
-/// The About page cannot be scheduled or trashed: `Conflict("about_page")`.
-fn refuse_about(post: &Post) -> Result<(), ServiceError> {
-    if post.is_about() {
-        return Err(ServiceError::Conflict("about_page"));
-    }
-    Ok(())
 }
 
 /// Before publishing or scheduling: a title is required, and a post without

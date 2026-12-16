@@ -94,41 +94,99 @@ async fn editor_and_author_walk_every_post_route() {
     let app = app_with(&[]).await;
     let editor = signed_in_as(&app, "editor").await;
     let author = signed_in_as(&app, "author").await;
+    let author_id = user(&app, "author@example.com").await.id;
+    let admin_id = admin(&app).await.id;
     // Only one page is the About page at a time: walk each kind as the
-    // page, then as the replaced page.
+    // page, then as the replaced page, owned by the administrator and by
+    // an author (an administrator later demoted).
     let mut wrong = Vec::new();
     for kind in ["text", "html"] {
         let id = about_post(&app, kind, false).await;
-        walk(&app, id, &editor, &author, &mut wrong).await;
-        make_old(&app, id).await;
-        walk(&app, id, &editor, &author, &mut wrong).await;
+        for owner in [admin_id, author_id] {
+            sqlx::query("UPDATE posts SET author_id = ?, deleted_at = NULL WHERE id = ?")
+                .bind(owner)
+                .bind(id)
+                .execute(&app.db.write)
+                .await
+                .unwrap();
+            repo::about::set_placement(&app.db.write, id, "about")
+                .await
+                .unwrap();
+            walk(&app, id, &editor, &author, &mut wrong).await;
+            make_old(&app, id).await;
+            walk(&app, id, &editor, &author, &mut wrong).await;
+        }
         repo::posts::delete(&app.db.write, id).await.unwrap();
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Every post route the routers register: `(method, route, body)`. The
+/// list must equal them, so a new route fails `the_walk_covers_every_post_route`.
+const POST_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/admin/posts/{id}/edit", ""),
+    (
+        "POST",
+        "/admin/posts/{id}",
+        "title=Edited&content_json=%7B%22type%22%3A%22doc%22%2C%22content%22%3A%5B%5D%7D&action=save",
+    ),
+    ("POST", "/admin/posts/{id}/cover", "media_id="),
+    ("GET", "/admin/posts/{id}/revisions", ""),
+    (
+        "POST",
+        "/admin/posts/{id}/revisions/{revision_id}/restore",
+        "",
+    ),
+    ("POST", "/admin/posts/{id}/preview", ""),
+    ("POST", "/admin/posts/{id}/trash", ""),
+    ("POST", "/admin/posts/{id}/restore", ""),
+    ("GET", "/admin/posts/{id}/purge", ""),
+    ("POST", "/admin/posts/{id}/purge", ""),
+    ("GET", "/admin/posts/{id}/html", ""),
+    (
+        "POST",
+        "/admin/posts/{id}/html",
+        "title=Map&slug=map&summary=&tags=&display_mode=embedded&action=save",
+    ),
+    ("POST", "/admin/posts/{id}/html/versions", ""),
+    (
+        "POST",
+        "/admin/posts/{id}/html/versions/{version}/current",
+        "",
+    ),
+    (
+        "POST",
+        "/api/v1/posts/{id}/autosave",
+        r#"{"title":"Auto","content_json":{"type":"doc","content":[]}}"#,
+    ),
+];
+
+#[test]
+fn the_walk_covers_every_post_route() {
+    let listed: std::collections::BTreeSet<(String, String)> = POST_ROUTES
+        .iter()
+        .map(|(m, r, _)| (m.to_string(), r.to_string()))
+        .collect();
+    let registered: std::collections::BTreeSet<(String, String)> =
+        common::routes::registered_routes()
+            .into_iter()
+            .filter(|(_, r)| {
+                r.starts_with("/admin/posts/{id}") || r.starts_with("/api/v1/posts/{id}")
+            })
+            .collect();
+    assert_eq!(listed, registered);
+}
+
 /// Every route of post `id`, as an editor and as an author: all `404`.
 async fn walk(app: &TestApp, id: i64, editor: &str, author: &str, wrong: &mut Vec<String>) {
-    let routes: Vec<(&str, String, &str)> = [id]
+    let routes: Vec<(&str, String, &str)> = POST_ROUTES
         .iter()
-        .flat_map(|id| {
-            vec![
-                ("GET", format!("/admin/posts/{id}/edit"), ""),
-                ("POST", format!("/admin/posts/{id}"), "title=Edited&content_json=%7B%22type%22%3A%22doc%22%2C%22content%22%3A%5B%5D%7D&action=save"),
-                ("POST", format!("/admin/posts/{id}/cover"), "media_id="),
-                ("GET", format!("/admin/posts/{id}/revisions"), ""),
-                ("POST", format!("/admin/posts/{id}/revisions/1/restore"), ""),
-                ("POST", format!("/admin/posts/{id}/preview"), ""),
-                ("POST", format!("/admin/posts/{id}/trash"), ""),
-                ("POST", format!("/admin/posts/{id}/restore"), ""),
-                ("GET", format!("/admin/posts/{id}/purge"), ""),
-                ("POST", format!("/admin/posts/{id}/purge"), ""),
-                ("GET", format!("/admin/posts/{id}/html"), ""),
-                ("POST", format!("/admin/posts/{id}/html"), "title=Map&slug=map&summary=&tags=&display_mode=embedded&action=save"),
-                ("POST", format!("/admin/posts/{id}/html/versions"), ""),
-                ("POST", format!("/admin/posts/{id}/html/versions/1/current"), ""),
-                ("POST", format!("/api/v1/posts/{id}/autosave"), r#"{"title":"Auto","content_json":{"type":"doc","content":[]}}"#),
-            ]
+        .map(|(method, route, body)| {
+            let path = route
+                .replace("{id}", &id.to_string())
+                .replace("{revision_id}", "1")
+                .replace("{version}", "1");
+            (*method, path, *body)
         })
         .collect();
     for (who, cookie) in [("editor", editor), ("author", author)] {
@@ -217,6 +275,30 @@ async fn schedule_trash_cover_tags_fullscreen_refused() {
     .unwrap();
     let tags = repo::tags::for_post(&app.db.read, id).await.unwrap();
     assert!(tags.is_empty());
+    let image = {
+        let mut conn = app.db.write.acquire().await.unwrap();
+        repo::media::insert_or_get(
+            &mut conn,
+            &repo::media::NewMedia {
+                sha256: "abc",
+                path: "ab/abc.png",
+                mime: "image/png",
+                size_bytes: 10,
+                width: 1,
+                height: 1,
+                original_name: "a.png",
+                uploaded_by: Some(admin.id),
+                clean: true,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let with_cover = Draft {
+        cover_media_id: Some(image),
+        ..draft("About me", None, &["one", "two"])
+    };
+    posts::save(&app.db, &admin, id, &with_cover).await.unwrap();
     let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
     assert_eq!((post.deleted_at, post.cover_media_id), (None, None));
 

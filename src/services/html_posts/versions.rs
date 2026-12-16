@@ -238,8 +238,8 @@ pub async fn set_display_mode(
 ) -> Result<(), ServiceError> {
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_html_post(&mut tx, actor, post_id).await?;
-    if post.is_about() && mode == DisplayMode::Fullscreen {
-        return Err(ServiceError::Conflict("about_page"));
+    if mode == DisplayMode::Fullscreen {
+        posts::refuse_about(&post)?;
     }
     if post.display_mode == mode.as_str() {
         return Ok(());

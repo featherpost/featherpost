@@ -1,6 +1,8 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)] // each test binary uses a different subset
 
+pub mod routes;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 

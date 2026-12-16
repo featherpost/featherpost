@@ -26,6 +26,15 @@ pub(crate) fn check_visible(actor: &User, post: &Post) -> Result<(), ServiceErro
     access::require_post(actor, post.author_id, Perm::PostEditOwn, Perm::PostEditAny)
 }
 
+/// `Conflict("about_page")` for the About page: it cannot be scheduled,
+/// trashed, tagged, given a cover or shown full screen.
+pub(crate) fn refuse_about(post: &Post) -> Result<(), ServiceError> {
+    if post.is_about() {
+        return Err(ServiceError::Conflict("about_page"));
+    }
+    Ok(())
+}
+
 /// `actor` may see `post` and act on it: `own` when it is theirs, else
 /// `any`. Every refusal is `NotFound`.
 pub(crate) fn check(actor: &User, post: &Post, own: Perm, any: Perm) -> Result<(), ServiceError> {

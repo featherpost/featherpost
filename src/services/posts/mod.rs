@@ -14,7 +14,7 @@ pub use crate::repo::posts::TagRef;
 pub use crate::repo::revisions::{RevisionRow as Revision, RevisionSummary};
 pub use crate::repo::tags::Tag;
 
-pub(crate) use checks::{audit, check, check_visible};
+pub(crate) use checks::{audit, check, check_visible, refuse_about};
 pub use edit::{
     Draft, Editable, autosave, create, create_with, get, get_for_edit, restore_revision, revision,
     revisions, save, set_cover,
