@@ -18,14 +18,16 @@ use super::edit::Draft;
 use super::{MAX_SUMMARY_CHARS, MAX_TAG_CHARS, MAX_TAGS, MAX_TITLE_CHARS, Post};
 
 /// The shared body of `save` and `restore_revision`; `tags: None` keeps the
-/// post's tags.
+/// post's tags. `import_source` names the upload the content came from, if
+/// any. Returns the new revision's ID.
 pub(super) async fn save_in(
     tx: &mut SqliteConnection,
     actor: &User,
     post: &Post,
     draft: &Draft<'_>,
     tags: Option<&[&str]>,
-) -> Result<(), ServiceError> {
+    import_source: Option<&str>,
+) -> Result<i64, ServiceError> {
     let meta = check_meta(
         tx,
         post,
@@ -48,7 +50,7 @@ pub(super) async fn save_in(
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
 
-    let revision = repo::revisions::insert(
+    let revision = repo::revisions::insert_with_source(
         &mut *tx,
         &new_revision(
             post.id,
@@ -59,6 +61,7 @@ pub(super) async fn save_in(
             &outline,
             actor,
         ),
+        import_source,
     )
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
@@ -74,7 +77,7 @@ pub(super) async fn save_in(
         &fold_d(&rendered.text),
     )
     .await?;
-    Ok(())
+    Ok(revision)
 }
 
 /// A cover must be an image of the library.

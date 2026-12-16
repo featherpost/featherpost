@@ -248,7 +248,7 @@ impl AppState {
             tmp_dir: self.cfg.tmp_dir(),
             media_dir: self.cfg.media_dir(),
             pages_dir: self.cfg.pages_dir(),
-            pages: self.pages.as_ref(),
+            pages: self.pages.clone(),
             site_tz,
         }
     }

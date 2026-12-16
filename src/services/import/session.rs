@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use super::{Created, Kind, Report, SESSION_TTL};
-use crate::services::ServiceError;
-use crate::services::staging;
+use super::{Created, Kind, Report, SESSION_TTL, Target};
+use crate::security::permissions::Perm;
+use crate::services::users::User;
+use crate::services::{ServiceError, access, staging};
 
 pub(super) const META: &str = "meta.json";
 pub(super) const REPORT: &str = "report.json";
@@ -44,6 +45,8 @@ pub(super) struct Meta {
     /// RFC 3339 (UTC).
     pub created_at: String,
     pub state: State,
+    #[serde(default)]
+    pub target: Target,
     #[serde(default)]
     pub name: String,
     #[serde(default)]
@@ -86,6 +89,7 @@ impl Meta {
             owner,
             created_at: now.to_string(),
             state: State::Uploading,
+            target: Target::Post,
             name: String::new(),
             size: 0,
             sha256: String::new(),
@@ -162,11 +166,33 @@ pub(super) fn read_report(dir: &Path) -> anyhow::Result<Report> {
     serde_json::from_slice(&text).with_context(|| format!("cannot parse {}", path.display()))
 }
 
-/// The session `id` of `owner`, alive at `now`: `NotFound` for a malformed
-/// or unknown id, another user's session, or an expired one (removed).
+/// Who asks for a session.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Caller {
+    id: i64,
+    manages_blog: bool,
+}
+
+impl Caller {
+    pub(super) fn of(actor: &User) -> Self {
+        Self {
+            id: actor.id,
+            manages_blog: access::can(actor, Perm::BlogManage),
+        }
+    }
+
+    /// Whether the session is the caller's and they may (still) use it: one
+    /// for the About page is only for those who manage the blog.
+    pub(super) fn may_open(self, meta: &Meta) -> bool {
+        meta.owner == self.id && (meta.target == Target::Post || self.manages_blog)
+    }
+}
+
+/// The session `id` of `caller`, alive at `now`: `NotFound` for a malformed
+/// or unknown id, a session they may not open, or an expired one (removed).
 pub(super) fn load(
     tmp_dir: &Path,
-    owner: i64,
+    caller: Caller,
     id: &str,
     now: jiff::Timestamp,
 ) -> Result<(PathBuf, Meta), ServiceError> {
@@ -177,7 +203,7 @@ pub(super) fn load(
     let Ok(meta) = read_meta(&dir) else {
         return Err(ServiceError::NotFound);
     };
-    if meta.owner != owner {
+    if !caller.may_open(&meta) {
         return Err(ServiceError::NotFound);
     }
     if meta.expired(now) {

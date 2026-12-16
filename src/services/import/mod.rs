@@ -1,4 +1,5 @@
-//! Importing a Markdown or HTML upload as a draft, in three steps: the
+//! Importing a Markdown or HTML upload as a draft, or as the content of
+//! the About page ([`Target`]), in three steps: the
 //! upload is kept in a session folder (`DATA_DIR/tmp/import-<id>/`) and
 //! analysed into a report; the admin may change the entry file or add
 //! missing images; confirm creates the draft (a text post with its images
@@ -19,6 +20,7 @@ pub mod html_refs;
 
 mod analyse;
 mod confirm;
+mod content;
 mod entry;
 mod images;
 mod lifecycle;
@@ -30,6 +32,7 @@ mod testing;
 mod upload;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::db::Db;
 use crate::services::html_posts::HtmlParts;
@@ -38,8 +41,8 @@ use crate::services::{ClearPages, ServiceError};
 pub use confirm::confirm;
 pub use lifecycle::{cancel, open_sessions, sweep};
 pub use report::{
-    Counts, Created, FrontMatterReport, HtmlReport, ImageRow, Kind, Outcome, Report, ReportState,
-    SessionSummary, Truncated,
+    AboutChange, Counts, Created, FrontMatterReport, HtmlReport, ImageRow, Kind, Outcome, Report,
+    ReportState, SessionSummary, Target, Truncated,
 };
 pub use review::{add_files, added_upload_path, report, set_entry};
 pub use upload::{SessionDir, UploadFile, new_session, start};
@@ -113,7 +116,8 @@ pub struct ImportParts<'a> {
     pub media_dir: PathBuf,
     /// `DATA_DIR/pages`.
     pub pages_dir: PathBuf,
-    pub pages: &'a dyn ClearPages,
+    /// Owned, so a confirm can clear the cache from its own task.
+    pub pages: Arc<dyn ClearPages>,
     /// The site's time zone, for front matter dates without an offset.
     pub site_tz: jiff::tz::TimeZone,
 }
@@ -124,7 +128,7 @@ impl ImportParts<'_> {
         HtmlParts {
             db: self.db,
             pages_dir: self.pages_dir.clone(),
-            pages: self.pages,
+            pages: self.pages.as_ref(),
         }
     }
 }

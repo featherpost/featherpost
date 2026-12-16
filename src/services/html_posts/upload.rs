@@ -25,21 +25,21 @@ use super::text::{excerpt, word_count};
 use super::{EXCERPT_CHARS, HtmlParts, internal, post_dir, version_dir};
 
 /// A bundle written to a temporary folder in `pages/`, ready to be moved.
-struct Staged {
-    tmp: PathBuf,
+pub(super) struct Staged {
+    pub(super) tmp: PathBuf,
     entry: String,
     size_bytes: u64,
     file_count: u64,
-    sha256: String,
+    pub(super) sha256: String,
     skipped: Vec<String>,
-    title: Option<String>,
-    text: String,
+    pub(super) title: Option<String>,
+    pub(super) text: String,
     word_count: i64,
     excerpt: String,
 }
 
 /// Where an upload's bytes are.
-enum Source {
+pub(super) enum Source {
     /// In memory (tests and callers holding the bytes).
     Bytes(Bytes),
     /// In a file (an upload streamed to disk, or an import session's).
@@ -52,7 +52,7 @@ enum Source {
 /// `permit` (the heavy upload slot) moves into the blocking work and comes
 /// back with its result: when the caller's future is dropped mid-way (the
 /// client went away), the slot stays taken until the unpacking ends.
-async fn stage(
+pub(super) async fn stage(
     pages_dir: &Path,
     upload_name: &str,
     source: Source,
@@ -129,16 +129,24 @@ fn file_sha256(path: &Path) -> anyhow::Result<String> {
     Ok(hex(&hasher.finalize()))
 }
 
+/// A version recorded by [`add_staged`].
+pub(super) struct AddedVersion {
+    /// `html_page_versions.id`.
+    pub(super) id: i64,
+    pub(super) version: i64,
+    /// The folder its files were moved to.
+    pub(super) dir: PathBuf,
+}
+
 /// Record the staged files as the next version of `post` and make it
 /// current, moving the files into place, inside `tx` (not committed).
-/// Returns the version number and the folder it was moved to.
-async fn add_staged(
+pub(super) async fn add_staged(
     tx: &mut SqliteConnection,
     pages_dir: &Path,
     actor: &User,
     post_id: i64,
     staged: &Staged,
-) -> Result<(i64, PathBuf), ServiceError> {
+) -> Result<AddedVersion, ServiceError> {
     let version = repo::html_posts::next_version(&mut *tx, post_id).await?;
     let skipped = serde_json::to_string(&staged.skipped).map_err(anyhow::Error::from)?;
     let version_id = repo::html_posts::insert(
@@ -165,7 +173,11 @@ async fn add_staged(
     tokio::task::spawn_blocking(move || staging::move_into_place(&tmp, &to))
         .await
         .map_err(internal)??;
-    Ok((version, target))
+    Ok(AddedVersion {
+        id: version_id,
+        version,
+        dir: target,
+    })
 }
 
 /// Commit `tx`; on failure the files moved to `written` are removed.
@@ -199,7 +211,7 @@ pub(super) async fn index(
 
 /// The default title of an upload without a `<title>`: its file name
 /// without the extension, at most 200 characters.
-fn title_from_name(upload_name: &str) -> String {
+pub(super) fn title_from_name(upload_name: &str) -> String {
     let name = base_name(upload_name);
     let stem = match name.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
@@ -297,7 +309,8 @@ async fn create_staged(
     repo::posts::set_meta(&mut *tx, id, &title, "", slug.as_deref()).await?;
     let post = editable_html_post(&mut tx, actor, id).await?;
     index(&mut tx, &post, &staged.text).await?;
-    let (version, _) = add_staged(&mut tx, &parts.pages_dir, actor, id, staged).await?;
+    let AddedVersion { version, .. } =
+        add_staged(&mut tx, &parts.pages_dir, actor, id, staged).await?;
     // From here a failure leaves no post, so its whole folder goes.
     let dir = post_dir(&parts.pages_dir, id);
     let mut detail = json!({ "kind": "html", "version": version, "sha256": staged.sha256 });
@@ -375,7 +388,11 @@ async fn add_version_staged(
     access::require(actor, Perm::HtmlPostUpload)?;
     let post = editable_html_post(&mut tx, actor, post_id).await?;
     index(&mut tx, &post, &staged.text).await?;
-    let (version, target) = add_staged(&mut tx, &parts.pages_dir, actor, post_id, staged).await?;
+    let AddedVersion {
+        version,
+        dir: target,
+        ..
+    } = add_staged(&mut tx, &parts.pages_dir, actor, post_id, staged).await?;
     let audit = posts::audit(
         &mut tx,
         Some(actor.id),

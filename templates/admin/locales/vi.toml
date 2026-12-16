@@ -717,6 +717,18 @@
 "import.notice_imported" = "Đã nhập: lưu {stored} ảnh."
 "import.notice_imported_missing" = "Đã nhập: lưu {stored} ảnh, thiếu {missing} ảnh. Hãy tìm các khung \"thiếu ảnh\"."
 "import.notice_imported_html" = "Đã nhập thành bài HTML. Hãy xem lại trang rồi đăng khi sẵn sàng."
+"about.page" = "Trang Giới thiệu"
+"import.about_title" = "Nội dung trang Giới thiệu"
+"import.step_about" = "3. Dùng cho trang"
+"import.about_accepts_not" = "Không nhận PDF, Word, video. File khác bị bỏ qua và liệt kê ở bước 2."
+"import.about_page_title" = "Tiêu đề trang"
+"import.about_skip_missing" = "Nếu bỏ qua, chỗ ảnh trên trang hiện khung \"thiếu ảnh\"."
+"import.about_warnings_title" = "Kiểm tra trước khi xác nhận"
+"import.about_one_file" = "Không dùng: trang được tạo từ một file."
+"import.about_live" = "Trang đang được đăng: nội dung mới hiện trên blog ngay khi bạn xác nhận."
+"import.about_replaces_markdown" = "Trang hiện tại là Markdown, bản tải lên là HTML. Trang hiện tại được chuyển vào thùng rác dưới dạng bản nháp; quản trị viên có thể khôi phục nó thành bài viết thường."
+"import.about_replaces_html" = "Trang hiện tại là HTML, bản tải lên là Markdown. Trang hiện tại được chuyển vào thùng rác dưới dạng bản nháp; quản trị viên có thể khôi phục nó thành bài viết thường."
+"import.about_use" = "Dùng cho trang Giới thiệu"
 
 # Themes
 "themes.upload" = "Tải theme .zip lên"

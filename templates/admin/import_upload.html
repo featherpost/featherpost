@@ -7,10 +7,15 @@
 {% block content %}
 <div class="page-head import-head">
 <div class="html-head-text">
+{%- if about %}
+<a class="back-link" href="{{ about_url }}">{{ icon("back") }}{{ t("about.page") }}</a>
+<h1>{{ t("import.about_title") }}</h1>
+{%- else %}
 <a class="back-link" href="/admin/posts">{{ icon("back") }}{{ t("nav.posts") }}</a>
 <h1>{{ t("import.title") }}</h1>
+{%- endif %}
 </div>
-{{ stepper(1) }}
+{{ stepper(1, "about" if about else "create") }}
 </div>
 {%- if notice %}
 <p class="notice" role="status">{{ t(notice) }}</p>
@@ -20,7 +25,7 @@
 {#- import.js reads the limits and messages from the data attributes, zips
     folders and several files, and sends the upload with progress. Without
     JavaScript the plain form below sends one file. #}
-<form class="card import-drop" id="import-form" method="post" action="/admin/import" enctype="multipart/form-data"
+<form class="card import-drop" id="import-form" method="post" action="/admin/import{% if about %}?target=about{% endif %}" enctype="multipart/form-data"
   data-import="upload"
   data-alerts="import-alerts"
   data-queue="import-queue"
@@ -37,6 +42,9 @@
   data-msg-empty="{{ t('import.precheck_empty') }}"
   data-msg-failed="{{ t('import.upload_failed') }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+{%- if about %}
+<input type="hidden" name="target" value="about">
+{%- endif %}
 <div class="import-drop-desktop">
 <span class="import-drop-icon">{{ icon("folder-upload", 44) }}</span>
 <h2>{{ t("import.drop") }}</h2>
@@ -117,7 +125,7 @@
 <h2 id="import-accepts-heading">{{ t("html.accepts_title") }}</h2>
 <p>{{ t("import.accepts_markdown") }}</p>
 <p>{{ t("import.accepts_html") }}</p>
-<p class="muted">{{ t("import.accepts_not") }}</p>
+<p class="muted">{{ t("import.about_accepts_not" if about else "import.accepts_not") }}</p>
 </section>
 <section class="card import-limits" aria-labelledby="import-limits-heading">
 <h2 id="import-limits-heading">{{ t("import.limits_title") }}</h2>

@@ -44,7 +44,7 @@ pub(super) fn parts_of<'a>(db: &'a Db, root: &Path) -> ImportParts<'a> {
         tmp_dir: root.join("tmp"),
         media_dir: root.join("media"),
         pages_dir: root.join("pages"),
-        pages: &NoPages,
+        pages: std::sync::Arc::new(NoPages),
         site_tz: jiff::tz::TimeZone::UTC,
     }
 }

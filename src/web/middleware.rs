@@ -233,7 +233,8 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
             | "/admin/backup/run"
             | "/admin/export"
             // Imports start, add files, set the entry and cancel without a
-            // post; the confirm (a draft) is not listed, to stay safe.
+            // post; the confirm (a draft, or the About page, which may
+            // be live) is not listed.
             | "/admin/import"
             // A new image is not on any page until a post uses it.
             | "/admin/media"

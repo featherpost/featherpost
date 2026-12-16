@@ -717,6 +717,18 @@
 "import.notice_imported" = "Imported: {stored} images stored."
 "import.notice_imported_missing" = "Imported: {stored} images stored, {missing} missing. Look for the \"missing image\" boxes."
 "import.notice_imported_html" = "Imported as an HTML post. Check the page, then publish it when it is ready."
+"about.page" = "About page"
+"import.about_title" = "Content of the About page"
+"import.step_about" = "3. Use for the page"
+"import.about_accepts_not" = "No PDF, Word or video. Other files are skipped and listed in step 2."
+"import.about_page_title" = "Page title"
+"import.about_skip_missing" = "If you skip, the page shows a \"missing image\" box there."
+"import.about_warnings_title" = "Check before you confirm"
+"import.about_one_file" = "Not used: the page is made from one file."
+"import.about_live" = "The page is published: the new content goes live as soon as you confirm."
+"import.about_replaces_markdown" = "The current page is Markdown and the upload is HTML. The current page moves to the trash as a draft; administrators can restore it from there as an ordinary post."
+"import.about_replaces_html" = "The current page is HTML and the upload is Markdown. The current page moves to the trash as a draft; administrators can restore it from there as an ordinary post."
+"import.about_use" = "Use for the About page"
 
 # Themes
 "themes.upload" = "Upload theme .zip"

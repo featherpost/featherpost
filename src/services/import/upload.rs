@@ -17,7 +17,7 @@ use super::entry::{base_name, extension, is_html};
 use super::session::{FILES, Meta, State};
 use super::{
     ACCEPTED_EXTENSIONS, IMPORT_UPLOAD_MAX, ImportParts, Kind, MAX_OPEN_SESSIONS, MD_FILE_MAX,
-    SKIPPED_FIELD_MAX_BYTES, SKIPPED_FIELD_MAX_LINES, analyse, blocking, internal, session,
+    SKIPPED_FIELD_MAX_BYTES, SKIPPED_FIELD_MAX_LINES, Target, analyse, blocking, internal, session,
 };
 use super::{entry, refused};
 
@@ -160,7 +160,8 @@ fn new_session_blocking(
 /// slot, held by the blocking work. For an `actor` who may not import HTML
 /// a single HTML file, or a zip with no Markdown file, is refused
 /// (`import.html_not_allowed`), and a zip's entry is chosen among its
-/// Markdown files.
+/// Markdown files. An upload for the About page (`target`) by anyone who
+/// does not manage the blog is `NotFound`.
 pub async fn start(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -168,7 +169,12 @@ pub async fn start(
     session: SessionDir,
     upload: UploadFile,
     client_skipped: Vec<String>,
+    target: Target,
 ) -> Result<String, ServiceError> {
+    if target == Target::About && !access::can(actor, Perm::BlogManage) {
+        session.discard().await;
+        return Err(ServiceError::NotFound);
+    }
     let SessionDir { id, dir } = session;
     let (owner, tz, now) = (actor.id, parts.site_tz.clone(), jiff::Timestamp::now());
     let html_allowed = access::can(actor, Perm::ImportHtml);
@@ -176,7 +182,8 @@ pub async fn start(
     let (result, _permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
         let started = start_blocking(&work_dir, owner, html_allowed, &upload, client_skipped);
-        let result = started.and_then(|meta| {
+        let result = started.and_then(|mut meta| {
+            meta.target = target;
             let analysis = analyse::analyse(&work_dir, &meta, &tz, now)?;
             Ok((meta, analysis))
         });

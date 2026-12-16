@@ -87,7 +87,7 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
         .await?
         .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
     // Dropping `tx` on an error rolls the insert back.
-    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(id)
 }
@@ -180,7 +180,7 @@ pub(crate) async fn create_imported(
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_text_post(&mut tx, actor, id).await?;
-    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
@@ -305,7 +305,7 @@ pub async fn restore_revision(
         tags: &[],
         cover_media_id: post.cover_media_id,
     };
-    save_in(&mut tx, actor, &post, &draft, None).await?;
+    save_in(&mut tx, actor, &post, &draft, None, None).await?;
     audit(
         &mut tx,
         Some(actor.id),

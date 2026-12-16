@@ -1,6 +1,7 @@
 //! Rich-text posts: drafts, revisions, tags, the life cycle and queries
 //! (docs/uml/states.md §1).
 
+pub(crate) mod about;
 mod checks;
 mod edit;
 mod fields;

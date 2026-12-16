@@ -213,6 +213,8 @@ import {
     var data = new FormData();
     // The token first: the server reads nothing of the file without it.
     data.append("_csrf", form.elements._csrf.value);
+    // What the upload is for, also before the file.
+    if (form.elements.target) data.append("target", form.elements.target.value);
     if (skipped.length > 0) data.append("skipped", skippedField(skipped));
     data.append("file", blob, name);
     var xhr = new XMLHttpRequest();

@@ -1,8 +1,10 @@
 //! Import of Markdown and HTML uploads, under Posts: step 1 uploads a file
 //! (the browser zips folders and several files first), step 2 shows the
 //! report (entry file, image references, added images), step 3 creates the
-//! draft and opens it. The work is done by `services::import`; uploads are
-//! streamed to the session folder, never held in memory.
+//! draft and opens it, or makes the upload the content of the About page
+//! (`target=about`) and returns there. The work is done by
+//! `services::import`; uploads are streamed to the session folder, never
+//! held in memory.
 //!
 //! This file holds the routes and the handlers; the pages they answer with
 //! are drawn by `import_pages.rs`.
@@ -15,11 +17,11 @@ use axum::{Extension, Router};
 use serde::Deserialize;
 
 use super::import_pages::{
-    Ctx, not_found, parts, post_url, render_upload, report_url, show_report,
+    ABOUT_URL, Ctx, not_found, parts, post_url, render_upload, report_url, show_report,
 };
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::services::import::{self, Kind, SessionDir, UploadFile};
+use crate::services::import::{self, Kind, SessionDir, Target, UploadFile};
 use crate::services::{ServiceError, staging};
 use crate::web::admin::disk_full_text;
 use crate::web::admin::themes::message;
@@ -59,6 +61,8 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 pub(crate) struct UploadQuery {
     notice: Option<String>,
+    /// `about`: the upload is for the About page.
+    target: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +72,14 @@ pub(crate) struct EntryForm {
 
 #[derive(Deserialize)]
 pub(crate) struct Empty {}
+
+/// What an upload is for, from the `target` of the address or the form.
+fn target_of(value: Option<&str>) -> Target {
+    match value {
+        Some("about") => Target::About,
+        _ => Target::Post,
+    }
+}
 
 /// `GET /admin/import`: step 1.
 async fn upload_page(
@@ -85,14 +97,19 @@ async fn upload_page(
     };
     let notice =
         (query.notice.as_deref() == Some("cancelled")).then_some("import.notice_cancelled");
-    render_upload(&ctx, StatusCode::OK, None, notice, false).await
+    let target = target_of(query.target.as_deref());
+    render_upload(&ctx, StatusCode::OK, target, None, notice, false).await
 }
 
 /// `POST /admin/import`: write the upload into a new session, analyse it,
-/// then show the report. A refusal shows step 1 again with the reason.
+/// then show the report. A refusal shows step 1 again with the reason. The
+/// target comes from the form's field, and also from the address the form
+/// posts to: a body refused before its fields are read has no other sign.
+/// From here on the session keeps it.
 async fn upload(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
+    Query(query): Query<UploadQuery>,
     csrf: CsrfToken,
     headers: HeaderMap,
     mut upload: CsrfUploadToFile<ImportUpload>,
@@ -103,10 +120,11 @@ async fn upload(
         current: &current,
         csrf: &csrf,
     };
+    let mut target = target_of(query.target.as_deref());
     if let Some(percent) = upload.disk_full {
         let error = disk_full_text(ctx.locale(), percent);
         let status = StatusCode::UNPROCESSABLE_ENTITY;
-        return render_upload(&ctx, status, Some(error), None, true).await;
+        return render_upload(&ctx, status, target, Some(error), None, true).await;
     }
     let parts = parts(&state).await?;
     let permit = upload.take_permit().await;
@@ -130,6 +148,10 @@ async fn upload(
             fields,
             extra: (session, permit),
         } => {
+            let field = fields.iter().find(|(name, _)| name == "target");
+            if let Some((_, value)) = field {
+                target = target_of(Some(value.as_str()));
+            }
             let skipped: Vec<String> = fields
                 .iter()
                 .filter(|(name, _)| name == "skipped")
@@ -141,7 +163,7 @@ async fn upload(
                 size: file.size,
                 sha256: file.sha256,
             };
-            match import::start(&parts, user, permit, session, file, skipped).await {
+            match import::start(&parts, user, permit, session, file, skipped, target).await {
                 Ok(id) => return Ok(Redirect::to(&report_url(&id)).into_response()),
                 Err(err) => refusal(&ctx, err)?,
             }
@@ -168,6 +190,7 @@ async fn upload(
     render_upload(
         &ctx,
         StatusCode::UNPROCESSABLE_ENTITY,
+        target,
         Some(error),
         None,
         false,
@@ -313,7 +336,8 @@ async fn add_files(
     }
 }
 
-/// `POST /admin/import/{id}/confirm`: create the draft and open it.
+/// `POST /admin/import/{id}/confirm`: create the draft and open it, or
+/// return to the About page's section.
 async fn confirm(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -334,6 +358,10 @@ async fn confirm(
         Ok(created) => {
             // A Markdown confirm may have stored images.
             state.media_jobs.notify_one();
+            if created.target == Target::About {
+                let url = format!("{ABOUT_URL}?saved=replaced");
+                return Ok(Redirect::to(&url).into_response());
+            }
             let query = match created.kind {
                 Kind::Markdown => format!(
                     "?saved=imported&stored={}&missing={}",
@@ -390,7 +418,8 @@ async fn cancel(
     };
     let parts = parts(&state).await?;
     match import::cancel(&parts, &current.user, &id).await {
-        Ok(()) => Ok(Redirect::to("/admin/import?notice=cancelled").into_response()),
+        Ok(Target::Post) => Ok(Redirect::to("/admin/import?notice=cancelled").into_response()),
+        Ok(Target::About) => Ok(Redirect::to(ABOUT_URL).into_response()),
         Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(err) => Err(err.into()),
     }
