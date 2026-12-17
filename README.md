@@ -57,11 +57,11 @@ An administrator invites people from **Members** (Thành viên) in the admin: an
 
 The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
 
-### About page and CV
+### About page
 
 In **Blog › About**, an administrator makes one page about the blog's author at `/about`. Upload a Markdown file, an HTML page, a folder or a `.zip`, or write it in the editor; a later upload replaces the content, and an HTML page keeps its own design. The page starts as a draft. Once published it is in the blog's menu, and never in lists, search, tags or the feed.
 
-The page has one button. Add your CV as a PDF (at most 10 MB) and it downloads that file; without one it opens a print version, which readers print or save as PDF. When the page changes after the PDF was uploaded, the admin reminds you to check the PDF. An uploaded theme shows the page and the button too, but the menu item only when it uses `nav.about` ([themes](docs/themes.md#5-context-variables)).
+Add a PDF (at most 10 MB): a CV, a portfolio or anything else readers should be able to keep. The page then has two buttons: one downloads the PDF, labelled with your own text ("Download PDF" if you leave it empty), and "Print page" opens a print version. Without a PDF there is one button, to that print version, which readers print or save as PDF. When the page changes after the PDF was uploaded, the admin reminds you to check the PDF. "Delete page" moves the page to the trash and removes its PDF. An uploaded theme shows the page and its buttons too, but the menu item only when it uses `nav.about` ([themes](docs/themes.md#5-context-variables)).
 
 ## Deploying on a server
 
