@@ -298,15 +298,26 @@ async fn member_post_count() {
     assert_eq!(facts.post_count, 1);
 }
 
+/// Titled "About", the page would take the slug `about` if it were an
+/// ordinary post. Readers find it at `/about` only.
 #[tokio::test]
-async fn unknown_slug_stays_404() {
-    let w = world("text", true).await;
-    for path in [
-        "/posts/about",
-        "/posts/about-page",
-        "/posts/null",
-        "/posts/",
-    ] {
+async fn published_page_has_no_posts_address() {
+    let w = world("text", false).await;
+    let draft = Draft {
+        title: "About",
+        summary: "",
+        slug: Some("about-me"),
+        content_json: &doc("zebra"),
+        tags: &[],
+        cover_media_id: None,
+    };
+    posts::save(&w.app.db, &w.admin, w.about, &draft)
+        .await
+        .unwrap();
+    posts::publish(&w.app.db, &w.admin, w.about).await.unwrap();
+    let (status, _, _) = get(&w.app, "localhost", "/about").await;
+    assert_eq!(status, StatusCode::OK);
+    for path in ["/posts/about", "/posts/about-me"] {
         let (status, _, _) = get(&w.app, "localhost", path).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
     }

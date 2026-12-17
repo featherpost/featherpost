@@ -89,6 +89,7 @@ pub(super) async fn render_upload(
         user: Some(ctx.current),
         csrf: Some(&ctx.csrf.value),
         extra: context! {
+            tab_active => tab(target),
             about => target == Target::About,
             about_url => ABOUT_URL,
             error => error,
@@ -130,6 +131,14 @@ fn nav_item(target: Target) -> &'static str {
     match target {
         Target::Post => "posts",
         Target::About => "blog",
+    }
+}
+
+/// The phone tab for `target`: Blog has no tab of its own, it is under More.
+fn tab(target: Target) -> &'static str {
+    match target {
+        Target::Post => "posts",
+        Target::About => "more",
     }
 }
 
@@ -250,6 +259,7 @@ async fn render_report(
         user: Some(ctx.current),
         csrf: Some(&ctx.csrf.value),
         extra: context! {
+            tab_active => tab(report.target),
             report => Value::from(Serde(report)),
             kind_key => match report.kind {
                 Kind::Markdown => "import.kind_markdown",

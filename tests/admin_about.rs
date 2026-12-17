@@ -641,6 +641,30 @@ async fn revisions_page_belongs_to_blog() {
     assert!(body.contains(&format!(r#"href="/admin/posts/{id}/edit""#)));
 }
 
+/// On phones the section is under More: both steps of an import for the
+/// page highlight that tab, and an ordinary import stays with Posts.
+#[tokio::test]
+async fn import_steps_belong_to_blog() {
+    const BLOG: &str = r#"<a href="/admin/blog" aria-current="page" class="nav-item""#;
+    const MORE: &str = r#"<a href="/admin/more" aria-current="page" class="tab""#;
+    const POSTS: &str = r#"<a href="/admin/posts" aria-current="page" class="tab""#;
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    for (step_one, about) in [
+        ("/admin/import?target=about", true),
+        ("/admin/import", false),
+    ] {
+        let reply =
+            post_multipart(&app, HOST, step_one, &cookie, Some(CSRF), "cv.md", b"# CV").await;
+        for path in [step_one, location(&reply)] {
+            let body = page(&app, &cookie, path).await;
+            assert_eq!(body.contains(BLOG), about, "{path}");
+            assert_eq!(body.contains(MORE), about, "{path}");
+            assert_eq!(body.contains(POSTS), !about, "{path}");
+        }
+    }
+}
+
 /// An uploaded theme may have no menu item for the page: only what every
 /// theme does is stated, and the missing PDF is told for a draft too.
 #[tokio::test]

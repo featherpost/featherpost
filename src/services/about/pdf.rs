@@ -126,7 +126,7 @@ fn clean_name(name: &str) -> String {
         _ => base,
     };
     // Dots and spaces in any mix (". .") must not leave a hidden name.
-    let stem = stem.trim_start_matches(['.', ' ']).trim_start();
+    let stem = stem.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     let stem: String = stem.chars().take(NAME_MAX - 4).collect();
     let stem = stem.trim_end();
     format!("{}.pdf", if stem.is_empty() { "cv" } else { stem })
@@ -372,6 +372,7 @@ mod tests {
         assert_eq!(clean_name("..."), "cv.pdf");
         assert_eq!(clean_name(". ."), "cv.pdf");
         assert_eq!(clean_name(". .x"), "x.pdf");
+        assert_eq!(clean_name(".\u{a0}.\u{3000}x"), "x.pdf");
         assert_eq!(clean_name(&format!(". {}a", " ".repeat(130))), "a.pdf");
         assert_eq!(clean_name(&format!("{}a", " ".repeat(130))), "a.pdf");
         assert_eq!(clean_name(&format!("{}a", ".".repeat(116))), "a.pdf");
