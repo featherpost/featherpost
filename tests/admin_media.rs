@@ -988,7 +988,8 @@ async fn a_hidden_use_is_told_without_saying_what_uses_the_image() {
 
 /// An image used by posts the reader may open and by something they may
 /// not: the list of their posts says it is also used elsewhere, without
-/// naming it, on the details and on the delete page.
+/// naming it, on the details and on the delete page; with only uses they
+/// may open, it says nothing more.
 #[tokio::test]
 async fn a_hidden_use_beside_visible_ones_is_told() {
     let app = app_with(&[]).await;
@@ -996,6 +997,20 @@ async fn a_hidden_use_beside_visible_ones_is_told() {
     let id = upload_one(&app, &editor_cookie, "a.png", &png_image(40, 30, 4)).await;
     let path = media_path(&app, id).await;
     let visible = post_using(&app, "Visible post", &path).await;
+    // Only uses the editor may open: no sentence about other ones.
+    for path in [
+        format!("/admin/media?id={id}"),
+        format!("/admin/media/{id}/delete"),
+    ] {
+        let headers: &[(&str, &[u8])] = &[("cookie", editor_cookie.as_bytes())];
+        let (status, _, body) = get_with(&app, HOST, &path, headers).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("Visible post"), "{body}");
+        assert!(
+            !body.contains("It is also used somewhere"),
+            "{path}: {body}"
+        );
+    }
     let about = about_post(&app, "text", false).await;
     sqlx::query("INSERT INTO post_media (post_id, media_id) VALUES (?, ?)")
         .bind(about)
