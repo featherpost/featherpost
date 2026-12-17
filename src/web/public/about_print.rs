@@ -135,6 +135,7 @@ mod tests {
             "image.loading = \"eager\";",
             "atMost(Promise.all([fonts, imagesLoaded()]), 4000)",
             "function openOnce() {",
+            "try {\n          keepRoom();\n        } finally {\n          openOnce();\n        }",
         ] {
             assert!(PRINT_JS.contains(part), "{part}");
         }

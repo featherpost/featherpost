@@ -73,8 +73,12 @@
       // and without its images, empty boxes.
       var fonts = document.fonts && document.fonts.ready;
       atMost(Promise.all([fonts, imagesLoaded()]), 4000).then(function () {
-        keepRoom();
-        openOnce();
+        // The room is a nicety: the dialog opens whatever happens to it.
+        try {
+          keepRoom();
+        } finally {
+          openOnce();
+        }
       }, openOnce);
     },
     { once: true },
