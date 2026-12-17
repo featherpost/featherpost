@@ -356,6 +356,86 @@ async fn other_kind_swaps() {
     }
 }
 
+/// Deleting a replaced page for good takes its own rows, files and images,
+/// and nothing of the page that replaced it.
+#[tokio::test]
+async fn a_replaced_page_is_purged_for_good() {
+    for (first, first_bytes, second, second_bytes, text) in [
+        ("cv.md", MD, "cv.html", HTML, "Html text"),
+        ("cv.html", HTML, "cv.md", MD, "Markdown text"),
+    ] {
+        let app = app_with(&[]).await;
+        let admin = admin(&app).await;
+        let old = put(&app, &admin, first, first_bytes).await.post_id;
+        let new = put(&app, &admin, second, second_bytes).await.post_id;
+        assert_ne!(old, new);
+        posts::publish(&app.db, &admin, new).await.unwrap();
+        app.state.pages.clear();
+        // An image only the old page shows, and one both show.
+        for (media, users) in [(1, vec![old]), (2, vec![old, new])] {
+            sqlx::query(
+                "INSERT INTO media (id, sha256, path, mime, size_bytes, width, height, \
+                 original_name, clean) VALUES (?1, ?2, ?2, 'image/png', 1, 1, 1, 'a.png', 1)",
+            )
+            .bind(media)
+            .bind(format!("aa/{media}.png"))
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+            for user in users {
+                repo::media::add_ref(&app.db.write, user, media)
+                    .await
+                    .unwrap();
+            }
+        }
+        let live = post(&app, new).await;
+        let state = format!("{:?}", repo::about::get(&app.db.read).await.unwrap());
+
+        let cookie = signed_in(&app).await;
+        let reply = submit(&app, &cookie, &format!("/admin/posts/{old}/purge")).await;
+        assert!(location(&reply).contains("notice=purged"), "{reply:?}");
+
+        assert!(
+            repo::posts::find(&app.db.read, old)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let left: i64 = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM post_revisions WHERE post_id = ?1) \
+             + (SELECT COUNT(*) FROM html_page_versions WHERE post_id = ?1) \
+             + (SELECT COUNT(*) FROM posts_fts WHERE rowid = ?1)",
+        )
+        .bind(old)
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+        assert_eq!(left, 0, "{first}");
+        assert!(!data_dir(&app).join(format!("pages/{old}")).exists());
+        let images: Vec<i64> = sqlx::query_scalar("SELECT id FROM media")
+            .fetch_all(&app.db.read)
+            .await
+            .unwrap();
+        assert_eq!(images, [2], "{first}");
+        assert_eq!(audited(&app, "post.purged").await.len(), 1);
+
+        assert_eq!(format!("{:?}", page(&app).await), format!("{live:?}"));
+        let after = repo::about::get(&app.db.read).await.unwrap();
+        assert_eq!(format!("{after:?}"), state);
+        let (status, _, body) = get(&app, HOST, "/about").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        if live.kind == "html" {
+            let address = format!("/p/{new}/v1/index.html");
+            assert!(body.contains(&address), "{body}");
+            let (status, _, framed) = get(&app, HOST, &address).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(framed.contains(text), "{framed}");
+        } else {
+            assert!(body.contains(text), "{body}");
+        }
+    }
+}
+
 /// Kind of the page before, its title, the file, its content, then the
 /// title and the summary after.
 type TitleCase = (
