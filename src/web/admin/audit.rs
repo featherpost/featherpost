@@ -18,8 +18,8 @@ use super::{Page, locale_for, render_page, text};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::{self, Locale};
-use crate::repo::audit::{AuditRow, Group, Who};
-use crate::services::{self, audit};
+use crate::services;
+use crate::services::audit::{self, AuditRow, Group, Who};
 use crate::web::extract::{CsrfToken, CurrentUser};
 
 pub(crate) fn routes() -> Router<AppState> {

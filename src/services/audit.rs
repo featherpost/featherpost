@@ -2,7 +2,7 @@
 
 use crate::db::Db;
 use crate::repo;
-use crate::repo::audit::{AuditRow, Group, Who};
+pub use crate::repo::audit::{AuditRow, Group, Who};
 use crate::security::permissions::Perm;
 use crate::services::ServiceError;
 use crate::services::access;
