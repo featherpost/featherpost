@@ -25,7 +25,7 @@ use super::{Created, ImportParts, Kind, Outcome, Target, analyse, blocking, inte
 use super::{images, refused};
 
 #[cfg(test)]
-use super::testing::ConfirmHook;
+use super::testing::{ConfirmHook, HookGuard};
 
 /// Create the draft of session `id`. Markdown: the images found are
 /// stored, then the post, its media rows and references and the audit
@@ -393,10 +393,12 @@ async fn write_markdown_post(
 #[cfg(test)]
 static CONFIRM_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run inside the confirm transaction, after the media rows.
+/// Test seam: run `hook` inside the confirm transaction, after the media
+/// rows, until the guard is dropped.
 #[cfg(test)]
-fn set_confirm_hook(hook: Option<ConfirmHook>) {
-    *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+async fn set_confirm_hook(hook: ConfirmHook) -> HookGuard {
+    let store = |hook| *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    HookGuard::set(store, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -418,7 +420,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use super::super::testing::{HOOK_TESTS, parts_of, setup};
+    use super::super::testing::{parts_of, setup};
     use super::super::{
         ReportState, UploadFile, add_files, added_upload_path, new_session, report, start,
     };
@@ -493,17 +495,17 @@ mod tests {
     /// the new post never points at a missing file.
     #[tokio::test]
     async fn confirm_copies_a_media_file_removed_before_the_commit() {
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let parts = parts_of(&db, root.path());
         let id = session_with_image(&parts, &actor).await;
 
-        set_confirm_hook(Some(Arc::new(|media_dir: &Path| {
+        let hook = set_confirm_hook(Arc::new(|media_dir: &Path| {
             for path in media_files(media_dir) {
                 std::fs::remove_file(media_dir.join(path)).unwrap();
             }
-        })));
+        }))
+        .await;
         let created = confirm(
             &parts,
             &actor,
@@ -512,7 +514,7 @@ mod tests {
             Locale::En,
         )
         .await;
-        set_confirm_hook(None);
+        drop(hook);
         let created = created.unwrap();
         assert_eq!(created.images_stored, 1);
         let path: String = sqlx::query_scalar("SELECT path FROM media")
@@ -532,7 +534,6 @@ mod tests {
     async fn a_dropped_confirm_still_finishes() {
         use std::sync::{Mutex, mpsc};
 
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let id = session_with_image(&parts_of(&db, root.path()), &actor).await;
@@ -540,10 +541,11 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
-        set_confirm_hook(Some(Arc::new(move |_: &Path| {
+        let hook = set_confirm_hook(Arc::new(move |_: &Path| {
             started_tx.lock().unwrap().send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
-        })));
+        }))
+        .await;
         let request = tokio::spawn({
             let (db, actor, id) = (db.clone(), actor.clone(), id.clone());
             let root = root.path().to_path_buf();
@@ -562,7 +564,7 @@ mod tests {
         let permit =
             tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
                 .await;
-        set_confirm_hook(None);
+        drop(hook);
         drop(permit.expect("the confirm never released the slot"));
 
         let parts = parts_of(&db, root.path());

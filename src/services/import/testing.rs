@@ -1,5 +1,5 @@
 //! Shared by the importer's unit tests: a database with one user, the
-//! service parts on a temporary folder, and the lock for the test hooks.
+//! service parts on a temporary folder, and the guard of the test hooks.
 
 #![cfg(test)]
 
@@ -16,7 +16,34 @@ use crate::services::users::User;
 pub(super) type ConfirmHook = std::sync::Arc<dyn Fn(&Path) + Send + Sync>;
 
 /// The test hooks are global: tests that set one run one at a time.
-pub(super) static HOOK_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static HOOK_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// A hook set for one test. It holds [`HOOK_TESTS`], so no other test sets
+/// a hook meanwhile, and clears the hook when dropped, on a panic too.
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+pub(super) struct HookGuard {
+    store: fn(Option<ConfirmHook>),
+    _serial: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl HookGuard {
+    /// Wait for the other hook tests, then put `hook` in place with `store`.
+    pub(super) async fn set(store: fn(Option<ConfirmHook>), hook: ConfirmHook) -> Self {
+        let serial = HOOK_TESTS.lock().await;
+        store(Some(hook));
+        Self {
+            store,
+            _serial: serial,
+        }
+    }
+}
+
+impl Drop for HookGuard {
+    // Runs before the fields drop: the hook is gone before the lock is.
+    fn drop(&mut self) {
+        (self.store)(None);
+    }
+}
 
 struct NoPages;
 

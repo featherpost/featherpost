@@ -22,7 +22,7 @@ use super::{
 use super::{entry, refused};
 
 #[cfg(test)]
-use super::testing::ConfirmHook;
+use super::testing::{ConfirmHook, HookGuard};
 
 /// A new session folder, before its upload is written. Pass it to
 /// [`start`], or [`SessionDir::discard`] it.
@@ -335,11 +335,12 @@ pub(super) async fn finish_analysis(
 #[cfg(test)]
 static SESSION_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run first in `new_session`'s blocking work, with the
-/// sessions' folder.
+/// Test seam: run `hook` first in `new_session`'s blocking work, with the
+/// sessions' folder, until the guard is dropped.
 #[cfg(test)]
-fn set_session_hook(hook: Option<ConfirmHook>) {
-    *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+async fn set_session_hook(hook: ConfirmHook) -> HookGuard {
+    let store = |hook| *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    HookGuard::set(store, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -361,7 +362,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use super::super::testing::{HOOK_TESTS, parts_of, setup};
+    use super::super::testing::{parts_of, setup};
 
     /// A request dropped while `new_session` removes the user's old
     /// sessions does not free the slot before that work ends.
@@ -369,7 +370,6 @@ mod tests {
     async fn a_dropped_new_session_keeps_the_slot_until_its_cleanup_ends() {
         use std::sync::{Mutex, mpsc};
 
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let tmp = root.path().join("tmp");
@@ -378,12 +378,13 @@ mod tests {
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
         let ours = tmp.clone();
-        set_session_hook(Some(Arc::new(move |dir: &Path| {
+        let hook = set_session_hook(Arc::new(move |dir: &Path| {
             if dir == ours {
                 started_tx.lock().unwrap().send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
             }
-        })));
+        }))
+        .await;
         let request = tokio::spawn({
             let (db, actor) = (db.clone(), actor.clone());
             let root = root.path().to_path_buf();
@@ -404,7 +405,7 @@ mod tests {
         let permit =
             tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
                 .await;
-        set_session_hook(None);
+        drop(hook);
         drop(permit.expect("new_session never released the slot"));
         assert!(held, "the slot was freed while the cleanup was running");
     }

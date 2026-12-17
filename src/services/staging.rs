@@ -167,10 +167,25 @@ type Hook = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[cfg(test)]
 static BLOCKING_HOOK: std::sync::Mutex<Option<Hook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run `hook` first in the blocking work of every heavy upload.
+/// Test seam: run `hook` first in the blocking work of every heavy upload
+/// until the guard is dropped. Set it only while holding the upload slot,
+/// so it never runs in another test's upload.
 #[cfg(test)]
-pub(crate) fn set_blocking_hook(hook: Option<Hook>) {
-    *BLOCKING_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+pub(crate) fn set_blocking_hook(hook: Hook) -> BlockingHookGuard {
+    *BLOCKING_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    BlockingHookGuard
+}
+
+/// Clears the blocking hook when dropped, on a panic too.
+#[cfg(test)]
+#[must_use = "the hook is cleared as soon as the guard is dropped"]
+pub(crate) struct BlockingHookGuard;
+
+#[cfg(test)]
+impl Drop for BlockingHookGuard {
+    fn drop(&mut self) {
+        *BLOCKING_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Called first in the blocking work of a heavy upload: does nothing

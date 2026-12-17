@@ -438,10 +438,10 @@ mod tests {
         // and cleared while this test owns the slot, so it never runs in
         // another test's upload.
         let permit = staging::upload_permit().await;
-        staging::set_blocking_hook(Some(Arc::new(move || {
+        let hook = staging::set_blocking_hook(Arc::new(move || {
             started_tx.lock().unwrap().send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
-        })));
+        }));
 
         let request = tokio::spawn({
             let pages_dir = pages_dir.clone();
@@ -476,7 +476,7 @@ mod tests {
         tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
             .await
             .unwrap();
-        staging::set_blocking_hook(None);
+        drop(hook);
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
 
