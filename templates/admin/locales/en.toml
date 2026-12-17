@@ -511,6 +511,9 @@
 "errors.500.title" = "Something went wrong"
 "errors.500.body" = "Something went wrong. Please try again."
 "errors.back" = "Back to Overview"
+"errors.about_page.title" = "This is now the About page"
+"errors.about_page.body" = "This post is the About page now: it became the page in another tab, or this form was opened before that. The About page cannot be scheduled, moved to the trash, tagged, given a cover or shown full screen, so nothing was changed. Reload Blog › About to see the page as it is now."
+"errors.about_page.back" = "Open Blog › About"
 
 # Blog › Logo, icon and cover: logo, page icon and cover image
 "settings.logo" = "Logo"

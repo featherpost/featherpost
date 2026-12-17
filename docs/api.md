@@ -187,7 +187,7 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/users/invites/{id}/email`, `/admin/users/{id}/reset-link/email` (impl.) | POST | "Send by email" (only when SMTP is configured, otherwise `404`): `token` (the link just shown) and `to`; the address is not stored, the audit row records only that an email went. `200` with the dialog again, `422` when the address is invalid or sending failed; a dead link `404` |
 | `/admin/audit` | GET | Audit log (planned) |
 
-Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code; unknown `/admin/…` paths answer 404 (after the sign-in redirect), and so does a route the signed-in role may not use. Forms, the JSON API and assets keep their own error bodies.
+Admin errors (400, 403, 404, 409, 500) render a localised page with the same status code (a 409 for an action the About page refuses, such as the trash from a tab opened before the post became the page, says so and links to Blog › About); unknown `/admin/…` paths answer 404 (after the sign-in redirect), and so does a route the signed-in role may not use. Forms, the JSON API and assets keep their own error bodies.
 
 Every non-GET admin request must carry an `Origin` (or `Referer`) of the same host and a `_csrf` form field equal to the CSRF cookie; otherwise 403. Without a session, requests redirect (303) to `/admin/login?next=…`: GET returns to the same page, other methods to the same-origin `Referer` page. `next` is followed only when it is `/admin`, `/admin/…` or `/admin?…` in printable ASCII with no `.`/`..` segment.
 

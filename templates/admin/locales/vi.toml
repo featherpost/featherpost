@@ -511,6 +511,9 @@
 "errors.500.title" = "Đã có lỗi xảy ra"
 "errors.500.body" = "Đã có lỗi xảy ra. Vui lòng thử lại."
 "errors.back" = "Về Tổng quan"
+"errors.about_page.title" = "Đây là trang Giới thiệu"
+"errors.about_page.body" = "Bài này giờ là trang Giới thiệu: nó đã thành trang Giới thiệu ở một tab khác, hoặc biểu mẫu này được mở từ trước đó. Trang Giới thiệu không hẹn giờ, không bỏ vào thùng rác, không gắn thẻ, không có ảnh bìa và không hiện toàn màn hình, nên chưa có gì thay đổi. Hãy tải lại Blog › Giới thiệu để xem trang hiện tại."
+"errors.about_page.back" = "Mở Blog › Giới thiệu"
 
 # Blog › Logo, icon and cover: logo, page icon and cover image
 "settings.logo" = "Logo"

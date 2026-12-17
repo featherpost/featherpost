@@ -372,3 +372,33 @@ async fn restored_old_page_is_a_normal_draft() {
     assert_eq!(post.deleted_at, None);
     posts::get_for_edit(&app.db, &editor, id).await.unwrap();
 }
+
+/// A form for an action the About page refuses (from a tab opened before
+/// the post became the page) gets a 409 that says so and leads to
+/// Blog › About, in both languages.
+#[tokio::test]
+async fn a_refused_action_says_it_is_the_about_page() {
+    let app = app_with(&[]).await;
+    let id = about_post(&app, "text", false).await;
+    let cookie = signed_in(&app).await;
+    for (lang, expected) in [
+        ("en", "This is now the About page"),
+        ("vi", "Đây là trang Giới thiệu"),
+    ] {
+        let (status, _, body) = post_form_from(
+            &app,
+            "localhost",
+            &format!("/admin/posts/{id}/trash"),
+            &cookie,
+            &format!("_csrf={CSRF}"),
+            &[("accept-language", lang.as_bytes())],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body.contains(expected), "{lang}: {body}");
+        assert!(body.contains(r#"href="/admin/blog/about""#), "{body}");
+    }
+    let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
+    assert_eq!(post.deleted_at, None);
+}

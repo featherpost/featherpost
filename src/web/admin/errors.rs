@@ -9,7 +9,7 @@ use axum::routing::any;
 use minijinja::context;
 
 use crate::app::AppState;
-use crate::error::AppError;
+use crate::error::{AboutPageConflict, AppError};
 use crate::web::middleware::peek_session_user;
 
 use super::{Page, render_page};
@@ -39,7 +39,8 @@ pub(crate) async fn admin_error_pages(
     if !should_rewrite(&res, &path) {
         return res;
     }
-    match error_page(&state, &headers, res.status()).await {
+    let about_page = res.extensions().get::<AboutPageConflict>().is_some();
+    match error_page(&state, &headers, res.status(), about_page).await {
         Some(mut page) => {
             // Keep what the handler added (cookies), but not the old body's headers.
             for (name, value) in res.headers() {
@@ -63,16 +64,34 @@ fn should_rewrite(res: &Response, path: &str) -> bool {
             .is_some_and(|v| v.starts_with("text/plain"))
 }
 
-/// The error page for `status`; `None` if it cannot be rendered.
-async fn error_page(state: &AppState, headers: &HeaderMap, status: StatusCode) -> Option<Response> {
+/// The error page for `status`, with the About page's own copy for
+/// `about_page`; `None` if it cannot be rendered.
+async fn error_page(
+    state: &AppState,
+    headers: &HeaderMap,
+    status: StatusCode,
+    about_page: bool,
+) -> Option<Response> {
     // A failed lookup shows the signed-out page rather than hiding the error.
     let user = peek_session_user(state, headers).await.ok().flatten();
+    let base = context! { status => status.as_u16(), signed_in => user.is_some() };
+    let extra = if about_page {
+        context! {
+            title_key => "errors.about_page.title",
+            body_key => "errors.about_page.body",
+            back_href => super::import_pages::ABOUT_URL,
+            back_key => "errors.about_page.back",
+            ..base
+        }
+    } else {
+        base
+    };
     let page = Page {
         template: "error.html",
         active: "",
         user: user.as_ref(),
         csrf: None,
-        extra: context! { status => status.as_u16(), signed_in => user.is_some() },
+        extra,
     };
     let html = render_page(state, headers, page).await.ok()?;
     Some((status, html).into_response())
@@ -183,7 +202,9 @@ mod tests {
             for (lang, expected) in [("en", en), ("vi", vi)] {
                 let mut headers = HeaderMap::new();
                 headers.insert(header::ACCEPT_LANGUAGE, lang.parse().unwrap());
-                let page = error_page(&state, &headers, status).await.expect("renders");
+                let page = error_page(&state, &headers, status, false)
+                    .await
+                    .expect("renders");
                 assert_eq!(page.status(), status);
                 let body = text(page).await;
                 assert!(body.contains(expected), "{status} {lang}");
