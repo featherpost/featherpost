@@ -28,19 +28,54 @@
     }
   }
 
+  // Lazy images far down the page are not loaded yet: load them all now.
+  // Resolves when each has loaded or failed.
+  function imagesLoaded() {
+    var pending = [];
+    Array.prototype.forEach.call(document.images, function (image) {
+      if (image.loading === "lazy") {
+        image.loading = "eager";
+      }
+      if (!image.complete) {
+        pending.push(
+          new Promise(function (done) {
+            image.addEventListener("load", done, { once: true });
+            image.addEventListener("error", done, { once: true });
+          }),
+        );
+      }
+    });
+    return Promise.all(pending);
+  }
+
+  // `promise`, or nothing after `ms`: a slow image does not hold the
+  // dialog back for long.
+  function atMost(promise, ms) {
+    return Promise.race([
+      promise,
+      new Promise(function (done) {
+        setTimeout(done, ms);
+      }),
+    ]);
+  }
+
   window.addEventListener("beforeprint", function () {
     asked = true;
   });
   window.addEventListener(
     "load",
     function () {
-      // Without its fonts the first print would show the fallback ones.
-      var fonts = document.fonts && document.fonts.ready;
-      if (fonts) {
-        fonts.then(openOnce, openOnce);
-      } else {
+      if (typeof Promise !== "function") {
         openOnce();
+        return;
       }
+      // Without its fonts the first print would show the fallback ones,
+      // and without its images, empty boxes.
+      var fonts = document.fonts && document.fonts.ready;
+      atMost(Promise.all([fonts, imagesLoaded()]), 4000).then(function () {
+        keepRoom();
+        openOnce();
+      }, openOnce);
     },
     { once: true },
   );

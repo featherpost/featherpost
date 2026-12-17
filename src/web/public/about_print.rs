@@ -127,6 +127,19 @@ mod tests {
         assert!(!PRINT_JS.contains('<'));
     }
 
+    /// Lazy images of an uploaded page are loaded before the automatic
+    /// print, waiting a few seconds at most, and the dialog opens once.
+    #[test]
+    fn images_load_before_the_automatic_print() {
+        for part in [
+            "image.loading = \"eager\";",
+            "atMost(Promise.all([fonts, imagesLoaded()]), 4000)",
+            "function openOnce() {",
+        ] {
+            assert!(PRINT_JS.contains(part), "{part}");
+        }
+    }
+
     /// The room for the bar also holds on a page that fixes the height of
     /// html or body (an element after the last line, a body that scrolls
     /// on its own kept above the bar), on screens only.
