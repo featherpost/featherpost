@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list %}
+{% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list, audit_mention %}
 {% block body_class %}{% if current == "about" and ask_delete %} class="has-sheet"{% endif %}{% endblock %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.blog") }}{% endblock %}
 {%- block head %}{% if current == "fonts" %}
@@ -195,7 +195,7 @@
 </form>
 </section>
 {%- endif %}
-<p class="muted">{{ t("settings.audit_note") }}</p>
+<p class="muted">{{ audit_mention("settings.audit_note_before", "settings.audit_note_after", true) }}</p>
 </div>
 </div>
 {% endblock %}

@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon, google_mark %}
+{% from "macros.html" import icon, google_mark, audit_mention %}
 {#- The members screen. A dialog (invite form, link just made) or a
     person's sheet is drawn over the list by the server: no JavaScript
     needed. Wide screens show the table, phones the list of people. -#}
@@ -155,7 +155,7 @@
 <summary><span class="disclosure-text"><strong>{{ t("members.roles_title") }}</strong></span>{{ icon("chevron-down", 16) }}</summary>
 <p class="disclosure-body">{{ t("members.roles_short") }}</p>
 </details>
-<p class="muted members-foot">{{ t("members.footnote") }}</p>
+<p class="muted members-foot">{{ audit_mention("members.footnote_before", "members.footnote_after", true) }}</p>
 
 {%- block overlay %}
 {%- if invite_form is defined %}

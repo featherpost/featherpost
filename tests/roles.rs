@@ -261,6 +261,7 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/settings/system", "/admin/settings/system", Form(""), [SEE, GONE, GONE, SEE]),
     // Thành viên: administrators only.
     row("GET", "/admin/users", "/admin/users", Nothing, [OK, GONE, GONE, SEE]),
+    row("GET", "/admin/audit", "/admin/audit", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/users/invite", "/admin/users/invite", Nothing, [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invite", "/admin/users/invite", Form("email=new%40gmail.com&role=author"), [OK, GONE, GONE, SEE]),
     row("POST", "/admin/users/invites/{id}/renew", "/admin/users/invites/{invite}/renew", Form(""), [OK, GONE, GONE, SEE]),

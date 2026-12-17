@@ -6,6 +6,7 @@ pub mod about;
 pub mod access;
 pub mod accounts;
 pub mod alerts;
+pub mod audit;
 pub mod auth;
 pub mod backup;
 pub mod backup_error;

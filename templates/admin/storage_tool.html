@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, audit_mention %}
 {% block title %}{{ t("storage.tool." ~ code) }}{% endblock %}
 {% block content %}
 <div class="page-head storage-head">
@@ -84,7 +84,7 @@
 </div>
 {%- endif %}
 {%- if code == "recompress" %}
-<p class="hint">{{ t("storage.recompress_note") }}</p>
+<p class="hint">{{ audit_mention("storage.recompress_note_before", "storage.recompress_note_after", true) }}</p>
 {%- endif %}
 </form>
 {% endblock %}

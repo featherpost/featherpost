@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon, google_mark, sections_head, section_nav, section_list %}
+{% from "macros.html" import icon, google_mark, sections_head, section_nav, section_list, audit_mention %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.settings") }}{% endblock %}
 {% block content %}
 <div class="sections" data-index="{{ 'true' if index else 'false' }}">
@@ -273,6 +273,12 @@
 {%- endfor %}
 <div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
 </dl>
+{%- if may_audit %}
+<div class="settings-audit section-split">
+<span><strong>{{ t("audit.settings_link") }}</strong><span class="muted">{{ t("audit.settings_desc") }}</span></span>
+<a class="button" href="/admin/audit">{{ t("audit.settings_open") }}</a>
+</div>
+{%- endif %}
 </section>
 {%- else %}
 <section class="card section" id="appearance">
@@ -303,7 +309,7 @@
 </form>
 </section>
 {%- endif %}
-<p class="muted">{{ t("settings.audit_note") }}</p>
+<p class="muted">{{ audit_mention("settings.audit_note_before", "settings.audit_note_after", may_audit) }}</p>
 </div>
 </div>
 {% endblock %}

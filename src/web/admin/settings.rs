@@ -433,6 +433,7 @@ pub(super) async fn render(
         })
         .collect();
     let may_manage_users = services::access::can(&current.user, Perm::UserManage);
+    let may_audit = services::access::can(&current.user, Perm::AuditView);
     let google = if section == Section::Account {
         let identity = user_identities::identity_of(&state.db, current.user.id).await?;
         context! {
@@ -454,6 +455,7 @@ pub(super) async fn render(
             sections => sections,
             current => section.id(),
             may_manage_users => may_manage_users,
+            may_audit => may_audit,
             current_title => super::text(locale, section.title_key()),
             index => index,
             saved => messages.saved,
