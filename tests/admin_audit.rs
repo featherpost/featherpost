@@ -157,6 +157,22 @@ async fn pages_of_fifty_go_older_and_newer() {
         "{body}"
     );
     assert!(body.contains(r#"<span class="button" aria-disabled="true">Older</span>"#));
+
+    // Past the end: the last page, which links back to the one before.
+    let (_, body) = page(&app, &cookie, "/admin/audit?kind=media&page=99").await;
+    assert_eq!(
+        body.matches(r#"<div class="audit-row" role="row">"#)
+            .count(),
+        10
+    );
+    assert!(
+        body.contains(r#"href="/admin/audit?kind=media" rel="prev""#),
+        "{body}"
+    );
+    // A filter with no rows at all stays empty, without a pager.
+    let (_, body) = page(&app, &cookie, "/admin/audit?kind=about&page=3").await;
+    assert!(body.contains("Nothing matches these filters."));
+    assert!(!body.contains("audit-pager"));
 }
 
 #[tokio::test]

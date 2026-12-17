@@ -82,8 +82,9 @@ async fn show(
     let locale = locale_for(&headers, Some(&current));
     let (kind, group) = group_of(query.kind.as_deref());
     let who = who_of(query.who.as_deref());
-    let page = super::notifications::page_number(query.page.as_deref());
-    let (rows, more) = audit::page(&state.db, &current.user, group, who, page).await?;
+    let asked = super::notifications::page_number(query.page.as_deref());
+    // Past the end: the last page.
+    let (rows, page, more) = audit::page(&state.db, &current.user, group, who, asked).await?;
     let actors = audit::actors(&state.db, &current.user).await?;
     let site = services::settings::site(&state.db).await?;
     let days = days(locale, &site.timezone, Timestamp::now(), &rows);
