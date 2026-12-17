@@ -9,7 +9,7 @@
 <div class="about-head">
 <div class="section-head">
 <h2 id="about-heading">{{ t("about.page") }} <span class="chip chip-{{ 'published' if page.published else 'draft' }}">{{ t(page.status_key) }}</span></h2>
-<span class="muted">{{ page.address }} · {{ t("about.in_menu" if page.published else "about.not_in_menu") }}</span>
+<span class="muted">{{ page.address }} · {{ t("about.on_blog" if page.published else "about.not_on_blog") }}</span>
 </div>
 <div class="about-actions">
 {%- if page.published %}

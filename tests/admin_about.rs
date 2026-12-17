@@ -492,6 +492,23 @@ async fn editor_gets_404_before_the_body() {
     }
 }
 
+/// The editor or the HTML post page shows no control the page cannot use.
+fn assert_reduced(kind: &str, body: &str) {
+    for gone in [
+        r#"name="slug""#,
+        r#"name="tags""#,
+        r#"name="cover_media_id""#,
+        r#"value="schedule""#,
+        r#"type="datetime-local""#,
+        r#"type="radio""#,
+        "/trash",
+        "/cover",
+        r#"class="back-link" href="/admin/posts""#,
+    ] {
+        assert!(!body.contains(gone), "{kind}: {gone}");
+    }
+}
+
 #[tokio::test]
 async fn editor_pages_hide_what_does_not_apply() {
     for (kind, place) in [("text", "edit"), ("html", "html")] {
@@ -500,19 +517,7 @@ async fn editor_pages_hide_what_does_not_apply() {
         let cookie = signed_in(&app).await;
         let path = format!("/admin/posts/{id}/{place}");
         let body = page(&app, &cookie, &path).await;
-        for gone in [
-            r#"name="slug""#,
-            r#"name="tags""#,
-            r#"name="cover_media_id""#,
-            r#"value="schedule""#,
-            r#"type="datetime-local""#,
-            r#"type="radio""#,
-            "/trash",
-            "/cover",
-            r#"class="back-link" href="/admin/posts""#,
-        ] {
-            assert!(!body.contains(gone), "{kind}: {gone}");
-        }
+        assert_reduced(kind, &body);
         assert!(body.contains(r#"class="back-link" href="/admin/blog/about""#));
         assert!(body.contains(r#"href="/admin/blog" aria-current="page""#));
         for kept in [r#"name="title""#, r#"name="summary""#, r#"value="publish""#] {
@@ -537,7 +542,8 @@ async fn editor_pages_hide_what_does_not_apply() {
         let reply = post_form_from(&app, HOST, &target, &cookie, &form, &[], None).await;
         assert_eq!(location(&reply), format!("{path}?saved=published"));
         let body = page(&app, &cookie, &path).await;
-        assert!(!body.contains("/trash"));
+        assert!(body.contains(r#"value="unpublish""#), "{kind}");
+        assert_reduced(kind, &body);
         if kind == "html" {
             assert!(
                 body.contains(r#"href="&#x2f;about" target="_blank""#),
@@ -551,7 +557,7 @@ async fn editor_pages_hide_what_does_not_apply() {
         let form = serde_urlencoded::to_string(&fields).unwrap();
         let reply = post_form_from(&app, HOST, &target, &cookie, &form, &[], None).await;
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
-        assert!(!reply.2.contains(r#"name="slug""#));
+        assert_reduced(kind, &reply.2);
         assert!(reply.2.contains(r#"href="/admin/blog/about""#));
     }
     // An ordinary post keeps them all.
@@ -566,4 +572,96 @@ async fn editor_pages_hide_what_does_not_apply() {
     ] {
         assert!(body.contains(kept), "{kept}");
     }
+}
+
+/// Both languages: the page is called a page, with the section's words.
+#[tokio::test]
+async fn editor_pages_say_page_not_post() {
+    for (kind, place) in [("text", "edit"), ("html", "html")] {
+        let app = app_with(&[]).await;
+        let id = about_post(&app, kind, false).await;
+        let cookie = signed_in(&app).await;
+        let path = format!("/admin/posts/{id}/{place}");
+        for (language, publish, unpublish, gone) in [
+            (
+                "en",
+                "Publish",
+                "Unpublish",
+                ["Post title", "Post text", "This post", "The post "],
+            ),
+            (
+                "vi",
+                "Đăng trang",
+                "Gỡ khỏi blog",
+                ["Tiêu đề bài viết", "Nội dung bài", "Gỡ bài", "Bài "],
+            ),
+        ] {
+            featherpost::services::users::set_preferences(&app.db, 1, Some(language), "system")
+                .await
+                .unwrap();
+            for (published, button) in [(false, publish), (true, unpublish)] {
+                let status = if published { "published" } else { "draft" };
+                sqlx::query("UPDATE posts SET status = ?1 WHERE id = ?2")
+                    .bind(status)
+                    .bind(id)
+                    .execute(&app.db.write)
+                    .await
+                    .unwrap();
+                for query in [
+                    "",
+                    "?saved=published",
+                    "?saved=unpublished",
+                    "?notice=already_published",
+                    "?notice=not_published",
+                ] {
+                    let body = page(&app, &cookie, &format!("{path}{query}")).await;
+                    // Without the navigation and the texts for editor.js.
+                    let main = &body[body.find("<main").unwrap()..];
+                    let main = &main[..main.find("</main>").unwrap()];
+                    let main = main.split("<script").next().unwrap();
+                    assert!(main.contains(button), "{kind} {language} {status}");
+                    for text in gone {
+                        assert!(!main.contains(text), "{kind} {language} {query}: {text}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn revisions_page_belongs_to_blog() {
+    let app = app_with(&[]).await;
+    let id = about_post(&app, "text", false).await;
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, &format!("/admin/posts/{id}/revisions")).await;
+    assert!(body.contains(r#"<a href="/admin/blog" aria-current="page" class="nav-item""#));
+    assert!(body.contains(r#"<a href="/admin/more" aria-current="page" class="tab""#));
+    assert!(!body.contains(r#"<a href="/admin/posts" aria-current="page" class="nav-item""#));
+    assert!(body.contains(&format!(r#"href="/admin/posts/{id}/edit""#)));
+}
+
+/// An uploaded theme may have no menu item for the page: only what every
+/// theme does is stated, and the missing PDF is told for a draft too.
+#[tokio::test]
+async fn section_texts_hold_for_every_theme_and_state() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, ABOUT).await;
+    assert!(section(&body, "about").contains("when the theme supports it"));
+    // Dropping needs JavaScript: the text about it shows only with it.
+    assert!(body.contains(r#"<h3 class="needs-js drop-wide">"#));
+
+    about_post(&app, "text", true).await;
+    let cookie = signed_in(&app).await;
+    upload_pdf(&app, &cookie, "cv.pdf", PDF).await;
+    let body = page(&app, &cookie, &format!("{ABOUT}?saved=published")).await;
+    assert!(section(&body, "about").contains("readers can open it"));
+    assert!(body.contains("Published. Readers can open the page now."));
+    assert!(!body.contains("blog menu"), "no claim about the menu");
+    let sha256 = stored(&app).await.unwrap().sha256;
+    std::fs::remove_file(about::pdf_path(&data_dir(&app).join("pages"), &sha256)).unwrap();
+    submit(&app, &cookie, "unpublish").await;
+    let body = page(&app, &cookie, ABOUT).await;
+    assert!(section(&body, "cv-pdf").contains("the page has the print button"));
 }

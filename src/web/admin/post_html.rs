@@ -12,6 +12,7 @@ use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
 
+use super::about_text::text_key;
 use super::import_pages::ABOUT_URL;
 use super::post_editor_page::{notice_key, saved_key};
 use super::post_form::{Action, FieldErrors, apply_action};
@@ -428,6 +429,7 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
         extra: context! {
             id => post.id,
             about => about,
+            tab_active => if about { "more" } else { "posts" },
             about_url => Value::from_safe_string(ABOUT_URL.to_string()),
             title => &view.title,
             summary => &view.summary,
@@ -445,8 +447,10 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
             current_version => current.map(|v| v.version),
             skipped => current.map(|v| v.skipped.clone()).unwrap_or_default(),
             errors => Value::from(Serde(&view.errors)),
-            saved => view.saved,
-            notice => view.notice,
+            saved => view.saved.map(|key| text_key(about, key)),
+            notice => view.notice.map(|key| text_key(about, key)),
+            publish_label => text_key(about, "editor.publish"),
+            unpublish_label => text_key(about, "editor.unpublish"),
             version_error => &view.version_error,
             version_disk_full => view.version_disk_full,
             accept => ACCEPT,

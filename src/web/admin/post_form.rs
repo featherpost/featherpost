@@ -129,6 +129,11 @@ impl FieldErrors {
         Some(errors)
     }
 
+    /// The message about the text itself.
+    pub(super) fn content(&self) -> Option<&'static str> {
+        self.content
+    }
+
     pub(super) fn publish_at(key: &'static str) -> Self {
         Self {
             publish_at: Some(key),

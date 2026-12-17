@@ -30,7 +30,7 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="html-fields"{% if trashed %} disabled{% endif %}>
 <section class="card html-meta" aria-labelledby="html-meta-heading">
-<h2 id="html-meta-heading">{{ t("html.details") }}</h2>
+<h2 id="html-meta-heading">{{ t("about.details" if about else "html.details") }}</h2>
 <div class="field">
 <label for="post-title">{{ t("editor.title_label") }}</label>
 <input id="post-title" name="title" value="{{ title }}" maxlength="200" autocomplete="off"{% if errors.title %} aria-invalid="true" aria-describedby="title-error"{% endif %}>
@@ -82,14 +82,14 @@
 <div class="html-status-actions">
 {%- if status == "published" %}
 <button class="button button-primary" type="submit" name="action" value="save">{{ t("editor.update") }}</button>
-<button class="button" type="submit" name="action" value="unpublish">{{ t("editor.unpublish") }}</button>
+<button class="button" type="submit" name="action" value="unpublish">{{ t(unpublish_label) }}</button>
 {%- elif status == "scheduled" %}
 <button class="button" type="submit" name="action" value="save">{{ t("editor.save_changes") }}</button>
 <button class="button button-primary" type="submit" name="action" value="publish">{{ t("editor.choice_publish") }}</button>
 <button class="button" type="submit" name="action" value="unschedule">{{ t("editor.unschedule") }}</button>
 {%- else %}
 <button class="button" type="submit" name="action" value="save">{{ t("editor.save_draft") }}</button>
-<button class="button button-primary" type="submit" name="action" value="publish">{{ t("editor.publish") }}</button>
+<button class="button button-primary" type="submit" name="action" value="publish">{{ t(publish_label) }}</button>
 {%- endif %}
 </div>
 {%- if status != "published" and not about %}

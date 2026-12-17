@@ -274,7 +274,7 @@ sequenceDiagram
     A->>W: POST /admin/blog/about/publish
     W->>P: publish(page id)
     W->>C: clear (middleware, every admin write)
-    W-->>A: 303 ?saved=published (/about answers, the menu has "About")
+    W-->>A: 303 ?saved=published (/about answers)
     A->>W: POST /admin/blog/about/pdf (_csrf, file)
     W->>T: stream the file (disk gate, 10 MiB cap)
     W->>S: set_pdf(name, path)

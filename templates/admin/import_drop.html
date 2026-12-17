@@ -26,11 +26,11 @@
 <input type="hidden" name="target" value="about">
 {%- endif %}
 {%- if in_section %}
-<span class="import-drop-icon">{{ icon("posts", 36) }}</span>
-<h3 class="drop-wide">{{ t("import.drop") }}</h3>
-<h3 class="drop-phone">{{ t("about.drop_phone") }}</h3>
-<p class="muted drop-wide">{{ t("about.drop_note") }}</p>
-<p class="muted drop-phone">{{ t("about.drop_phone_note") }}</p>
+<span class="import-drop-icon needs-js">{{ icon("posts", 36) }}</span>
+<h3 class="needs-js drop-wide">{{ t("import.drop") }}</h3>
+<h3 class="needs-js drop-phone">{{ t("about.drop_phone") }}</h3>
+<p class="muted needs-js drop-wide">{{ t("about.drop_note") }}</p>
+<p class="muted needs-js drop-phone">{{ t("about.drop_phone_note") }}</p>
 <div class="import-picks">
 <label class="button button-primary needs-js drop-wide">{{ icon("upload") }}{{ t("about.choose_file") }}<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files }}"></label>
 <label class="button button-primary needs-js drop-phone">{{ icon("upload") }}{{ t("about.choose_file") }}<input class="visually-hidden" type="file" data-pick="files" accept="{{ accept }}"></label>

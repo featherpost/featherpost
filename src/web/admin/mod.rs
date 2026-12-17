@@ -18,6 +18,7 @@ use crate::web::middleware::{
     clear_page_cache, no_store, require_perm, require_same_origin, require_session,
 };
 
+mod about_text;
 mod assets;
 mod auth;
 mod backup;
