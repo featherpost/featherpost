@@ -27,7 +27,7 @@ pub const PDF_MAX: u64 = 10 * 1024 * 1024;
 const NAME_MAX: usize = 120;
 
 /// One change of the PDF at a time (see the module docs).
-static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The stored PDF.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,7 +204,7 @@ fn stage(pages_dir: &Path, upload: &Path) -> Result<Staged, ServiceError> {
 
 /// Remove the file of `sha256` unless the row names it now. Failures are
 /// logged: a leftover file is an orphan, nothing worse.
-async fn remove_unnamed(owned: &Owned, sha256: &str) {
+pub(super) async fn remove_unnamed(owned: &Owned, sha256: &str) {
     match repo::cleanup::cv_named(&owned.db.read, sha256).await {
         Ok(false) => {
             let path = pdf_path(&owned.pages_dir, sha256);

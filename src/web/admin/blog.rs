@@ -119,6 +119,8 @@ impl Section {
 #[derive(Deserialize)]
 struct PageQuery {
     saved: Option<String>,
+    /// Blog › About: ask before deleting the page (`?delete`).
+    delete: Option<String>,
     theme: Option<String>,
     warn: Option<String>,
 }
@@ -229,7 +231,8 @@ async fn show(
             query.theme.as_deref(),
             query.warn.as_deref(),
         ),
-        about: blog_about::Messages::from_query(query.saved.as_deref()),
+        about: blog_about::Messages::from_query(query.saved.as_deref())
+            .asking_delete(query.delete.is_some()),
         ..Messages::default()
     };
     render(

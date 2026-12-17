@@ -135,7 +135,7 @@ async fn empty_section() {
         .await
         .unwrap();
     let body = page(&app, &cookie, ABOUT).await;
-    for text in ["Giới thiệu", "Trang Giới thiệu", "Viết trực tiếp"] {
+    for text in ["Giới thiệu", "Nội dung trang", "Viết trực tiếp"] {
         assert!(body.contains(text), "{text}");
     }
 }
@@ -677,7 +677,7 @@ async fn section_texts_hold_for_every_theme_and_state() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, ABOUT).await;
-    assert!(section(&body, "about").contains("when the theme supports it"));
+    assert!(body.contains("when the theme supports it"));
     // Dropping needs JavaScript: the text about it shows only with it.
     assert!(body.contains(r#"<h3 class="needs-js drop-wide">"#));
 
@@ -805,4 +805,224 @@ async fn pdf_forms_from_an_old_tab_change_nothing() {
         "/admin/blog/about?saved=pdf_removed#cv-pdf"
     );
     assert!(stored(&app).await.is_none());
+}
+
+/// The placement, status and trash time of post `id`.
+async fn placement(app: &TestApp, id: i64) -> (String, String, Option<String>) {
+    sqlx::query_as("SELECT placement, status, deleted_at FROM posts WHERE id = ?")
+        .bind(id)
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap()
+}
+
+/// "Delete page": asked first, then the page goes to the trash as a
+/// draft, the PDF goes for good, and readers lose /about and the menu item.
+#[tokio::test]
+async fn delete_page_to_the_trash_and_the_pdf_for_good() {
+    for kind in ["text", "html"] {
+        let app = app_with(&[]).await;
+        let id = about_post(&app, kind, true).await;
+        let cookie = signed_in(&app).await;
+        upload_pdf(&app, &cookie, "minh-an.pdf", PDF).await;
+        let sha256 = stored(&app).await.unwrap().sha256;
+        let file = about::pdf_path(&data_dir(&app).join("pages"), &sha256);
+        assert!(file.exists());
+        assert!(page(&app, "", "/").await.contains(MENU_ITEM));
+
+        let body = page(&app, &cookie, ABOUT).await;
+        let card = section(&body, "about");
+        assert!(
+            card.contains(r#"href="/admin/blog/about?delete#about-delete""#),
+            "{card}"
+        );
+        assert!(card.contains("Delete page"));
+        assert!(!body.contains(r#"id="about-delete""#) && !body.contains("has-sheet"));
+
+        let ask = page(&app, &cookie, "/admin/blog/about?delete").await;
+        assert!(ask.contains(r#"<body class="has-sheet">"#), "{ask}");
+        let dialog = &ask[ask.find(r#"id="about-delete""#).unwrap()..];
+        assert!(dialog.contains("Delete the About page?"));
+        assert!(
+            dialog.contains("<strong>minh-an.pdf</strong> is removed"),
+            "{dialog}"
+        );
+        let form = hidden_fields(&ask, "delete");
+        assert!(form.ends_with(&format!("&page={id}")), "{form}");
+
+        let reply = send_form(&app, &cookie, "delete", &form).await;
+        assert_eq!(location(&reply), "/admin/blog/about?saved=deleted");
+        let (place, status, deleted_at) = placement(&app, id).await;
+        assert_eq!((place.as_str(), status.as_str()), ("about_old", "draft"));
+        assert!(deleted_at.is_some());
+        assert!(stored(&app).await.is_none());
+        assert!(!file.exists(), "{}", file.display());
+        assert_eq!(get(&app, HOST, "/about").await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            get(&app, HOST, "/about/cv.pdf").await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert!(!page(&app, "", "/").await.contains(MENU_ITEM));
+        let (action, target): (String, String) =
+            sqlx::query_as("SELECT action, target FROM audit_log ORDER BY id DESC LIMIT 1")
+                .fetch_one(&app.db.read)
+                .await
+                .unwrap();
+        assert_eq!(
+            (action.as_str(), target),
+            ("about.deleted", format!("post:{id}"))
+        );
+
+        // Back to the empty section, with the notice.
+        let body = page(&app, &cookie, "/admin/blog/about?saved=deleted").await;
+        assert!(body.contains(r#"<p class="notice notice-ok" role="status">About page deleted."#));
+        assert!(section(&body, "about").contains(r#"data-import="upload""#));
+        // Nothing to ask about any more.
+        let body = page(&app, &cookie, "/admin/blog/about?delete").await;
+        assert!(!body.contains(r#"id="about-delete""#) && !body.contains("has-sheet"));
+
+        // Restored: an ordinary draft post.
+        let admin = admin(&app).await;
+        featherpost::services::posts::restore(&app.db, &admin, id)
+            .await
+            .unwrap();
+        let (place, status, deleted_at) = placement(&app, id).await;
+        assert_eq!(
+            (place.as_str(), status.as_str(), deleted_at),
+            ("post", "draft", None)
+        );
+        assert!(
+            about::overview(&app.state.about_parts(), &admin)
+                .await
+                .unwrap()
+                .content
+                .is_none()
+        );
+    }
+}
+
+/// A delete form from a tab that showed another page, or no page field,
+/// changes nothing. With no page at all there is nothing to do.
+#[tokio::test]
+async fn delete_from_an_old_tab_changes_nothing() {
+    let app = app_with(&[]).await;
+    let id = about_post(&app, "text", false).await;
+    let cookie = signed_in(&app).await;
+    let changed = "/admin/blog/about?saved=delete_changed";
+    let other = format!("_csrf={CSRF}&page={}", id + 1);
+    assert_eq!(
+        location(&send_form(&app, &cookie, "delete", &other).await),
+        changed
+    );
+    assert_eq!(location(&submit(&app, &cookie, "delete").await), changed);
+    assert_eq!(placement(&app, id).await.0, "about");
+    for (lang, notice) in [
+        ("en", "The About page changed in another tab"),
+        ("vi", "Trang Giới thiệu đã thay đổi ở một tab khác"),
+    ] {
+        let headers: &[(&str, &[u8])] = &[
+            ("cookie", cookie.as_bytes()),
+            ("accept-language", lang.as_bytes()),
+        ];
+        let (_, _, body) = get_with(&app, HOST, changed, headers).await;
+        assert!(body.contains(notice), "{lang}: {body}");
+    }
+
+    let form = format!("_csrf={CSRF}&page={id}");
+    let deleted = "/admin/blog/about?saved=deleted";
+    assert_eq!(
+        location(&send_form(&app, &cookie, "delete", &form).await),
+        deleted
+    );
+    // Twice (another tab): already gone.
+    assert_eq!(
+        location(&send_form(&app, &cookie, "delete", &form).await),
+        deleted
+    );
+    // Without the token: refused.
+    let reply = send_form(&app, &cookie, "delete", &format!("page={id}")).await;
+    assert_eq!(reply.0, StatusCode::FORBIDDEN);
+    // Reloading the form's address leads back to the section.
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("{ABOUT}/delete"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(location(&reply), ABOUT);
+}
+
+/// Without a page: step 1 is the page's content, step 2 the PDF, which
+/// waits for the page. A PDF dropped on step 1 is told where it goes.
+#[tokio::test]
+async fn empty_section_says_what_goes_where() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, ABOUT).await;
+    let content = section(&body, "about");
+    assert!(
+        content.contains("Page content") && content.contains("Not the CV file:"),
+        "{content}"
+    );
+    assert!(
+        content.contains(r#"data-msg-pdf="{detail} is a PDF."#),
+        "{content}"
+    );
+    let pdf = section(&body, "cv-pdf");
+    assert!(
+        pdf.contains(r#"aria-disabled="true""#) && pdf.contains("Optional"),
+        "{pdf}"
+    );
+    assert!(
+        pdf.contains(r#"<button class="button" type="button" disabled>"#),
+        "{pdf}"
+    );
+    assert!(pdf.contains("once the page has content"));
+    assert!(!pdf.contains("<form") && !pdf.contains("Delete page"));
+    // Step 1 of the import of a post says nothing about a CV.
+    assert!(
+        !page(&app, &cookie, "/admin/import")
+            .await
+            .contains("data-msg-pdf")
+    );
+
+    let path = "/admin/import?target=about";
+    let reply = post_multipart(&app, HOST, path, &cookie, Some(CSRF), "Minh An CV.pdf", PDF).await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(
+        reply.2.contains("Minh An CV.pdf is a PDF. This box takes"),
+        "{}",
+        reply.2
+    );
+    // For a post, the usual message.
+    let reply = post_multipart(
+        &app,
+        HOST,
+        "/admin/import",
+        &cookie,
+        Some(CSRF),
+        "cv.pdf",
+        PDF,
+    )
+    .await;
+    assert!(
+        reply
+            .2
+            .contains("Choose a .md, .markdown, .html, .htm or .zip file.")
+    );
+
+    featherpost::services::users::set_preferences(&app.db, 1, Some("vi"), "system")
+        .await
+        .unwrap();
+    let body = page(&app, &cookie, ABOUT).await;
+    for text in [
+        "Nội dung trang",
+        "Không phải file CV:",
+        "CV dạng PDF",
+        "Không bắt buộc",
+        "(bước 1)",
+    ] {
+        assert!(body.contains(text), "{text}");
+    }
 }

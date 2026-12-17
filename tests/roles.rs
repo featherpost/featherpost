@@ -201,6 +201,8 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/blog/about/publish", "/admin/blog/about/publish", Form(""), [INVALID, GONE, GONE, SEE]),
     row("POST", "/admin/blog/about/unpublish", "/admin/blog/about/unpublish", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/blog/about/preview", "/admin/blog/about/preview", Form(""), [SEE, GONE, GONE, SEE]),
+    row("GET", "/admin/blog/about/delete", "/admin/blog/about/delete", Nothing, [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/delete", "/admin/blog/about/delete", Form(""), [SEE, GONE, GONE, SEE]),
     row("GET", "/admin/blog/about/pdf", "/admin/blog/about/pdf", Nothing, [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/blog/about/pdf", "/admin/blog/about/pdf", Upload(File::Pdf), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/blog/about/pdf/confirm", "/admin/blog/about/pdf/confirm", Form(""), [SEE, GONE, GONE, SEE]),

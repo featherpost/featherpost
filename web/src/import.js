@@ -6,6 +6,7 @@
 import {
   ZipBuilder,
   cleanPath,
+  extensionOf,
   fileStates,
   format,
   planUpload,
@@ -40,11 +41,12 @@ import {
     return document.getElementById(form.dataset.alerts);
   }
 
-  function showAlert(form, text) {
+  // `warn`: a mix-up the person can put right (amber), not a failure.
+  function showAlert(form, text, warn) {
     var box = alertsOf(form);
     if (!box) return;
     var p = document.createElement("p");
-    p.className = "alert";
+    p.className = warn ? "alert alert-warn" : "alert";
     p.setAttribute("role", "alert");
     p.textContent = text;
     box.replaceChildren(p);
@@ -59,6 +61,10 @@ import {
     var d = form.dataset;
     switch (error.code) {
       case "type":
+        // Blog › About: a PDF is the CV, added in its own card.
+        if (d.msgPdf && extensionOf(error.name) === "pdf") {
+          return format(d.msgPdf, { detail: error.name.split("/").pop() });
+        }
         return d.msgType;
       case "image_too_large":
         return format(d.msgImageTooLarge, { name: error.name });
@@ -154,7 +160,8 @@ import {
       { single: single },
     );
     if (plan.error) {
-      showAlert(form, planMessage(form, plan.error));
+      var pdf = plan.error.code === "type" && !!form.dataset.msgPdf && extensionOf(plan.error.name) === "pdf";
+      showAlert(form, planMessage(form, plan.error), pdf);
       self.ui.reset();
       return Promise.resolve();
     }

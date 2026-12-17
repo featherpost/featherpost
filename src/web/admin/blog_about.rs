@@ -1,5 +1,5 @@
 //! Blog › About: start the About page, publish or unpublish it, preview it,
-//! and its PDF (upload, replace, remove, say it is still right). Uploading
+//! delete it, and its PDF (upload, replace, remove, say it is still right). Uploading
 //! the page's content is the import's (`import.rs`, `target=about`). The
 //! section is drawn by `blog.rs` with what [`about_context`] gives it.
 
@@ -41,6 +41,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/blog/about/publish", get(to_section).post(publish))
         .route("/admin/blog/about/unpublish", post(unpublish))
         .route("/admin/blog/about/preview", post(preview))
+        .route("/admin/blog/about/delete", get(to_section).post(delete))
         .route(
             "/admin/blog/about/pdf",
             get(to_section)
@@ -62,6 +63,14 @@ struct ShownForm {
     pdf: String,
     #[serde(default)]
     changed_at: String,
+}
+
+/// The hidden field of the delete form: the post the tab showed as the
+/// page. A form without it is refused like an old tab's.
+#[derive(Deserialize)]
+struct DeleteForm {
+    #[serde(default)]
+    page: i64,
 }
 
 impl From<ShownForm> for PdfShown {
@@ -86,6 +95,9 @@ pub(super) struct Messages {
     pdf_error: Option<String>,
     /// `pdf_error` is the disk-full refusal (shown with a link).
     pdf_disk_full: bool,
+    /// Ask before deleting the page (`?delete`): the dialog is drawn over
+    /// the section.
+    ask_delete: bool,
 }
 
 impl Messages {
@@ -96,6 +108,8 @@ impl Messages {
             Some("cancelled") => (Some("about.saved_cancelled"), None),
             Some("published") => (Some("about.saved_published"), None),
             Some("unpublished") => (Some("about.saved_unpublished"), None),
+            Some("deleted") => (Some("about.saved_deleted"), None),
+            Some("delete_changed") => (Some("about.delete_changed"), None),
             Some("pdf") => (None, Some("about.saved_pdf")),
             Some("pdf_removed") => (None, Some("about.saved_pdf_removed")),
             Some("pdf_confirmed") => (None, Some("about.saved_pdf_confirmed")),
@@ -106,6 +120,14 @@ impl Messages {
             saved,
             pdf_saved,
             ..Self::default()
+        }
+    }
+
+    /// With the confirmation of "Delete page" drawn when `ask`.
+    pub(super) fn asking_delete(self, ask: bool) -> Self {
+        Self {
+            ask_delete: ask,
+            ..self
         }
     }
 }
@@ -184,6 +206,21 @@ async fn preview(
 ) -> Result<Redirect, AppError> {
     let id = page_id(&state, &current).await?;
     Ok(Redirect::to(&preview_link(&state, &current, id).await?))
+}
+
+/// Delete the page the tab showed: to the trash, and its PDF for good.
+/// Back to the empty section; when another page took its place meanwhile,
+/// nothing changes and the section says so.
+async fn delete(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    CsrfForm(form): CsrfForm<DeleteForm>,
+) -> Result<Response, AppError> {
+    match about::delete_page(&state.about_parts(), &current.user, form.page).await {
+        Ok(()) => Ok(back("?saved=deleted")),
+        Err(ServiceError::Conflict("about_changed")) => Ok(back("?saved=delete_changed")),
+        Err(err) => Err(err.into()),
+    }
 }
 
 /// Store or replace the PDF. A refused file shows the section again with
@@ -329,6 +366,8 @@ pub(super) fn about_context(
         page_error => messages.page_error,
         pdf_error => messages.pdf_error,
         pdf_disk_full => messages.pdf_disk_full,
+        // Only with a page to delete.
+        ask_delete => messages.ask_delete && overview.content.is_some(),
         // The drop zone (import_drop.html), shared with step 1 of the import.
         about => true,
         in_section => true,
@@ -343,6 +382,7 @@ fn content_context(state: &AppState, headers: &HeaderMap, content: &Content) -> 
     let place = if html { "html" } else { "edit" };
     let size = content.size_bytes.and_then(|n| u64::try_from(n).ok());
     context! {
+        id => content.post_id,
         html => html,
         name => content.source_name.as_ref().unwrap_or(&content.title),
         published => content.published,
@@ -399,6 +439,8 @@ mod tests {
             "cancelled",
             "published",
             "unpublished",
+            "deleted",
+            "delete_changed",
             "pdf",
             "pdf_removed",
             "pdf_confirmed",
