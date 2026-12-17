@@ -434,12 +434,15 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
+        // The hook is process-wide and only runs under the slot. It is set
+        // and cleared while this test owns the slot, so it never runs in
+        // another test's upload.
+        let permit = staging::upload_permit().await;
         staging::set_blocking_hook(Some(Arc::new(move || {
             started_tx.lock().unwrap().send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
         })));
 
-        let permit = staging::upload_permit().await;
         let request = tokio::spawn({
             let pages_dir = pages_dir.clone();
             async move {
@@ -473,6 +476,7 @@ mod tests {
         tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
             .await
             .unwrap();
+        staging::set_blocking_hook(None);
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
 
@@ -483,7 +487,6 @@ mod tests {
         let back =
             tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
                 .await;
-        staging::set_blocking_hook(None);
         assert!(back.is_ok(), "the slot was not freed after the work ended");
     }
 
