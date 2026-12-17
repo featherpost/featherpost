@@ -123,6 +123,8 @@
 {%- endfor %}
 </ul>
 {%- if details.used_more %}<p class="hint">{{ t("media.used_more", n=details.used_more) }}</p>{% endif %}
+{%- elif details.used %}
+<p class="hint">{{ t("media.used_hidden") }}</p>
 {%- else %}
 <p class="media-warning">{{ t("media.not_used") }}</p>
 {%- endif %}

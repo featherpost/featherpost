@@ -915,3 +915,73 @@ async fn author_sees_only_own_posts_among_an_images_users() {
     let (_, body) = page(&app, &admin_cookie, &format!("?id={id}")).await;
     assert!(body.contains("Bản nháp bí mật của quản trị"), "{body}");
 }
+
+/// An image used only by what the reader may not open: the page says so
+/// without naming it, instead of "not used" or an offer to delete.
+#[tokio::test]
+async fn a_hidden_use_is_told_without_saying_what_uses_the_image() {
+    let app = app_with(&[]).await;
+    let editor_cookie = signed_in_as(&app, "editor").await;
+    let author_cookie = signed_in_as(&app, "author").await;
+    let in_about = upload_one(&app, &editor_cookie, "a.png", &png_image(40, 30, 1)).await;
+    let about = about_post(&app, "text", false).await;
+    sqlx::query("INSERT INTO post_media (post_id, media_id) VALUES (?, ?)")
+        .bind(about)
+        .bind(in_about)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let in_post = upload_one(&app, &author_cookie, "b.png", &png_image(40, 30, 2)).await;
+    let path = media_path(&app, in_post).await;
+    let theirs = post_using(&app, "Secret draft", &path).await;
+
+    for (cookie, id, title, user) in [
+        (&editor_cookie, in_about, ABOUT_TITLE, about),
+        (&author_cookie, in_post, "Secret draft", theirs),
+    ] {
+        for (language, hidden, unused, confirm) in [
+            (
+                "en",
+                "Used somewhere you cannot open.",
+                "Not used by any post",
+                "Delete for good",
+            ),
+            (
+                "vi",
+                "Đang dùng ở nơi bạn không mở được.",
+                "Chưa bài nào dùng",
+                "Xóa vĩnh viễn",
+            ),
+        ] {
+            let headers: &[(&str, &[u8])] = &[
+                ("cookie", cookie.as_bytes()),
+                ("accept-language", language.as_bytes()),
+            ];
+            let delete = format!("/admin/media/{id}/delete");
+            let form = format!("_csrf={CSRF}");
+            let details = get_with(&app, HOST, &format!("/admin/media?id={id}"), headers).await;
+            let page = get_with(&app, HOST, &delete, headers).await;
+            let refused =
+                post_form_from(&app, HOST, &delete, cookie, &form, &headers[1..], None).await;
+            for ((status, _, body), expected) in [
+                (details, StatusCode::OK),
+                (page, StatusCode::OK),
+                (refused, StatusCode::CONFLICT),
+            ] {
+                assert_eq!(status, expected, "{body}");
+                assert!(body.contains(hidden), "{language}: {body}");
+                assert!(!body.contains(unused), "{language}: {body}");
+                assert!(!body.contains(confirm), "{language}: {body}");
+                assert!(!body.contains(title), "{language}: {body}");
+                assert!(!body.contains(&format!("/admin/posts/{user}/")), "{body}");
+            }
+        }
+    }
+    assert_eq!(media_count(&app).await, 2);
+
+    // The administrator still gets the link.
+    let admin_cookie = signed_in(&app).await;
+    let (_, body) = page(&app, &admin_cookie, &format!("?id={in_about}")).await;
+    assert!(body.contains(ABOUT_TITLE), "{body}");
+    assert!(!body.contains("Used somewhere you cannot open."), "{body}");
+}

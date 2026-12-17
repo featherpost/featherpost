@@ -9,8 +9,9 @@
 <span class="media-preview"><img src="{{ image.thumb_url }}" alt="{{ image.alt }}"></span>
 <strong class="media-panel-name">{{ image.name }}</strong>
 </div>
-{%- if used_by %}
+{%- if used_by or image.used %}
 <p class="media-warning"><strong>{{ t("media.in_use") }}</strong></p>
+{%- if used_by %}
 <p>{{ t("media.in_use_text") }}</p>
 <ul class="media-used-list">
 {%- for post in used_by %}
@@ -18,6 +19,9 @@
 {%- endfor %}
 </ul>
 {%- if used_more %}<p class="hint">{{ t("media.used_more", n=used_more) }}</p>{% endif %}
+{%- else %}
+<p>{{ t("media.used_hidden") }}</p>
+{%- endif %}
 <div class="purge-actions">
 <a class="button" href="{{ back_url }}">{{ t("media.back") }}</a>
 </div>

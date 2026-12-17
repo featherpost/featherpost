@@ -269,7 +269,8 @@ async fn save_alt(
     }
 }
 
-/// `GET /admin/media/{id}/delete`: confirm, or the posts that use it.
+/// `GET /admin/media/{id}/delete`: confirm, or the posts that use it (only
+/// that it is used, when the user may open none of them).
 async fn confirm_delete(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,

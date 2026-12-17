@@ -889,6 +889,7 @@
 "media.pick_use" = "Use as cover"
 "media.used_in" = "Used in"
 "media.not_used" = "Not used by any post"
+"media.used_hidden" = "Used somewhere you cannot open. An administrator can see where."
 "media.used_more" = "and {n} more"
 "media.path" = "Path"
 "media.copy" = "Copy link"
