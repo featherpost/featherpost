@@ -143,14 +143,17 @@ mod tests {
 
     /// The room for the bar also holds on a page that fixes the height of
     /// html or body (an element after the last line, a body that scrolls
-    /// on its own kept above the bar), on screens only.
+    /// on its own kept above the bar, its padding and border counted, in
+    /// pixels of the visible window), on screens only.
     #[test]
     fn the_room_for_the_bar_holds_on_screens_only() {
         for rule in [
             "var hidden = \"featherpost-room{display:none!important}\";",
             "room.textContent = hidden + \"@media screen{\" + rules + \"}\";",
             "\"featherpost-room{display:block!important;position:absolute!important;\"",
-            "\"body{max-height:calc(100vh - \" + above + \"px)!important}\"",
+            "\"body{max-height:\" + Math.max(0, window.innerHeight - around) + \"px!important}\"",
+            "px(\"paddingTop\") + px(\"paddingBottom\") +",
+            "px(\"borderTopWidth\") + px(\"borderBottomWidth\");",
         ] {
             assert!(PRINT_JS.contains(rule), "{rule}");
         }

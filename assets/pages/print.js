@@ -133,11 +133,22 @@
     var top = window.pageYOffset || 0;
     var rules = "html{padding-bottom:" + bar + "px!important}";
     if (body && bodyScrolls(body)) {
-      // Its own scrolling ends above the bar.
-      var above =
-        bar + body.getBoundingClientRect().top + top +
-        (parseFloat(getComputedStyle(body).marginBottom) || 0);
-      rules += "body{max-height:calc(100vh - " + above + "px)!important}";
+      // Its own scrolling ends above the bar. In pixels of the visible
+      // window (100vh is the larger one on phones), less what lies around
+      // the content box: margin, and padding and border unless the page
+      // counts them in.
+      var css = getComputedStyle(body);
+      var px = function (name) {
+        return parseFloat(css[name]) || 0;
+      };
+      var around = bar + body.getBoundingClientRect().top + top + px("marginBottom");
+      if (css.boxSizing !== "border-box") {
+        around +=
+          px("paddingTop") + px("paddingBottom") +
+          px("borderTopWidth") + px("borderBottomWidth");
+      }
+      rules +=
+        "body{max-height:" + Math.max(0, window.innerHeight - around) + "px!important}";
     }
     room.textContent = hidden + "@media screen{" + rules + "}";
     // Measured without the end element.
