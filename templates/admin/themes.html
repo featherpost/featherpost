@@ -38,6 +38,7 @@
 <button class="button button-primary" type="submit">{% if theme.state == "older" %}{{ t("themes.rollback") }}{% else %}{{ t("themes.activate") }}{% endif %}</button>
 </form>
 {%- endif %}
+<a class="button theme-download" href="{{ theme.base }}/download" download title="{{ t('themes.download_hint') }}">{{ icon("download", 16) }}<span class="theme-download-text">{{ t("themes.download") }}</span></a>
 {%- if theme.deletable %}
 <details class="theme-delete">
 <summary class="icon-button" aria-label="{{ t('themes.delete_label', theme=theme.label) }}" title="{{ t('themes.delete_label', theme=theme.label) }}">{{ icon("trash", 18) }}</summary>

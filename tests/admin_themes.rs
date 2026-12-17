@@ -587,6 +587,74 @@ async fn screenshots_are_served_for_installed_themes() {
 }
 
 #[tokio::test]
+async fn a_theme_downloads_as_a_zip_that_installs_again() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    install(&app, "paper", "1.0.0").await;
+    let (_, body) = page(&app, &cookie, "").await;
+    let body = unescape(&body);
+    for key in ["default", "paper@1.0.0"] {
+        assert!(
+            card(&body, key).contains(&format!("/admin/themes/{key}/download\"")),
+            "{key}"
+        );
+    }
+
+    let get = |path: &'static str| {
+        let cookie = cookie.clone();
+        let app = &app;
+        async move { get_raw_with(app, HOST, path, &[("cookie", cookie.as_bytes())]).await }
+    };
+    // An uploaded version: the files it was installed from.
+    let (status, headers, zip) = get("/admin/themes/paper@1.0.0/download").await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "application/zip");
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"paper-1.0.0.zip\""
+    );
+    assert_eq!(headers["cache-control"], "no-store");
+    let checked = fp_theme::check::check_zip(&zip).unwrap();
+    assert_eq!(checked.theme.name(), "paper");
+    let mut sent: Vec<_> = theme_files("paper", "1.0.0")
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    sent.sort();
+    let mut got: Vec<_> = checked.files.iter().map(|(path, _)| path.clone()).collect();
+    got.sort();
+    assert_eq!(got, sent);
+    // The same files give the same bytes.
+    assert_eq!(get("/admin/themes/paper@1.0.0/download").await.2, zip);
+
+    // The built-in theme comes renamed, so it can be uploaded as it is.
+    let (status, headers, zip) = get("/admin/themes/default/download").await;
+    assert_eq!(status, 200);
+    let version = app.state.theme_parts().builtin.version().to_string();
+    assert_eq!(
+        headers["content-disposition"],
+        format!("attachment; filename=\"default-copy-{version}.zip\"")
+    );
+    let reply = upload(&app, &cookie, &zip).await;
+    assert_eq!(reply.0, 303, "{}", reply.2);
+    assert!(
+        repo::themes::find(&app.db.read, "default-copy", &version)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // Unknown or malformed keys.
+    for path in [
+        "/admin/themes/paper@9.0.0/download",
+        "/admin/themes/..%2F..@1.0.0/download",
+        "/admin/themes/nope/download",
+    ] {
+        assert_eq!(get(path).await.0, 404, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn theme_uploads_wait_for_the_upload_slot() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;

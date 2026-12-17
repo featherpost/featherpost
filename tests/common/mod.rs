@@ -334,11 +334,21 @@ pub async fn get_raw(
     host: &str,
     path: &str,
 ) -> (StatusCode, HashMap<String, String>, Vec<u8>) {
-    let req = Request::builder()
-        .uri(path)
-        .header(header::HOST, host)
-        .body(Body::empty())
-        .unwrap();
+    get_raw_with(app, host, path, &[]).await
+}
+
+/// GET `path` with extra headers and return the raw body bytes.
+pub async fn get_raw_with(
+    app: &TestApp,
+    host: &str,
+    path: &str,
+    extra: &[(&str, &[u8])],
+) -> (StatusCode, HashMap<String, String>, Vec<u8>) {
+    let mut req = Request::builder().uri(path).header(header::HOST, host);
+    for (name, value) in extra {
+        req = req.header(*name, *value);
+    }
+    let req = req.body(Body::empty()).unwrap();
     let res = app.router.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let headers = res

@@ -2103,7 +2103,8 @@ button.button { cursor: pointer; font-family: inherit; }
   white-space: normal;
   text-align: center;
 }
-.theme-delete { margin-left: auto; }
+.theme-download, .theme-delete { margin-left: auto; }
+.theme-download + .theme-delete { margin-left: 0; }
 .theme-delete summary {
   width: 36px;
   height: 36px;
@@ -2179,6 +2180,16 @@ button.button { cursor: pointer; font-family: inherit; }
   .theme-body { padding: 0; }
   .theme-actions .button { min-height: 44px; }
   .theme-delete summary { width: 44px; height: 44px; }
+  /* The icon alone, its label kept for screen readers. */
+  .theme-actions .theme-download { width: 44px; padding: 0; justify-content: center; }
+  .theme-download-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* HTML posts: the kind chip in lists and headings, the upload page and

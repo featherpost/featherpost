@@ -829,6 +829,8 @@
 "themes.activate" = "Activate"
 "themes.rollback" = "Roll back to this version"
 "themes.options" = "Options"
+"themes.download" = "Download .zip"
+"themes.download_hint" = "Download the theme as a .zip, to change it or install it on another blog. The built-in theme comes renamed to default-copy so it can be uploaded again."
 "themes.delete" = "Delete"
 "themes.delete_label" = "Delete {theme}"
 "themes.delete_confirm" = "Delete {theme}? Its files are removed. This cannot be undone."

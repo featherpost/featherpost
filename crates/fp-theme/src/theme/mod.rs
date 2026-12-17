@@ -30,6 +30,8 @@ mod strings;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "builtin")]
+pub use builtin::builtin_entries;
 pub use error::ThemeLoadError;
 pub use load::{BUILTIN_NAME, ThemeSource};
 pub(crate) use manifest::manifest_summary;
