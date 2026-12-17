@@ -1,6 +1,7 @@
 # Default theme strings (Vietnamese). Keep the same keys as en.toml.
 "nav.posts" = "Bài viết"
 "nav.tags" = "Tag"
+"nav.about" = "Giới thiệu"
 "nav.search" = "Tìm kiếm"
 "nav.feed" = "RSS"
 "nav.menu" = "Menu chính"
@@ -23,6 +24,9 @@
 "error.not_found_body" = "Trang này không tồn tại hoặc đã bị gỡ."
 "error.back_home" = "Về trang chủ"
 "preview.banner" = "Bản xem trước, chưa đăng. Liên kết hết hạn sau 30 phút."
+"about.download" = "Tải CV (PDF)"
+"about.print" = "In / Lưu PDF"
+"about.updated" = "cập nhật {date}"
 "tags.title" = "Tất cả tag"
 "tag.title" = "Bài viết có tag “{name}”"
 "tag.count" = "{n} bài"

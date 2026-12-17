@@ -11,7 +11,7 @@ use featherpost::db::{self, Db};
 use featherpost::render::i18n::Locale;
 use featherpost::repo;
 use featherpost::services::import::{
-    self, Created, ImportParts, Kind, Outcome, Report, ReportState, UploadFile,
+    self, Created, ImportParts, Kind, Outcome, Report, ReportState, Target, UploadFile,
 };
 use featherpost::services::staging;
 use featherpost::services::users::User;
@@ -36,7 +36,7 @@ impl Env {
             tmp_dir: self.dir.path().join("tmp"),
             media_dir: self.dir.path().join("media"),
             pages_dir: self.dir.path().join("pages"),
-            pages: &NoPages,
+            pages: std::sync::Arc::new(NoPages),
             site_tz: jiff::tz::TimeZone::get("Asia/Ho_Chi_Minh").unwrap(),
         }
     }
@@ -172,6 +172,7 @@ async fn upload_as(
         session,
         upload,
         skipped.iter().map(|s| s.to_string()).collect(),
+        Target::Post,
     )
     .await
 }
@@ -1363,7 +1364,7 @@ async fn cancel_waits_for_the_upload_slot() {
                 tmp_dir: dir.join("tmp"),
                 media_dir: dir.join("media"),
                 pages_dir: dir.join("pages"),
-                pages: &NoPages,
+                pages: std::sync::Arc::new(NoPages),
                 site_tz: jiff::tz::TimeZone::UTC,
             };
             import::cancel(&parts, &user, &id).await

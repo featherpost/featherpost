@@ -18,14 +18,16 @@ use super::edit::Draft;
 use super::{MAX_SUMMARY_CHARS, MAX_TAG_CHARS, MAX_TAGS, MAX_TITLE_CHARS, Post};
 
 /// The shared body of `save` and `restore_revision`; `tags: None` keeps the
-/// post's tags.
+/// post's tags. `import_source` names the upload the content came from, if
+/// any. Returns the new revision's ID.
 pub(super) async fn save_in(
     tx: &mut SqliteConnection,
     actor: &User,
     post: &Post,
     draft: &Draft<'_>,
     tags: Option<&[&str]>,
-) -> Result<(), ServiceError> {
+    import_source: Option<&str>,
+) -> Result<i64, ServiceError> {
     let meta = check_meta(
         tx,
         post,
@@ -37,12 +39,18 @@ pub(super) async fn save_in(
         },
     )
     .await?;
-    check_cover(tx, draft.cover_media_id).await?;
+    // The About page has no cover.
+    let cover = if post.is_about() {
+        None
+    } else {
+        draft.cover_media_id
+    };
+    check_cover(tx, cover).await?;
     let rendered = render(draft.content_json)?;
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
 
-    let revision = repo::revisions::insert(
+    let revision = repo::revisions::insert_with_source(
         &mut *tx,
         &new_revision(
             post.id,
@@ -53,12 +61,13 @@ pub(super) async fn save_in(
             &outline,
             actor,
         ),
+        import_source,
     )
     .await?;
     repo::revisions::delete_autosave(&mut *tx, post.id).await?;
     repo::posts::set_current_revision(&mut *tx, post.id, revision).await?;
     media::sync_refs(tx, post.id, draft.content_json).await?;
-    write_cover(tx, actor, post, draft.cover_media_id).await?;
+    write_cover(tx, actor, post, cover).await?;
     write_meta(tx, post.id, &meta).await?;
     repo::posts::index(
         &mut *tx,
@@ -68,7 +77,7 @@ pub(super) async fn save_in(
         &fold_d(&rendered.text),
     )
     .await?;
-    Ok(())
+    Ok(revision)
 }
 
 /// A cover must be an image of the library.
@@ -148,6 +157,15 @@ pub(crate) async fn check_meta(
     let summary = meta.summary.trim();
     if summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(ServiceError::InvalidInput("error.post_summary"));
+    }
+    // The About page has no slug and no tags: whatever is sent is dropped.
+    if post.is_about() {
+        return Ok(CheckedMeta {
+            title: title.to_string(),
+            summary: summary.to_string(),
+            slug: None,
+            tags: None,
+        });
     }
     let tags = meta.tags.map(valid_tags).transpose()?;
     let slug = match meta.slug {

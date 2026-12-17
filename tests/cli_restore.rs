@@ -7,7 +7,9 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
 use common::*;
+use featherpost::services::about;
 use featherpost::services::backup::export::{self, OwnedBackupParts};
 use featherpost::services::backup::restore_data::lock_for_restore;
 use featherpost::services::backup::run::{RunKind, RunOutcome, run};
@@ -129,6 +131,58 @@ async fn restore_lists_checks_restores_and_refuses() {
         &[],
     );
     assert_eq!(out.status.code(), Some(1));
+}
+
+/// Store `bytes` as the About page's PDF.
+async fn put_pdf(app: &TestApp, name: &str, bytes: &[u8]) {
+    let admin = featherpost::repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("upload");
+    std::fs::write(&file, bytes).unwrap();
+    about::set_pdf(&app.state.about_parts(), &admin, name, &file)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn restore_brings_back_the_about_page_and_pdf() {
+    const CV: &[u8] = b"%PDF-1.4\n\x00\xff the cv";
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote");
+    let app = app_with(S3).await;
+    about_post(&app, "text", true).await;
+    put_pdf(&app, "Hồ sơ.pdf", CV).await;
+    let outcome = run(
+        &app.state.backup_parts(),
+        &FsRemote::new(remote.clone()),
+        RunKind::Manual,
+        None,
+        jiff::Timestamp::now(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(outcome, RunOutcome::Success { .. }), "{outcome:?}");
+
+    let data = tempfile::tempdir().unwrap();
+    let out = fpost(data.path(), &remote, &["restore"], &[]);
+    let (stdout, stderr) = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
+
+    let restored = app_on(data).await;
+    let (status, _, body) = get(&restored, "localhost", "/about").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(ABOUT_TITLE), "{body}");
+    assert!(body.contains(r#"href="/about/cv.pdf""#), "{body}");
+    let (status, headers, bytes) = get_raw(&restored, "localhost", "/about/cv.pdf").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes, CV);
+    assert!(
+        headers["content-disposition"].contains("H%E1%BB%93%20s%C6%A1.pdf"),
+        "{headers:?}"
+    );
 }
 
 #[tokio::test]

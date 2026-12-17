@@ -30,6 +30,7 @@ pub const STARTER: &[(&str, &[u8])] = &[
     starter_file!("templates/404.html"),
     starter_file!("templates/_paging.html"),
     starter_file!("templates/_post_item.html"),
+    starter_file!("templates/about.html"),
     starter_file!("templates/base.html"),
     starter_file!("templates/index.html"),
     starter_file!("templates/post.html"),

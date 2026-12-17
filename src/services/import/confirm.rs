@@ -1,28 +1,31 @@
-//! Step 3: create the draft from an analysed session.
+//! Step 3: create the draft, or the About page's content, from an analysed
+//! session.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::json;
 use tokio::sync::SemaphorePermit;
 
-use crate::db::{self, Db};
+use crate::db::Db;
 use crate::render::i18n::{Locale, translate};
 use crate::security::permissions::Perm;
 use crate::services::access;
 use crate::services::html_posts;
 use crate::services::media::{self, Stored};
-use crate::services::posts::{self, Imported};
+use crate::services::posts;
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, staging};
 
+use super::content::put_content;
 use super::lifecycle::load_open;
-use super::session::{FILES, Meta, State};
-use super::{Created, ImportParts, Kind, Outcome, analyse, blocking, internal, session};
+use super::session::{Caller, FILES, Meta, State};
+use super::{Created, ImportParts, Kind, Outcome, Target, analyse, blocking, internal, session};
 use super::{images, refused};
 
 #[cfg(test)]
-use super::testing::ConfirmHook;
+use super::testing::{ConfirmHook, HookGuard};
 
 /// Create the draft of session `id`. Markdown: the images found are
 /// stored, then the post, its media rows and references and the audit
@@ -31,6 +34,9 @@ use super::testing::ConfirmHook;
 /// chosen entry. The session then keeps only its `meta.json`, so a second
 /// confirm returns the same draft. An HTML session of an `actor` who may
 /// not import HTML is refused (`import.html_not_allowed`).
+///
+/// A session for the About page makes the content the page's instead (see
+/// `posts::about`) and clears the page cache, since the page may be live.
 ///
 /// The work runs in a task of its own that owns `permit` (the upload
 /// slot) until the session is marked: a caller that goes away (the client
@@ -48,6 +54,7 @@ pub async fn confirm(
         tmp_dir: parts.tmp_dir.clone(),
         media_dir: parts.media_dir.clone(),
         pages_dir: parts.pages_dir.clone(),
+        pages: parts.pages.clone(),
         site_tz: parts.site_tz.clone(),
         actor: actor.clone(),
         id: id.to_string(),
@@ -56,21 +63,13 @@ pub async fn confirm(
     tokio::spawn(job.run(permit)).await.map_err(internal)?
 }
 
-/// Creating a draft changes nothing readers see, so the page cache is
-/// left alone (neither `posts::create_imported` nor `html_posts`' create
-/// clears it).
-struct KeepPages;
-
-impl ClearPages for KeepPages {
-    fn clear_pages(&self) {}
-}
-
 /// What a confirm needs, owned, so it can run in its own task.
 struct ConfirmJob {
     db: Db,
     tmp_dir: PathBuf,
     media_dir: PathBuf,
     pages_dir: PathBuf,
+    pages: Arc<dyn ClearPages>,
     site_tz: jiff::tz::TimeZone,
     actor: User,
     id: String,
@@ -84,7 +83,7 @@ impl ConfirmJob {
             tmp_dir: self.tmp_dir.clone(),
             media_dir: self.media_dir.clone(),
             pages_dir: self.pages_dir.clone(),
-            pages: &KeepPages,
+            pages: self.pages.clone(),
             site_tz: self.site_tz.clone(),
         };
         confirm_holding(&parts, &self.actor, permit, &self.id, self.locale).await
@@ -101,9 +100,9 @@ async fn confirm_holding(
 ) -> Result<Created, ServiceError> {
     let (dir, meta) = match load_open(parts, actor, id).await {
         Err(ServiceError::Conflict("confirmed")) => {
-            let (tmp, owner, id) = (parts.tmp_dir.clone(), actor.id, id.to_string());
+            let (tmp, caller, id) = (parts.tmp_dir.clone(), Caller::of(actor), id.to_string());
             return blocking(move || {
-                let (_, meta) = session::load(&tmp, owner, &id, jiff::Timestamp::now())?;
+                let (_, meta) = session::load(&tmp, caller, &id, jiff::Timestamp::now())?;
                 meta.created
                     .ok_or_else(|| internal("confirmed import session without its draft"))
             })
@@ -123,6 +122,10 @@ async fn confirm_holding(
             confirm_markdown(parts, actor, permit, &dir, &meta, locale).await?
         }
     };
+    // A new draft changes nothing readers see; the About page may be live.
+    if meta.target == Target::About {
+        parts.pages.clear_pages();
+    }
     let mut meta = meta;
     meta.state = State::Confirmed;
     meta.created = Some(created);
@@ -163,18 +166,27 @@ async fn confirm_html(
     let entry = (meta.ext == "zip")
         .then_some(meta.entry.as_deref())
         .flatten();
-    let (post_id, permit) = html_posts::create_from_path(
-        &parts.html(),
-        actor,
-        permit,
-        &meta.name,
-        &upload,
-        entry,
-        Some(import_detail(meta, 0, 0, 0)),
-    )
-    .await?;
+    let (html, detail) = (parts.html(), import_detail(meta, 0, 0, 0));
+    let (post_id, permit) = match meta.target {
+        Target::Post => {
+            html_posts::create_from_path(
+                &html,
+                actor,
+                permit,
+                &meta.name,
+                &upload,
+                entry,
+                Some(detail),
+            )
+            .await?
+        }
+        Target::About => {
+            html_posts::put_about(&html, actor, permit, &meta.name, &upload, entry, detail).await?
+        }
+    };
     let created = Created {
         post_id,
+        target: meta.target,
         kind: Kind::Html,
         images_stored: 0,
         images_missing: 0,
@@ -184,9 +196,9 @@ async fn confirm_html(
 }
 
 /// A Markdown import with its images stored, ready for the transaction.
-struct StoredImport {
-    content_json: String,
-    fields: analyse::DraftFields,
+pub(super) struct StoredImport {
+    pub(super) content_json: String,
+    pub(super) fields: analyse::DraftFields,
     /// (session path, stored file, check) of each image.
     images: Vec<(String, Stored, media::Checked)>,
     missing: u32,
@@ -253,6 +265,7 @@ async fn confirm_markdown(
         Ok(post_id) => {
             let created = Created {
                 post_id,
+                target: meta.target,
                 kind: Kind::Markdown,
                 images_stored: stored.distinct_files(),
                 images_missing: stored.missing,
@@ -287,7 +300,7 @@ fn store_images(
         .unpacked
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = images::prepare(dir, &unpacked.files, &entry)?;
+    let prepared = images::prepare(dir, &unpacked.files, &entry, meta.target)?;
     let files_dir = dir.join(FILES);
     let mut urls = HashMap::new();
     let mut images = Vec::new();
@@ -323,8 +336,8 @@ fn store_images(
 
 /// The one write transaction of a Markdown confirm: media rows, a check
 /// that every media file is still on disk (a purge may have removed a file
-/// that already existed; it is copied again), the post, its media
-/// references and the audit row.
+/// that already existed; it is copied again), the post (or the About page's
+/// new content), its media references and the audit row.
 async fn write_markdown_post(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -360,30 +373,12 @@ async fn write_markdown_post(
     .await?;
     created.extend(recopied?);
 
-    let fields = &stored.fields;
-    let tags: Vec<&str> = fields.tags.iter().map(String::as_str).collect();
-    let published_at = fields.published_at.map(db::timestamp);
-    let source = format!("{}:{}", meta.name, meta.entry.as_deref().unwrap_or(""));
-    let post_id = posts::create_imported(
-        &mut tx,
-        actor,
-        &Imported {
-            title: &fields.title,
-            summary: &fields.summary,
-            slug: fields.slug.as_deref(),
-            tags: &tags,
-            content_json: &stored.content_json,
-            published_at: published_at.as_deref(),
-            import_source: &source,
-        },
-    )
-    .await?;
-    media::sync_refs(&mut tx, post_id, &stored.content_json).await?;
+    let (post_id, action) = put_content(&mut tx, actor, meta, stored).await?;
     let images_stored = stored.distinct_files();
     posts::audit(
         &mut tx,
         Some(actor.id),
-        "post.created",
+        action,
         post_id,
         json!({
             "kind": "text",
@@ -398,10 +393,12 @@ async fn write_markdown_post(
 #[cfg(test)]
 static CONFIRM_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run inside the confirm transaction, after the media rows.
+/// Test seam: run `hook` inside the confirm transaction, after the media
+/// rows, for confirms into `media_dir` only, until the guard is dropped.
 #[cfg(test)]
-fn set_confirm_hook(hook: Option<ConfirmHook>) {
-    *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+async fn set_confirm_hook(media_dir: &Path, hook: ConfirmHook) -> HookGuard {
+    let store = |hook| *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    HookGuard::set(store, media_dir, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -423,7 +420,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use super::super::testing::{HOOK_TESTS, parts_of, setup};
+    use super::super::testing::{parts_of, setup};
     use super::super::{
         ReportState, UploadFile, add_files, added_upload_path, new_session, report, start,
     };
@@ -454,6 +451,7 @@ mod tests {
                 sha256: String::new(),
             },
             Vec::new(),
+            Target::Post,
         )
         .await
         .unwrap();
@@ -497,17 +495,20 @@ mod tests {
     /// the new post never points at a missing file.
     #[tokio::test]
     async fn confirm_copies_a_media_file_removed_before_the_commit() {
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let parts = parts_of(&db, root.path());
         let id = session_with_image(&parts, &actor).await;
 
-        set_confirm_hook(Some(Arc::new(|media_dir: &Path| {
-            for path in media_files(media_dir) {
-                std::fs::remove_file(media_dir.join(path)).unwrap();
-            }
-        })));
+        let hook = set_confirm_hook(
+            &parts.media_dir,
+            Arc::new(|media_dir: &Path| {
+                for path in media_files(media_dir) {
+                    std::fs::remove_file(media_dir.join(path)).unwrap();
+                }
+            }),
+        )
+        .await;
         let created = confirm(
             &parts,
             &actor,
@@ -516,7 +517,7 @@ mod tests {
             Locale::En,
         )
         .await;
-        set_confirm_hook(None);
+        drop(hook);
         let created = created.unwrap();
         assert_eq!(created.images_stored, 1);
         let path: String = sqlx::query_scalar("SELECT path FROM media")
@@ -536,7 +537,6 @@ mod tests {
     async fn a_dropped_confirm_still_finishes() {
         use std::sync::{Mutex, mpsc};
 
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let id = session_with_image(&parts_of(&db, root.path()), &actor).await;
@@ -544,10 +544,15 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
-        set_confirm_hook(Some(Arc::new(move |_: &Path| {
-            started_tx.lock().unwrap().send(()).unwrap();
-            release_rx.lock().unwrap().recv().unwrap();
-        })));
+        let media_dir = parts_of(&db, root.path()).media_dir;
+        let hook = set_confirm_hook(
+            &media_dir,
+            Arc::new(move |_: &Path| {
+                started_tx.lock().unwrap().send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }),
+        )
+        .await;
         let request = tokio::spawn({
             let (db, actor, id) = (db.clone(), actor.clone(), id.clone());
             let root = root.path().to_path_buf();
@@ -556,9 +561,14 @@ mod tests {
                 confirm(&parts_of(&db, &root), &actor, permit, &id, Locale::En).await
             }
         });
-        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
-            .await
-            .unwrap();
+        // A confirm refused before the hook would never send: fail, not hang.
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the confirm never reached its hook (refused early?)")
+        })
+        .await
+        .unwrap();
         request.abort();
         release_tx.send(()).unwrap();
         let _ = request.await;
@@ -566,7 +576,7 @@ mod tests {
         let permit =
             tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
                 .await;
-        set_confirm_hook(None);
+        drop(hook);
         drop(permit.expect("the confirm never released the slot"));
 
         let parts = parts_of(&db, root.path());

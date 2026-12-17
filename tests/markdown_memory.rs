@@ -82,6 +82,7 @@ fn convert_peak(md: &[u8]) -> (usize, bool) {
     let label = |p: &str| format!("Missing image: {p}");
     let opts = Options {
         missing_label: &label,
+        leading_h1_is_title: false,
     };
     peak(|| markdown::convert(md, &mut resolve, &opts).is_ok())
 }

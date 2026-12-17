@@ -205,11 +205,11 @@ fn clears_page_cache(method: &Method, path: &str, status: StatusCode) -> bool {
 }
 
 /// Writes that change nothing the public blog shows: creating an empty
-/// draft, autosave, preview links, logout, the password, session and
-/// preference forms, notices read, alert, system and backup settings,
-/// backups and exports, an import before its confirm, and storing a new
-/// image (no page uses it yet). A write that is not listed clears the
-/// cache, which is always safe.
+/// draft, autosave, preview links (of a post, a theme and the About page),
+/// logout, the password, session and preference forms, notices read, alert,
+/// system and backup settings, backups and exports, an import before its
+/// confirm, and storing a new image (no page uses it yet). A write that is
+/// not listed clears the cache, which is always safe.
 fn keeps_page_cache(method: &Method, path: &str) -> bool {
     if *method != Method::POST {
         return false;
@@ -232,8 +232,11 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
             | "/admin/settings/backup/drive/disconnect"
             | "/admin/backup/run"
             | "/admin/export"
+            // A signed link to the page as it is; nothing is written.
+            | "/admin/blog/about/preview"
             // Imports start, add files, set the entry and cancel without a
-            // post; the confirm (a draft) is not listed, to stay safe.
+            // post; the confirm (a draft, or the About page, which may
+            // be live) is not listed.
             | "/admin/import"
             // A new image is not on any page until a post uses it.
             | "/admin/media"
@@ -334,6 +337,7 @@ mod tests {
             "/admin/settings/sessions",
             "/admin/settings/preferences",
             "/admin/posts/7/preview",
+            "/admin/blog/about/preview",
             "/admin/themes/upload",
             "/admin/themes/paper@1.0.0/preview",
             "/admin/users/invite",
@@ -362,6 +366,15 @@ mod tests {
             "/admin/posts/7/revisions/3/restore",
             "/admin/posts/7/x/preview",
             "/admin/posts//preview",
+            "/admin/blog/about",
+            "/admin/blog/about/write",
+            "/admin/blog/about/publish",
+            "/admin/blog/about/unpublish",
+            "/admin/blog/about/pdf",
+            "/admin/blog/about/pdf/remove",
+            "/admin/blog/about/pdf/confirm",
+            "/admin/blog/about/preview/x",
+            "/admin/blog/logo/preview",
             "/admin/themes/paper@1.0.0/activate",
             "/admin/themes/paper@1.0.0/delete",
             "/admin/themes/options",

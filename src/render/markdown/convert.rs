@@ -38,14 +38,17 @@ pub enum Resolved {
 pub struct Options<'a> {
     /// "Missing image: {path}" in the admin's language.
     pub missing_label: &'a dyn Fn(&str) -> String,
+    /// An h1 that is the first block is the title also when more h1s
+    /// follow (a CV with one h1 a section); else only the file's single h1.
+    pub leading_h1_is_title: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Converted {
     /// TipTap JSON, root `{"type":"doc"}`.
     pub doc: Value,
-    /// The front matter title, else the single leading h1 (removed from
-    /// the body); not cut to length.
+    /// The front matter title, else the leading h1 (removed from the
+    /// body; see [`Options::leading_h1_is_title`]); not cut to length.
     pub title: Option<String>,
     pub front: FrontMatter,
     /// `http(s)` link targets, without duplicates, in order of first use.
@@ -99,7 +102,7 @@ pub fn convert(
     let (front, body) = front_matter::split(&text);
 
     let scan = Scan::new(body);
-    let h1_title = (scan.h1s == 1 && scan.first_is_h1)
+    let h1_title = (scan.first_is_h1 && (scan.h1s == 1 || opts.leading_h1_is_title))
         .then(|| one_line(&scan.h1_text))
         .filter(|t| !t.is_empty());
     let remove_h1 = match (&h1_title, &front.title) {

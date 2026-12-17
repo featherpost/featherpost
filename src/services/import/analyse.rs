@@ -18,7 +18,9 @@ use super::entry::{is_markdown, stem};
 use super::images::{PLACEHOLDER_URL, convert_with, prepare};
 use super::resolve::{folder, has_scheme, is_http, normalize, percent_decode};
 use super::session::Meta;
-use super::{Counts, FrontMatterReport, HtmlReport, Kind, LIST_MAX, Report, Truncated, html_refs};
+use super::{
+    Counts, FrontMatterReport, HtmlReport, Kind, LIST_MAX, Report, Target, Truncated, html_refs,
+};
 
 /// Parse a front matter `date`: RFC 3339, else a local date and time
 /// (`YYYY-MM-DD[ HH:MM[:SS]]`, also with `T`) in the site time zone.
@@ -35,6 +37,8 @@ pub(super) fn parse_date(raw: &str, tz: &jiff::tz::TimeZone) -> Option<jiff::Tim
 #[derive(Clone, Debug)]
 pub(super) struct DraftFields {
     pub title: String,
+    /// The title came from front matter or a leading h1, not the file name.
+    pub title_stated: bool,
     pub summary: String,
     pub tags: Vec<String>,
     pub slug: Option<String>,
@@ -52,12 +56,12 @@ pub(super) fn draft_fields(
     now: jiff::Timestamp,
 ) -> DraftFields {
     let mut warnings = Vec::new();
-    let title = converted
+    let stated = converted
         .title
         .as_deref()
         .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map_or_else(|| stem(upload_name), str::to_string);
+        .filter(|t| !t.is_empty());
+    let title = stated.map_or_else(|| stem(upload_name), str::to_string);
     let title = if title.chars().count() > MAX_TITLE_CHARS {
         warnings.push("import.warn_title_cut".to_string());
         title
@@ -89,6 +93,7 @@ pub(super) fn draft_fields(
     }
     DraftFields {
         title,
+        title_stated: stated.is_some(),
         summary: front.summary.clone().unwrap_or_default(),
         tags: front
             .tags
@@ -116,6 +121,34 @@ fn merged(a: &[String], b: &[String]) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Warnings about values the About page does not take.
+const POST_ONLY_WARNINGS: &[&str] = &[
+    "import.warn_tag_cut",
+    "import.warn_date_future",
+    "import.warn_date_invalid",
+];
+
+/// The front matter as `target` uses it: the About page takes no slug, tags
+/// or date, so those keys count as ignored.
+fn front_for(target: Target, front: &FrontMatter) -> FrontMatter {
+    let mut front = front.clone();
+    if target == Target::About {
+        let (ignored, used) = std::mem::take(&mut front.used)
+            .into_iter()
+            .partition(|key| {
+                ["slug", "tags", "categories", "date"].contains(&key.to_ascii_lowercase().as_str())
+            });
+        front.used = used;
+        // First, so a long list of unknown keys cannot cut them off.
+        front.ignored = [ignored, front.ignored].concat();
+        front
+            .warnings
+            .retain(|warning| *warning != Warning::TagsCut);
+        front.slug = None;
+    }
+    front
 }
 
 fn front_report(front: &FrontMatter, truncated: &mut Truncated) -> FrontMatterReport {
@@ -170,6 +203,8 @@ pub(super) fn analyse(
     }
     let base = Report {
         name: meta.name.clone(),
+        target: meta.target,
+        about: None,
         kind: meta.kind.unwrap_or(Kind::Markdown),
         size_bytes: meta.size,
         file_count: meta.file_count,
@@ -179,6 +214,7 @@ pub(super) fn analyse(
         candidates: meta.candidates.clone(),
         several_entries,
         title: None,
+        title_stated: false,
         images: Vec::new(),
         counts: Counts::default(),
         links_external: Vec::new(),
@@ -214,7 +250,7 @@ fn analyse_markdown(
         .unpacked
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = prepare(dir, &unpacked.files, entry)?;
+    let prepared = prepare(dir, &unpacked.files, entry, meta.target)?;
     let urls = prepared
         .images
         .iter()
@@ -225,11 +261,16 @@ fn analyse_markdown(
     if converted.invalid_utf8 {
         warnings.push("import.warn_invalid_utf8".to_string());
     }
+    let front = front_for(meta.target, &converted.front);
     warnings.extend(fields.warnings);
+    if meta.target == Target::About {
+        warnings.retain(|key| !POST_ONLY_WARNINGS.contains(&key.as_str()));
+    }
     let rows = prepared.rows();
     let skipped = merged(&unpacked.skipped, &meta.client_skipped);
     report.counts = Counts::of(&rows, skipped.len());
     report.title = Some(fields.title);
+    report.title_stated = fields.title_stated;
     report.images = cap(rows, &mut truncated.images);
     report.links_external = cap(
         converted.links_external.clone(),
@@ -250,13 +291,13 @@ fn analyse_markdown(
         &mut truncated.other_markdown,
     );
     report.raw_html_removed = converted.raw_html_removed;
-    report.front = front_report(&converted.front, &mut truncated);
+    report.front = front_report(&front, &mut truncated);
     report.gps = cap(prepared.gps.clone(), &mut truncated.gps);
     report.warnings = warnings;
     report.truncated = truncated;
     Ok(Analysis {
         report,
-        front_slug: converted.front.slug.clone(),
+        front_slug: front.slug,
     })
 }
 

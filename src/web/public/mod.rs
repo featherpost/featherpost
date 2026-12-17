@@ -1,5 +1,7 @@
 //! Public blog routes, rendered through the theme (docs/themes.md).
 
+mod about;
+mod about_print;
 mod assets;
 mod cache;
 mod contract;
@@ -16,7 +18,7 @@ mod theme_render;
 
 pub(crate) use posts::{Framed, render_preview};
 pub(crate) use request::base_url;
-pub use request::{base_ctx, section};
+pub use request::section;
 
 use axum::Router;
 use axum::middleware::from_fn_with_state;
@@ -29,18 +31,22 @@ use theme_render::render;
 
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
-/// the query), assets (already in memory) and 404s do not. A theme preview
-/// cookie switches the theme for its browser ([`theme_preview`]).
+/// the query), assets (already in memory), the About page's PDF and print
+/// version (rarely opened) and 404s do not. A theme preview cookie switches
+/// the theme for its browser ([`theme_preview`]).
 pub fn routes(state: &AppState) -> Router<AppState> {
     let cached = Router::new()
         .merge(home::routes())
         .merge(posts::routes())
         .merge(tags::routes())
+        .merge(about::routes())
         .merge(feeds::routes())
         .route_layer(from_fn_with_state(state.clone(), cache::page_cache));
     Router::new()
         .merge(cached)
         .merge(search::routes())
+        .merge(about::download_routes())
+        .merge(about_print::routes())
         .merge(assets::routes())
         .merge(crate::web::site_images::routes())
         .merge(crate::web::fonts::routes())

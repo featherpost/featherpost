@@ -75,9 +75,9 @@
 
 {#- The import steps: 1 Upload, 2 Check, 3 Create draft. Wide screens show
     the three; phones show "Step n/3". -#}
-{% macro stepper(current) -%}
+{% macro stepper(current, last="create") -%}
 <ol class="stepper" aria-label="{{ t('import.steps_label') }}">
-{%- for key in ["upload", "check", "create"] %}
+{%- for key in ["upload", "check", last] %}
 <li class="step{% if loop.index < current %} is-done{% endif %}"{% if loop.index == current %} aria-current="step"{% endif %}>{% if loop.index < current %}{{ icon("check", 14) }}{% endif %}{{ t("import.step_" ~ key) }}</li>
 {%- endfor %}
 </ol>

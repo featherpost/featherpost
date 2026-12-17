@@ -1,6 +1,8 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)] // each test binary uses a different subset
 
+pub mod routes;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 
@@ -44,6 +46,14 @@ pub async fn app_with(vars: &[(&str, &str)]) -> TestApp {
     map.entry("SESSION_SECRET".into())
         .or_insert_with(|| SECRET.into());
     app_in(dir, map).await
+}
+
+/// Start the app (local mode) on an existing data directory, such as a
+/// restored one.
+pub async fn app_on(dir: tempfile::TempDir) -> TestApp {
+    let data = dir.path().to_string_lossy().into_owned();
+    let vars = [("DATA_DIR", data), ("SESSION_SECRET", SECRET.into())];
+    app_in(dir, vars.map(|(k, v)| (k.to_string(), v)).into()).await
 }
 
 /// Start the app on an existing data directory, as the binary does.
@@ -490,4 +500,97 @@ pub fn admin_reader() -> services::users::User {
         disabled_at: None,
         last_login_at: None,
     }
+}
+
+/// The title of the page [`about_post`] makes.
+pub const ABOUT_TITLE: &str = "Aboutpage zebra";
+
+/// Make the About page: a post with placement `about` (`kind` is `text` or
+/// `html`), no slug, whose title and text hold the word `zebra`. With
+/// `published` it is live. Returns its ID. Needs no session; the author is
+/// the administrator, created when missing.
+pub async fn about_post(app: &TestApp, kind: &str, published: bool) -> i64 {
+    use featherpost::repo;
+    use featherpost::services::posts::{self, Draft};
+
+    services::users::create_or_reset_admin(&app.db, USERNAME, "Admin", PASSWORD)
+        .await
+        .unwrap();
+    let author = repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = if kind == "html" {
+        let id = repo::posts::insert_html(&app.db.write, author.id)
+            .await
+            .unwrap();
+        let version = repo::html_posts::insert(
+            &app.db.write,
+            &repo::html_posts::NewVersion {
+                post_id: id,
+                version: 1,
+                entry_file: "index.html",
+                file_count: 1,
+                size_bytes: 10,
+                sha256: "a",
+                skipped: "[]",
+                word_count: 1,
+                excerpt: "zebra",
+                created_by: Some(author.id),
+            },
+        )
+        .await
+        .unwrap();
+        repo::posts::set_current_html_version(&app.db.write, id, version)
+            .await
+            .unwrap();
+        repo::posts::set_meta(&app.db.write, id, ABOUT_TITLE, "zebra summary", None)
+            .await
+            .unwrap();
+        repo::posts::index(
+            &app.db.write,
+            id,
+            "aboutpage zebra",
+            "zebra summary",
+            "zebra",
+        )
+        .await
+        .unwrap();
+        id
+    } else {
+        let content = serde_json::json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "zebra"}]}
+        ]})
+        .to_string();
+        posts::create_with(
+            &app.db,
+            &author,
+            &Draft {
+                title: ABOUT_TITLE,
+                summary: "zebra summary",
+                slug: None,
+                content_json: &content,
+                tags: &[],
+                cover_media_id: None,
+            },
+        )
+        .await
+        .unwrap()
+    };
+    sqlx::query("UPDATE posts SET placement = 'about', slug = NULL WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    if published {
+        repo::posts::set_status(
+            &app.db.write,
+            id,
+            "published",
+            Some("2026-02-01T00:00:00.000Z"),
+        )
+        .await
+        .unwrap();
+    }
+    id
 }

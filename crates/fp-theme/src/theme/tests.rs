@@ -33,7 +33,7 @@ fn render_str(src: &str, language: &str) -> Result<String, Error> {
 fn base(language: &str) -> Value {
     context! {
         site => site(language),
-        nav => context! { home => "/", posts => "/posts", tags => "/tags", search => "/search", feed => "/feed.xml" },
+        nav => context! { home => "/", posts => "/posts", tags => "/tags", about => "/about", search => "/search", feed => "/feed.xml" },
         section => "home",
         canonical => "https://blog.example.com/",
         theme_name => "default",

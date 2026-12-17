@@ -29,6 +29,8 @@ pub struct PreviewPost {
     /// For an HTML post: its current version, framed by the web layer
     /// (`body_html` is then empty).
     pub html: Option<HtmlView>,
+    /// Whether it is the About page, which has its own template and button.
+    pub about: bool,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
@@ -48,6 +50,7 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
         return Ok(PreviewPost {
             id,
             html: Some(HtmlView::new(&post, &row)),
+            about: post.is_about(),
             title: post.title,
             summary: post.summary,
             published_at: post.published_at.unwrap_or_else(|| now.to_string()),
@@ -72,6 +75,7 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
     let tags = repo::tags::for_post(&db.read, id).await?;
     Ok(PreviewPost {
         id,
+        about: post.is_about(),
         title: revision.title,
         summary: post.summary,
         published_at: post.published_at.unwrap_or_else(|| now.to_string()),

@@ -228,6 +228,15 @@ impl AppState {
         }
     }
 
+    /// The parts of the state the About page services work on.
+    pub fn about_parts(&self) -> crate::services::about::AboutParts<'_> {
+        crate::services::about::AboutParts {
+            db: &self.db,
+            pages_dir: self.cfg.pages_dir(),
+            pages: self.pages.clone(),
+        }
+    }
+
     /// The parts of the state the import service works on, with the site's
     /// time zone (from the settings) for front matter dates.
     pub fn import_parts(
@@ -239,7 +248,7 @@ impl AppState {
             tmp_dir: self.cfg.tmp_dir(),
             media_dir: self.cfg.media_dir(),
             pages_dir: self.cfg.pages_dir(),
-            pages: self.pages.as_ref(),
+            pages: self.pages.clone(),
             site_tz,
         }
     }

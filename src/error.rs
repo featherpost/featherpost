@@ -12,6 +12,9 @@ pub enum AppError {
     BadRequest,
     /// The change conflicts with the current state (HTTP 409).
     Conflict,
+    /// The post is the About page, which refuses the change (scheduling,
+    /// the trash, tags, a cover, full screen): HTTP 409 with its own page.
+    AboutPage,
     /// The request was understood but refused (HTTP 422), e.g. a theme
     /// that fails its checks; pages show the reason themselves.
     Unprocessable,
@@ -26,6 +29,7 @@ impl From<ServiceError> for AppError {
         match err {
             ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
+            ServiceError::Conflict("about_page") => Self::AboutPage,
             ServiceError::Conflict(_) | ServiceError::BackupRunning => Self::Conflict,
             ServiceError::Refused { .. } | ServiceError::DiskFull { .. } => Self::Unprocessable,
             // Handlers show these on their forms; reaching here means a form
@@ -66,14 +70,24 @@ impl From<minijinja::Error> for AppError {
     }
 }
 
+/// Marks the 409 of [`AppError::AboutPage`], so the admin's error page
+/// can say what happened and lead to the page.
+#[derive(Clone, Copy, Debug)]
+pub struct AboutPageConflict;
+
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let about_page = matches!(self, Self::AboutPage);
         let (status, text) = match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "Not found"),
             Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
             Self::Conflict => (
                 StatusCode::CONFLICT,
                 "This changed in the meantime. Reload and try again.",
+            ),
+            Self::AboutPage => (
+                StatusCode::CONFLICT,
+                "This is now the About page, which cannot do this. Open Blog > About.",
             ),
             Self::Unprocessable => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -91,12 +105,16 @@ impl IntoResponse for AppError {
                 )
             }
         };
-        (
+        let mut res = (
             status,
             [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
             text,
         )
-            .into_response()
+            .into_response();
+        if about_page {
+            res.extensions_mut().insert(AboutPageConflict);
+        }
+        res
     }
 }
 

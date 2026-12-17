@@ -98,7 +98,8 @@ const LIST_COLUMNS: &str = concat!(
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status and
-/// one author (`author_id`).
+/// one author (`author_id`). The About page is never listed; `about`
+/// (the reader may manage it) adds a replaced About page to the trash.
 pub async fn list_admin<'c, E>(
     db: E,
     status: Option<&str>,
@@ -106,20 +107,23 @@ pub async fn list_admin<'c, E>(
     author_id: Option<i64>,
     limit: i64,
     offset: i64,
+    about: bool,
 ) -> anyhow::Result<(Vec<PostListRow>, i64)>
 where
     E: SqliteExecutor<'c> + Copy,
 {
     let trash = if trashed { "IS NOT NULL" } else { "IS NULL" };
+    // A replaced About page is always trashed, so it only ever matches there.
     let filter = format!(
-        "WHERE deleted_at {trash} AND (?1 IS NULL OR status = ?1) \
-         AND (?2 IS NULL OR author_id = ?2)"
+        "WHERE deleted_at {trash} AND (placement = 'post' OR (?3 AND placement = 'about_old')) \
+         AND (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR author_id = ?2)"
     );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?3 OFFSET ?4"
+        "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?4 OFFSET ?5"
     )))
     .bind(status)
     .bind(author_id)
+    .bind(about)
     .bind(limit)
     .bind(offset)
     .fetch_all(db)
@@ -129,6 +133,7 @@ where
     )))
     .bind(status)
     .bind(author_id)
+    .bind(about)
     .fetch_one(db)
     .await?;
     Ok((rows, total))
@@ -147,11 +152,14 @@ pub struct StatusCounts {
 }
 
 /// Count posts by status in one pass. `month_start_utc` is the start of the
-/// current month in the stored timestamp format.
+/// current month in the stored timestamp format. The About page is never
+/// counted; `about` (the reader may manage it) counts a replaced one in
+/// `trash`.
 pub async fn status_counts(
     db: impl SqliteExecutor<'_>,
     month_start_utc: &str,
     author_id: Option<i64>,
+    about: bool,
 ) -> anyhow::Result<StatusCounts> {
     Ok(sqlx::query_as(
         "SELECT \
@@ -163,10 +171,12 @@ pub async fn status_counts(
          MIN(CASE WHEN deleted_at IS NULL AND status = 'scheduled' THEN published_at END) \
              AS next_scheduled_at, \
          COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash \
-         FROM posts WHERE (?2 IS NULL OR author_id = ?2)",
+         FROM posts WHERE (?2 IS NULL OR author_id = ?2) \
+         AND (placement = 'post' OR (?3 AND placement = 'about_old'))",
     )
     .bind(month_start_utc)
     .bind(author_id)
+    .bind(about)
     .fetch_one(db)
     .await?)
 }
@@ -180,7 +190,7 @@ pub async fn recent(
 ) -> anyhow::Result<Vec<PostListRow>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {LIST_COLUMNS} FROM posts WHERE deleted_at IS NULL \
-         AND (?2 IS NULL OR author_id = ?2) ORDER BY updated_at DESC, id DESC LIMIT ?1"
+         AND placement = 'post' AND (?2 IS NULL OR author_id = ?2) ORDER BY updated_at DESC, id DESC LIMIT ?1"
     )))
     .bind(limit)
     .bind(author_id)
@@ -199,6 +209,7 @@ where
     E: SqliteExecutor<'c> + Copy,
 {
     let filter = "WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
+                  AND posts.placement = 'post' \
                   AND (?1 IS NULL OR EXISTS (SELECT 1 FROM post_tags \
                   WHERE post_tags.post_id = posts.id AND post_tags.tag_id = ?1))";
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
@@ -254,9 +265,9 @@ pub async fn neighbour(
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT slug, title FROM posts \
          WHERE status = 'published' AND deleted_at IS NULL AND slug IS NOT NULL \
-         AND (published_at, id) {cmp} \
+         AND placement = 'post' AND (published_at, id) {cmp} \
          (SELECT published_at, id FROM posts WHERE id = ?1 \
-          AND status = 'published' AND deleted_at IS NULL) \
+          AND status = 'published' AND deleted_at IS NULL AND placement = 'post') \
          ORDER BY published_at {order}, id {order} LIMIT 1"
     )))
     .bind(id)
@@ -329,7 +340,7 @@ pub async fn latest_published(
          LEFT JOIN html_page_versions AS v ON v.id = posts.current_html_version_id \
          AND posts.kind = 'html' \
          WHERE posts.status = 'published' AND posts.deleted_at IS NULL \
-         AND posts.slug IS NOT NULL \
+         AND posts.slug IS NOT NULL AND posts.placement = 'post' \
          AND (post_revisions.id IS NOT NULL OR v.id IS NOT NULL) \
          ORDER BY posts.published_at DESC, posts.id DESC LIMIT ?",
     )
@@ -342,7 +353,7 @@ pub async fn latest_published(
 pub async fn sitemap(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT slug, updated_at FROM posts WHERE status = 'published' \
-         AND deleted_at IS NULL AND slug IS NOT NULL \
+         AND deleted_at IS NULL AND slug IS NOT NULL AND placement = 'post' \
          ORDER BY published_at DESC, id DESC",
     )
     .fetch_all(db)
@@ -353,7 +364,7 @@ pub async fn sitemap(db: impl SqliteExecutor<'_>) -> anyhow::Result<Vec<(String,
 pub async fn last_change(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
     Ok(sqlx::query_scalar(
         "SELECT max(updated_at) FROM posts WHERE status = 'published' \
-         AND deleted_at IS NULL AND slug IS NOT NULL",
+         AND deleted_at IS NULL AND slug IS NOT NULL AND placement = 'post'",
     )
     .fetch_one(db)
     .await?)

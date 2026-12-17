@@ -95,12 +95,14 @@ pub(crate) async fn show(
         .collect();
     let fallback: String = selected.created_at.chars().take(16).collect();
 
+    let about = editable.post.is_about();
     let page = Page {
         template: "revisions.html",
-        active: "posts",
+        active: if about { "blog" } else { "posts" },
         user: Some(&current),
         csrf: Some(csrf.value.as_str()),
         extra: context! {
+            tab_active => if about { "more" } else { "posts" },
             id => id,
             post_title => &editable.revision.title,
             trashed => editable.post.deleted_at.is_some(),

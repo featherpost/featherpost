@@ -858,6 +858,62 @@ main.wrap {
   line-height: 1.35;
 }
 
+/* ---- About page ---- */
+
+.about-header {
+  margin-bottom: 24px;
+}
+
+.about .post-title {
+  max-width: var(--article);
+  margin-top: 0;
+}
+
+/* The one button, with the PDF's size and date beside it. */
+.about-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.button.about-button {
+  justify-content: center;
+  gap: 8px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.about-button[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* An HTML page uses the full width: the section's name and the button on
+   one line, the page in a bordered frame below. */
+.about-html .about-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-bottom: 20px;
+}
+
+.about-title {
+  margin: 0;
+  font-family: var(--font-heading, Literata, Georgia, "Times New Roman", serif);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.about-html .fp-html-frame {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
 /* ---- 404 ---- */
 
 .not-found {
@@ -1051,6 +1107,22 @@ main.wrap {
 
   .prose {
     font-size: calc(18px * var(--font-scale, 1));
+  }
+
+  .about-action,
+  .about-button {
+    width: 100%;
+  }
+
+  .about-title {
+    font-size: 28px;
+  }
+
+  /* Edge to edge: a page in a frame needs all the width a phone has. */
+  .about-html .fp-html-frame {
+    margin: 0 -16px;
+    border-width: 1px 0;
+    border-radius: 0;
   }
 
   .tags a,

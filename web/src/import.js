@@ -10,7 +10,7 @@ import {
   format,
   planUpload,
   sizeLabel,
-  skippedField,
+  uploadFields,
   zipName,
 } from "./import_logic.js";
 
@@ -211,10 +211,15 @@ import {
     var self = this;
     var form = this.form;
     var data = new FormData();
-    // The token first: the server reads nothing of the file without it.
-    data.append("_csrf", form.elements._csrf.value);
-    if (skipped.length > 0) data.append("skipped", skippedField(skipped));
-    data.append("file", blob, name);
+    uploadFields({
+      token: form.elements._csrf.value,
+      target: form.elements.target ? form.elements.target.value : "",
+      skipped: skipped,
+      blob: blob,
+      name: name,
+    }).forEach(function (field) {
+      data.append.apply(data, field);
+    });
     var xhr = new XMLHttpRequest();
     self.xhr = xhr;
     xhr.open("POST", form.action);

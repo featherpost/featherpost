@@ -60,6 +60,7 @@ my-theme/
 │   ├── base.html       the frame every page shares (head, masthead, menu, footer)
 │   ├── index.html      the home page and the next pages of posts
 │   ├── post.html       one post, its preview, and HTML posts
+│   ├── about.html      the About page and its button (optional)
 │   ├── tag.html        the posts with one tag
 │   ├── tags.html       every tag
 │   ├── search.html     the search form and its results
@@ -98,6 +99,7 @@ check renders. Nothing comes from a database, and nothing is written.
 | `/posts/kitchen-sink` | a post with every block the editor makes: style each one |
 | `/posts/trang-html` | an HTML post: the theme's frame around a tall placeholder page |
 | `/preview/42` | a post preview, with the preview banner |
+| `/about`, `/about-html`, `/about-preview` | the About page as text with a PDF, as HTML without one, and as a preview whose button has no address (the 404 page when the theme has no `about.html`) |
 | `/tags`, `/tags/ha-noi` | every tag; the posts with one tag |
 | `/search?q=ha+noi`, `/search` | search with results; the empty search form |
 | `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
@@ -162,6 +164,9 @@ Everything a template may use is in [themes.md](themes.md):
 - `t()`, `asset_url()` and the filters: [§4](themes.md#4-functions-and-filters);
 - the variables of each template: [§5](themes.md#5-context-variables).
   An undefined variable is an error, not an empty string;
+- the About page: a theme made before it shows the page and its button
+  through `post.html`. Add the menu item with `{% if nav.about %}`, and an
+  `about.html` to place the button yourself (the starter theme has both);
 - escaping: [§6](themes.md#6-escaping). Only `post.body_html` may be marked
   `|safe`;
 - assets and the allowed file types: [§7](themes.md#7-assets);
@@ -190,19 +195,19 @@ first error. It lists every warning. For example, for a theme made with
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       68.0 KiB (limit 20 MiB)
-  samples   11 pages x 2 option sets x 2 languages x 2 brandings = 88 renders
+  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       70.3 KiB (limit 20 MiB)
+  samples   14 pages x 2 option sets x 2 languages x 2 brandings = 112 renders
 OK: the admin will accept this theme
 ```
 
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     17, 84.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       68.0 KiB (limit 20 MiB)
-error: templates/post.html:14: undefined value: `post.titel` is undefined
-   14 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
+  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       70.3 KiB (limit 20 MiB)
+error: templates/post.html:16: undefined value: `post.titel` is undefined
+   16 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
   in sample "post with outline, tags and neighbours" (en)
 FAILED: the admin would refuse this theme
 ```
@@ -243,11 +248,11 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
   "ok": true,
   "skipped": [],
   "stats": {
-    "files": 16,
+    "files": 17,
     "limits": { "files": 500, "ratio": 100, "unpacked_bytes": 52428800, "zip_bytes": 20971520 },
-    "sample_renders": 88,
-    "unpacked_bytes": 32790,
-    "zip_bytes": 15553
+    "sample_renders": 112,
+    "unpacked_bytes": 39055,
+    "zip_bytes": 17879
   },
   "theme": { "contract": "1", "name": "my-theme", "options": 4, "version": "0.1.0" },
   "warnings": [
@@ -340,7 +345,7 @@ theme zip before uploading it.
 
 ```bash
 fpost-theme pack my-theme
-# Wrote my-theme-0.1.0.zip (68.0 KiB, sha256 152dc660…)
+# Wrote my-theme-0.1.0.zip (70.3 KiB, sha256 3574fd98…)
 ```
 
 `fpost-theme pack` checks the folder, then writes the zip it checked as
@@ -399,7 +404,7 @@ each change you want to upload:
 
 | Message | Cause | Fix |
 |---------|-------|-----|
-| ``error: templates/post.html:14: undefined value: `post.titel` is undefined`` | A variable that does not exist on this page (a typo, or a variable of another template), or an optional value read without a test | Check the name in [themes §5](themes.md#5-context-variables). Guard optional values: `{% if post.summary %}`, `{% if site.logo %}`. The `in sample …` line says which page and options failed. |
+| ``error: templates/post.html:16: undefined value: `post.titel` is undefined`` | A variable that does not exist on this page (a typo, or a variable of another template), or an optional value read without a test | Check the name in [themes §5](themes.md#5-context-variables). Guard optional values: `{% if post.summary %}`, `{% if site.logo %}`. The `in sample …` line says which page and options failed. |
 | `warning: locales/en.toml: no string "nav.articles"; the page shows the key instead` | `t('nav.articles')` names a key that is not in the catalog | Add the key to both `locales/en.toml` and `locales/vi.toml` (they must have the same keys). |
 | `error: templates/base.html:78: <script> is not allowed; themes may not run scripts` | A `<script>` element, an `on…=` attribute or a `.js` file | Themes run no JavaScript (the public pages block it anyway). Use HTML for interactive parts: `<details>` and `<summary>` for a menu. |
 | `error: notes.md: file not allowed in a theme` | A file outside the allowed list: notes, sources, a `.psd`, an unlisted font type | Move it out of the folder, or start its name with `.` so the walk skips it. The allowed files are in [themes §10](themes.md#zip-rules). |

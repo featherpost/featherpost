@@ -14,6 +14,17 @@ pub enum Kind {
     Html,
 }
 
+/// What the content is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// A new draft post.
+    #[default]
+    Post,
+    /// The About page.
+    About,
+}
+
 /// What happens to one image reference of a Markdown file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -144,11 +155,29 @@ pub struct HtmlReport {
     pub external: Vec<String>,
 }
 
+/// What confirming does to the About page as it is now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AboutChange {
+    /// The title the page will have.
+    pub title: String,
+    /// The page is published: the new content goes live on confirm.
+    pub published: bool,
+    /// The page's kind when it differs from the upload's: that page goes
+    /// to the trash.
+    pub replaces_kind: Option<Kind>,
+}
+
 /// What an upload holds and what confirming it will do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     /// The upload's file name.
     pub name: String,
+    #[serde(default)]
+    pub target: Target,
+    /// For the About page; worked out each time the report is read, since
+    /// the page may change before the confirm.
+    #[serde(default)]
+    pub about: Option<AboutChange>,
     pub kind: Kind,
     /// Size of the upload.
     pub size_bytes: u64,
@@ -163,6 +192,10 @@ pub struct Report {
     pub several_entries: bool,
     /// The draft's title.
     pub title: Option<String>,
+    /// The title is the file's own (front matter or a leading h1), not its
+    /// name or an HTML `<title>`.
+    #[serde(default)]
+    pub title_stated: bool,
     /// One row per image reference (Markdown).
     pub images: Vec<ImageRow>,
     /// The chips, over every row (also those past [`LIST_MAX`]).
@@ -199,10 +232,12 @@ impl Report {
     }
 }
 
-/// The draft an import created.
+/// The draft an import created, or the About page it updated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Created {
     pub post_id: i64,
+    #[serde(default)]
+    pub target: Target,
     pub kind: Kind,
     /// Distinct images stored.
     pub images_stored: u32,
@@ -225,6 +260,7 @@ pub enum ReportState {
 pub struct SessionSummary {
     pub id: String,
     pub name: String,
+    pub target: Target,
     pub kind: Option<Kind>,
     pub entry: Option<String>,
     /// RFC 3339 (UTC).

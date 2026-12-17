@@ -3,8 +3,10 @@
 
     Reads (docs/themes.md §5), available in every template:
       site        title, description, language, logo?, icon?, cover?
-      nav         home, posts, tags, search, feed (paths)
-      section     home | posts | tags | search: marks the current menu item
+      nav         home, posts, tags, search, feed (paths) and about?, the
+                  About page, only while it is published
+      section     home | posts | tags | search | about: marks the current
+                  menu item
       canonical   absolute URL of this page
       theme_name  this theme's name
       year        the current year, for the footer
@@ -44,7 +46,8 @@
 {% macro menu_links() %}
 <li><a href="{{ nav.posts }}"{% if section == "posts" %} aria-current="page"{% endif %}>{{ t('nav.posts') }}</a></li>
 <li><a href="{{ nav.tags }}"{% if section == "tags" %} aria-current="page"{% endif %}>{{ t('nav.tags') }}</a></li>
-<li><a href="{{ nav.search }}"{% if section == "search" %} aria-current="page"{% endif %}>{{ t('nav.search') }}</a></li>
+{% if nav.about %}<li><a href="{{ nav.about }}"{% if section == "about" %} aria-current="page"{% endif %}>{{ t('nav.about') }}</a></li>
+{% endif %}<li><a href="{{ nav.search }}"{% if section == "search" %} aria-current="page"{% endif %}>{{ t('nav.search') }}</a></li>
 {% endmacro %}
 <header class="masthead">
 <div class="column masthead-inner">

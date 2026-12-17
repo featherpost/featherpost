@@ -180,6 +180,39 @@ fn html_post(frame_base: &str) -> Value {
     }
 }
 
+/// The `post` of the About page, as text or as an HTML page: no slug, tags
+/// or cover.
+fn about_post(html: bool, frame_base: &str) -> Value {
+    let post = if html {
+        html_post(frame_base)
+    } else {
+        post(false)
+    };
+    context! {
+        title => "Nguyễn <Minh> An",
+        summary => if html { "" } else { "Kỹ sư & người viết" },
+        slug => "",
+        url => "/about",
+        tags => Vec::<Value>::new(),
+        cover => Value::from(()),
+        ..post
+    }
+}
+
+/// `about` of `about.html`: the download button with a PDF, else the print
+/// button. In a preview the button has no address.
+fn about(pdf: bool, preview: bool) -> Value {
+    let url = if pdf { "/about/cv.pdf" } else { "/about/print" };
+    context! {
+        button => context! {
+            kind => if pdf { "pdf" } else { "print" },
+            url => (!preview).then_some(url),
+            size_bytes => pdf.then_some(182_000),
+            updated_at => pdf.then_some("2026-12-01T23:30:00Z"),
+        },
+    }
+}
+
 fn sidebar() -> Vec<Value> {
     vec![
         tag_count("Hà Nội", "ha-noi", 3),
@@ -244,6 +277,21 @@ pub(super) fn vars(id: &str, frame_base: &str) -> Value {
             posts => Vec::<Value>::new(),
             page => page(1, 1, None, None),
             total => 0,
+        },
+        "about" => context! {
+            post => about_post(false, frame_base),
+            preview => false,
+            about => about(true, false),
+        },
+        "about-html" => context! {
+            post => about_post(true, frame_base),
+            preview => false,
+            about => about(false, false),
+        },
+        "about-preview" => context! {
+            post => about_post(false, frame_base),
+            preview => true,
+            about => about(false, true),
         },
         _ => context! {},
     }

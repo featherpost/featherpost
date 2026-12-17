@@ -2,7 +2,8 @@
 {% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.blog") }}{% endblock %}
 {%- block head %}{% if current == "fonts" %}
-<link rel="stylesheet" href="{{ fonts_css_url }}">{% endif %}{% endblock %}
+<link rel="stylesheet" href="{{ fonts_css_url }}">{% elif current == "about" and not page %}
+<script src="{{ asset_url('import.js') }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <div class="sections" data-index="{{ 'true' if index else 'false' }}">
 {{ sections_head(t("nav.blog"), base, current_title, index) }}
@@ -47,6 +48,8 @@
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
 </form>
 </section>
+{%- elif current == "about" %}
+{% include "blog_about.html" %}
 {%- elif current == "logo" %}
 {%- set cover_saved = saved in ["settings.saved_cover", "settings.saved_cover_removed", "settings.saved_cover_position"] %}
 {% if saved and not cover_saved %}<p class="notice" role="status">{{ t(saved) }}</p>{% endif %}

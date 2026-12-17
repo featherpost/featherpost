@@ -19,7 +19,7 @@ use axum::http::{HeaderMap, HeaderValue, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use super::headers;
+use super::{about_print, headers};
 use crate::app::AppState;
 use crate::render::xml::escape_text;
 use crate::security::preview;
@@ -75,13 +75,15 @@ pub(crate) async fn resolve(
 }
 
 /// The middleware on the public routes (see the module documentation).
-/// Theme assets, site images and fonts do not depend on the theme choice and keep
-/// their own caching, so they pass through untouched.
+/// Theme assets, site images, fonts and the About page's print version do not
+/// depend on the theme choice and keep their own caching, so they pass through
+/// untouched.
 pub(super) async fn layer(State(state): State<AppState>, req: HttpRequest, next: Next) -> Response {
     let path = req.uri().path();
     let passthrough = path.starts_with("/assets/")
         || path.starts_with("/site-image/")
-        || path.starts_with("/fonts/");
+        || path.starts_with("/fonts/")
+        || path == about_print::PATH;
     let token = cookies::read(req.headers(), cookies::THEME_PREVIEW);
     let (Some(token), false) = (token, passthrough) else {
         return next.run(req).await;

@@ -40,6 +40,9 @@ pub async fn save_meta(
 ) -> Result<(), ServiceError> {
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_html_post(&mut tx, actor, post_id).await?;
+    if meta.mode == DisplayMode::Fullscreen {
+        posts::refuse_about(&post)?;
+    }
     let checked = posts::check_meta(
         &mut tx,
         &post,

@@ -1,20 +1,23 @@
 //! Serving one stored file of an HTML post version for `pages.rs`: the
 //! path checks (no `..`, no link out of the version folder), the content
 //! type by extension, and the resize script streamed in before the last
-//! `</body>` of an `.html` / `.htm` page.
+//! `</body>` of an `.html` / `.htm` page (the print script too in the
+//! About page's print version).
 
 use std::io;
 use std::path::{Component, Path as FsPath, PathBuf};
 
 use axum::body::Bytes;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
-use super::pages::{RESIZE_PATH, base_path, not_found};
+use super::pages::{PRINT_PATH, RESIZE_PATH, base_path, not_found, print_attributes, print_csp};
 use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::services::html_posts;
 use crate::web::files::FileBody;
+use fp_theme::SiteLanguage;
 
 /// The stored file a decoded request path names, relative to the version
 /// folder: the entry file for an empty path, a folder's `index.html` for a
@@ -42,12 +45,50 @@ fn relative_file(path: &str, entry: &str) -> Option<PathBuf> {
         .then_some(out)
 }
 
+/// Whether a decoded request path names the entry file.
+pub(super) fn is_entry(path: &str, entry: &str) -> bool {
+    let entry_file = relative_file("", entry);
+    entry_file.is_some() && relative_file(path, entry) == entry_file
+}
+
+/// Serve the entry page of `version` as the About page's print version:
+/// with the print script and the policy that lets it open the dialog.
+///
+/// `no-store`, so no cache can hand this policy out for another address
+/// (some ignore the query) or after the page is taken down.
+pub(super) async fn serve_print(
+    state: &AppState,
+    version: &html_posts::HtmlVersion,
+    language: SiteLanguage,
+) -> Response {
+    let mode = state.cfg.mode;
+    let scripts = script_tag(mode) + &print_tag(mode, language);
+    let mut res = send(state, version, "", scripts, "no-store").await;
+    if res.status() == StatusCode::OK {
+        res.headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, print_csp(&state.cfg));
+    }
+    res
+}
+
 /// Serve `path` of `version` with `cache_control`, or a plain `404`. Files
 /// are always sent whole (`Accept-Ranges: none`).
 pub(super) async fn serve(
     state: &AppState,
     version: &html_posts::HtmlVersion,
     path: &str,
+    cache_control: &'static str,
+) -> Response {
+    let scripts = script_tag(state.cfg.mode);
+    send(state, version, path, scripts, cache_control).await
+}
+
+/// Send `path` of `version`, with `scripts` added when it is a page.
+async fn send(
+    state: &AppState,
+    version: &html_posts::HtmlVersion,
+    path: &str,
+    scripts: String,
     cache_control: &'static str,
 ) -> Response {
     let Some(relative) = relative_file(path, &version.entry) else {
@@ -69,7 +110,7 @@ pub(super) async fn serve(
             Err(err) => read_failed(&file, err),
         };
     }
-    // Streamed like the others, with the resize script before the last
+    // Streamed like the others, with the scripts before the last
     // `</body>`: an HTML file is never held in memory whole.
     let body = match FileBody::open(&file).await {
         Ok(body) => body,
@@ -79,7 +120,7 @@ pub(super) async fn serve(
         Ok(at) => at.unwrap_or(body.len()),
         Err(err) => return read_failed(&file, err),
     };
-    body.insert(at, Bytes::from(script_tag(state.cfg.mode)))
+    body.insert(at, Bytes::from(scripts))
         .into_response(content_type, cache_control)
 }
 
@@ -102,6 +143,15 @@ fn read_failed(file: &FsPath, err: io::Error) -> Response {
 /// The tag that loads the resize script, relative to the pages origin.
 fn script_tag(mode: DeployMode) -> String {
     format!("<script src=\"{}{RESIZE_PATH}\"></script>", base_path(mode))
+}
+
+/// The tag that loads the print script, with its texts.
+fn print_tag(mode: DeployMode, language: SiteLanguage) -> String {
+    format!(
+        "<script src=\"{}{PRINT_PATH}\" {}></script>",
+        base_path(mode),
+        print_attributes(language)
+    )
 }
 
 /// Where the last `</body>` (any case) of the file at `path`, `len` bytes
@@ -195,6 +245,24 @@ mod tests {
         ] {
             assert_eq!(ok(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_the_entry_file_is_the_entry() {
+        for path in ["", "cv/index.html", "cv/"] {
+            assert!(is_entry(path, "cv/index.html"), "{path:?}");
+        }
+        for path in [
+            "index.html",
+            "cv",
+            "cv/INDEX.html",
+            "cv/./index.html",
+            "/cv/index.html",
+            "cv//",
+        ] {
+            assert!(!is_entry(path, "cv/index.html"), "{path:?}");
+        }
+        assert!(!is_entry("", "../x.html"), "an entry that names no file");
     }
 
     #[tokio::test]

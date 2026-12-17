@@ -6,20 +6,22 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use tokio::sync::SemaphorePermit;
 
+use crate::repo;
 use crate::security::permissions::Perm;
 use crate::services::access;
 use crate::services::html_posts;
 use crate::services::media;
+use crate::services::posts::about::{Stated, title_after};
 use crate::services::users::User;
 use crate::services::{ServiceError, staging};
 
 use super::entry::{base_name, extension};
 use super::lifecycle::load_open;
-use super::session::{FILES, Meta, State};
+use super::session::{Caller, FILES, Meta, State};
 use super::upload::finish_analysis;
 use super::{
-    ADD_EXTENSIONS, ImportParts, Kind, Outcome, ReportState, UploadFile, analyse, blocking,
-    internal, session,
+    ADD_EXTENSIONS, AboutChange, ImportParts, Kind, Outcome, Report, ReportState, Target,
+    UploadFile, analyse, blocking, internal, session,
 };
 use super::{entry, images, refused};
 
@@ -29,16 +31,48 @@ pub async fn report(
     actor: &User,
     id: &str,
 ) -> Result<ReportState, ServiceError> {
-    let (tmp, owner, id) = (parts.tmp_dir.clone(), actor.id, id.to_string());
-    blocking(move || {
-        let (dir, meta) = session::load(&tmp, owner, &id, jiff::Timestamp::now())?;
+    let (tmp, caller, id) = (parts.tmp_dir.clone(), Caller::of(actor), id.to_string());
+    let mut state = blocking(move || {
+        let (dir, meta) = session::load(&tmp, caller, &id, jiff::Timestamp::now())?;
         match (meta.state, meta.created) {
             (State::Confirmed, Some(created)) => Ok(ReportState::Confirmed(created)),
             (State::Open, _) => Ok(ReportState::Open(Box::new(session::read_report(&dir)?))),
             _ => Err(ServiceError::NotFound),
         }
     })
-    .await?
+    .await??;
+    if let ReportState::Open(report) = &mut state
+        && report.target == Target::About
+    {
+        let change = about_change(parts, report).await?;
+        report.title = Some(change.title.clone());
+        report.about = Some(change);
+    }
+    Ok(state)
+}
+
+/// What confirming `report` would do to the About page as it is now.
+async fn about_change(
+    parts: &ImportParts<'_>,
+    report: &Report,
+) -> Result<AboutChange, ServiceError> {
+    let page = repo::about::find_post(&parts.db.read).await?;
+    let own_title = report.title.as_deref().unwrap_or_default();
+    let stated = Stated {
+        title: report.title_stated.then_some(own_title),
+        summary: None,
+        fallback_title: own_title,
+    };
+    let title = title_after(page.as_ref(), &stated).to_string();
+    let page_kind = page.as_ref().map(|page| match page.kind.as_str() {
+        "html" => Kind::Html,
+        _ => Kind::Markdown,
+    });
+    Ok(AboutChange {
+        title,
+        published: page.is_some_and(|page| page.status == "published"),
+        replaces_kind: page_kind.filter(|kind| *kind != report.kind),
+    })
 }
 
 /// Make `entry` (one of the report's `candidates`) the entry file and
@@ -170,7 +204,7 @@ fn add_files_blocking(
         .unpacked
         .clone()
         .ok_or_else(|| anyhow::anyhow!("Markdown import session not unpacked"))?;
-    let prepared = images::prepare(dir, &unpacked.files, &entry)?;
+    let prepared = images::prepare(dir, &unpacked.files, &entry, meta.target)?;
     // Lower-case file name → the distinct places missing images were
     // looked for, and the files whose check failed (replaced when added).
     let mut wanted: HashMap<String, Vec<String>> = HashMap::new();

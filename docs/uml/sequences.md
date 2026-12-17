@@ -210,11 +210,11 @@ sequenceDiagram
     participant S as services::posts
     A->>B: drop or pick a folder or files
     B->>B: zip them (keep sub-folders, skip unknown types)
-    B->>W: POST /admin/import (_csrf, skipped, file)
+    B->>W: POST /admin/import (_csrf, target, skipped, file)
     W->>W: take the upload slot before the body
     W->>I: new_session
     W->>FS: stream the body to upload.zip (count, hash, 100 MiB cap)
-    W->>I: start(permit, session, upload)
+    W->>I: start(permit, session, upload, target)
     I->>FS: list the zip, choose kind and entry, unpack .md and images
     I->>I: convert (render::markdown), resolve images, check them, GPS
     I->>FS: report.json
@@ -232,6 +232,61 @@ sequenceDiagram
 ```
 
 An HTML bundle takes the same steps; its confirm calls `html_posts::create_from_path` with the chosen entry and opens `/admin/posts/{id}/html?saved=imported`. Confirm runs in its own task, so a client that disconnects does not stop it; a second confirm of the same session waits for the slot and then returns the same post.
+
+For the About page (`target=about`) only the end differs:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::import
+    participant I as services::import (own task)
+    participant P as posts::about / html_posts::put_about
+    participant C as Page cache
+    A->>W: POST /admin/import/id/confirm
+    W->>I: confirm(permit, id)
+    I->>I: load the session (owner and BlogManage, else 404)
+    I->>P: one write transaction, on the page as it is now
+    alt page of the same kind
+        P->>P: new revision or HTML version
+    else other kind, or no page yet
+        P->>P: take_over: old page to the trash as about_old, new page gets its title, status and date
+    end
+    P->>P: source in about_page, audit, commit
+    I->>C: clear
+    I->>I: meta.json state confirmed
+    W-->>A: 303 /admin/blog/about?saved=replaced
+```
+
+Two confirms at once run one after the other; the later one replaces the content of the earlier.
+
+The section Blog › About then publishes the page and keeps its PDF. The disk is checked before the upload is stored, and a refused file leaves the old PDF in place:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::blog_about
+    participant T as DATA_DIR/tmp/upload
+    participant S as services::about
+    participant P as services::posts
+    participant C as Page cache
+    A->>W: POST /admin/blog/about/publish
+    W->>P: publish(page id)
+    W->>C: clear (middleware, every admin write)
+    W-->>A: 303 ?saved=published (/about answers)
+    A->>W: POST /admin/blog/about/pdf (_csrf, file)
+    W->>T: stream the file (disk gate, 10 MiB cap)
+    W->>S: set_pdf(name, path)
+    alt not a PDF, or too large
+        S-->>W: Refused(key)
+        W-->>A: 422, the reason in the PDF card
+    else
+        S->>S: copy to pages/cv/sha256.pdf, row and audit, remove the old file
+        W-->>A: 303 ?saved=pdf#cv-pdf
+    end
+    W->>T: remove the temporary file
+```
 
 ## 6a. Purge a post with stored images (impl.)
 
@@ -297,7 +352,7 @@ sequenceDiagram
     P-->>R: theme page: iframe sandbox src=https://pages.example.com/42/v3/index.html + hashed listener, CSP frame-src pages host and script-src 'sha256-…'
     R->>C: GET /42/v3/index.html
     C->>C: post 42 published, not trashed, v3 current? path inside pages/42/v3/?
-    C-->>R: page with resize.js injected before the closing body tag, CSP sandbox + frame-ancestors https://blog.example.com, immutable
+    C-->>R: page with resize.js injected before the closing body tag, CSP sandbox + frame-ancestors https://blog.example.com, max-age=300
     R->>C: GET /42/v3/app.js, style.css, images, /_featherpost/resize.js
     C-->>R: files (whole, Accept-Ranges: none)
     Note over R: In the browser, resize.js in the frame posts {featherpost: "height", value} to the parent page, and the listener sets the frame height

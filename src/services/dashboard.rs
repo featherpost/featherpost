@@ -72,8 +72,13 @@ pub async fn overview(
         .to_datetime(Time::midnight());
     let month_start = tz.to_timestamp(first).map_err(anyhow::Error::from)?;
     let author_id = AuthorFilter::Any.author_id(actor);
-    let counts =
-        repo::posts::status_counts(&db.read, &db::timestamp(month_start), author_id).await?;
+    let counts = repo::posts::status_counts(
+        &db.read,
+        &db::timestamp(month_start),
+        author_id,
+        access::can(actor, Perm::BlogManage),
+    )
+    .await?;
     let recent = repo::posts::recent(&db.read, author_id, RECENT_POSTS).await?;
     Ok(Overview {
         published: counts.published,

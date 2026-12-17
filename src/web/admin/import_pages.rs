@@ -10,12 +10,15 @@ use minijinja::{Value, context};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
-use crate::services::import::{self, ImportParts, Kind, Report, ReportState};
-use crate::services::{ServiceError, html_posts, media, settings};
+use crate::security::permissions::Perm;
+use crate::services::import::{self, ImportParts, Kind, Report, ReportState, Target};
+use crate::services::{ServiceError, access, html_posts, media, settings};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::{Page, locale_for, render_page};
 use crate::web::extract::{CsrfToken, CurrentUser};
 
+/// Blog › About, where an import for the About page starts and ends.
+pub(super) const ABOUT_URL: &str = "/admin/blog/about";
 /// What the plain file input of step 1 accepts.
 const ACCEPT: &str = ".md,.markdown,.html,.htm,.zip";
 /// What the "Choose files" input accepts (several files, zipped by the
@@ -52,13 +55,19 @@ pub(super) fn report_url(id: &str) -> String {
     format!("/admin/import/{id}")
 }
 
+/// Step 1 for `target`; the one for the About page is `NotFound` for
+/// anyone who does not manage the blog.
 pub(super) async fn render_upload(
     ctx: &Ctx<'_>,
     status: StatusCode,
+    target: Target,
     error: Option<String>,
     notice: Option<&'static str>,
     disk_full: bool,
 ) -> Result<Response, AppError> {
+    if target == Target::About {
+        access::require(&ctx.current.user, Perm::BlogManage)?;
+    }
     let parts = parts(ctx.state).await?;
     let sessions: Vec<Value> = import::open_sessions(&parts, &ctx.current.user)
         .await?
@@ -68,40 +77,69 @@ pub(super) async fn render_upload(
                 url => report_url(&s.id),
                 cancel_url => format!("{}/cancel", report_url(&s.id)),
                 name => s.name,
+                about => s.target == Target::About,
                 fallback => fallback_time(&s.created_at),
                 created_at => s.created_at,
             }
         })
         .collect();
+    let page = Page {
+        template: "import_upload.html",
+        active: nav_item(target),
+        user: Some(ctx.current),
+        csrf: Some(&ctx.csrf.value),
+        extra: context! {
+            tab_active => tab(target),
+            about => target == Target::About,
+            about_url => ABOUT_URL,
+            error => error,
+            disk_full => disk_full,
+            notice => notice,
+            sessions => sessions,
+            max_session => import::MAX_OPEN_SESSIONS,
+            in_section => false,
+            ..drop_context()
+        },
+    };
+    let html = render_page(ctx.state, ctx.headers, page).await?;
+    Ok(ctx.csrf.attach((status, html).into_response()))
+}
+
+/// The file types and limits of the drop zone (`import_drop.html`), on step
+/// 1 and in Blog › About.
+pub(super) fn drop_context() -> Value {
     let mut keep: Vec<&str> = import::MARKDOWN_BUNDLE_EXTENSIONS.to_vec();
     keep.extend(
         html_posts::ALLOWED_EXTENSIONS
             .iter()
             .filter(|e| !import::MARKDOWN_BUNDLE_EXTENSIONS.contains(e)),
     );
-    let page = Page {
-        template: "import_upload.html",
-        active: "posts",
-        user: Some(ctx.current),
-        csrf: Some(&ctx.csrf.value),
-        extra: context! {
-            error => error,
-            disk_full => disk_full,
-            notice => notice,
-            sessions => sessions,
-            accept => ACCEPT,
-            accept_files => ACCEPT_FILES,
-            keep => keep.join(" "),
-            accepted => import::ACCEPTED_EXTENSIONS.join(" "),
-            images => IMAGE_EXTENSIONS,
-            max_bytes => import::IMPORT_UPLOAD_MAX,
-            max_image => media::IMAGE_MAX,
-            max_files => MAX_FILES,
-            max_session => import::MAX_OPEN_SESSIONS,
-        },
-    };
-    let html = render_page(ctx.state, ctx.headers, page).await?;
-    Ok(ctx.csrf.attach((status, html).into_response()))
+    context! {
+        accept => ACCEPT,
+        accept_files => ACCEPT_FILES,
+        keep => keep.join(" "),
+        accepted => import::ACCEPTED_EXTENSIONS.join(" "),
+        images => IMAGE_EXTENSIONS,
+        max_bytes => import::IMPORT_UPLOAD_MAX,
+        max_image => media::IMAGE_MAX,
+        max_files => MAX_FILES,
+    }
+}
+
+/// The menu item an import for `target` belongs to.
+fn nav_item(target: Target) -> &'static str {
+    match target {
+        Target::Post => "posts",
+        Target::About => "blog",
+    }
+}
+
+/// The phone tab for `target`: Blog has no tab of its own, it is under More.
+fn tab(target: Target) -> &'static str {
+    match target {
+        Target::Post => "posts",
+        Target::About => "more",
+    }
 }
 
 /// `YYYY-MM-DD HH:MM` (UTC), shown until the browser formats the time.
@@ -134,8 +172,12 @@ pub(super) async fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
     Ok((StatusCode::NOT_FOUND, html).into_response())
 }
 
-/// The draft an import made: the editor, or the HTML post's page.
+/// What an import made: the editor, the HTML post's page, or the About
+/// page's section.
 pub(super) fn post_url(created: &import::Created) -> String {
+    if created.target == Target::About {
+        return ABOUT_URL.to_string();
+    }
     match created.kind {
         Kind::Markdown => format!("/admin/posts/{}/edit", created.post_id),
         Kind::Html => format!("/admin/posts/{}/html", created.post_id),
@@ -213,10 +255,11 @@ async fn render_report(
     let base = report_url(id);
     let page = Page {
         template: "import_report.html",
-        active: "posts",
+        active: nav_item(report.target),
         user: Some(ctx.current),
         csrf: Some(&ctx.csrf.value),
         extra: context! {
+            tab_active => tab(report.target),
             report => Value::from(Serde(report)),
             kind_key => match report.kind {
                 Kind::Markdown => "import.kind_markdown",

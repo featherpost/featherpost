@@ -40,6 +40,9 @@ fn sample_for(path: &str, query: Option<&str>) -> &'static str {
         ["preview", rest @ ..] if rest.first().is_some_and(|s| !s.is_empty()) => "post-preview",
         ["tags"] => "tags",
         ["tags", slug] | ["tags", slug, "page", _] if !slug.is_empty() => "tag",
+        ["about"] => "about",
+        ["about-html"] => "about-html",
+        ["about-preview"] => "about-preview",
         ["search"] => {
             let has_query = query
                 .unwrap_or_default()
@@ -60,16 +63,18 @@ pub(super) async fn theme_page(State(shared): State<Shared>, method: Method, uri
         )
             .into_response();
     }
-    let id = sample_for(uri.path(), uri.query());
-    let status = if id == "not-found" {
-        StatusCode::NOT_FOUND
-    } else {
-        StatusCode::OK
-    };
     let (loaded, settings) = shared.current().await;
     let loaded = match loaded {
         Ok(loaded) => loaded,
         Err(report) => return error_response(&report_problem(&report)),
+    };
+    let wanted = sample_for(uri.path(), uri.query());
+    // A theme without `about.html` has no sample of the About page.
+    let pages = loaded.theme.sample_pages();
+    let (id, status) = if wanted != "not-found" && pages.iter().any(|page| page.id == wanted) {
+        (wanted, StatusCode::OK)
+    } else {
+        ("not-found", StatusCode::NOT_FOUND)
     };
     let options = loaded.theme.resolve_options(&settings.options);
     match loaded.theme.render_sample(
@@ -80,7 +85,7 @@ pub(super) async fn theme_page(State(shared): State<Shared>, method: Method, uri
         FRAME_BASE,
     ) {
         Ok(html) => {
-            let csp = if id == "post-html" {
+            let csp = if matches!(id, "post-html" | "about-html") {
                 extend_csp(PUBLIC_CSP, "'self'", None)
             } else {
                 PUBLIC_CSP.to_string()
@@ -239,6 +244,10 @@ mod tests {
             ("/search", None, "search-empty"),
             ("/search", Some("q="), "search-empty"),
             ("/search", Some("a=1&q=ha+noi"), "search"),
+            ("/about", None, "about"),
+            ("/about-html", None, "about-html"),
+            ("/about-preview", None, "about-preview"),
+            ("/about/x", None, "not-found"),
             ("/feed.xml", None, "not-found"),
             ("/page", None, "not-found"),
         ] {

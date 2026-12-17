@@ -194,6 +194,9 @@ async fn render_sitemap(state: &AppState, req_headers: &HeaderMap) -> Result<Res
     };
     url(format!("{base}/"), None);
     url(format!("{base}/tags"), None);
+    if req.about_published {
+        url(format!("{base}{}", super::about::PATH), None);
+    }
     for tag in &tags {
         url(format!("{base}/tags/{}", tag.slug), None);
     }

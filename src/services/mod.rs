@@ -2,6 +2,7 @@
 
 use fp_theme::archive::ArchiveError;
 
+pub mod about;
 pub mod access;
 pub mod accounts;
 pub mod alerts;

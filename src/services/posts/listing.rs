@@ -96,8 +96,16 @@ pub async fn list_admin(
         AdminFilter::Published => (Some("published"), false),
         AdminFilter::Trash => (None, true),
     };
-    let (items, total) =
-        repo::posts::list_admin(&db.read, status, trashed, author_id, limit, offset).await?;
+    let (items, total) = repo::posts::list_admin(
+        &db.read,
+        status,
+        trashed,
+        author_id,
+        limit,
+        offset,
+        access::can(actor, Perm::BlogManage),
+    )
+    .await?;
     Ok(Page {
         items,
         total,

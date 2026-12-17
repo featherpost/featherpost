@@ -17,12 +17,12 @@ use super::entry::{base_name, extension, is_html};
 use super::session::{FILES, Meta, State};
 use super::{
     ACCEPTED_EXTENSIONS, IMPORT_UPLOAD_MAX, ImportParts, Kind, MAX_OPEN_SESSIONS, MD_FILE_MAX,
-    SKIPPED_FIELD_MAX_BYTES, SKIPPED_FIELD_MAX_LINES, analyse, blocking, internal, session,
+    SKIPPED_FIELD_MAX_BYTES, SKIPPED_FIELD_MAX_LINES, Target, analyse, blocking, internal, session,
 };
 use super::{entry, refused};
 
 #[cfg(test)]
-use super::testing::ConfirmHook;
+use super::testing::{ConfirmHook, HookGuard};
 
 /// A new session folder, before its upload is written. Pass it to
 /// [`start`], or [`SessionDir::discard`] it.
@@ -160,7 +160,8 @@ fn new_session_blocking(
 /// slot, held by the blocking work. For an `actor` who may not import HTML
 /// a single HTML file, or a zip with no Markdown file, is refused
 /// (`import.html_not_allowed`), and a zip's entry is chosen among its
-/// Markdown files.
+/// Markdown files. An upload for the About page (`target`) by anyone who
+/// does not manage the blog is `NotFound`.
 pub async fn start(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -168,7 +169,12 @@ pub async fn start(
     session: SessionDir,
     upload: UploadFile,
     client_skipped: Vec<String>,
+    target: Target,
 ) -> Result<String, ServiceError> {
+    if target == Target::About && !access::can(actor, Perm::BlogManage) {
+        session.discard().await;
+        return Err(ServiceError::NotFound);
+    }
     let SessionDir { id, dir } = session;
     let (owner, tz, now) = (actor.id, parts.site_tz.clone(), jiff::Timestamp::now());
     let html_allowed = access::can(actor, Perm::ImportHtml);
@@ -176,7 +182,8 @@ pub async fn start(
     let (result, _permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
         let started = start_blocking(&work_dir, owner, html_allowed, &upload, client_skipped);
-        let result = started.and_then(|meta| {
+        let result = started.and_then(|mut meta| {
+            meta.target = target;
             let analysis = analyse::analyse(&work_dir, &meta, &tz, now)?;
             Ok((meta, analysis))
         });
@@ -328,11 +335,12 @@ pub(super) async fn finish_analysis(
 #[cfg(test)]
 static SESSION_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run first in `new_session`'s blocking work, with the
-/// sessions' folder.
+/// Test seam: run `hook` first in `new_session`'s blocking work, for the
+/// sessions' folder `tmp` only, until the guard is dropped.
 #[cfg(test)]
-fn set_session_hook(hook: Option<ConfirmHook>) {
-    *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+async fn set_session_hook(tmp: &Path, hook: ConfirmHook) -> HookGuard {
+    let store = |hook| *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    HookGuard::set(store, tmp, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -354,7 +362,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use super::super::testing::{HOOK_TESTS, parts_of, setup};
+    use super::super::testing::{parts_of, setup};
 
     /// A request dropped while `new_session` removes the user's old
     /// sessions does not free the slot before that work ends.
@@ -362,7 +370,6 @@ mod tests {
     async fn a_dropped_new_session_keeps_the_slot_until_its_cleanup_ends() {
         use std::sync::{Mutex, mpsc};
 
-        let _serial = HOOK_TESTS.lock().await;
         let root = tempfile::tempdir().unwrap();
         let (db, actor) = setup(root.path()).await;
         let tmp = root.path().join("tmp");
@@ -370,13 +377,14 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
-        let ours = tmp.clone();
-        set_session_hook(Some(Arc::new(move |dir: &Path| {
-            if dir == ours {
+        let hook = set_session_hook(
+            &tmp,
+            Arc::new(move |_: &Path| {
                 started_tx.lock().unwrap().send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
-            }
-        })));
+            }),
+        )
+        .await;
         let request = tokio::spawn({
             let (db, actor) = (db.clone(), actor.clone());
             let root = root.path().to_path_buf();
@@ -387,9 +395,14 @@ mod tests {
                     .map(|(session, _permit)| session.id)
             }
         });
-        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
-            .await
-            .unwrap();
+        // A session refused before the hook would never send: fail, not hang.
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("new_session never reached its hook (refused early?)")
+        })
+        .await
+        .unwrap();
         request.abort();
         let _ = request.await;
         let held = staging::try_upload_permit().is_none();
@@ -397,7 +410,7 @@ mod tests {
         let permit =
             tokio::time::timeout(std::time::Duration::from_secs(10), staging::upload_permit())
                 .await;
-        set_session_hook(None);
+        drop(hook);
         drop(permit.expect("new_session never released the slot"));
         assert!(held, "the slot was freed while the cleanup was running");
     }

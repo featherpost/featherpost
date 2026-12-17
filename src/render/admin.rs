@@ -170,6 +170,10 @@ const TEMPLATES: &[(&str, &str)] = &[
     ),
     ("blog.html", include_str!("../../templates/admin/blog.html")),
     (
+        "blog_about.html",
+        include_str!("../../templates/admin/blog_about.html"),
+    ),
+    (
         "themes.html",
         include_str!("../../templates/admin/themes.html"),
     ),
@@ -196,6 +200,10 @@ const TEMPLATES: &[(&str, &str)] = &[
     (
         "html_post.html",
         include_str!("../../templates/admin/html_post.html"),
+    ),
+    (
+        "import_drop.html",
+        include_str!("../../templates/admin/import_drop.html"),
     ),
     (
         "import_upload.html",

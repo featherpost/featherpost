@@ -1001,6 +1001,83 @@ async fn old_html_versions_go_with_their_folders_and_the_live_page_stays() {
     assert!(framed.2.contains("Version 1 words"));
 }
 
+/// The About page is pruned like any post: its current content, its place
+/// and the time its content changed (what the PDF is compared with) stay.
+#[tokio::test]
+async fn old_revisions_of_the_about_page_go_and_the_page_stays() {
+    use bytes::Bytes;
+    use featherpost::services::{html_posts, staging};
+
+    for kind in ["text", "html"] {
+        let app = app_with(&[]).await;
+        let id = about_post(&app, kind, true).await;
+        let user = admin(&app).await;
+        for n in 2..=12 {
+            if kind == "text" {
+                revision(&app, id, &format!("Rev {n}"), EMPTY_DOC).await;
+                continue;
+            }
+            html_posts::add_version(
+                &app.state.html_parts(),
+                &user,
+                id,
+                "cv.html",
+                Bytes::from(format!("<html><body><p>Version {n}</p></body></html>")),
+                staging::upload_permit().await,
+            )
+            .await
+            .unwrap();
+        }
+        exec(
+            &app,
+            "UPDATE about_page SET content_changed_at = '2026-02-02T00:00:00.000Z'",
+        )
+        .await;
+        app.state.pages.clear();
+        let before = repo::about::find_post(&app.db.read).await.unwrap().unwrap();
+        let state = repo::about::get(&app.db.read).await.unwrap();
+
+        let preview = cleanup::preview(&app.state, &admin_reader(), Tool::Revisions)
+            .await
+            .unwrap();
+        assert_eq!(keys(&preview), [id.to_string().as_str()], "{kind}");
+        assert_eq!(preview.items[0].label, ABOUT_TITLE);
+        // Text: the first revision is the current one, so it stays beside
+        // the ten newest. HTML: the newest version is the current one.
+        let (pruned, left) = if kind == "text" { (1, 11) } else { (2, 10) };
+        assert_eq!(preview.items[0].count, Some(pruned), "{kind}");
+
+        let run_id = cleanup::start(&app.state, &user, Tool::Revisions, vec![id.to_string()])
+            .await
+            .unwrap();
+        let (status, done, skipped, _) = run(&app, run_id).await;
+        assert_eq!((status.as_str(), done, skipped), ("done", 1, 0), "{kind}");
+
+        let table = if kind == "text" {
+            "post_revisions"
+        } else {
+            "html_page_versions"
+        };
+        let sql = format!("SELECT COUNT(*) FROM {table} WHERE post_id = {id}");
+        assert_eq!(count(&app, &sql).await, left, "{kind}");
+        let after = repo::about::find_post(&app.db.read).await.unwrap().unwrap();
+        assert_eq!(format!("{after:?}"), format!("{before:?}"));
+        let after = repo::about::get(&app.db.read).await.unwrap();
+        assert_eq!(format!("{after:?}"), format!("{state:?}"));
+        let (status, _, body) = get(&app, HOST, "/about").await;
+        assert_eq!(status, 200, "{body}");
+        if kind == "text" {
+            assert!(body.contains("<p>zebra</p>"), "{body}");
+        } else {
+            let address = format!("/p/{id}/v12/index.html");
+            assert!(body.contains(&address), "{body}");
+            let (status, _, framed) = get(&app, HOST, &address).await;
+            assert_eq!(status, 200);
+            assert!(framed.contains("Version 12"), "{framed}");
+        }
+    }
+}
+
 /// The bytes of the regular files below `dir`.
 fn tree_bytes(dir: &Path) -> u64 {
     let mut total = 0;

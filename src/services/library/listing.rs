@@ -8,6 +8,8 @@ use super::LibraryError;
 use crate::db::Db;
 use crate::repo;
 use crate::repo::media::{LibraryRow, Usage};
+use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::media;
 use crate::services::posts::{AuthorFilter, Page};
 use crate::services::users::User;
@@ -196,7 +198,9 @@ pub async fn used_by(
 ) -> anyhow::Result<(Vec<PostRef>, i64)> {
     let author_id = actor.and_then(|actor| AuthorFilter::Any.author_id(actor));
     let mut conn = db.read.acquire().await.context("cannot read media use")?;
-    let (posts, total) = repo::media::used_by(&mut conn, id, author_id, limit).await?;
+    // The system (no actor) sees every post, the About page included.
+    let about = actor.is_none_or(|actor| access::can(actor, Perm::BlogManage));
+    let (posts, total) = repo::media::used_by(&mut conn, id, author_id, limit, about).await?;
     let posts = posts
         .into_iter()
         .map(|p| PostRef {
@@ -206,6 +210,14 @@ pub async fn used_by(
         })
         .collect();
     Ok((posts, total))
+}
+
+/// Whether a post `actor` may not open uses image `id`. Only that is told,
+/// never which post.
+pub async fn used_out_of_sight(db: &Db, actor: &User, id: i64) -> anyhow::Result<bool> {
+    let (_, seen) = used_by(db, Some(actor), id, 0).await?;
+    let (_, all) = used_by(db, None, id, 0).await?;
+    Ok(all > seen)
 }
 
 #[cfg(test)]

@@ -108,7 +108,8 @@ pub async fn joined_and_post_count(
 ) -> anyhow::Result<Option<(String, i64)>> {
     Ok(sqlx::query_as(
         "SELECT u.created_at, \
-         (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id AND p.deleted_at IS NULL) \
+         (SELECT COUNT(*) FROM posts p WHERE p.author_id = u.id AND p.deleted_at IS NULL \
+          AND p.placement = 'post') \
          FROM users u WHERE u.id = ?",
     )
     .bind(id)

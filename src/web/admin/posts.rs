@@ -168,14 +168,20 @@ async fn preview(
     PathParams(id): PathParams<i64>,
     CsrfForm(_): CsrfForm<trash::Empty>,
 ) -> Result<Redirect, AppError> {
-    // Unknown and trashed posts get no link.
+    Ok(Redirect::to(&preview_link(&state, &current, id).await?))
+}
+
+/// A signed, short-lived link to post `id` on the public host. Unknown and
+/// trashed posts get none.
+pub(super) async fn preview_link(
+    state: &AppState,
+    current: &CurrentUser,
+    id: i64,
+) -> Result<String, AppError> {
     posts::check_previewable(&state.db, &current.user, id).await?;
     let expires_at = jiff::Timestamp::now().as_second() + preview::PREVIEW_TTL_SECS;
     let token = preview::sign(&state.preview_key, id, expires_at);
-    Ok(Redirect::to(&format!(
-        "{}/preview/{token}",
-        public_base(&state)
-    )))
+    Ok(format!("{}/preview/{token}", public_base(state)))
 }
 
 /// The `author` query value of a filter (`None` for everybody's posts).

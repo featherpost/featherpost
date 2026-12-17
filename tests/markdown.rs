@@ -65,6 +65,7 @@ fn convert(name: &str) -> Converted {
         &mut resolve,
         &Options {
             missing_label: &label,
+            leading_h1_is_title: false,
         },
     )
     .unwrap()

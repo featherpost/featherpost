@@ -16,7 +16,7 @@ use crate::services::notifications::{self, Channels, Severity};
 use crate::services::users::User;
 
 use super::Post;
-use super::checks::{PUBLISH, audit, check, editable_post};
+use super::checks::{PUBLISH, audit, check, editable_post, refuse_about};
 use super::fields::derive_slug;
 
 /// Publish now. Needs a title; derives a slug if there is none.
@@ -49,6 +49,7 @@ pub async fn schedule(
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
+    refuse_about(&post)?;
     if !matches!(post.status.as_str(), "draft" | "scheduled") {
         return Err(ServiceError::Conflict("wrong_status"));
     }
@@ -108,7 +109,8 @@ async fn back_to_draft(
 /// Move to the trash. The post keeps its status.
 pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
-    editable_post(&mut tx, actor, id, (Perm::PostTrashOwn, Perm::PostTrashAny)).await?;
+    let post = editable_post(&mut tx, actor, id, (Perm::PostTrashOwn, Perm::PostTrashAny)).await?;
+    refuse_about(&post)?;
     let now = db::timestamp(jiff::Timestamp::now());
     repo::posts::set_deleted(&mut *tx, id, Some(&now)).await?;
     audit(&mut tx, Some(actor.id), "post.trashed", id, json!({})).await?;
@@ -127,7 +129,11 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
         (Perm::PostRestoreOwn, Perm::PostRestoreAny),
     )
     .await?;
-    if post.status == "scheduled" {
+    if post.placement == "about_old" {
+        // A replaced About page comes back as an ordinary draft.
+        repo::about::set_placement(&mut *tx, id, "post").await?;
+        repo::posts::set_status(&mut *tx, id, "draft", post.published_at.as_deref()).await?;
+    } else if post.status == "scheduled" {
         repo::posts::set_status(&mut *tx, id, "draft", None).await?;
     }
     repo::posts::set_deleted(&mut *tx, id, None).await?;
@@ -253,12 +259,13 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
 }
 
 /// Before publishing or scheduling: a title is required, and a post without
-/// a slug gets one from its title (or `post-{id}`).
+/// a slug gets one from its title (or `post-{id}`). The About page keeps no
+/// slug.
 async fn ensure_slug(tx: &mut SqliteConnection, post: &Post) -> Result<(), ServiceError> {
     if post.title.trim().is_empty() {
         return Err(ServiceError::InvalidInput("error.post_title_required"));
     }
-    if post.slug.is_some() {
+    if post.is_about() || post.slug.is_some() {
         return Ok(());
     }
     let slug = match derive_slug(tx, &post.title, post.id).await? {

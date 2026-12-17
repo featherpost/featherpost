@@ -18,13 +18,16 @@ use crate::web::middleware::{
     clear_page_cache, no_store, require_perm, require_same_origin, require_session,
 };
 
+mod about_text;
 mod assets;
 mod auth;
 mod backup;
 mod backup_history;
 mod backup_status;
 mod blog;
+mod blog_about;
 mod blog_fonts;
+mod blog_info;
 mod blog_logo;
 mod csp;
 pub(crate) mod dashboard;
@@ -33,6 +36,7 @@ mod export;
 mod google;
 mod google_callback;
 mod import;
+mod import_confirm;
 mod import_pages;
 mod invite;
 mod invite_setup;
@@ -82,6 +86,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         )
         .merge(gate(export::routes(), Perm::ExportDownload))
         .merge(gate(blog::routes(), Perm::BlogManage))
+        .merge(gate(blog_about::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))
         .merge(gate(storage::routes(), Perm::StorageManage))
         .merge(gate(users::routes(), Perm::UserManage));

@@ -43,7 +43,7 @@ pub struct SamplePage {
 }
 
 /// Every sample page, in the order the check renders them, with the
-/// `section` of each.
+/// `section` of each. A theme without `about.html` skips its three.
 const PAGES: &[(SamplePage, &str)] = &[
     (
         page_of("home", "index.html", "front page with a lead post", "/"),
@@ -113,6 +113,28 @@ const PAGES: &[(SamplePage, &str)] = &[
         "search",
     ),
     (
+        page_of("about", "about.html", "About page with a PDF", "/about"),
+        "about",
+    ),
+    (
+        page_of(
+            "about-html",
+            "about.html",
+            "HTML About page without a PDF",
+            "/about-html",
+        ),
+        "about",
+    ),
+    (
+        page_of(
+            "about-preview",
+            "about.html",
+            "About page preview",
+            "/about-preview",
+        ),
+        "home",
+    ),
+    (
         page_of("not-found", "404.html", "page not found", "/missing"),
         "home",
     ),
@@ -180,6 +202,8 @@ impl Sample {
                 home => "/",
                 posts => "/posts",
                 tags => "/tags",
+                // The 404 sample stands for a blog without the page.
+                about => (self.page.id != "not-found").then_some("/about"),
                 search => "/search",
                 feed => "/feed.xml",
             },
@@ -224,9 +248,14 @@ fn sample_name(page: &SamplePage, language: SiteLanguage, changed: &str) -> Stri
 }
 
 impl Theme {
-    /// Every sample page, in the order [`Theme::check_samples`] renders them.
+    /// Every sample page, in the order [`Theme::check_samples`] renders
+    /// them, without those of an optional template the theme does not have.
     pub fn sample_pages(&self) -> Vec<SamplePage> {
-        PAGES.iter().map(|&(page, _)| page).collect()
+        PAGES
+            .iter()
+            .map(|&(page, _)| page)
+            .filter(|page| self.has_template(page.template))
+            .collect()
     }
 
     /// The option sets the check renders with: the defaults first (with an
@@ -482,6 +511,7 @@ mod tests {
             ("tag.html", &["tag", "posts", "page"]),
             ("tags.html", &["tags"]),
             ("search.html", &["query", "posts", "page", "total"]),
+            ("about.html", &["post", "preview", "about"]),
             ("404.html", &[]),
         ];
         let post_item = set(&[
@@ -553,8 +583,30 @@ mod tests {
             assert!(plain.get_attr("cover").unwrap().is_none());
             assert_eq!(
                 keys(&ctx.get_attr("nav").unwrap()),
-                set(&["home", "posts", "tags", "search", "feed"])
+                set(&["home", "posts", "tags", "about", "search", "feed"])
             );
+            assert_eq!(
+                ctx.get_attr("nav")
+                    .unwrap()
+                    .get_attr("about")
+                    .unwrap()
+                    .is_none(),
+                sample.page.template == "404.html",
+                "{}",
+                sample.page.label
+            );
+            if sample.page.template == "about.html" {
+                // Like the server's preview address, which is no menu section.
+                let preview = ctx.get_attr("preview").unwrap().is_true();
+                let section = if preview { "home" } else { "about" };
+                assert_eq!(ctx.get_attr("section").unwrap().as_str(), Some(section));
+                let about = ctx.get_attr("about").unwrap();
+                assert_eq!(keys(&about), set(&["button"]));
+                assert_eq!(
+                    keys(&about.get_attr("button").unwrap()),
+                    set(&["kind", "url", "size_bytes", "updated_at"])
+                );
+            }
 
             if let Ok(page) = ctx.get_attr("page")
                 && !page.is_undefined()
@@ -579,7 +631,7 @@ mod tests {
                     }
                 }
             }
-            if sample.page.template == "post.html" {
+            if matches!(sample.page.template, "post.html" | "about.html") {
                 assert_eq!(
                     keys(&ctx.get_attr("post").unwrap()),
                     set(&[
@@ -790,6 +842,9 @@ mod tests {
                 ("tags", "tags.html", "/tags"),
                 ("search", "search.html", "/search?q=ha+noi"),
                 ("search-empty", "search.html", "/search"),
+                ("about", "about.html", "/about"),
+                ("about-html", "about.html", "/about-html"),
+                ("about-preview", "about.html", "/about-preview"),
                 ("not-found", "404.html", "/missing"),
             ]
         );
@@ -807,6 +862,67 @@ mod tests {
             .find(|p| p.id == "post-all-blocks")
             .unwrap();
         assert_eq!(kitchen.label, "post with every block type");
+    }
+
+    #[test]
+    fn a_theme_without_about_html_passes_and_skips_its_samples() {
+        let files = builtin_entries()
+            .into_iter()
+            .filter(|(path, _)| path != "templates/about.html")
+            .collect();
+        let theme = Theme::from_entries(files, ThemeSource::Builtin).unwrap();
+        assert!(!theme.has_template("about.html"));
+        assert!(theme.has_template("post.html"));
+        theme.check_samples().unwrap();
+        let pages = theme.sample_pages();
+        assert!(pages.iter().all(|page| page.template != "about.html"));
+        let builtin = Theme::load_builtin().unwrap();
+        assert!(builtin.has_template("about.html"));
+        assert_eq!(pages.len() + 3, builtin.sample_pages().len());
+    }
+
+    #[test]
+    fn a_failing_about_html_is_named() {
+        let theme = theme_with("templates/about.html", "\n{{ older.url }}");
+        let err = theme.check_samples().unwrap_err();
+        assert_eq!(err.path.as_deref(), Some("templates/about.html"), "{err}");
+        assert_eq!(err.line, Some(2), "{err}");
+    }
+
+    #[test]
+    fn the_about_samples_show_both_kinds_and_both_buttons() {
+        let theme = Theme::load_builtin().unwrap();
+        let render = |id: &str, language| {
+            theme
+                .render_sample(id, language, false, &defaults(), CHECK_FRAME_BASE)
+                .unwrap()
+        };
+        let text = render("about", SiteLanguage::En);
+        assert!(text.contains("Download CV (PDF)"), "{text}");
+        assert!(text.contains("182 kB · updated December 2, 2026"), "{text}");
+        assert!(!text.contains("fp-html-frame"), "{text}");
+        let html = render("about-html", SiteLanguage::Vi);
+        assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
+        assert!(
+            html.contains("target=\"_blank\" rel=\"noopener\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("<div class=\"fp-html-frame\"><iframe"),
+            "{html}"
+        );
+        // A preview's button leads nowhere: no `href` at all.
+        let preview = render("about-preview", SiteLanguage::En);
+        assert!(preview.contains("Preview, not published."), "{preview}");
+        assert!(
+            preview.contains("<a class=\"button about-button\" aria-disabled=\"true\">"),
+            "{preview}"
+        );
+        assert!(!preview.contains("\"none\""), "{preview}");
+        // Without the page there is no menu item.
+        let missing = render("not-found", SiteLanguage::En);
+        assert!(!missing.contains(">About</a>"), "{missing}");
+        assert!(text.contains(">About</a>"), "{text}");
     }
 
     #[test]

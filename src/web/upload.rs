@@ -94,6 +94,20 @@ impl UploadKind for CoverUpload {
     const GATED: bool = false;
 }
 
+/// The About page's PDF: at most
+/// [`PDF_MAX`](crate::services::about::PDF_MAX), streamed to a file.
+pub(crate) struct CvUpload;
+
+impl UploadKind for CvUpload {
+    #[allow(clippy::cast_possible_truncation)] // 10 MiB fits every usize we build for.
+    const MAX_BYTES: usize = crate::services::about::PDF_MAX as usize;
+    const MISSING: &'static str = "error.cv_missing";
+    const TOO_LARGE: &'static str = "error.cv_too_large";
+    const TOO_LARGE_UNNAMED: &'static str = "error.cv_too_large";
+    const HEAVY: bool = false;
+    const GATED: bool = true;
+}
+
 /// A theme zip: at most
 /// [`THEME_ZIP_MAX`](crate::services::themes::THEME_ZIP_MAX).
 pub(crate) struct ThemeUpload;

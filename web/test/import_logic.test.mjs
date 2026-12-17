@@ -12,6 +12,7 @@ import {
   relativePaths,
   sizeLabel,
   skippedField,
+  uploadFields,
   zipName,
 } from "../src/import_logic.js";
 
@@ -199,4 +200,19 @@ test("a zip of nested folders round-trips, images stored and text deflated", () 
   assert.equal(strFromU8(files["ghi-chú/bài.md"]), "xin chào");
   assert.equal(methods["README.md"], 8, "text is deflated");
   assert.equal(methods["img/day 1/photo.png"], 0, "images are stored");
+});
+
+test("the upload's token and target come before its file", () => {
+  const upload = { token: "t", target: "about", skipped: ["a.mov"], blob: "bytes", name: "cv.zip" };
+  assert.deepEqual(uploadFields(upload), [
+    ["_csrf", "t"],
+    ["target", "about"],
+    ["skipped", "a.mov"],
+    ["file", "bytes", "cv.zip"],
+  ]);
+  // An ordinary import has no target, and an empty one is not sent.
+  assert.deepEqual(uploadFields({ ...upload, target: "", skipped: [] }), [
+    ["_csrf", "t"],
+    ["file", "bytes", "cv.zip"],
+  ]);
 });

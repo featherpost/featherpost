@@ -26,13 +26,26 @@ stateDiagram-v2
     trashed --> [*] : purge (confirmed, audited)
 ```
 
+`posts.placement` says whether a row is an ordinary post (`post`), the About page (`about`, at most one) or a page replaced by one of the other kind (`about_old`, always in the trash). The About page is never scheduled or trashed. Uploading content of the other kind swaps the row:
+
+```mermaid
+stateDiagram-v2
+    [*] --> post : create
+    post --> about : started blank, or first upload (the new row is a draft)
+    about --> about : upload of the same kind (new revision or version, status kept)
+    about --> about_old : upload of the other kind (old row: draft, in trash; the new row takes its status and date)
+    about_old --> post : restore (ordinary draft)
+    about_old --> [*] : purge
+    post --> [*] : purge (see Post)
+```
+
 Rules: public queries show only `published` posts with `deleted_at IS NULL`; a scheduled post that is trashed is not published by the scheduler; nothing reaches the final state automatically.
 
 `published_at` (impl., `services::posts`): set to now by publish and to the chosen time by schedule (which may also move a scheduled post); kept by unpublish, so publishing again restores the original date; set to NULL by unschedule and by restoring a scheduled post; unchanged when a published post is edited. Publishing or scheduling needs a title. Autosave never changes the published content: only a manual save moves `current_revision_id`.
 
 ## 2. Import
 
-An import session under `DATA_DIR/tmp/import-<id>/` (`id` = 32 lowercase hex), recorded in its `meta.json` ([architecture §6.2](../architecture.md#62-import-folder-zip-md-html-impl)). Only its owner sees it; a session that is not `open` or `confirmed` is gone (`404`).
+An import session under `DATA_DIR/tmp/import-<id>/` (`id` = 32 lowercase hex), recorded in its `meta.json` ([architecture §6.2](../architecture.md#62-import-folder-zip-md-html-impl)). Only its owner sees it, and one for the About page (`target: "about"`) only while they may manage the blog; a session that is not `open` or `confirmed` is gone (`404`).
 
 ```mermaid
 stateDiagram-v2
@@ -41,13 +54,13 @@ stateDiagram-v2
     uploading --> open : analysed, report.json written
     open --> open : POST …/entry (change entry, may switch kind)
     open --> open : POST …/files (add missing images, report rebuilt)
-    open --> confirmed : POST …/confirm (draft created)
+    open --> confirmed : POST …/confirm (draft created, or About page content replaced)
     confirmed --> confirmed : POST …/confirm again (same post)
     open --> [*] : POST …/cancel, a 4th upload of the user, or 24 h (maintenance)
     confirmed --> [*] : 24 h (maintenance)
 ```
 
-A confirmed session keeps only `meta.json` (`state: "confirmed"`, the post id), so a repeated confirm or a reload of the report goes to the post. A session left in `uploading` by a client that disconnected keeps only `meta.json` until it is the oldest of three or 24 hours old.
+A confirmed session keeps only `meta.json` (`state: "confirmed"`, the post id), so a repeated confirm or a reload of the report goes to the post (or to Blog › About). A session left in `uploading` by a client that disconnected keeps only `meta.json` until it is the oldest of three or 24 hours old.
 
 ## 3. Theme version
 

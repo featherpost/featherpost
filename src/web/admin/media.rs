@@ -269,7 +269,8 @@ async fn save_alt(
     }
 }
 
-/// `GET /admin/media/{id}/delete`: confirm, or the posts that use it.
+/// `GET /admin/media/{id}/delete`: confirm, or the posts that use it (only
+/// that it is used, when the user may open none of them).
 async fn confirm_delete(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -313,7 +314,7 @@ async fn render_delete(
         .map_err(AppError::from)?
         .filter(|row| library::may_manage(&current.user, row.uploaded_by))
         .ok_or(AppError::NotFound)?;
-    let (used_by, more) = used_by(state, current, id).await?;
+    let (used_by, more, hidden) = used_by(state, current, id).await?;
     let page = super::Page {
         template: "media_delete.html",
         active: "media",
@@ -330,6 +331,7 @@ async fn render_delete(
             },
             used_by => used_by,
             used_more => more,
+            used_hidden => hidden,
             back_url => format!("/admin/media?id={id}"),
         },
     };

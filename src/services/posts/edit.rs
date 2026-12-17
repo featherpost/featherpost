@@ -15,7 +15,9 @@ use crate::services::search::fold_d;
 use crate::services::slugs::valid_slug;
 use crate::services::users::User;
 
-use super::checks::{EDIT, audit, check, check_visible, editable_post, editable_text_post};
+use super::checks::{
+    EDIT, audit, check, check_visible, editable_post, editable_text_post, refuse_about,
+};
 use super::fields::{
     Meta, check_cover, check_meta, fonts_json, new_revision, outline_json, render, save_in,
     valid_title, write_cover, write_meta,
@@ -49,10 +51,21 @@ pub struct Editable {
 /// Create an empty draft; returns its ID.
 pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     access::require(actor, Perm::PostCreate)?;
+    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
+    let id = create_in(&mut tx, actor).await?;
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(id)
+}
+
+/// Create an empty draft and its first revision inside `tx` (not
+/// committed); the caller has checked who may create. Returns its ID.
+pub(crate) async fn create_in(
+    tx: &mut SqliteConnection,
+    actor: &User,
+) -> Result<i64, ServiceError> {
     let rendered = render(doc::empty_doc())?;
     let fonts = fonts_json(&rendered);
     let outline = outline_json(&rendered);
-    let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let id = repo::posts::insert(&mut *tx, actor.id).await?;
     let revision = repo::revisions::insert(
         &mut *tx,
@@ -60,7 +73,6 @@ pub async fn create(db: &Db, actor: &User) -> Result<i64, ServiceError> {
     )
     .await?;
     repo::posts::set_current_revision(&mut *tx, id, revision).await?;
-    tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(id)
 }
 
@@ -75,7 +87,7 @@ pub async fn create_with(db: &Db, actor: &User, draft: &Draft<'_>) -> Result<i64
         .await?
         .ok_or_else(|| anyhow::anyhow!("post {id} vanished"))?;
     // Dropping `tx` on an error rolls the insert back.
-    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(id)
 }
@@ -168,7 +180,7 @@ pub(crate) async fn create_imported(
 pub async fn save(db: &Db, actor: &User, id: i64, draft: &Draft<'_>) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_text_post(&mut tx, actor, id).await?;
-    save_in(&mut tx, actor, &post, draft, Some(draft.tags)).await?;
+    save_in(&mut tx, actor, &post, draft, Some(draft.tags), None).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
 }
@@ -293,7 +305,7 @@ pub async fn restore_revision(
         tags: &[],
         cover_media_id: post.cover_media_id,
     };
-    save_in(&mut tx, actor, &post, &draft, None).await?;
+    save_in(&mut tx, actor, &post, &draft, None, None).await?;
     audit(
         &mut tx,
         Some(actor.id),
@@ -317,6 +329,9 @@ pub async fn set_cover(
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, EDIT).await?;
+    if cover.is_some() {
+        refuse_about(&post)?;
+    }
     check_cover(&mut tx, cover).await?;
     write_cover(&mut tx, actor, &post, cover).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;

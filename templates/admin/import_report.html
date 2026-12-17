@@ -1,16 +1,17 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, stepper, more, path %}
-{% block title %}{{ t("import.title") }}{% endblock %}
+{% block title %}{{ t("import.about_title" if report.about else "import.title") }}{% endblock %}
 {% block head %}
 <script src="{{ asset_url('import.js') }}" defer></script>
 {%- endblock %}
 {% block content %}
+{%- set about = report.about %}
 <div class="page-head import-head">
 <div class="html-head-text">
-<a class="back-link" href="/admin/import">{{ icon("back") }}{{ t("import.title") }}</a>
+<a class="back-link" href="/admin/import{% if about %}?target=about{% endif %}">{{ icon("back") }}{{ t("import.about_title" if about else "import.title") }}</a>
 <h1>{{ t("import.check_title") }}</h1>
 </div>
-{{ stepper(2) }}
+{{ stepper(2, "about" if about else "create") }}
 </div>
 <div class="html-messages" id="import-alerts">
 {%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full and can.storage %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
@@ -23,7 +24,7 @@
 <span class="muted">{{ t(kind_key) }} · {% if report.file_count == 1 %}{{ t("import.files_one") }}{% else %}{{ t("import.files_many", n=report.file_count) }}{% endif %} · {{ size }}</span>
 </div>
 {%- if report.title %}
-<p class="import-line">{{ t("import.draft_title") }}: <strong>{{ report.title }}</strong></p>
+<p class="import-line">{{ t("import.about_page_title" if about else "import.draft_title") }}: <strong>{{ report.title }}</strong></p>
 {%- endif %}
 <div class="import-line import-entry">
 <span>{{ t("import.entry") }}: <code>{{ report.entry }}</code></span>
@@ -121,7 +122,7 @@
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 <p class="hint" data-add-status>{{ t("import.add_hint") }}</p>
 </form>
-<p class="hint">{{ t("import.skip_missing") }}</p>
+<p class="hint">{{ t("import.about_skip_missing" if about else "import.skip_missing") }}</p>
 </section>
 {%- endif %}
 {%- if report.unused_added %}
@@ -135,7 +136,7 @@
 {%- set warnings = report.warnings|reject("eq", "import.warn_gps")|list %}
 {%- if warnings or report.front.warnings %}
 <section class="card import-warnings" aria-labelledby="import-warnings-heading">
-<h2 id="import-warnings-heading">{{ t("import.warnings_title") }}</h2>
+<h2 id="import-warnings-heading">{{ t("import.about_warnings_title" if about else "import.warnings_title") }}</h2>
 <ul>
 {%- for w in warnings %}
 <li>{{ t(w) }}</li>
@@ -172,7 +173,7 @@
 {%- if report.other_markdown %}
 <section class="card import-list">
 <h2>{{ t("import.other_title") }}</h2>
-<p class="hint">{{ t("import.one_post") }}</p>
+<p class="hint">{{ t("import.about_one_file" if about else "import.one_post") }}</p>
 <ul class="import-paths">{% for p in report.other_markdown %}<li><code>{{ p }}</code></li>{% endfor %}</ul>
 {{ more(report.truncated.other_markdown) }}
 </section>
@@ -195,10 +196,16 @@
 {%- if report.raw_html_removed %}
 <p class="notice">{{ t("import.raw_html_one" if report.raw_html_removed == 1 else "import.raw_html", n=report.raw_html_removed) }}</p>
 {%- endif %}
+{%- if about and about.published %}
+<p class="notice">{{ t("import.about_live") }}</p>
+{%- endif %}
+{%- if about and about.replaces_kind %}
+<p class="notice">{{ t("import.about_replaces_" ~ about.replaces_kind) }}</p>
+{%- endif %}
 <div class="import-actions">
 <form method="post" action="{{ confirm_url }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="button button-primary button-wide" type="submit">{{ icon("file-plus") }}{{ t("import.create") }}</button>
+<button class="button button-primary button-wide" type="submit">{{ icon("check" if about else "file-plus") }}{{ t("import.about_use" if about else "import.create") }}</button>
 </form>
 <form method="post" action="{{ cancel_url }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}">

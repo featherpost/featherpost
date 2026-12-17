@@ -90,6 +90,8 @@ flowchart LR
         setup([First-run setup])
         theme([Install, preview and activate a theme])
         settings([Change settings])
+        about([Manage the About page and its PDF<br/>impl.])
+        importf([Import .md / .html / folder / zip])
         storage([Watch storage and clean up])
         notify([Receive notifications])
         audit([Read the audit log])
@@ -112,6 +114,8 @@ flowchart LR
     admin --> signin
     admin --> theme
     admin --> settings
+    admin --> about
+    about -. upload content .-> importf
     admin --> storage
     admin --> audit
     admin --> users

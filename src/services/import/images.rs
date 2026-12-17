@@ -16,7 +16,7 @@ use crate::services::{ServiceError, staging};
 use super::refused;
 use super::resolve::{FileIndex, Resolution, folder, resolve};
 use super::session::FILES;
-use super::{ImageRow, Outcome};
+use super::{ImageRow, Outcome, Target};
 
 /// Bytes of an image read for its checks: enough for the header, the
 /// dimensions of nearly every file and the EXIF block (at most 64 KiB, at
@@ -45,6 +45,7 @@ pub(super) struct FoundImage {
 /// The entry file read and its image references resolved and checked.
 pub(super) struct Prepared {
     md: Vec<u8>,
+    target: Target,
     pub refs: Vec<RefRecord>,
     /// The check of each distinct local file referenced.
     checks: HashMap<String, Result<Checked, ImageProblem>>,
@@ -99,10 +100,22 @@ fn markdown_error(err: MarkdownError) -> ServiceError {
     }
 }
 
+/// The About page takes its title from a leading h1 whatever follows; a
+/// post only from the file's single h1.
+fn leading_h1_is_title(target: Target) -> bool {
+    target == Target::About
+}
+
 /// Read the entry file of a Markdown session and resolve and check every
 /// image it references. More than [`MAX_IMAGES`] distinct local images is
-/// refused before any is read.
-pub(super) fn prepare(dir: &Path, files: &[String], entry: &str) -> Result<Prepared, ServiceError> {
+/// refused before any is read. [`convert_with`] reads the file for the same
+/// `target`.
+pub(super) fn prepare(
+    dir: &Path,
+    files: &[String],
+    entry: &str,
+    target: Target,
+) -> Result<Prepared, ServiceError> {
     let files_dir = dir.join(FILES);
     let entry_path = files_dir.join(entry);
     let size = std::fs::metadata(&entry_path)
@@ -139,6 +152,7 @@ pub(super) fn prepare(dir: &Path, files: &[String], entry: &str) -> Result<Prepa
         },
         &markdown::Options {
             missing_label: &|r| format!("Missing image: {r}"),
+            leading_h1_is_title: leading_h1_is_title(target),
         },
     )
     .map_err(markdown_error)?;
@@ -171,6 +185,7 @@ pub(super) fn prepare(dir: &Path, files: &[String], entry: &str) -> Result<Prepa
     }
     Ok(Prepared {
         md,
+        target,
         refs,
         checks,
         images,
@@ -259,7 +274,10 @@ pub(super) fn convert_with(
                 _ => missing(),
             }
         },
-        &markdown::Options { missing_label },
+        &markdown::Options {
+            missing_label,
+            leading_h1_is_title: leading_h1_is_title(prepared.target),
+        },
     )
     .map_err(markdown_error)
 }

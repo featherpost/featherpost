@@ -57,6 +57,12 @@ An administrator invites people from **Members** (Thành viên) in the admin: an
 
 The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
 
+### About page and CV
+
+In **Blog › About**, an administrator makes one page about the blog's author at `/about`. Upload a Markdown file, an HTML page, a folder or a `.zip`, or write it in the editor; a later upload replaces the content, and an HTML page keeps its own design. The page starts as a draft. Once published it is in the blog's menu, and never in lists, search, tags or the feed.
+
+The page has one button. Add your CV as a PDF (at most 10 MB) and it downloads that file; without one it opens a print version, which readers print or save as PDF. When the page changes after the PDF was uploaded, the admin reminds you to check the PDF. An uploaded theme shows the page and the button too, but the menu item only when it uses `nav.about` ([themes](docs/themes.md#5-context-variables)).
+
 ## Deploying on a server
 
 Featherpost supports three deployment modes (`DEPLOY_MODE`):
@@ -158,7 +164,7 @@ The Drive refresh token is stored in `DATA_DIR/secrets/drive.json` (readable onl
 
 Featherpost backs itself up to Google Drive or to any S3-compatible bucket (Cloudflare R2, Backblaze B2, Oracle Object Storage, AWS S3, MinIO). It does not keep copies on the same disk, which would not survive the failures a backup is for, and it needs no other program. Set it up in the admin under Settings › Backup.
 
-**What is backed up.** A consistent copy of the database and the files in `media/`, `pages/` and `themes/` of `DATA_DIR`. Sessions and the email and Telegram delivery records are removed from the database copy, so everyone is signed out after a restore. `tmp/`, `backups/` (the pre-migration copies) and `secrets/` (the Google token) are never included. Each run sends only files that are new or changed, so a quiet blog costs almost nothing; a scheduled run with no change since the last good one is skipped.
+**What is backed up.** A consistent copy of the database and the files in `media/`, `pages/` (HTML posts and the About page's PDF) and `themes/` of `DATA_DIR`. Sessions and the email and Telegram delivery records are removed from the database copy, so everyone is signed out after a restore. `tmp/`, `backups/` (the pre-migration copies) and `secrets/` (the Google token) are never included. Each run sends only files that are new or changed, so a quiet blog costs almost nothing; a scheduled run with no change since the last good one is skipped.
 
 **Choose a destination.** One is active at a time, chosen in Settings › Backup. Each shows only when it is set up:
 

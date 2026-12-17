@@ -6,11 +6,12 @@ use axum::response::{IntoResponse, Response};
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
+use super::about_text::{editor_texts, text_key};
+use super::import_pages::ABOUT_URL;
 use super::post_form::{Action, FieldErrors, PostForm, form_cover};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::doc;
-use crate::render::i18n;
 use crate::services::library;
 use crate::services::posts::{Editable, RevisionSummary};
 use crate::web::admin::{Page, locale_for, render_page};
@@ -64,6 +65,8 @@ pub(super) fn notice_key(value: &str) -> Option<&'static str> {
 #[derive(Default)]
 pub(super) struct View {
     pub(super) id: Option<i64>,
+    /// The post is the About page: no slug, tags, cover, schedule or trash.
+    pub(super) about: bool,
     pub(super) title: String,
     pub(super) summary: String,
     pub(super) slug: String,
@@ -103,6 +106,7 @@ impl View {
         let tags: Vec<&str> = editable.tags.iter().map(|t| t.name.as_str()).collect();
         Self {
             id: Some(post.id),
+            about: post.is_about(),
             title: post.title.clone(),
             summary: post.summary.clone(),
             slug: post.slug.clone().unwrap_or_default(),
@@ -158,6 +162,12 @@ impl View {
     /// The first entry describes the post as it is.
     fn choices(&self) -> &'static [(Action, &'static str, &'static str)] {
         match self.status() {
+            // The form saves before its action: one the page refuses must
+            // not be offered.
+            "draft" if self.about => &[
+                (Action::Save, "editor.choice_draft", "editor.save_draft"),
+                (Action::Publish, "editor.choice_publish", "editor.publish"),
+            ],
             "published" => &[
                 (Action::Save, "editor.choice_published", "editor.update"),
                 (
@@ -248,8 +258,8 @@ pub(super) async fn render(
         .map(|(action, label, button)| {
             context! {
                 action => action.name(),
-                label => *label,
-                button => *button,
+                label => text_key(view.about, label),
+                button => text_key(view.about, button),
                 selected => *action == selected,
             }
         })
@@ -296,15 +306,18 @@ pub(super) async fn render(
         read_only => view.trashed,
         csrf => &csrf.value,
         api_base => "/api/v1",
-        i18n => Value::from(Serde(i18n::with_prefix(locale, "editor."))),
+        i18n => Value::from(Serde(editor_texts(locale, view.about))),
     };
     let page = Page {
         template: "editor.html",
-        active: "posts",
+        active: if view.about { "blog" } else { "posts" },
         user: Some(current),
         csrf: Some(&csrf.value),
         extra: context! {
             id => view.id,
+            about => view.about,
+            tab_active => if view.about { "more" } else { "posts" },
+            about_url => Value::from_safe_string(ABOUT_URL.to_string()),
             title => &view.title,
             summary => &view.summary,
             slug => &view.slug,
@@ -314,12 +327,13 @@ pub(super) async fn render(
             trashed => view.trashed,
             choices => choices,
             primary_action => selected.name(),
-            primary_label => primary,
+            primary_label => text_key(view.about, primary),
             publish_at => &view.publish_at,
             revisions => revisions,
             errors => Value::from(Serde(&view.errors)),
-            saved => view.saved,
-            notice => view.notice,
+            content_error => view.errors.content().map(|key| text_key(view.about, key)),
+            saved => view.saved.map(|key| text_key(view.about, key)),
+            notice => view.notice.map(|key| text_key(view.about, key)),
             imported => view.imported.map(|(stored, missing)| context! { stored, missing }),
             cover_loaded => view.stored_cover,
             cover => cover.map(|row| context! {

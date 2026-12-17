@@ -1,96 +1,28 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, stepper %}
-{% block title %}{{ t("import.title") }}{% endblock %}
+{% block title %}{{ t("import.about_title" if about else "import.title") }}{% endblock %}
 {% block head %}
 <script src="{{ asset_url('import.js') }}" defer></script>
 {%- endblock %}
 {% block content %}
 <div class="page-head import-head">
 <div class="html-head-text">
+{%- if about %}
+<a class="back-link" href="{{ about_url }}">{{ icon("back") }}{{ t("about.page") }}</a>
+<h1>{{ t("import.about_title") }}</h1>
+{%- else %}
 <a class="back-link" href="/admin/posts">{{ icon("back") }}{{ t("nav.posts") }}</a>
 <h1>{{ t("import.title") }}</h1>
+{%- endif %}
 </div>
-{{ stepper(1) }}
+{{ stepper(1, "about" if about else "create") }}
 </div>
 {%- if notice %}
 <p class="notice" role="status">{{ t(notice) }}</p>
 {%- endif %}
 <div class="import-grid">
 <div class="import-main">
-{#- import.js reads the limits and messages from the data attributes, zips
-    folders and several files, and sends the upload with progress. Without
-    JavaScript the plain form below sends one file. #}
-<form class="card import-drop" id="import-form" method="post" action="/admin/import" enctype="multipart/form-data"
-  data-import="upload"
-  data-alerts="import-alerts"
-  data-queue="import-queue"
-  data-keep="{{ keep }}"
-  data-accepted="{{ accepted }}"
-  data-images="{{ images }}"
-  data-max-bytes="{{ max_bytes }}"
-  data-max-image="{{ max_image }}"
-  data-max-files="{{ max_files }}"
-  data-msg-type="{{ t('error.import_type') }}"
-  data-msg-too-large="{{ t('error.import_too_large') }}"
-  data-msg-image-too-large="{{ t('import.precheck_image') }}"
-  data-msg-too-many="{{ t('import.precheck_too_many') }}"
-  data-msg-empty="{{ t('import.precheck_empty') }}"
-  data-msg-failed="{{ t('import.upload_failed') }}">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<div class="import-drop-desktop">
-<span class="import-drop-icon">{{ icon("folder-upload", 44) }}</span>
-<h2>{{ t("import.drop") }}</h2>
-<p class="muted">{{ t("import.drop_note") }}</p>
-<div class="import-picks">
-<label class="button button-primary">{{ icon("folder") }}{{ t("import.choose_folder") }}<input class="visually-hidden" type="file" data-pick="folder" webkitdirectory multiple></label>
-<label class="button">{{ icon("file") }}{{ t("import.choose_files") }}<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files }}"></label>
-</div>
-</div>
-<div class="import-mobile">
-<label class="import-choice">
-<span class="import-choice-icon">{{ icon("file", 22) }}</span>
-<span class="import-choice-text">{{ t("import.mobile_files") }}</span>
-<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files }}">
-</label>
-<label class="import-choice">
-<span class="import-choice-icon">{{ icon("folder", 22) }}</span>
-<span class="import-choice-text">{{ t("import.mobile_zip") }}</span>
-<input class="visually-hidden" type="file" data-pick="files" accept=".zip">
-</label>
-<p class="import-phone-note">{{ t("import.mobile_no_folder") }}</p>
-</div>
-<div class="html-messages" id="import-alerts">
-{%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full and can.storage %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
-</div>
-<div class="import-plain">
-<label class="field-label" for="import-file">{{ t("import.file_label") }}</label>
-<input id="import-file" type="file" name="file" accept="{{ accept }}" required>
-<button class="button button-primary" type="submit">{{ icon("upload") }}{{ t("settings.upload") }}</button>
-</div>
-</form>
-<section class="card import-queue" id="import-queue" hidden aria-live="polite"
-  data-msg-zipping="{{ t('import.phase_zipping') }}"
-  data-msg-uploading="{{ t('import.phase_uploading') }}"
-  data-msg-done="{{ t('import.phase_done') }}"
-  data-msg-files="{{ t('import.files_many') }}"
-  data-msg-file="{{ t('import.files_one') }}"
-  data-state-sent="{{ t('import.file_sent') }}"
-  data-state-sending="{{ t('import.file_sending') }}"
-  data-state-waiting="{{ t('import.file_waiting') }}"
-  data-state-skipped="{{ t('import.file_skipped') }}">
-<div class="import-queue-head">
-<h2 class="import-queue-name" data-queue-name></h2>
-<span class="muted" data-queue-meta></span>
-</div>
-<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="{{ t('import.progress_label') }}"><span data-queue-bar></span></div>
-<p class="muted" data-queue-status></p>
-<p class="hint">{{ t("import.keep_open") }}</p>
-<ul class="import-files" data-queue-files></ul>
-<div class="import-queue-actions">
-<button class="button button-quiet" type="button" data-queue-cancel>{{ icon("close") }}{{ t("import.cancel_upload") }}</button>
-<a class="button button-primary" data-queue-continue aria-disabled="true">{{ t("import.continue") }}{{ icon("arrow") }}</a>
-</div>
-</section>
+{% include "import_drop.html" %}
 {%- if sessions %}
 <section class="card import-sessions" aria-labelledby="import-sessions-heading">
 <h2 id="import-sessions-heading">{{ t("import.unfinished") }}</h2>
@@ -98,7 +30,7 @@
 <ul>
 {%- for s in sessions %}
 <li>
-<span class="import-session-text"><strong>{{ s.name }}</strong><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
+<span class="import-session-text"><span><strong>{{ s.name }}</strong>{% if s.about %} <span class="chip">{{ t("about.page") }}</span>{% endif %}</span><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
 <span class="import-session-actions">
 <a class="button" href="{{ s.url }}">{{ t("import.open") }}</a>
 <form method="post" action="{{ s.cancel_url }}">
@@ -117,7 +49,7 @@
 <h2 id="import-accepts-heading">{{ t("html.accepts_title") }}</h2>
 <p>{{ t("import.accepts_markdown") }}</p>
 <p>{{ t("import.accepts_html") }}</p>
-<p class="muted">{{ t("import.accepts_not") }}</p>
+<p class="muted">{{ t("import.about_accepts_not" if about else "import.accepts_not") }}</p>
 </section>
 <section class="card import-limits" aria-labelledby="import-limits-heading">
 <h2 id="import-limits-heading">{{ t("import.limits_title") }}</h2>

@@ -1,0 +1,115 @@
+{#- Blog › About: included by blog.html. Without a page: the drop zone and
+    "Write it here". With one: its status and content, then the PDF. -#}
+{% from "macros.html" import icon %}
+{%- if saved %}
+<p class="notice" role="status">{{ t(saved) }}</p>
+{%- endif %}
+<section class="card section about-card" id="about" aria-labelledby="about-heading">
+{%- if page %}
+<div class="about-head">
+<div class="section-head">
+<h2 id="about-heading">{{ t("about.page") }} <span class="chip chip-{{ 'published' if page.published else 'draft' }}">{{ t(page.status_key) }}</span></h2>
+<span class="muted">{{ page.address }} · {{ t("about.on_blog" if page.published else "about.not_on_blog") }}</span>
+</div>
+<div class="about-actions">
+{%- if page.published %}
+<a class="button" href="{{ page.public_url }}" target="_blank" rel="noopener">{{ t("about.view") }}</a>
+<form method="post" action="/admin/blog/about/unpublish">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ t("about.unpublish") }}</button>
+</form>
+{%- else %}
+<form method="post" action="/admin/blog/about/preview" target="_blank">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ t("editor.preview") }}</button>
+</form>
+<form method="post" action="/admin/blog/about/publish">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-primary" type="submit">{{ t("about.publish") }}</button>
+</form>
+{%- endif %}
+</div>
+</div>
+{%- if page_error %}
+<p class="alert" role="alert">{{ page_error }}</p>
+{%- endif %}
+<div class="about-row about-divided">
+<span class="about-tile" aria-hidden="true">{{ "HTML" if page.html else "MD" }}</span>
+<span class="about-text"><strong>{{ page.name or t("posts.untitled") }}</strong>
+<span class="muted">{{ t("import.kind_html" if page.html else "import.kind_markdown") }}{% if page.version is not none %} · {{ t("about.version", n=page.version) }}{% endif %} · <time datetime="{{ page.changed_at }}" data-format="date">{{ page.changed_date }}</time>
+{%- if page.file_count is not none %} · {% if page.file_count == 1 %}{{ t("import.files_one") }}{% else %}{{ t("import.files_many", n=page.file_count) }}{% endif %}{% endif %}
+{%- if page.size is not none %} · {{ page.size }}{% endif %}</span></span>
+<div class="about-actions">
+<a class="button" href="{{ page.edit_url }}">{{ t("about.older_versions" if page.html else "about.edit") }}</a>
+<a class="button" href="/admin/import?target=about">{{ icon("upload") }}{{ t("about.upload_new") }}</a>
+</div>
+</div>
+{%- else %}
+<div class="section-head"><h2 id="about-heading">{{ t("about.page") }}</h2><span class="muted">{{ t("about.desc") }}</span></div>
+{% include "import_drop.html" %}
+<div class="about-kinds">
+<p><strong>Markdown:</strong> {{ t("about.kind_markdown") }}</p>
+<p><strong>HTML:</strong> {{ t("about.kind_html") }}</p>
+</div>
+{%- endif %}
+</section>
+{%- if not page %}
+<form id="about-write" method="post" action="/admin/blog/about/write" hidden>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+</form>
+{%- endif %}
+{#- A refused PDF is said even when the page is gone in the meantime. #}
+{%- if page or pdf or pdf_error %}
+<section class="card section about-card" id="cv-pdf" aria-labelledby="cv-pdf-heading">
+<div class="section-head"><h2 id="cv-pdf-heading">{{ t("about.pdf_title") }}</h2><span class="muted">{{ t("about.pdf_desc") }}</span></div>
+{%- if pdf_saved %}
+<p class="notice" role="status">{{ t(pdf_saved) }}</p>
+{%- endif %}
+<div class="about-messages" id="cv-pdf-alerts">
+{%- if pdf_error %}<p class="alert" role="alert">{{ pdf_error }}{% if pdf_disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
+</div>
+<div class="about-row">
+<span class="about-tile" aria-hidden="true">PDF</span>
+<span class="about-text">
+{%- if pdf %}<strong>{{ pdf.name }}</strong>
+<span class="muted">{{ pdf.size }} · {{ t("about.pdf_uploaded") }} <time datetime="{{ pdf.uploaded_at }}" data-format="date">{{ pdf.uploaded_date }}</time></span>
+{%- else %}<strong>{{ t("about.pdf_none") }}</strong>
+<span class="muted">{{ t("about.pdf_none_hint") }}</span>
+{%- endif %}</span>
+<div class="about-actions">
+{%- if pdf %}
+<form method="post" action="/admin/blog/about/pdf/remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
+<button class="button" type="submit" aria-label="{{ t('about.pdf_remove_label') }}">{{ t("about.pdf_remove") }}</button>
+</form>
+{%- endif %}
+{#- The anchor keeps the card in view when the answer is a refusal. #}
+<form class="image-upload" method="post" action="/admin/blog/about/pdf#cv-pdf" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button">{{ icon("upload") }}{{ t("about.pdf_replace" if pdf else "about.pdf_choose") }}<input class="visually-hidden" type="file" name="file" accept=".pdf,application/pdf" required data-auto-submit data-alerts="cv-pdf-alerts" data-max-bytes="{{ pdf_max }}" data-too-large="{{ t('error.cv_too_large') }}" aria-describedby="cv-pdf-limit"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+</div>
+{%- if pdf and pdf.missing %}
+<div class="tool-warning tone-warn" role="note">{{ icon("warning", 18) }}<p>{{ t("about.pdf_missing") }}</p></div>
+{%- elif pdf and pdf.stale %}
+<div class="tool-warning tone-warn about-stale" role="note">{{ icon("warning", 18) }}<p>{{ t("about.stale_before") }} <time datetime="{{ page.changed_at if page else pdf.uploaded_at }}" data-format="date">{{ page.changed_date if page else pdf.uploaded_date }}</time>{{ t("about.stale_after") }}</p>
+<form method="post" action="/admin/blog/about/pdf/confirm">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
+<input type="hidden" name="changed_at" value="{{ changed_at }}">
+<button class="button" type="submit">{{ t("about.pdf_confirm") }}</button>
+</form>
+</div>
+{%- endif %}
+<div class="about-foot about-divided">
+<span class="about-button"><span class="muted">{{ t("about.button_label") }}</span> <span class="about-sample">{{ t(button_key) }}</span></span>
+<span class="muted" id="cv-pdf-limit">{{ t("about.pdf_limit") }}</span>
+{%- if prints_own_css %}
+<p class="hint">{{ t("about.prints_own_css") }}</p>
+{%- endif %}
+</div>
+</section>
+{%- endif %}
