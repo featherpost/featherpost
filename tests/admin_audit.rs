@@ -64,7 +64,9 @@ async fn the_log_says_what_happened_and_links_to_it() {
     let (status, body) = page(&app, &cookie, "/admin/audit").await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Audit log"), "{body}");
-    assert!(body.contains("Today · "), "{body}");
+    // The day heading ("Today · …") is covered by the unit test with a
+    // fixed clock: here the rows could straddle midnight.
+    assert!(body.contains(r#"<h2 class="audit-day-label""#), "{body}");
     assert!(body.contains("Signed in"), "{body}");
     assert!(body.contains("Sign-in failed: wrong password"), "{body}");
     assert!(body.contains(r#"<span class="chip chip-danger">Failed</span>"#));

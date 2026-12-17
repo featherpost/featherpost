@@ -21,6 +21,7 @@ use crate::web::middleware::{
 mod about_text;
 mod assets;
 mod audit;
+mod audit_text;
 mod auth;
 mod backup;
 mod backup_history;
