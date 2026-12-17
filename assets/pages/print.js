@@ -76,9 +76,10 @@
         // The room is a nicety: the dialog opens whatever happens to it.
         try {
           keepRoom();
-        } finally {
-          openOnce();
+        } catch (error) {
+          // The load listener below has already reported the same failure.
         }
+        openOnce();
       }, openOnce);
     },
     { once: true },
