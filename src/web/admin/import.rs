@@ -129,6 +129,13 @@ async fn upload(
     let user = &current.user;
     let saved = upload
         .save(async |name: &str| -> Result<_, ServiceError> {
+            // Blog › About: a PDF is the CV, which has its own card.
+            if target == Target::About && is_pdf(name) {
+                return Err(ServiceError::Refused {
+                    key: "error.import_about_pdf",
+                    detail: Some(base_name(name).to_string()),
+                });
+            }
             let (session, permit): (SessionDir, _) =
                 import::new_session(&parts, user, permit).await?;
             match session.upload_path(name) {
@@ -194,6 +201,18 @@ async fn upload(
         false,
     )
     .await
+}
+
+/// The last part of an upload's path, as the browser sent it.
+fn base_name(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name)
+}
+
+/// `name` ends in `.pdf`, in any case.
+fn is_pdf(name: &str) -> bool {
+    base_name(name)
+        .rsplit_once('.')
+        .is_some_and(|(stem, ext)| !stem.is_empty() && ext.eq_ignore_ascii_case("pdf"))
 }
 
 /// The message of a refused upload, or the error to answer with.

@@ -1,8 +1,10 @@
-{#- Blog › About: included by blog.html. Without a page: the drop zone and
-    "Write it here". With one: its status and content, then the PDF. -#}
+{#- Blog › About: included by blog.html. Without a page: two steps, the
+    page's content (the drop zone and "Write it here") then the PDF, which
+    waits for the page. With one: its status and content, "Delete page",
+    then the PDF. `?delete` draws the confirmation over the section. -#}
 {% from "macros.html" import icon %}
 {%- if saved %}
-<p class="notice" role="status">{{ t(saved) }}</p>
+<p class="notice{% if saved == 'about.saved_deleted' %} notice-ok{% endif %}" role="status">{{ t(saved) }}</p>
 {%- endif %}
 <section class="card section about-card" id="about" aria-labelledby="about-heading">
 {%- if page %}
@@ -44,12 +46,18 @@
 <a class="button" href="/admin/import?target=about">{{ icon("upload") }}{{ t("about.upload_new") }}</a>
 </div>
 </div>
+<div class="about-delete about-divided">
+<span class="muted">{{ t("about.delete_hint") }}</span>
+<a class="button button-danger-outline" href="/admin/blog/about?delete#about-delete">{{ icon("trash") }}{{ t("about.delete") }}</a>
+</div>
 {%- else %}
-<div class="section-head"><h2 id="about-heading">{{ t("about.page") }}</h2><span class="muted">{{ t("about.desc") }}</span></div>
+<div class="section-head"><h2 id="about-heading"><span class="about-step" aria-hidden="true">1</span>{{ t("about.step_content") }}</h2>
+<span class="muted">{{ t("about.step_content_desc") }} <strong>{{ t("about.not_cv") }}</strong> {{ t("about.not_cv_after") }}</span></div>
 {% include "import_drop.html" %}
 <div class="about-kinds">
 <p><strong>Markdown:</strong> {{ t("about.kind_markdown") }}</p>
 <p><strong>HTML:</strong> {{ t("about.kind_html") }}</p>
+<p class="about-menu-note">{{ t("about.menu_note") }}</p>
 </div>
 {%- endif %}
 </section>
@@ -59,7 +67,21 @@
 </form>
 {%- endif %}
 {#- A refused PDF is said even when the page is gone in the meantime. #}
-{%- if page or pdf or pdf_error %}
+{%- if not (page or pdf or pdf_error) %}
+{#- Step 2 waits for the page: said here so a PDF is not dropped above. #}
+<section class="card section about-card about-step-off" id="cv-pdf" aria-labelledby="cv-pdf-heading" aria-disabled="true">
+<div class="section-head"><h2 id="cv-pdf-heading"><span class="about-step" aria-hidden="true">2</span>{{ t("about.pdf_title") }} <span class="chip">{{ t("about.optional") }}</span></h2>
+<span class="muted">{{ t("about.pdf_purpose") }}</span></div>
+<div class="about-later">
+<p>{{ t("about.pdf_after_page") }}</p>
+<button class="button" type="button" disabled>{{ icon("upload") }}{{ t("about.pdf_choose") }}</button>
+</div>
+<div class="about-foot about-divided">
+<span class="about-button"><span class="muted">{{ t("about.button_none") }}</span> <span class="about-sample">{{ t("about.button_print") }}</span></span>
+<span class="muted">{{ t("about.pdf_limit") }}</span>
+</div>
+</section>
+{%- else %}
 <section class="card section about-card" id="cv-pdf" aria-labelledby="cv-pdf-heading">
 <div class="section-head"><h2 id="cv-pdf-heading">{{ t("about.pdf_title") }}</h2><span class="muted">{{ t("about.pdf_desc") }}</span></div>
 {%- if pdf_saved %}
@@ -112,4 +134,27 @@
 {%- endif %}
 </div>
 </section>
+{%- endif %}
+{#- Asked by "Delete page" (`?delete`); without JavaScript too. #}
+{%- if ask_delete %}
+<div class="overlay is-sheet">
+<a class="overlay-backdrop" href="/admin/blog/about" tabindex="-1" aria-hidden="true"></a>
+<form class="card dialog-card about-delete-dialog" id="about-delete" method="post" action="/admin/blog/about/delete" role="dialog" aria-modal="true" aria-labelledby="about-delete-title">
+<span class="sheet-handle" aria-hidden="true"></span>
+<div class="dialog-head"><h2 id="about-delete-title">{{ t("about.delete_title") }}</h2></div>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
+<ul class="about-delete-list">
+<li>{{ t("about.delete_trash") }}</li>
+<li>{{ t("about.delete_gone") }}</li>
+{%- if pdf %}
+<li>{{ t("about.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("about.delete_pdf_after") }}</li>
+{%- endif %}
+</ul>
+<div class="dialog-actions">
+<a class="button" href="/admin/blog/about">{{ t("about.delete_cancel") }}</a>
+<button class="button button-danger-solid" type="submit">{{ icon("trash") }}{{ t("about.delete") }}</button>
+</div>
+</form>
+</div>
 {%- endif %}

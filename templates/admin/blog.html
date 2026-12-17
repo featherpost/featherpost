@@ -1,5 +1,6 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, logo as logo_mark, sections_head, section_nav, section_list %}
+{% block body_class %}{% if current == "about" and ask_delete %} class="has-sheet"{% endif %}{% endblock %}
 {% block title %}{% if not index %}{{ current_title }} · {% endif %}{{ t("nav.blog") }}{% endblock %}
 {%- block head %}{% if current == "fonts" %}
 <link rel="stylesheet" href="{{ fonts_css_url }}">{% elif current == "about" and not page %}

@@ -16,6 +16,9 @@
   data-max-image="{{ max_image }}"
   data-max-files="{{ max_files }}"
   data-msg-type="{{ t('error.import_type') }}"
+{%- if about %}
+  data-msg-pdf="{{ t('error.import_about_pdf') }}"
+{%- endif %}
   data-msg-too-large="{{ t('error.import_too_large') }}"
   data-msg-image-too-large="{{ t('import.precheck_image') }}"
   data-msg-too-many="{{ t('import.precheck_too_many') }}"

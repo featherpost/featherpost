@@ -592,6 +592,12 @@ select:not(.tb-select),
   color: var(--danger);
   font-size: 14px;
 }
+/* A mix-up the person can put right (a PDF dropped where the page goes). */
+.alert.alert-warn {
+  border-color: var(--warn-border);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
 
 .notice {
   margin: 0;
@@ -875,6 +881,44 @@ button.button { cursor: pointer; font-family: inherit; }
   color: var(--text-2);
 }
 .about-kinds p { margin: 0; }
+.about-kinds .about-menu-note { grid-column: 1 / -1; }
+/* The empty section: step 1 (the page) and step 2 (the PDF), which waits. */
+.about-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 700;
+}
+.about-step-off { background: var(--bg); }
+.about-step-off .about-step { background: var(--selected); color: var(--muted); }
+.about-later { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.about-later p { flex: 1 1 240px; margin: 0; font-size: 14px; color: var(--text-2); }
+.about-later .button:disabled { cursor: not-allowed; color: var(--muted); background: var(--selected); border-color: var(--border); }
+/* "Delete page" under the page's content, and its confirmation. */
+.about-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.about-delete .muted { flex: 1 1 240px; font-size: 13px; }
+.button.button-danger-outline {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  color: var(--danger);
+}
+.about-delete-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.notice.notice-ok { background: var(--chip-published-bg); color: var(--chip-published-text); }
 
 @media (max-width: 640px) {
   .about-head { grid-template-columns: minmax(0, 1fr); }
@@ -889,6 +933,8 @@ button.button { cursor: pointer; font-family: inherit; }
   /* Under the sentence, not under the icon. */
   .about-stale form { flex-basis: 100%; padding-left: 28px; }
   .about-kinds { grid-template-columns: minmax(0, 1fr); }
+  .about-later .button,
+  .about-delete .button { flex: 1 1 100%; min-height: 44px; }
 }
 
 /* Blog › Logo and icon: logo and page icon. */
@@ -3674,6 +3720,7 @@ body.has-sheet { overflow: hidden; }
   .dialog-actions { margin-top: auto; }
   .dialog-actions .button { flex: 1; min-height: 48px; }
   .overlay.is-sheet { align-items: flex-end; }
+  .about-delete-dialog .dialog-actions { flex-direction: column-reverse; margin-top: 0; }
   .overlay.is-sheet .dialog-card {
     max-height: 85vh;
     padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
