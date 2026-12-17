@@ -536,6 +536,7 @@ async fn check_step_says_what_will_happen() {
         (Some("text"), true, "cv.html", HTML),
         (Some("html"), false, "cv.md", MD),
         (Some("html"), true, "cv.html", HTML),
+        (None, false, "cv.md", b"# My CV\n\n![me](me.png)\n"),
     ] {
         let app = app_with(&[]).await;
         let admin = admin(&app).await;
@@ -559,6 +560,10 @@ async fn check_step_says_what_will_happen() {
             "{case}"
         );
         assert!(!body.contains("Create draft"), "{case}");
+        // The same report serves posts: it must not call the page one.
+        for text in ["The post uses", "In the post", "Used in the post"] {
+            assert!(!body.contains(text), "{case}: {text}");
+        }
 
         let id = path.strip_prefix("/admin/import/").unwrap();
         let change = open_report(&app, &admin, id).await.about.unwrap();
