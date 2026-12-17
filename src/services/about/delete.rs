@@ -1,6 +1,6 @@
 //! Deleting the About page: the post goes to the trash as a draft
 //! (`about_old`, so only an admin sees it and restoring makes it an
-//! ordinary post), and the PDF goes for good.
+//! ordinary post), and the PDF goes for good, with the button's text.
 
 use serde_json::json;
 
@@ -39,6 +39,7 @@ pub async fn delete_page(
         let pdf = repo::about::get(&mut *tx).await?.pdf_sha256;
         repo::about::clear_pdf(&mut *tx).await?;
         repo::about::set_source(&mut *tx, None, None).await?;
+        repo::about::set_pdf_label(&mut *tx, None).await?;
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),

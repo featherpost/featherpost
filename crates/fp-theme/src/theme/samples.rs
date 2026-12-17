@@ -601,11 +601,21 @@ mod tests {
                 let section = if preview { "home" } else { "about" };
                 assert_eq!(ctx.get_attr("section").unwrap().as_str(), Some(section));
                 let about = ctx.get_attr("about").unwrap();
-                assert_eq!(keys(&about), set(&["button"]));
+                assert_eq!(keys(&about), set(&["button", "print"]));
+                let button = about.get_attr("button").unwrap();
                 assert_eq!(
-                    keys(&about.get_attr("button").unwrap()),
-                    set(&["kind", "url", "size_bytes", "updated_at"])
+                    keys(&button),
+                    set(&["kind", "url", "label", "size_bytes", "updated_at"])
                 );
+                // The second button goes with the PDF, and only with it.
+                let print = about.get_attr("print").unwrap();
+                assert_eq!(
+                    print.is_none(),
+                    button.get_attr("kind").unwrap().as_str() != Some("pdf")
+                );
+                if !print.is_none() {
+                    assert_eq!(keys(&print), set(&["url"]));
+                }
             }
 
             if let Ok(page) = ctx.get_attr("page")
@@ -898,11 +908,19 @@ mod tests {
                 .unwrap()
         };
         let text = render("about", SiteLanguage::En);
-        assert!(text.contains("Download CV (PDF)"), "{text}");
+        // The owner's label, escaped, and the print version beside it.
+        assert!(text.contains("Tải CV &lt;PDF&gt;</a>"), "{text}");
+        assert!(!text.contains("Download PDF"), "{text}");
+        assert!(
+            text.contains("<a class=\"button about-button about-print\" href=\"&#x2f;about&#x2f;print\" target=\"_blank\" rel=\"noopener\">"),
+            "{text}"
+        );
+        assert!(text.contains("Print page</a>"), "{text}");
         assert!(text.contains("182 kB · updated December 2, 2026"), "{text}");
         assert!(!text.contains("fp-html-frame"), "{text}");
         let html = render("about-html", SiteLanguage::Vi);
         assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
+        assert!(!html.contains("about-print"), "{html}");
         assert!(
             html.contains("target=\"_blank\" rel=\"noopener\""),
             "{html}"

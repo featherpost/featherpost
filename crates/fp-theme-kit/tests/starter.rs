@@ -160,6 +160,11 @@ fn the_wide_width_changes_the_page() {
     assert!(wide.contains("width-wide"));
 }
 
+/// The second button shows only with a PDF.
+fn html_has_print_page(html: &str) -> bool {
+    html.contains("about-print")
+}
+
 #[test]
 fn the_about_page_shows_both_buttons() {
     let theme = starter_theme();
@@ -170,7 +175,14 @@ fn the_about_page_shows_both_buttons() {
             .unwrap()
     };
     let text = render("about", SiteLanguage::En);
-    assert!(text.contains("Download CV (PDF)"), "{text}");
+    // The owner's label of the sample, escaped, and the print version.
+    assert!(text.contains("Tải CV &lt;PDF&gt;</a>"), "{text}");
+    assert!(text.contains("about-print"), "{text}");
+    assert!(text.contains("Print page</a>"), "{text}");
+    assert!(!html_has_print_page(&render(
+        "about-html",
+        SiteLanguage::En
+    )));
     assert!(text.contains("aria-current=\"page\">About</a>"), "{text}");
     let html = render("about-html", SiteLanguage::Vi);
     assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");

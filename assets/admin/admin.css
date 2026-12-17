@@ -882,6 +882,10 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 .about-kinds p { margin: 0; }
 .about-kinds .about-menu-note { grid-column: 1 / -1; }
+/* The download button's text, in the PDF card. */
+.about-label { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.about-label-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.about-label-row input { flex: 1 1 200px; min-width: 0; }
 /* The empty section: step 1 (the page) and step 2 (the PDF), which waits. */
 .about-step {
   display: inline-flex;
@@ -934,7 +938,9 @@ button.button { cursor: pointer; font-family: inherit; }
   .about-stale form { flex-basis: 100%; padding-left: 28px; }
   .about-kinds { grid-template-columns: minmax(0, 1fr); }
   .about-later .button,
-  .about-delete .button { flex: 1 1 100%; min-height: 44px; }
+  .about-delete .button,
+  .about-label-row .button { flex: 1 1 100%; min-height: 44px; }
+  .about-label-row input { font-size: 16px; }
 }
 
 /* Blog › Logo and icon: logo and page icon. */

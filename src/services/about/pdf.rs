@@ -44,6 +44,9 @@ pub struct Pdf {
     pub stale: bool,
     /// The row names a file that is not on disk.
     pub missing: bool,
+    /// The download button's text set by the owner; `None` for the
+    /// theme's own.
+    pub label: Option<String>,
 }
 
 /// What the admin's tab showed when it sent a PDF form. A form acts only
@@ -99,6 +102,7 @@ pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
         uploaded_at,
         stale,
         missing,
+        label: row.pdf_label.clone(),
     })
 }
 
@@ -311,6 +315,54 @@ async fn store(
     Ok(())
 }
 
+/// Most characters of the download button's text.
+pub const LABEL_MAX: usize = 40;
+
+/// Set the download button's text: trimmed, with runs of spaces made one;
+/// empty means the theme's own. More than [`LABEL_MAX`] characters, or a
+/// control character, is refused (`error.cv_label_too_long`,
+/// `error.cv_label_invalid`). Works with or without a PDF.
+pub async fn set_pdf_label(
+    parts: &AboutParts<'_>,
+    actor: &User,
+    label: &str,
+) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
+    let label = clean_label(label)?;
+    let (owned, actor) = (parts.owned(), actor.clone());
+    detached(async move {
+        let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
+        if repo::about::get(&mut *tx).await?.pdf_label == label {
+            return Ok(());
+        }
+        repo::about::set_pdf_label(&mut *tx, label.as_deref()).await?;
+        repo::audit::insert(
+            &mut *tx,
+            Some(actor.id),
+            "about.pdf_label",
+            Some("about_page"),
+            &json!({ "label": label }),
+        )
+        .await?;
+        tx.commit().await.map_err(anyhow::Error::from)?;
+        owned.pages.clear_pages();
+        Ok(())
+    })
+    .await
+}
+
+/// The button text as stored: `None` for an empty one.
+fn clean_label(label: &str) -> Result<Option<String>, ServiceError> {
+    if label.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+        return Err(refused("error.cv_label_invalid"));
+    }
+    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    if label.chars().count() > LABEL_MAX {
+        return Err(refused("error.cv_label_too_long"));
+    }
+    Ok((!label.is_empty()).then_some(label))
+}
+
 /// Remove the PDF (row and file), if it is the one `shown`. Nothing to
 /// remove is not an error.
 pub async fn remove_pdf(
@@ -392,6 +444,32 @@ pub(super) async fn detached<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn label_is_trimmed_and_limited() {
+        assert_eq!(clean_label("").unwrap(), None);
+        assert_eq!(clean_label("  \t ").unwrap(), None);
+        assert_eq!(
+            clean_label("  Tải   CV\n ").unwrap().as_deref(),
+            Some("Tải CV")
+        );
+        let forty = "ẩ".repeat(LABEL_MAX);
+        assert_eq!(clean_label(&forty).unwrap(), Some(forty.clone()));
+        assert!(matches!(
+            clean_label(&format!("{forty}a")),
+            Err(ServiceError::Refused {
+                key: "error.cv_label_too_long",
+                ..
+            })
+        ));
+        assert!(matches!(
+            clean_label("Tải\u{7}CV"),
+            Err(ServiceError::Refused {
+                key: "error.cv_label_invalid",
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn pdf_names_are_cleaned() {

@@ -34,11 +34,14 @@ const PDF_PATH: &str = "/about/cv.pdf";
 /// The optional template of the theme contract.
 const TEMPLATE: &str = "about.html";
 
-/// The button's label in a theme without `about.html`, whose catalogs do
-/// not have it: English, Vietnamese.
-const DOWNLOAD_LABEL: (&str, &str) = ("Download CV (PDF)", "Tải CV (PDF)");
-/// The same for the print button.
+/// The download button's label in a theme without `about.html`, whose
+/// catalogs do not have it, when the owner set none: English, Vietnamese.
+const DOWNLOAD_LABEL: (&str, &str) = ("Download PDF", "Tải PDF");
+/// The same for the print button, the only one without a PDF.
 const PRINT_LABEL: (&str, &str) = ("Print / Save as PDF", "In / Lưu PDF");
+/// The same for the second button next to the download: the page's print
+/// version.
+const PRINT_PAGE_LABEL: (&str, &str) = ("Print page", "In trang");
 
 /// Nothing in the file may run or load, even in a viewer that ignores
 /// `attachment`.
@@ -160,7 +163,7 @@ async fn render_page(
     let req = Request::load(state, req_headers).await?;
     let own_template = req.theme.has_template(TEMPLATE);
     if !own_template {
-        let action = action_html(req.site.language, page.pdf.is_some(), page.preview);
+        let action = action_html(req.site.language, page.pdf.as_ref(), page.preview);
         body_html.insert_str(0, &action);
     }
     let ctx = context! {
@@ -182,7 +185,7 @@ async fn render_page(
         ..req.ctx(&page.path)
     };
     let rendered = if own_template {
-        let about = context! { button => button_value(page.pdf.as_ref(), page.preview) };
+        let about = about_value(page.pdf.as_ref(), page.preview);
         req.render(state, TEMPLATE, context! { about => about, ..ctx })
             .await?
     } else {
@@ -201,36 +204,58 @@ fn button_path(has_pdf: bool, preview: bool) -> Option<&'static str> {
     }
 }
 
-/// `about.button` of the contract.
-fn button_value(pdf: Option<&Pdf>, preview: bool) -> Value {
+/// `about` of the contract: `button`, the download with a PDF (and the
+/// owner's `label`, if any) or else the print version; with a PDF, `print`
+/// is the second button, to the print version.
+fn about_value(pdf: Option<&Pdf>, preview: bool) -> Value {
+    let print_url = || button_path(false, preview).map(|path| url(path.to_string()));
     context! {
-        kind => if pdf.is_some() { "pdf" } else { "print" },
-        url => button_path(pdf.is_some(), preview).map(|path| url(path.to_string())),
-        size_bytes => pdf.map(|pdf| pdf.size),
-        updated_at => pdf.map(|pdf| pdf.uploaded_at.as_str()),
+        button => context! {
+            kind => if pdf.is_some() { "pdf" } else { "print" },
+            url => button_path(pdf.is_some(), preview).map(|path| url(path.to_string())),
+            label => pdf.and_then(|pdf| pdf.label.as_deref()),
+            size_bytes => pdf.map(|pdf| pdf.size),
+            updated_at => pdf.map(|pdf| pdf.uploaded_at.as_str()),
+        },
+        print => pdf.map(|_| context! { url => print_url() }),
     }
 }
 
-/// The button for a theme without `about.html`, as the first element of
-/// `post.body_html`. Its class is part of the contract.
-fn action_html(language: SiteLanguage, has_pdf: bool, preview: bool) -> String {
-    let (en, vi) = if has_pdf { DOWNLOAD_LABEL } else { PRINT_LABEL };
-    let label = match language {
+/// The buttons for a theme without `about.html`, as the first element of
+/// `post.body_html`: the download (with the owner's label) and the print
+/// version with a PDF, else the print version alone. The class is part of
+/// the contract.
+fn action_html(language: SiteLanguage, pdf: Option<&Pdf>, preview: bool) -> String {
+    let say = |(en, vi): (&'static str, &'static str)| match language {
         SiteLanguage::En => en,
         SiteLanguage::Vi => vi,
     };
-    let attributes = match button_path(has_pdf, preview) {
-        None => "aria-disabled=\"true\"".to_string(),
-        Some(path) if has_pdf => format!("href=\"{}\"", escape_attr(path)),
-        Some(path) => format!(
-            "href=\"{}\" target=\"_blank\" rel=\"noopener\"",
-            escape_attr(path)
-        ),
+    let print = |label: &str| {
+        let attributes = match button_path(false, preview) {
+            None => "aria-disabled=\"true\"".to_string(),
+            Some(path) => format!(
+                "href=\"{}\" target=\"_blank\" rel=\"noopener\"",
+                escape_attr(path)
+            ),
+        };
+        format!("<a {attributes}>{}</a>", escape_text(label))
     };
-    format!(
-        "<p class=\"fp-about-action\"><a {attributes}>{}</a></p>",
-        escape_text(label)
-    )
+    let links = match pdf {
+        None => print(say(PRINT_LABEL)),
+        Some(pdf) => {
+            let attributes = match button_path(true, preview) {
+                None => "aria-disabled=\"true\"".to_string(),
+                Some(path) => format!("href=\"{}\"", escape_attr(path)),
+            };
+            let label = pdf.label.as_deref().unwrap_or(say(DOWNLOAD_LABEL));
+            format!(
+                "<a {attributes}>{}</a> {}",
+                escape_text(label),
+                print(say(PRINT_PAGE_LABEL))
+            )
+        }
+    };
+    format!("<p class=\"fp-about-action\">{links}</p>")
 }
 
 async fn download(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
@@ -315,17 +340,35 @@ mod tests {
         }
     }
 
+    fn pdf(label: Option<&str>) -> Pdf {
+        Pdf {
+            sha256: "a".into(),
+            name: "a.pdf".into(),
+            size: 1,
+            uploaded_at: "2026-12-01T00:00:00Z".into(),
+            stale: false,
+            missing: false,
+            label: label.map(str::to_string),
+        }
+    }
+
     #[test]
-    fn the_fallback_button_follows_pdf_language_and_preview() {
+    fn the_fallback_buttons_follow_pdf_label_language_and_preview() {
+        let print = "<a href=\"/about/print\" target=\"_blank\" rel=\"noopener\">";
         assert_eq!(
-            action_html(SiteLanguage::Vi, true, false),
-            "<p class=\"fp-about-action\"><a href=\"/about/cv.pdf\">Tải CV (PDF)</a></p>"
+            action_html(SiteLanguage::Vi, Some(&pdf(None)), false),
+            format!(
+                "<p class=\"fp-about-action\"><a href=\"/about/cv.pdf\">Tải PDF</a> {print}In trang</a></p>"
+            )
         );
-        let print = action_html(SiteLanguage::En, false, false);
-        assert!(
-            print.contains("<a href=\"/about/print\" target=\"_blank\" rel=\"noopener\">"),
-            "{print}"
+        let own = action_html(SiteLanguage::En, Some(&pdf(Some("My <portfolio>"))), false);
+        assert!(own.contains(">My &lt;portfolio&gt;</a> "), "{own}");
+        assert!(own.contains("Print page</a>"), "{own}");
+        let alone = action_html(SiteLanguage::En, None, false);
+        assert_eq!(
+            alone,
+            format!("<p class=\"fp-about-action\">{print}Print / Save as PDF</a></p>")
         );
-        assert!(!action_html(SiteLanguage::En, true, true).contains("href"));
+        assert!(!action_html(SiteLanguage::En, Some(&pdf(None)), true).contains("href"));
     }
 }

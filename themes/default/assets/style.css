@@ -869,7 +869,8 @@ main.wrap {
   margin-top: 0;
 }
 
-/* The one button, with the PDF's size and date beside it. */
+/* The buttons (download and print, or print alone), with the PDF's size
+   and date beside them. */
 .about-action {
   display: flex;
   flex-wrap: wrap;
@@ -887,6 +888,13 @@ main.wrap {
 
 .about-button[aria-disabled="true"] {
   cursor: default;
+}
+
+/* The second button, to the print version: outlined. */
+.button.about-print {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
 }
 
 /* An HTML page uses the full width: the section's name and the button on

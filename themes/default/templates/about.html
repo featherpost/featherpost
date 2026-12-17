@@ -20,10 +20,12 @@
 {% endif %}<p class="about-action">
 {# In a preview the button has no address and does nothing. #}
 <a class="button about-button"{% if not button.url %} aria-disabled="true"{% else %} href="{{ button.url }}"{% if button.kind == "print" %} target="_blank" rel="noopener"{% endif %}{% endif %}>
-{%- if button.kind == "pdf" %}<svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>{{ t('about.download') }}
+{%- if button.kind == "pdf" %}<svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>{{ button.label or t('about.download') }}
 {%- else %}<svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v6H7z"/></svg>{{ t('about.print') }}
 {%- endif %}</a>
-{% if button.kind == "pdf" %}<span class="meta">{% if button.size_bytes >= 1000000 %}{{ (button.size_bytes / 1000000)|round|int }} MB{% else %}{{ [(button.size_bytes / 1000)|round|int, 1]|max }} kB{% endif %} · {{ t('about.updated', date=button.updated_at|date) }}</span>
+{#- With a PDF, the page's print version is the second button. #}
+{% if about.print %}<a class="button about-button about-print"{% if not about.print.url %} aria-disabled="true"{% else %} href="{{ about.print.url }}" target="_blank" rel="noopener"{% endif %}><svg class="icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M7 14h10v6H7z"/></svg>{{ t('about.print_page') }}</a>
+{% endif %}{% if button.kind == "pdf" %}<span class="meta">{% if button.size_bytes >= 1000000 %}{{ (button.size_bytes / 1000000)|round|int }} MB{% else %}{{ [(button.size_bytes / 1000)|round|int, 1]|max }} kB{% endif %} · {{ t('about.updated', date=button.updated_at|date) }}</span>
 {% endif %}</p>
 </header>
 {# body_html is sanitised by the server (an HTML page: the server's frame markup). #}

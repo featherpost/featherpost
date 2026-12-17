@@ -4,11 +4,15 @@
 
     Reads (besides what base.html reads):
       post      as in post.html: title, summary, body_html, kind, html?
-      about     button: the one button for readers
+      about     button: the main button for readers
                   kind        "pdf" (download) or "print" (print version)
                   url         where it leads, or none in a preview
+                  label       the owner's text for "pdf", or none: use
+                              your own (about.download)
                   size_bytes  the PDF's size, only for "pdf"
                   updated_at  when the PDF was uploaded, only for "pdf"
+                print: with a PDF, the second button, to the print
+                  version: url (none in a preview); none without a PDF
       preview   true on a preview link: show a banner, no canonical -#}
 {% extends "base.html" %}
 {% block title %}{{ post.title }} · {{ site.title }}{% endblock %}
@@ -30,8 +34,9 @@
 {#- The print version opens in a new tab. In a preview there is no address
     to open: the button shows, but does nothing. #}
 <a class="about-button"{% if not button.url %} aria-disabled="true"{% else %} href="{{ button.url }}"{% if button.kind == "print" %} target="_blank" rel="noopener"{% endif %}{% endif %}>
-{%- if button.kind == "pdf" %}{{ t('about.download') }}{% else %}{{ t('about.print') }}{% endif %}</a>
-{% if button.kind == "pdf" %}<span class="entry-meta">{% if button.size_bytes >= 1000000 %}{{ (button.size_bytes / 1000000)|round|int }} MB{% else %}{{ [(button.size_bytes / 1000)|round|int, 1]|max }} kB{% endif %} · {{ t('about.updated', date=button.updated_at|date) }}</span>
+{%- if button.kind == "pdf" %}{{ button.label or t('about.download') }}{% else %}{{ t('about.print') }}{% endif %}</a>
+{% if about.print %}<a class="about-button about-print"{% if not about.print.url %} aria-disabled="true"{% else %} href="{{ about.print.url }}" target="_blank" rel="noopener"{% endif %}>{{ t('about.print_page') }}</a>
+{% endif %}{% if button.kind == "pdf" %}<span class="entry-meta">{% if button.size_bytes >= 1000000 %}{{ (button.size_bytes / 1000000)|round|int }} MB{% else %}{{ [(button.size_bytes / 1000)|round|int, 1]|max }} kB{% endif %} · {{ t('about.updated', date=button.updated_at|date) }}</span>
 {% endif %}</p>
 </header>
 {#- body_html is already sanitised, as in post.html; for an HTML page it is

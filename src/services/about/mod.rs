@@ -18,7 +18,8 @@ pub use blank::start_blank;
 pub use delete::delete_page;
 pub use overview::{Content, Overview, is_published, overview};
 pub use pdf::{
-    PDF_MAX, Pdf, PdfShown, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf, stored_pdf,
+    LABEL_MAX, PDF_MAX, Pdf, PdfShown, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf,
+    set_pdf_label, stored_pdf,
 };
 
 /// The parts of the application state the About page services work on

@@ -24,8 +24,9 @@
 "post.fullscreen" = "Mở trang này toàn màn hình"
 "preview.banner" = "Bản xem trước: bài chưa đăng, liên kết hết hạn sau 30 phút."
 
-"about.download" = "Tải CV (PDF)"
+"about.download" = "Tải PDF"
 "about.print" = "In / Lưu PDF"
+"about.print_page" = "In trang"
 "about.updated" = "cập nhật {date}"
 
 "tags.title" = "Tag"
