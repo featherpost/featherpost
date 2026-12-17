@@ -74,6 +74,7 @@ impl Messages {
     pub(super) fn from_query(saved: Option<&str>) -> Self {
         let (saved, pdf_saved) = match saved {
             Some("replaced") => (Some("about.saved_replaced"), None),
+            Some("cancelled") => (Some("about.saved_cancelled"), None),
             Some("published") => (Some("about.saved_published"), None),
             Some("unpublished") => (Some("about.saved_unpublished"), None),
             Some("pdf") => (None, Some("about.saved_pdf")),
@@ -362,6 +363,7 @@ mod tests {
     fn every_saved_value_has_its_text() {
         for value in [
             "replaced",
+            "cancelled",
             "published",
             "unpublished",
             "pdf",

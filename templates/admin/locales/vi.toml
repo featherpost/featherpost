@@ -738,6 +738,7 @@
 "about.older_versions" = "Các bản cũ"
 "about.upload_new" = "Upload bản mới"
 "about.saved_replaced" = "Trang đã có nội dung mới."
+"about.saved_cancelled" = "Đã hủy lần tải lên và xóa các file của nó. Trang không thay đổi."
 "about.saved_published" = "Đã đăng. Người đọc mở được trang ngay bây giờ."
 "about.saved_unpublished" = "Đã gỡ khỏi blog. Trang trở lại thành bản nháp."
 "about.saved_pdf" = "Đã lưu PDF."

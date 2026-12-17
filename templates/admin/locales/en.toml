@@ -738,6 +738,7 @@
 "about.older_versions" = "Older versions"
 "about.upload_new" = "Upload a new version"
 "about.saved_replaced" = "The page has the new content."
+"about.saved_cancelled" = "Upload cancelled. Its files were deleted; the page did not change."
 "about.saved_published" = "Published. Readers can open the page now."
 "about.saved_unpublished" = "Unpublished. The page is a draft again."
 "about.saved_pdf" = "PDF saved."

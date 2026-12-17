@@ -806,7 +806,9 @@ async fn cancel_and_confirm_return_to_blog_about() {
     // The target is in the session, not in the address.
     assert!(!path.contains('?'), "{path}");
     let reply = submit(&app, &cookie, &format!("{path}/cancel")).await;
-    assert_eq!(location(&reply), "/admin/blog/about");
+    assert_eq!(location(&reply), "/admin/blog/about?saved=cancelled");
+    let (_, _, body) = show(&app, &cookie, "/admin/blog/about?saved=cancelled").await;
+    assert!(body.contains("Upload cancelled."), "{body}");
 
     for (name, bytes) in [("cv.md", MD), ("cv.html", HTML)] {
         let reply = upload(&app, &cookie, name, bytes).await;

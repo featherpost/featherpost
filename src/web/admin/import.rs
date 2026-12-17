@@ -353,7 +353,9 @@ async fn cancel(
     let parts = parts(&state).await?;
     match import::cancel(&parts, &current.user, &id).await {
         Ok(Target::Post) => Ok(Redirect::to("/admin/import?notice=cancelled").into_response()),
-        Ok(Target::About) => Ok(Redirect::to(ABOUT_URL).into_response()),
+        Ok(Target::About) => {
+            Ok(Redirect::to(&format!("{ABOUT_URL}?saved=cancelled")).into_response())
+        }
         Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(err) => Err(err.into()),
     }
