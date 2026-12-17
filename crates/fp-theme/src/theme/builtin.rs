@@ -41,8 +41,9 @@ pub(super) static BUILTIN: &[ThemeFile] = &[
     theme_file!("assets/logo.svg"),
 ];
 
-/// The built-in theme's files, borrowed from the binary (no copy).
-pub(super) fn builtin_entries() -> Vec<(String, Bytes)> {
+/// The built-in theme's files, borrowed from the binary (no copy): what
+/// the admin zips when someone downloads it.
+pub fn builtin_entries() -> Vec<(String, Bytes)> {
     BUILTIN
         .iter()
         .map(|&(path, bytes)| (path.to_string(), Bytes::from_static(bytes)))

@@ -353,6 +353,10 @@ A theme is a `.zip` of the layout in §1.
   `MAJOR.MINOR.PATCH`, digits only.
 - **Versions are immutable:** uploading a `(name, version)` that is installed
   is refused (`error.theme_exists`); raise the version in `theme.toml`.
+- **Downloading:** "Download .zip" on each theme in Blog › Theme gives the
+  installed files back as a zip, to change them or install them on another
+  blog. The built-in theme comes renamed `default-copy` (the name `default`
+  is reserved), so it is a starting point you can upload as it is.
 - **Checks:** the manifest, catalogs, templates and options (§2) are checked,
   then every template is rendered with sample data in both English and
   Vietnamese (options at their defaults and varied, §2); the samples include
