@@ -170,11 +170,30 @@ fn the_walk_covers_every_post_route() {
     let registered: std::collections::BTreeSet<(String, String)> =
         common::routes::registered_routes()
             .into_iter()
-            .filter(|(_, r)| {
-                r.starts_with("/admin/posts/{id}") || r.starts_with("/api/v1/posts/{id}")
-            })
+            .filter(|(_, r)| is_route_of_one_post(r))
             .collect();
     assert_eq!(listed, registered);
+}
+
+/// A route under `/admin/posts/{…}` or `/api/v1/posts/{…}`, whatever the
+/// parameter is called.
+fn is_route_of_one_post(route: &str) -> bool {
+    ["/admin/posts/", "/api/v1/posts/"].iter().any(|prefix| {
+        route
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|segment| segment.starts_with('{') && segment.ends_with('}'))
+    })
+}
+
+#[test]
+fn the_filter_sees_any_parameter_name() {
+    assert!(is_route_of_one_post("/admin/posts/{id}"));
+    assert!(is_route_of_one_post("/admin/posts/{post_id}/cover"));
+    assert!(is_route_of_one_post("/api/v1/posts/{post}/autosave"));
+    assert!(!is_route_of_one_post("/admin/posts/new"));
+    assert!(!is_route_of_one_post("/admin/posts"));
+    assert!(!is_route_of_one_post("/api/v1/posts"));
 }
 
 /// Every route of post `id`, as an editor and as an author: all `404`.
@@ -182,10 +201,21 @@ async fn walk(app: &TestApp, id: i64, editor: &str, author: &str, wrong: &mut Ve
     let routes: Vec<(&str, String, &str)> = POST_ROUTES
         .iter()
         .map(|(method, route, body)| {
+            // The post is the first parameter; any other one is `1`.
+            let mut first = true;
             let path = route
-                .replace("{id}", &id.to_string())
-                .replace("{revision_id}", "1")
-                .replace("{version}", "1");
+                .split('/')
+                .map(|segment| {
+                    if !segment.starts_with('{') {
+                        segment.to_string()
+                    } else if std::mem::take(&mut first) {
+                        id.to_string()
+                    } else {
+                        "1".to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/");
             (*method, path, *body)
         })
         .collect();
