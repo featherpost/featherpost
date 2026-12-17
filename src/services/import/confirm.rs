@@ -394,11 +394,11 @@ async fn write_markdown_post(
 static CONFIRM_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
 /// Test seam: run `hook` inside the confirm transaction, after the media
-/// rows, until the guard is dropped.
+/// rows, for confirms into `media_dir` only, until the guard is dropped.
 #[cfg(test)]
-async fn set_confirm_hook(hook: ConfirmHook) -> HookGuard {
+async fn set_confirm_hook(media_dir: &Path, hook: ConfirmHook) -> HookGuard {
     let store = |hook| *CONFIRM_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
-    HookGuard::set(store, hook).await
+    HookGuard::set(store, media_dir, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -500,11 +500,14 @@ mod tests {
         let parts = parts_of(&db, root.path());
         let id = session_with_image(&parts, &actor).await;
 
-        let hook = set_confirm_hook(Arc::new(|media_dir: &Path| {
-            for path in media_files(media_dir) {
-                std::fs::remove_file(media_dir.join(path)).unwrap();
-            }
-        }))
+        let hook = set_confirm_hook(
+            &parts.media_dir,
+            Arc::new(|media_dir: &Path| {
+                for path in media_files(media_dir) {
+                    std::fs::remove_file(media_dir.join(path)).unwrap();
+                }
+            }),
+        )
         .await;
         let created = confirm(
             &parts,
@@ -541,10 +544,14 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
-        let hook = set_confirm_hook(Arc::new(move |_: &Path| {
-            started_tx.lock().unwrap().send(()).unwrap();
-            release_rx.lock().unwrap().recv().unwrap();
-        }))
+        let media_dir = parts_of(&db, root.path()).media_dir;
+        let hook = set_confirm_hook(
+            &media_dir,
+            Arc::new(move |_: &Path| {
+                started_tx.lock().unwrap().send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }),
+        )
         .await;
         let request = tokio::spawn({
             let (db, actor, id) = (db.clone(), actor.clone(), id.clone());
@@ -554,9 +561,14 @@ mod tests {
                 confirm(&parts_of(&db, &root), &actor, permit, &id, Locale::En).await
             }
         });
-        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
-            .await
-            .unwrap();
+        // A confirm refused before the hook would never send: fail, not hang.
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the confirm never reached its hook (refused early?)")
+        })
+        .await
+        .unwrap();
         request.abort();
         release_tx.send(()).unwrap();
         let _ = request.await;

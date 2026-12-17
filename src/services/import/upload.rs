@@ -335,12 +335,12 @@ pub(super) async fn finish_analysis(
 #[cfg(test)]
 static SESSION_HOOK: std::sync::Mutex<Option<ConfirmHook>> = std::sync::Mutex::new(None);
 
-/// Test seam: run `hook` first in `new_session`'s blocking work, with the
-/// sessions' folder, until the guard is dropped.
+/// Test seam: run `hook` first in `new_session`'s blocking work, for the
+/// sessions' folder `tmp` only, until the guard is dropped.
 #[cfg(test)]
-async fn set_session_hook(hook: ConfirmHook) -> HookGuard {
+async fn set_session_hook(tmp: &Path, hook: ConfirmHook) -> HookGuard {
     let store = |hook| *SESSION_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
-    HookGuard::set(store, hook).await
+    HookGuard::set(store, tmp, hook).await
 }
 
 /// Does nothing outside unit tests.
@@ -377,13 +377,13 @@ mod tests {
         let (started_tx, started_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (started_tx, release_rx) = (Mutex::new(started_tx), Mutex::new(release_rx));
-        let ours = tmp.clone();
-        let hook = set_session_hook(Arc::new(move |dir: &Path| {
-            if dir == ours {
+        let hook = set_session_hook(
+            &tmp,
+            Arc::new(move |_: &Path| {
                 started_tx.lock().unwrap().send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
-            }
-        }))
+            }),
+        )
         .await;
         let request = tokio::spawn({
             let (db, actor) = (db.clone(), actor.clone());
@@ -395,9 +395,14 @@ mod tests {
                     .map(|(session, _permit)| session.id)
             }
         });
-        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
-            .await
-            .unwrap();
+        // A session refused before the hook would never send: fail, not hang.
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("new_session never reached its hook (refused early?)")
+        })
+        .await
+        .unwrap();
         request.abort();
         let _ = request.await;
         let held = staging::try_upload_permit().is_none();
