@@ -1,9 +1,61 @@
-//! What a start does with the backup state a stop left behind.
+//! What a start does with the backup state a stop left behind, and which
+//! changes make a scheduled run back up.
 
 mod common;
 
 use common::*;
 use featherpost::repo;
+use featherpost::services::about;
+use featherpost::services::backup::run::{RunKind, RunOutcome, run};
+use featherpost::services::remote::test_support::FsRemote;
+
+/// A PDF for the About page changes a file and a row; saying it is still
+/// right changes the row alone. Both must reach the next scheduled backup.
+#[tokio::test]
+async fn a_pdf_change_is_a_change_for_the_backup() {
+    let app = app_with(&[
+        ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
+        ("BACKUP_S3_BUCKET", "b"),
+        ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+        ("BACKUP_S3_SECRET_KEY", "secret-key"),
+    ])
+    .await;
+    about_post(&app, "text", true).await;
+    let admin = repo::users::find_by_username(&app.db.read, USERNAME)
+        .await
+        .unwrap()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let remote = FsRemote::new(dir.path().join("remote"));
+    let start: jiff::Timestamp = "2026-12-12T09:00:00Z".parse().unwrap();
+    let scheduled = async |hours: i64| {
+        let at = start + jiff::SignedDuration::from_hours(hours);
+        let parts = app.state.backup_parts();
+        match run(&parts, &remote, RunKind::Scheduled, None, at)
+            .await
+            .unwrap()
+        {
+            RunOutcome::Success { .. } => true,
+            RunOutcome::Skipped { .. } => false,
+            other => panic!("expected a backup or a skip, got {other:?}"),
+        }
+    };
+    assert!(scheduled(0).await);
+    assert!(!scheduled(6).await, "nothing changed");
+
+    let file = dir.path().join("upload");
+    std::fs::write(&file, b"%PDF-1.4\ncv").unwrap();
+    about::set_pdf(&app.state.about_parts(), &admin, "cv.pdf", &file)
+        .await
+        .unwrap();
+    assert!(scheduled(12).await, "a PDF was added");
+    assert!(!scheduled(18).await, "nothing changed");
+
+    about::confirm_pdf(&app.state.about_parts(), &admin)
+        .await
+        .unwrap();
+    assert!(scheduled(24).await, "the PDF was confirmed");
+}
 
 #[tokio::test]
 async fn a_restart_interrupts_a_running_backup_and_clears_its_working_folder() {

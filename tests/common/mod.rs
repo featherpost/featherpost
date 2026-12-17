@@ -48,6 +48,14 @@ pub async fn app_with(vars: &[(&str, &str)]) -> TestApp {
     app_in(dir, map).await
 }
 
+/// Start the app (local mode) on an existing data directory, such as a
+/// restored one.
+pub async fn app_on(dir: tempfile::TempDir) -> TestApp {
+    let data = dir.path().to_string_lossy().into_owned();
+    let vars = [("DATA_DIR", data), ("SESSION_SECRET", SECRET.into())];
+    app_in(dir, vars.map(|(k, v)| (k.to_string(), v)).into()).await
+}
+
 /// Start the app on an existing data directory, as the binary does.
 async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp {
     let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
