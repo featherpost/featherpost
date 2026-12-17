@@ -26,13 +26,16 @@ pub struct AboutRow {
     pub pdf_uploaded_at: Option<String>,
     /// UTC stamp of the upload or of the last "the PDF is still right".
     pub pdf_checked_at: Option<String>,
+    /// The download button's text set by the owner; `None` for the
+    /// theme's own. Kept apart from the PDF (migration 0019).
+    pub pdf_label: Option<String>,
 }
 
 /// The `about_page` row.
 pub async fn get(db: impl SqliteExecutor<'_>) -> anyhow::Result<AboutRow> {
     Ok(sqlx::query_as(
         "SELECT content_changed_at, source_name, source_content_id, pdf_sha256, pdf_name, \
-         pdf_size, pdf_uploaded_at, pdf_checked_at FROM about_page WHERE id = 1",
+         pdf_size, pdf_uploaded_at, pdf_checked_at, pdf_label FROM about_page WHERE id = 1",
     )
     .fetch_one(db)
     .await?)
@@ -106,6 +109,15 @@ pub async fn set_pdf(
     .bind(size)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Set the download button's text; `None` for the theme's own.
+pub async fn set_pdf_label(db: impl SqliteExecutor<'_>, label: Option<&str>) -> anyhow::Result<()> {
+    sqlx::query("UPDATE about_page SET pdf_label = ? WHERE id = 1")
+        .bind(label)
+        .execute(db)
+        .await?;
     Ok(())
 }
 

@@ -336,7 +336,7 @@ async fn pdf_upload_replace_remove_confirm() {
     let html = card().await;
     assert!(html.contains("minh-an.pdf") && html.contains("15 B"));
     assert!(html.contains("Replace PDF") && html.contains("/pdf/remove"));
-    assert!(html.contains(r#"<span class="about-sample">Download CV (PDF)</span>"#));
+    assert!(html.contains(r#"<span class="about-sample">Download PDF</span> <span class="about-sample">Print page</span>"#), "{html}");
     assert!(!html.contains("its own CSS") && !html.contains("/pdf/confirm"));
     assert_eq!(get(&app, HOST, "/about/cv.pdf").await.0, StatusCode::OK);
 
@@ -962,7 +962,7 @@ async fn empty_section_says_what_goes_where() {
     let body = page(&app, &cookie, ABOUT).await;
     let content = section(&body, "about");
     assert!(
-        content.contains("Page content") && content.contains("Not the CV file:"),
+        content.contains("Page content") && content.contains("Not the file to download:"),
         "{content}"
     );
     assert!(
@@ -1018,11 +1018,119 @@ async fn empty_section_says_what_goes_where() {
     let body = page(&app, &cookie, ABOUT).await;
     for text in [
         "Nội dung trang",
-        "Không phải file CV:",
-        "CV dạng PDF",
+        "Không phải file tải về:",
+        "File PDF",
         "Không bắt buộc",
         "(bước 1)",
     ] {
         assert!(body.contains(text), "{text}");
     }
+}
+
+/// "Button text" in the PDF card: saved, shown on the button and in the
+/// admin's sample, refused past 40 characters with the text kept, reset
+/// when empty, audited, and gone with the page.
+#[tokio::test]
+async fn the_download_button_text() {
+    let app = app_with(&[]).await;
+    let id = about_post(&app, "text", true).await;
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, ABOUT).await;
+    assert!(!body.contains("/pdf/label"), "no field without a PDF");
+    upload_pdf(&app, &cookie, "a.pdf", PDF).await;
+    let card = section(&page(&app, &cookie, ABOUT).await, "cv-pdf").to_string();
+    assert!(
+        card.contains(r#"action="/admin/blog/about/pdf/label#cv-pdf""#),
+        "{card}"
+    );
+    assert!(
+        card.contains(r#"maxlength="40" value="" placeholder="Download PDF""#),
+        "{card}"
+    );
+
+    let reply = send_label(&app, &cookie, "  Download   portfolio ").await;
+    assert_eq!(location(&reply), "/admin/blog/about?saved=pdf_label#cv-pdf");
+    let body = page(&app, &cookie, "/admin/blog/about?saved=pdf_label").await;
+    let card = section(&body, "cv-pdf");
+    assert!(card.contains("Button text saved."), "{card}");
+    assert!(card.contains(r#"value="Download portfolio""#), "{card}");
+    assert!(
+        card.contains(r#"<span class="about-sample">Download portfolio</span>"#),
+        "{card}"
+    );
+    assert!(
+        page(&app, "", "/about")
+            .await
+            .contains("Download portfolio</a>")
+    );
+    let (action, detail): (String, String) =
+        sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id DESC LIMIT 1")
+            .fetch_one(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(action, "about.pdf_label");
+    assert!(detail.contains("Download portfolio"), "{detail}");
+
+    // Too long: refused in the card, the typed text kept, nothing saved.
+    let long = "x".repeat(41);
+    let reply = send_label(&app, &cookie, &long).await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let card = section(&reply.2, "cv-pdf");
+    assert!(
+        card.contains("The button text is longer than 40 characters."),
+        "{card}"
+    );
+    assert!(card.contains(&format!(r#"value="{long}""#)), "{card}");
+    assert_eq!(
+        stored(&app).await.unwrap().label.as_deref(),
+        Some("Download portfolio")
+    );
+
+    // Kept when the PDF is replaced; empty means the theme's own.
+    upload_pdf(&app, &cookie, "b.pdf", b"%PDF-1.7 b").await;
+    assert_eq!(
+        stored(&app).await.unwrap().label.as_deref(),
+        Some("Download portfolio")
+    );
+    send_label(&app, &cookie, "   ").await;
+    assert_eq!(stored(&app).await.unwrap().label, None);
+    assert!(page(&app, "", "/about").await.contains("Download PDF</a>"));
+
+    // Deleting the page forgets it.
+    send_label(&app, &cookie, "Download CV").await;
+    let form = format!("_csrf={CSRF}&page={id}");
+    send_form(&app, &cookie, "delete", &form).await;
+    let label: Option<String> = sqlx::query_scalar("SELECT pdf_label FROM about_page")
+        .fetch_one(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(label, None);
+    // A form for it with no page: a 303 to the section.
+    let reply = get_with(
+        &app,
+        HOST,
+        &format!("{ABOUT}/pdf/label"),
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(location(&reply), ABOUT);
+}
+
+async fn send_label(app: &TestApp, cookie: &str, label: &str) -> Reply {
+    let body = format!("_csrf={CSRF}&label={}", urlencode(label));
+    send_form(app, cookie, "pdf/label", &body).await
+}
+
+/// Percent-encode a form value.
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            b' ' => "+".to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }

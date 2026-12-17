@@ -255,7 +255,7 @@ async fn button_follows_the_pdf() {
 
         let (_, body) = page(&app, HOST, "/about").await;
         assert!(body.contains("In &#x2f; Lưu PDF"), "{body}");
-        assert!(!body.contains("Tải CV (PDF)"));
+        assert!(!body.contains("Tải PDF") && !body.contains("about-print"));
         let print = button(&body);
         assert!(print.contains(r#"href="/about/print""#), "{print}");
         assert!(
@@ -271,8 +271,23 @@ async fn button_follows_the_pdf() {
         .await
         .unwrap();
         let (_, body) = page(&app, HOST, "/about").await;
-        assert!(body.contains("Tải CV (PDF)"), "{body}");
+        assert!(body.contains("Tải PDF</a>"), "{body}");
         assert!(!body.contains("In &#x2f; Lưu PDF"));
+        // The print version is the second button.
+        let print = tag_with_class(&body, "button about-button about-print");
+        assert!(
+            print.contains(r#"href="/about/print" target="_blank" rel="noopener""#),
+            "{print}"
+        );
+        assert!(body.contains("In trang</a>"), "{body}");
+        // The owner's text replaces the theme's own, escaped.
+        let owner = admin(&app).await;
+        about::set_pdf_label(&app.state.about_parts(), &owner, "Tải <portfolio>")
+            .await
+            .unwrap();
+        let (_, body) = page(&app, HOST, "/about").await;
+        assert!(body.contains("Tải &lt;portfolio&gt;</a>"), "{body}");
+        assert!(!body.contains("Tải PDF</a>"), "{body}");
         let download = button(&body);
         assert!(download.contains(r#"href="/about/cv.pdf""#), "{download}");
         assert!(!download.contains("target="), "{download}");
@@ -445,13 +460,14 @@ async fn old_theme_shows_the_page_and_button() {
         put_pdf(&app, "cv.pdf").await;
         vietnamese(&app).await;
         let (_, body) = page(&app, HOST, "/about").await;
-        let download =
-            "<p class=\"fp-about-action\"><a href=\"/about/cv.pdf\">Tải CV (PDF)</a></p>";
+        let download = "<p class=\"fp-about-action\"><a href=\"/about/cv.pdf\">Tải PDF</a> \
+                        <a href=\"/about/print\" target=\"_blank\" rel=\"noopener\">In trang</a></p>";
         assert!(body.contains(&format!("{download}{content}")), "{body}");
 
         // The preview has the same button, without an address.
         let (_, preview) = page(&app, HOST, &preview_path(&app, id)).await;
-        let inert = "<p class=\"fp-about-action\"><a aria-disabled=\"true\">Tải CV (PDF)</a></p>";
+        let inert = "<p class=\"fp-about-action\"><a aria-disabled=\"true\">Tải PDF</a> \
+                     <a aria-disabled=\"true\">In trang</a></p>";
         assert!(preview.contains(inert), "{preview}");
     }
 }
@@ -483,7 +499,7 @@ async fn preview_shows_the_page() {
         // The PDF shows before the page is published.
         put_pdf(&app, "cv.pdf").await;
         let (_, body) = page(&app, HOST, &path).await;
-        assert!(body.contains("Download CV (PDF)"), "{body}");
+        assert!(body.contains("Download PDF"), "{body}");
         assert!(!body.contains("/about/cv.pdf"), "{body}");
     }
 }

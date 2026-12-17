@@ -7,6 +7,14 @@ published; versions follow semver for the code that depends on it.
 
 ### Added
 
+- `about.button.label` (the owner's text for the download button, or none)
+  and `about.print { url }` (with a PDF, the second button, to the print
+  version; none without one). The sample `about` sets both, its label with
+  `<` and `>` to show it is escaped. The built-in theme shows the label or
+  `about.download`, now "Download PDF" / "Tải PDF", and the new string
+  `about.print_page`; a theme without `about.html` gets both links in
+  `fp-about-action`.
+
 - Contract v1 gains the About page: the optional template `about.html`
   (`post`, `preview`, `about.button { kind, url, size_bytes, updated_at }`),
   optional `nav.about`, `section` `about`, and the class `fp-about-action`

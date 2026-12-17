@@ -50,6 +50,10 @@ pub(crate) fn routes() -> Router<AppState> {
         )
         .route("/admin/blog/about/pdf/remove", post(remove_pdf))
         .route("/admin/blog/about/pdf/confirm", post(confirm_pdf))
+        .route(
+            "/admin/blog/about/pdf/label",
+            get(to_section).post(set_label),
+        )
 }
 
 #[derive(Deserialize)]
@@ -63,6 +67,13 @@ struct ShownForm {
     pdf: String,
     #[serde(default)]
     changed_at: String,
+}
+
+/// The field of the button text form.
+#[derive(Deserialize)]
+struct LabelForm {
+    #[serde(default)]
+    label: String,
 }
 
 /// The hidden field of the delete form: the post the tab showed as the
@@ -95,6 +106,8 @@ pub(super) struct Messages {
     pdf_error: Option<String>,
     /// `pdf_error` is the disk-full refusal (shown with a link).
     pdf_disk_full: bool,
+    /// The button text typed in a refused form, shown again.
+    label_typed: Option<String>,
     /// Ask before deleting the page (`?delete`): the dialog is drawn over
     /// the section.
     ask_delete: bool,
@@ -114,6 +127,7 @@ impl Messages {
             Some("pdf_removed") => (None, Some("about.saved_pdf_removed")),
             Some("pdf_confirmed") => (None, Some("about.saved_pdf_confirmed")),
             Some("pdf_changed") => (None, Some("about.pdf_changed")),
+            Some("pdf_label") => (None, Some("about.saved_pdf_label")),
             _ => (None, None),
         };
         Self {
@@ -269,6 +283,30 @@ async fn remove_pdf(
     pdf_answer(done, "pdf_removed")
 }
 
+/// Set the download button's text (empty: the theme's own). A refused
+/// text shows the section again with the reason in the PDF card.
+async fn set_label(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    csrf: CsrfToken,
+    headers: HeaderMap,
+    CsrfForm(form): CsrfForm<LabelForm>,
+) -> Result<Response, AppError> {
+    match about::set_pdf_label(&state.about_parts(), &current.user, &form.label).await {
+        Ok(()) => Ok(back(&format!("?saved=pdf_label{PDF_CARD}"))),
+        Err(ServiceError::Refused { key, .. }) => {
+            let locale = super::locale_for(&headers, Some(&current));
+            let messages = Messages {
+                pdf_error: Some(super::text(locale, key)),
+                label_typed: Some(form.label),
+                ..Messages::default()
+            };
+            refused(&state, &headers, &current, &csrf, messages).await
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
 async fn confirm_pdf(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -353,13 +391,17 @@ pub(super) fn about_context(
     let html = overview.content.as_ref().is_some_and(|c| c.kind == "html");
     // A PDF gone from the disk is not offered to readers.
     let has_pdf = overview.pdf.as_ref().is_some_and(|pdf| !pdf.missing);
+    let label = overview.pdf.as_ref().and_then(|pdf| pdf.label.as_deref());
     context! {
         page => overview.content.as_ref().map(|c| content_context(state, headers, c)),
         pdf => overview.pdf.as_ref().map(pdf_context),
         // Sent back by the PDF forms (see `ShownForm`).
         changed_at => overview.content_changed_at.as_deref().unwrap_or_default(),
         pdf_max => PDF_MAX,
-        button_key => if has_pdf { "about.button_pdf" } else { "about.button_print" },
+        label_max => about::LABEL_MAX,
+        has_pdf => has_pdf,
+        // What the field shows: a refused text as typed, else the stored one.
+        label_value => messages.label_typed.as_deref().or(label),
         prints_own_css => html && !has_pdf,
         saved => messages.saved,
         pdf_saved => messages.pdf_saved,
@@ -445,6 +487,7 @@ mod tests {
             "pdf_removed",
             "pdf_confirmed",
             "pdf_changed",
+            "pdf_label",
         ] {
             let messages = Messages::from_query(Some(value));
             let key = messages.saved.or(messages.pdf_saved).unwrap();

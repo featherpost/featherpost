@@ -177,7 +177,7 @@ Per template:
 |----------|-----------|
 | `index.html` | `posts: [PostItem]`, `lead: PostItem?` (page 1 only: the newest post, not repeated in `posts`), `page: Page`, `tags: [TagCount]` |
 | `post.html` | `post { title, summary, slug, url, published_at, body_html, tags: [TagRef], outline: [Heading], reading_minutes, kind, html?, cover? }` (`cover` as in `PostItem`), `older: PostLink?`, `newer: PostLink?`, `preview: bool` (true on a preview link: show a banner) |
-| `about.html` (optional) | `post` as in `post.html` (`slug` is empty, `url` is `/about`, `tags` is empty, no `cover`), `preview: bool`, `about: { button: { kind, url?, size_bytes?, updated_at? } }` |
+| `about.html` (optional) | `post` as in `post.html` (`slug` is empty, `url` is `/about`, `tags` is empty, no `cover`), `preview: bool`, `about: { button: { kind, url?, label?, size_bytes?, updated_at? }, print: { url? }? }` |
 | `tag.html` | `tag { name, slug }`, `posts: [PostItem]`, `page: Page` |
 | `tags.html` | `tags: [TagCount]` |
 | `search.html` | `query` (may be empty: show the form only), `posts: [PostItem]` where each item also has `title_marks` and `summary_marks: [{ text, marked }]` (the text in pieces, the words matching the query marked, ignoring case and accents), `page: Page`, `total` |
@@ -206,12 +206,17 @@ with the `post.fullscreen` string ("Open full screen") under the frame. Only pag
 HTML post allow that one script, by its hash; a theme cannot add scripts of its own there either.
 The class name `fp-html-frame` (on the frame's `<div>`) is part of contract v1.
 
-The About page (`/about`) shows one button for readers. `about.button.kind` is `pdf` (the owner
+The About page (`/about`) shows its buttons for readers. `about.button.kind` is `pdf` (the owner
 uploaded a PDF: `url` is `/about/cv.pdf`, which downloads it, `size_bytes` is its size and
 `updated_at` when it was uploaded) or `print` (`url` is `/about/print`, the page's print version:
 open it in a new tab, with `rel="noopener"`). `size_bytes` and `updated_at` are none for `print`;
-`url` is none in a preview: show the button without an `href`. Label it with your own strings (the
-built-in theme: `about.download`, `about.print`, `about.updated`, and `nav.about` for the menu).
+`url` is none in a preview: show the button without an `href`. `label` is the download button's
+text the owner chose (at most 40 characters, the PDF may be a CV, a portfolio or anything else),
+none for `print` or when the owner left it empty: then use your own string. With a PDF,
+`about.print` is the second button, to the print version (`url` as for a `print` button, none in a
+preview); without a PDF it is none. Label the rest with your own strings (the built-in theme:
+`about.download` "Download PDF", `about.print`, `about.print_page` "Print page", `about.updated`,
+and `nav.about` for the menu).
 When the page is an uploaded HTML page (`post.html` is set) its own heading is inside the frame, so
 the built-in theme uses the `nav.about` string as the `h1` instead of `post.title`; the page is
 always embedded, whatever its display mode. `published_at` and `reading_minutes` are there but an
@@ -219,7 +224,8 @@ About page has no use for them.
 
 A theme without `about.html` still works: the page is rendered with `post.html` (no tags and no
 neighbours) and the server puts the button at the start of `post.body_html`, as
-`<p class="fp-about-action"><a href="…">…</a></p>`, labelled in the site language. The class name
+`<p class="fp-about-action"><a href="…">…</a></p>`, labelled in the site language; with a PDF the
+`<p>` holds two links, the download (with the owner's text, if any) and the print version. The class name
 `fp-about-action` is part of contract v1, so such a theme can style it. The menu item is the
 theme's own: it is missing until `base.html` uses `nav.about`.
 

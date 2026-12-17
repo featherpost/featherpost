@@ -199,17 +199,20 @@ fn about_post(html: bool, frame_base: &str) -> Value {
     }
 }
 
-/// `about` of `about.html`: the download button with a PDF, else the print
-/// button. In a preview the button has no address.
+/// `about` of `about.html`: the download button with a PDF (with the
+/// owner's label) and the print version as the second, else the print
+/// button alone. In a preview the buttons have no address.
 fn about(pdf: bool, preview: bool) -> Value {
     let url = if pdf { "/about/cv.pdf" } else { "/about/print" };
     context! {
         button => context! {
             kind => if pdf { "pdf" } else { "print" },
             url => (!preview).then_some(url),
+            label => pdf.then_some("Tải CV <PDF>"),
             size_bytes => pdf.then_some(182_000),
             updated_at => pdf.then_some("2026-12-01T23:30:00Z"),
         },
+        print => pdf.then(|| context! { url => (!preview).then_some("/about/print") }),
     }
 }
 
