@@ -747,7 +747,7 @@
 "about.saved_pdf" = "PDF saved."
 "about.saved_pdf_removed" = "PDF removed."
 "about.saved_pdf_confirmed" = "Noted: the PDF is still right."
-"about.pdf_changed" = "The PDF or the page changed in another tab, so nothing changed. Check the PDF as it is now and try again."
+"about.pdf_changed" = "The PDF or the page changed in another tab, so this action was not applied. Check the PDF as it is now and try again."
 "about.pdf_title" = "CV as PDF"
 "about.pdf_desc" = "Optional. With a PDF, readers download it in one click."
 "about.pdf_none" = "No PDF yet"
