@@ -29,6 +29,8 @@ pub mod report;
 mod theme;
 
 pub use dates::SiteLanguage;
+#[cfg(feature = "builtin")]
+pub use theme::builtin_entries;
 pub use theme::{
     BUILTIN_NAME, CHECK_FRAME_BASE, CONTRACT_TEMPLATES, CONTRACT_VERSION, MAX_TEXT_CHARS,
     OptionChoice, OptionDecl, OptionKind, OptionLabel, SAMPLE_COVER_640_URL, SAMPLE_COVER_URL,

@@ -828,6 +828,8 @@
 "themes.activate" = "Kích hoạt"
 "themes.rollback" = "Quay lại bản này"
 "themes.options" = "Tùy chọn"
+"themes.download" = "Tải .zip"
+"themes.download_hint" = "Tải theme về máy dạng .zip, để sửa hoặc cài ở blog khác. Theme có sẵn được đổi tên thành default-copy để tải lên lại được."
 "themes.delete" = "Xóa"
 "themes.delete_label" = "Xóa {theme}"
 "themes.delete_confirm" = "Xóa {theme}? Các tệp của theme sẽ bị xóa và không khôi phục được."

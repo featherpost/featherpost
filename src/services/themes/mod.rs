@@ -7,6 +7,7 @@
 //! `name@version`); `theme_options.<name>` holds the saved options of a
 //! theme name, shared by all its versions.
 
+mod export;
 mod install;
 mod keys;
 mod listing;
@@ -25,6 +26,7 @@ use crate::db::Db;
 use crate::repo;
 use crate::services::{ClearPages, ServiceError};
 
+pub use export::{BUILTIN_COPY_NAME, ThemeZip, export};
 pub use install::{delete, install};
 pub use keys::{compare_versions, is_key};
 pub use listing::{InstalledTheme, check_previewable, has_screenshot, list, screenshot};

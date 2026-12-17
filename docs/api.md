@@ -162,7 +162,7 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/themes/{key}/activate`, `/preview`, `/delete` (impl.) | POST | `key` is `default` or `name@version`. Activate (also rolls back to an older version), preview (`303` to the public host's `/preview/theme/{token}`), delete (not the active or built-in theme) |
 | `/admin/themes/options` (impl.) | POST | Save the options of the active theme (`theme_options.<name>`) |
 | `/admin/themes/{key}/screenshot.png` (impl.) | GET | The theme's optional `assets/screenshot.png`, `nosniff`; 404 when it has none |
-| `/admin/themes/{key}/export` | POST | Download a theme as a zip (planned) |
+| `/admin/themes/{key}/download` (impl.) | GET | The installed theme as `<name>-<version>.zip` (`Content-Disposition: attachment`, `no-store`), in the layout `fpost-theme pack` writes, so the same files give the same bytes; the built-in theme comes as `default-copy-<version>.zip` with its name changed to `default-copy`, so it can be uploaded as it is. `404` for a key that is not installed. Not audited: nothing changes |
 | `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
 | `/admin/storage` (impl.) | GET | Disk level, usage bar by part, the seven tools and the current or last run |
 | `/admin/storage/{tool}` (impl.) | GET, POST | `tool` is `largest`, `unused-images`, `trash`, `revisions`, `recompress`, `orphans` or `vacuum`. GET shows the preview; POST starts a run on the ticked items (repeated `item` fields) and redirects to the Storage page; `409` when a run is already in progress |

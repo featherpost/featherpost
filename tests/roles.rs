@@ -233,6 +233,7 @@ const TABLE: &[Row] = &[
     row("GET", "/admin/themes/options", "/admin/themes/options", Nothing, [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/themes/options", "/admin/themes/options", Form(""), [INVALID, GONE, GONE, SEE]),
     row("GET", "/admin/themes/{key}/screenshot.png", "/admin/themes/paper@1.0.0/screenshot.png", Nothing, [OK, GONE, GONE, SEE]),
+    row("GET", "/admin/themes/{key}/download", "/admin/themes/default/download", Nothing, [OK, GONE, GONE, SEE]),
     row("POST", "/admin/themes/{key}/preview", "/admin/themes/paper@1.0.0/preview", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/themes/{key}/activate", "/admin/themes/paper@1.0.0/activate", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/themes/{key}/delete", "/admin/themes/default/delete", Form(""), [INVALID, GONE, GONE, SEE]),

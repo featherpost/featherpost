@@ -36,6 +36,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/themes/{key}/preview", post(preview))
         .route("/admin/themes/{key}/delete", post(delete))
         .route("/admin/themes/{key}/screenshot.png", get(screenshot))
+        .route("/admin/themes/{key}/download", get(download))
 }
 
 /// A reload of a form address after a refused post: back to the section.
@@ -275,6 +276,35 @@ async fn screenshot(
             ),
         ],
         bytes,
+    )
+        .into_response())
+}
+
+/// The theme as a zip, saved as `<name>-<version>.zip`. A read: no CSRF
+/// token, nothing changes.
+async fn download(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    PathParams(key): PathParams<String>,
+) -> Result<Response, AppError> {
+    let zip = themes::export(&state.theme_parts(), &current.user, &key).await?;
+    // Theme names and versions are ASCII letters, digits, `-` and `.`.
+    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{}\"", zip.file_name))
+        .map_err(|err| AppError::Internal(anyhow::anyhow!("theme file name: {err}")))?;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/zip"),
+            ),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        zip.bytes,
     )
         .into_response())
 }

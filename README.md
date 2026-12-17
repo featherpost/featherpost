@@ -267,6 +267,8 @@ fpost-theme check <dir|zip> [--json] [--strict]
 fpost-theme pack <dir> [--out P] [--force]   # <name>-<version>.zip that the admin accepts
 ```
 
+To start from a theme you already have, download it from Blog › Theme ("Download .zip"; the built-in theme comes renamed `default-copy`), unzip it and work on that folder.
+
 The workflow, the preview's pages and the common errors: [theme authoring guide](docs/theme-authoring.md). The theme contract: [docs/themes.md](docs/themes.md).
 
 ## Repository layout
