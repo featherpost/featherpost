@@ -985,3 +985,50 @@ async fn a_hidden_use_is_told_without_saying_what_uses_the_image() {
     assert!(body.contains(ABOUT_TITLE), "{body}");
     assert!(!body.contains("Used somewhere you cannot open."), "{body}");
 }
+
+/// An image used by posts the reader may open and by something they may
+/// not: the list of their posts says it is also used elsewhere, without
+/// naming it, on the details and on the delete page.
+#[tokio::test]
+async fn a_hidden_use_beside_visible_ones_is_told() {
+    let app = app_with(&[]).await;
+    let editor_cookie = signed_in_as(&app, "editor").await;
+    let id = upload_one(&app, &editor_cookie, "a.png", &png_image(40, 30, 4)).await;
+    let path = media_path(&app, id).await;
+    let visible = post_using(&app, "Visible post", &path).await;
+    let about = about_post(&app, "text", false).await;
+    sqlx::query("INSERT INTO post_media (post_id, media_id) VALUES (?, ?)")
+        .bind(about)
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+
+    for (language, also) in [
+        ("en", "It is also used somewhere you cannot open."),
+        ("vi", "Ảnh còn được dùng ở nơi bạn không mở được."),
+    ] {
+        let headers: &[(&str, &[u8])] = &[
+            ("cookie", editor_cookie.as_bytes()),
+            ("accept-language", language.as_bytes()),
+        ];
+        let details = get_with(&app, HOST, &format!("/admin/media?id={id}"), headers).await;
+        let delete = get_with(&app, HOST, &format!("/admin/media/{id}/delete"), headers).await;
+        for (status, _, body) in [details, delete] {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("Visible post"), "{body}");
+            assert!(body.contains(also), "{language}: {body}");
+            assert!(!body.contains(ABOUT_TITLE), "{body}");
+            assert!(!body.contains(&format!("/admin/posts/{about}/")), "{body}");
+        }
+    }
+
+    // The administrator sees every use: nothing is hidden from them.
+    let admin_cookie = signed_in(&app).await;
+    let (_, body) = page(&app, &admin_cookie, &format!("?id={id}")).await;
+    assert!(
+        body.contains(&format!("/admin/posts/{visible}/edit")),
+        "{body}"
+    );
+    assert!(!body.contains("It is also used somewhere"), "{body}");
+}

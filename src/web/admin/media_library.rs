@@ -112,13 +112,17 @@ pub(super) struct Extras {
 }
 
 /// The posts using image `id` that `current` may see, for the template,
-/// and how many more of those there are.
+/// how many more of those there are, and whether something they may not
+/// open uses it too.
 pub(super) async fn used_by(
     state: &AppState,
     current: &CurrentUser,
     id: i64,
-) -> Result<(Vec<Value>, i64), AppError> {
+) -> Result<(Vec<Value>, i64, bool), AppError> {
     let (posts, total) = library::used_by(&state.db, Some(&current.user), id, library::USED_BY_MAX)
+        .await
+        .map_err(AppError::Internal)?;
+    let hidden = library::used_out_of_sight(&state.db, &current.user, id)
         .await
         .map_err(AppError::Internal)?;
     let more = total - i64::try_from(posts.len()).unwrap_or(0);
@@ -134,7 +138,7 @@ pub(super) async fn used_by(
             context! { title => post.title, edit_url => safe(&edit_url) }
         })
         .collect();
-    Ok((posts, more.max(0)))
+    Ok((posts, more.max(0), hidden))
 }
 
 /// A URL built by this module from numbers, validated media paths and the
@@ -272,7 +276,7 @@ pub(super) async fn render(
     };
     let details = match &selected {
         Some(row) => {
-            let (used_by, more) = used_by(state, current, row.id).await?;
+            let (used_by, more, hidden) = used_by(state, current, row.id).await?;
             let (variants_key, variants_n, warning) = variants_state(row);
             let (alt, alt_error) = match &extras.alt_error {
                 Some((sent, key)) => (sent.as_str(), Some(*key)),
@@ -296,6 +300,7 @@ pub(super) async fn render(
                 used => row.used,
                 used_by => used_by,
                 used_more => more,
+                used_hidden => hidden,
                 close_url => spot.url(current_page, &[]),
             })
         }

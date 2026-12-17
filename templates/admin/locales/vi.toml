@@ -894,6 +894,7 @@
 "media.used_in" = "Dùng trong"
 "media.not_used" = "Chưa bài nào dùng"
 "media.used_hidden" = "Đang dùng ở nơi bạn không mở được. Quản trị viên xem được ảnh đang dùng ở đâu."
+"media.used_also_hidden" = "Ảnh còn được dùng ở nơi bạn không mở được. Quản trị viên xem được ảnh đang dùng ở đâu."
 "media.used_more" = "và {n} bài khác"
 "media.path" = "Đường dẫn"
 "media.copy" = "Sao chép link"

@@ -212,6 +212,14 @@ pub async fn used_by(
     Ok((posts, total))
 }
 
+/// Whether a post `actor` may not open uses image `id`. Only that is told,
+/// never which post.
+pub async fn used_out_of_sight(db: &Db, actor: &User, id: i64) -> anyhow::Result<bool> {
+    let (_, seen) = used_by(db, Some(actor), id, 0).await?;
+    let (_, all) = used_by(db, None, id, 0).await?;
+    Ok(all > seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

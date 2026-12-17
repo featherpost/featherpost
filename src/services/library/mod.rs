@@ -24,6 +24,7 @@ use crate::services::staging;
 
 pub use listing::{
     Filter, Kind, MediaRow, PER_PAGE, PostRef, USED_BY_MAX, Variant, get, list, summary, used_by,
+    used_out_of_sight,
 };
 pub use manage::{ALT_MAX, delete, may_manage, set_alt};
 pub use upload::{UploadFile, upload};
