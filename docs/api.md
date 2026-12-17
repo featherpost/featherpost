@@ -17,8 +17,8 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 | Item | Contract |
 |------|----------|
 | Security headers (impl.) | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` on all responses; admin adds `X-Robots-Tag: noindex, nofollow` and a strict CSP |
-| Forms (planned) | `application/x-www-form-urlencoded` or `multipart/form-data`; every state-changing request needs a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx) |
-| JSON endpoints (planned) | Only under a versioned prefix `/api/v{N}/` (see [§6](#6-json-api-versioned)); `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
+| Forms (impl.) | `application/x-www-form-urlencoded` or `multipart/form-data`; every state-changing request needs a CSRF token (form field `_csrf` or header `X-CSRF-Token` for htmx) |
+| JSON endpoints (impl.) | Only under a versioned prefix `/api/v{N}/` (see [§6](#6-json-api-versioned)); `application/json`; errors as `{"error": {"code": "slug_taken", "message": "…"}}` |
 | Status codes | `200` OK, `201` created, `303` after form POST, `400` validation, `401` not signed in, `403` bad CSRF or origin, `404` not found or not allowed for the role (never `403`, [security §4.4](security.md#44-authorization)), `409` conflict, `413` too large, `421` wrong host, `422` invalid upload, `429` rate limited, `507` disk full (`disk_full`), `503` unhealthy or another upload in progress |
 
 ## 3. Health
@@ -163,7 +163,7 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/themes/options` (impl.) | POST | Save the options of the active theme (`theme_options.<name>`) |
 | `/admin/themes/{key}/screenshot.png` (impl.) | GET | The theme's optional `assets/screenshot.png`, `nosniff`; 404 when it has none |
 | `/admin/themes/{key}/download` (impl.) | GET | The installed theme as `<name>-<version>.zip` (`Content-Disposition: attachment`, `no-store`), in the layout `fpost-theme pack` writes, so the same files give the same bytes; the built-in theme comes as `default-copy-<version>.zip` with its name changed to `default-copy`, so it can be uploaded as it is. `404` for a key that is not installed. Not audited: nothing changes |
-| `/admin/themes/store` | GET, POST | Community theme store (v0.4) |
+| `/admin/themes/store` | GET, POST | Community theme store (later, [decision 14](decisions.md)) |
 | `/admin/storage` (impl.) | GET | Disk level, usage bar by part, the seven tools and the current or last run |
 | `/admin/storage/{tool}` (impl.) | GET, POST | `tool` is `largest`, `unused-images`, `trash`, `revisions`, `recompress`, `orphans` or `vacuum`. GET shows the preview; POST starts a run on the ticked items (repeated `item` fields) and redirects to the Storage page; `409` when a run is already in progress |
 | `/admin/storage/run` (impl.) | GET | The run the page shows, as JSON (`null` when none); the page polls it |
