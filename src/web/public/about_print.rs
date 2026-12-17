@@ -127,6 +127,21 @@ mod tests {
         assert!(!PRINT_JS.contains('<'));
     }
 
+    /// The room for the bar also holds on a page that fixes the height of
+    /// html or body (an element after the last line, a body that scrolls
+    /// on its own kept above the bar), on screens only.
+    #[test]
+    fn the_room_for_the_bar_holds_on_screens_only() {
+        for rule in [
+            "var hidden = \"featherpost-room{display:none!important}\";",
+            "room.textContent = hidden + \"@media screen{\" + rules + \"}\";",
+            "\"featherpost-room{display:block!important;position:absolute!important;\"",
+            "\"body{max-height:calc(100vh - \" + above + \"px)!important}\"",
+        ] {
+            assert!(PRINT_JS.contains(rule), "{rule}");
+        }
+    }
+
     #[test]
     fn the_title_is_escaped() {
         let html = page(SiteLanguage::En, &FontChoice::default(), "<b> & \"c\"", "");

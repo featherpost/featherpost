@@ -69,17 +69,60 @@
   host.attachShadow({ mode: "open" }).append(style, button, hint);
 
   // Room below the page, so the bar covers none of it; paper is untouched.
-  // The rule stands inside the bar's element and goes away with it.
+  // The rules stand inside the bar's element and go away with it.
   var room = document.createElement("style");
+  // A page that fixes the height of html or body (100%, 100vh) lets its
+  // text run past the html box, below the room: this element, put after
+  // the last line, makes the room there.
+  var end = document.createElement("featherpost-room");
+  var hidden = "featherpost-room{display:none!important}";
+
+  // The body scrolls on its own only when html's overflow is not visible
+  // (else the body's goes to the window).
+  function bodyScrolls(body) {
+    var own = getComputedStyle(body).overflowY;
+    return (
+      getComputedStyle(document.documentElement).overflowY !== "visible" &&
+      (own === "auto" || own === "scroll")
+    );
+  }
+
   function keepRoom() {
-    room.textContent =
-      "@media screen{html{padding-bottom:" + host.offsetHeight + "px!important}}";
+    var root = document.documentElement;
+    var body = document.body;
+    var bar = host.offsetHeight;
+    var top = window.pageYOffset || 0;
+    var rules = "html{padding-bottom:" + bar + "px!important}";
+    if (body && bodyScrolls(body)) {
+      // Its own scrolling ends above the bar.
+      var above =
+        bar + body.getBoundingClientRect().top + top +
+        (parseFloat(getComputedStyle(body).marginBottom) || 0);
+      rules += "body{max-height:calc(100vh - " + above + "px)!important}";
+    }
+    room.textContent = hidden + "@media screen{" + rules + "}";
+    // Measured without the end element.
+    var last = root.scrollHeight;
+    if (last > root.getBoundingClientRect().bottom + top + 1) {
+      rules +=
+        "featherpost-room{display:block!important;position:absolute!important;" +
+        "left:0!important;top:" + last + "px!important;width:1px!important;" +
+        "height:" + bar + "px!important;margin:0!important;padding:0!important;" +
+        "border:0!important;visibility:hidden!important}";
+      room.textContent = hidden + "@media screen{" + rules + "}";
+    }
   }
   host.append(room);
   // Beside the body, so the page's layout does not change.
-  document.documentElement.append(host);
+  document.documentElement.append(host, end);
   keepRoom();
+  window.addEventListener("load", keepRoom);
+  window.addEventListener("resize", keepRoom);
   if (typeof ResizeObserver === "function") {
-    new ResizeObserver(keepRoom).observe(host);
+    var watch = new ResizeObserver(keepRoom);
+    watch.observe(host);
+    if (document.body) {
+      watch.observe(document.body);
+    }
   }
 })();
