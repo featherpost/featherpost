@@ -115,7 +115,7 @@ src/
                        posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
                        post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
                        themes.rs (upload, activate, preview, delete, options, screenshot) + themes_section.rs (Blog › Theme: cards, options form, summary),
-                       import.rs (the three import steps: upload, report with entry change and added images, confirm, cancel) + import_pages.rs (step 1, the step 2 report, the import's 404),
+                       import.rs (the import's routes and handlers: upload, report with entry change and added images, cancel) + import_confirm.rs (step 3, the confirm) + import_pages.rs (step 1, the step 2 report, the import's 404),
                        media.rs (images library: upload, alt text, delete with confirmation) + media_library.rs (the page: grid, filters, search, details, cover pick),
                        users.rs (Members: list, person sheet, role, lock, unlock, sign out) + user_links.rs (invite, renew, revoke, reset link, send by email),
                        invite.rs (the public `/admin/invite/{token}` and `/admin/reset/{token}` pages) + invite_setup.rs (after Google: the invite page again, the first-time setup),

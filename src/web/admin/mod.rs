@@ -36,6 +36,7 @@ mod export;
 mod google;
 mod google_callback;
 mod import;
+mod import_confirm;
 mod import_pages;
 mod invite;
 mod invite_setup;

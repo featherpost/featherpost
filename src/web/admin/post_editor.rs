@@ -66,7 +66,7 @@ pub(crate) async fn edit(
     view.saved = query.saved.as_deref().and_then(saved_key);
     view.notice = query.notice.as_deref().and_then(notice_key);
     if query.saved.as_deref() == Some("imported") {
-        view.imported = crate::web::admin::import::notice_counts(
+        view.imported = crate::web::admin::import_confirm::notice_counts(
             query.stored.as_deref(),
             query.missing.as_deref(),
         );
