@@ -83,12 +83,6 @@ pub(super) async fn render_upload(
             }
         })
         .collect();
-    let mut keep: Vec<&str> = import::MARKDOWN_BUNDLE_EXTENSIONS.to_vec();
-    keep.extend(
-        html_posts::ALLOWED_EXTENSIONS
-            .iter()
-            .filter(|e| !import::MARKDOWN_BUNDLE_EXTENSIONS.contains(e)),
-    );
     let page = Page {
         template: "import_upload.html",
         active: nav_item(target),
@@ -101,19 +95,34 @@ pub(super) async fn render_upload(
             disk_full => disk_full,
             notice => notice,
             sessions => sessions,
-            accept => ACCEPT,
-            accept_files => ACCEPT_FILES,
-            keep => keep.join(" "),
-            accepted => import::ACCEPTED_EXTENSIONS.join(" "),
-            images => IMAGE_EXTENSIONS,
-            max_bytes => import::IMPORT_UPLOAD_MAX,
-            max_image => media::IMAGE_MAX,
-            max_files => MAX_FILES,
             max_session => import::MAX_OPEN_SESSIONS,
+            in_section => false,
+            ..drop_context()
         },
     };
     let html = render_page(ctx.state, ctx.headers, page).await?;
     Ok(ctx.csrf.attach((status, html).into_response()))
+}
+
+/// The file types and limits of the drop zone (`import_drop.html`), on step
+/// 1 and in Blog › About.
+pub(super) fn drop_context() -> Value {
+    let mut keep: Vec<&str> = import::MARKDOWN_BUNDLE_EXTENSIONS.to_vec();
+    keep.extend(
+        html_posts::ALLOWED_EXTENSIONS
+            .iter()
+            .filter(|e| !import::MARKDOWN_BUNDLE_EXTENSIONS.contains(e)),
+    );
+    context! {
+        accept => ACCEPT,
+        accept_files => ACCEPT_FILES,
+        keep => keep.join(" "),
+        accepted => import::ACCEPTED_EXTENSIONS.join(" "),
+        images => IMAGE_EXTENSIONS,
+        max_bytes => import::IMPORT_UPLOAD_MAX,
+        max_image => media::IMAGE_MAX,
+        max_files => MAX_FILES,
+    }
 }
 
 /// The menu item an import for `target` belongs to.

@@ -1,15 +1,15 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
-{% block title %}{{ t("html.title") }}{% endblock %}
+{% block title %}{{ t("about.page" if about else "html.title") }}{% endblock %}
 {% block content %}
 <div class="page-head html-head">
 <div class="html-head-text">
-<a class="back-link" href="/admin/posts">{{ icon("back") }}{{ t("nav.posts") }}</a>
+<a class="back-link" href="{% if about %}{{ about_url }}{% else %}/admin/posts{% endif %}">{{ icon("back") }}{{ t("about.page" if about else "nav.posts") }}</a>
 <h1>{{ title or t("posts.untitled") }} <span class="chip chip-kind">{{ t("posts.kind_html") }}</span></h1>
 </div>
 <div class="actions">
 {%- if public_url %}
-<a class="button" href="{{ public_url }}" target="_blank" rel="noopener">{{ icon("eye", 18) }}{{ t("html.view") }}</a>
+<a class="button" href="{{ public_url }}" target="_blank" rel="noopener">{{ icon("eye", 18) }}{{ t("about.view" if about else "html.view") }}</a>
 {%- elif not trashed %}
 <button class="button" type="submit" form="preview-form">{{ icon("eye", 18) }}{{ t("editor.preview") }}</button>
 {%- endif %}
@@ -36,6 +36,9 @@
 <input id="post-title" name="title" value="{{ title }}" maxlength="200" autocomplete="off"{% if errors.title %} aria-invalid="true" aria-describedby="title-error"{% endif %}>
 {%- if errors.title %}<p class="field-error" id="title-error">{{ t(errors.title) }}</p>{% endif %}
 </div>
+{#- The About page has a fixed address and one way to show: no slug, tags,
+    display mode, schedule or trash. #}
+{%- if not about %}
 <div class="field">
 <label for="post-slug">{{ t("editor.slug") }}</label>
 <input id="post-slug" name="slug" value="{{ slug }}" maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="slug-hint{% if errors.slug %} slug-error{% endif %}"{% if errors.slug %} aria-invalid="true"{% endif %}>
@@ -48,12 +51,16 @@
 <span class="hint" id="tags-hint">{{ t("editor.tags_hint") }}</span>
 {%- if errors.tags %}<p class="field-error" id="tags-error">{{ t(errors.tags) }}</p>{% endif %}
 </div>
+{%- endif %}
 <div class="field">
 <label for="post-summary">{{ t("editor.summary") }}</label>
 <textarea id="post-summary" name="summary" maxlength="300" rows="3" aria-describedby="summary-hint{% if errors.summary %} summary-error{% endif %}"{% if errors.summary %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
 <span class="hint" id="summary-hint">{{ t("editor.summary_hint") }}</span>
 {%- if errors.summary %}<p class="field-error" id="summary-error">{{ t(errors.summary) }}</p>{% endif %}
 </div>
+{%- if about %}
+<input type="hidden" name="display_mode" value="embedded">
+{%- else %}
 <fieldset class="mode-choices">
 <legend>{{ t("html.display") }}</legend>
 {%- for mode in ["embedded", "fullscreen"] %}
@@ -63,6 +70,7 @@
 </label>
 {%- endfor %}
 </fieldset>
+{%- endif %}
 </section>
 <aside class="card html-status" aria-labelledby="html-status-heading">
 <h2 id="html-status-heading">{{ t("editor.status") }}</h2>
@@ -84,7 +92,7 @@
 <button class="button button-primary" type="submit" name="action" value="publish">{{ t("editor.publish") }}</button>
 {%- endif %}
 </div>
-{%- if status != "published" %}
+{%- if status != "published" and not about %}
 <details class="html-schedule"{% if status == "scheduled" or errors.publish_at %} open{% endif %}>
 <summary>{{ t("html.schedule_toggle") }}</summary>
 <div class="field">
@@ -101,7 +109,9 @@
 {%- if public_url %}
 <button class="link-button" type="submit" form="preview-form">{{ t("editor.preview") }}</button>
 {%- endif %}
+{%- if not about %}
 <button class="link-button action-danger" type="submit" form="trash-form">{{ t("editor.trash") }}</button>
+{%- endif %}
 </div>
 {%- endif %}
 </aside>
@@ -174,8 +184,10 @@
 <form id="preview-form" method="post" action="/admin/posts/{{ id }}/preview" target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
+{%- if not about %}
 <form id="trash-form" method="post" action="/admin/posts/{{ id }}/trash" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
+{%- endif %}
 {%- endif %}
 {% endblock %}

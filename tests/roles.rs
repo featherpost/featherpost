@@ -46,6 +46,7 @@ enum File {
     Markdown,
     HtmlZip,
     ThemeZip,
+    Pdf,
 }
 
 /// What a request sends. Forms always carry the CSRF field, JSON the CSRF
@@ -194,6 +195,16 @@ const TABLE: &[Row] = &[
     // Blog and themes: administrators only.
     row("GET", "/admin/blog", "/admin/blog", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/blog/{section}", "/admin/blog/info", Nothing, [OK, GONE, GONE, SEE]),
+    // About: started empty (no title, so it cannot be published yet).
+    row("POST", "/admin/blog/about/write", "/admin/blog/about/write", Form(""), [SEE, GONE, GONE, SEE]),
+    row("GET", "/admin/blog/about/publish", "/admin/blog/about/publish", Nothing, [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/publish", "/admin/blog/about/publish", Form(""), [INVALID, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/unpublish", "/admin/blog/about/unpublish", Form(""), [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/preview", "/admin/blog/about/preview", Form(""), [SEE, GONE, GONE, SEE]),
+    row("GET", "/admin/blog/about/pdf", "/admin/blog/about/pdf", Nothing, [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/pdf", "/admin/blog/about/pdf", Upload(File::Pdf), [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/pdf/confirm", "/admin/blog/about/pdf/confirm", Form(""), [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/blog/about/pdf/remove", "/admin/blog/about/pdf/remove", Form(""), [SEE, GONE, GONE, SEE]),
     row("GET", "/admin/blog/fonts", "/admin/blog/fonts", Nothing, [OK, GONE, GONE, SEE]),
     row("POST", "/admin/blog/fonts", "/admin/blog/fonts", Form(""), [INVALID, GONE, GONE, SEE]),
     row("GET", "/admin/settings/site", "/admin/settings/site", Nothing, [SEE, GONE, GONE, SEE]),
@@ -340,6 +351,7 @@ fn file(kind: File, seed: u16) -> (&'static str, Vec<u8>) {
         File::Png => ("cup.png", png(seed)),
         File::Markdown => ("post.md", b"# Imported\n\nBody.\n".to_vec()),
         File::HtmlZip => ("map.zip", html_zip()),
+        File::Pdf => ("cv.pdf", b"%PDF-1.4".to_vec()),
         File::ThemeZip => {
             let mut files = theme_files("paper", "1.0.0");
             files.push(("assets/screenshot.png".to_string(), png(seed)));

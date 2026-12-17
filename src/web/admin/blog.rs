@@ -1,11 +1,12 @@
 //! Blog: what readers see of the blog, one section at a time. Blog info
-//! (name, description, language, time zone), Logo, icon and cover, Theme (see
-//! `themes.rs`) and Fonts. The info and image forms keep posting to their
+//! (name, description, language, time zone), About, Logo, icon and cover,
+//! Theme and Fonts. The info and image forms keep posting to their
 //! `/admin/settings/…` addresses.
 //!
-//! This file holds the routes, the sections and the page; the forms of
-//! Logo, icon and cover are in `blog_logo.rs`, those of Fonts in `blog_fonts.rs`,
-//! and the Theme section in `themes.rs` and `themes_section.rs`.
+//! This file holds the routes, the sections and the page; each section has
+//! its forms in its own file: `blog_info.rs`, `blog_about.rs` (with its
+//! routes), `blog_logo.rs`, `blog_fonts.rs`, and for Theme `themes.rs` and
+//! `themes_section.rs`.
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,7 +16,9 @@ use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
+use super::blog_about;
 use super::blog_fonts::{fonts_context, save_fonts};
+use super::blog_info::{SiteValues, save_site, site_context};
 use super::blog_logo::{
     ImageError, image_ctx, remove_cover, remove_icon, remove_logo, save_cover_position,
     upload_cover, upload_icon, upload_logo,
@@ -26,7 +29,7 @@ use crate::app::AppState;
 use crate::error::AppError;
 use crate::services;
 use crate::services::site_images::{self, Branding};
-use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::extract::{CsrfToken, CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -83,17 +86,25 @@ const UPLOAD_LIMIT: usize = 16 * 1024 * 1024;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Section {
     Info,
+    About,
     Logo,
     Theme,
     Fonts,
 }
 
 impl Section {
-    const ALL: [Section; 4] = [Section::Info, Section::Logo, Section::Theme, Section::Fonts];
+    const ALL: [Section; 5] = [
+        Section::Info,
+        Section::About,
+        Section::Logo,
+        Section::Theme,
+        Section::Fonts,
+    ];
 
     pub(super) fn id(self) -> &'static str {
         match self {
             Section::Info => "info",
+            Section::About => "about",
             Section::Logo => "logo",
             Section::Theme => "theme",
             Section::Fonts => "fonts",
@@ -112,14 +123,6 @@ struct PageQuery {
     warn: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct SiteForm {
-    title: String,
-    description: String,
-    language: String,
-    timezone: String,
-}
-
 /// Notices and errors of the page; each section reads its own.
 #[derive(Default)]
 pub(super) struct Messages {
@@ -133,6 +136,7 @@ pub(super) struct Messages {
     /// The (heading, body, scale) typed in the fonts form.
     pub(super) fonts_values: Option<(String, String, String)>,
     pub(super) theme: themes::Messages,
+    pub(super) about: blog_about::Messages,
 }
 
 impl Messages {
@@ -143,13 +147,6 @@ impl Messages {
             ..Messages::default()
         }
     }
-}
-
-pub(super) struct SiteValues {
-    title: String,
-    description: String,
-    language: String,
-    timezone: String,
 }
 
 async fn show_index(
@@ -232,6 +229,7 @@ async fn show(
             query.theme.as_deref(),
             query.warn.as_deref(),
         ),
+        about: blog_about::Messages::from_query(query.saved.as_deref()),
         ..Messages::default()
     };
     render(
@@ -249,49 +247,6 @@ async fn show(
 
 async fn to_logo() -> Redirect {
     Redirect::to("/admin/blog/logo")
-}
-
-async fn save_site(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<SiteForm>,
-) -> Result<Response, AppError> {
-    let input = services::settings::SiteInput {
-        title: &form.title,
-        description: &form.description,
-        language: &form.language,
-        timezone: &form.timezone,
-    };
-    match services::settings::save_site(&state.db, &current.user, &input).await {
-        Ok(()) => Ok(Redirect::to("/admin/blog/info?saved=site").into_response()),
-        Err(err) => {
-            let key = super::form_error_key(&err).ok_or(err)?;
-            let messages = Messages {
-                site_error: Some(key),
-                site_values: Some(SiteValues {
-                    title: form.title,
-                    description: form.description,
-                    language: form.language,
-                    timezone: form.timezone,
-                }),
-                ..Messages::default()
-            };
-            let status = StatusCode::UNPROCESSABLE_ENTITY;
-            render(
-                &state,
-                &headers,
-                &current,
-                &csrf,
-                status,
-                Section::Info,
-                false,
-                messages,
-            )
-            .await
-        }
-    }
 }
 
 /// The Blog page with `section` shown. `index` is the bare `/admin/blog`,
@@ -317,6 +272,7 @@ pub(super) async fn render(
     } = site_images::branding(&state.db).await?;
     let installed = services::themes::list(&state.theme_parts()).await?;
     let fonts = services::fonts::choice(&state.db).await?;
+    let about = services::about::overview(&state.about_parts(), &current.user).await?;
 
     let logo_summary = match (&logo, &icon) {
         (Some(_), Some(_)) => "blog.logo_summary_both",
@@ -345,6 +301,7 @@ pub(super) async fn render(
             super::language_name(site.language.code()),
             site.timezone_name
         ),
+        blog_about::summary(locale, &about),
         format!(
             "{} · {}",
             super::text(locale, logo_summary),
@@ -371,12 +328,6 @@ pub(super) async fn render(
 
     let body = match section {
         Section::Info | Section::Logo => {
-            let values = messages.site_values.unwrap_or_else(|| SiteValues {
-                title: site.title.clone(),
-                description: site.description.clone(),
-                language: site.language.code().to_string(),
-                timezone: site.timezone_name.clone(),
-            });
             let image_error = messages.image_error.map(|e| {
                 context! {
                     kind => e.kind.as_str(),
@@ -389,12 +340,7 @@ pub(super) async fn render(
             context! {
                 saved => messages.saved,
                 site_error => messages.site_error,
-                site => context! {
-                    title => values.title,
-                    description => values.description,
-                    language => values.language,
-                    timezone => values.timezone,
-                },
+                site => site_context(&site, messages.site_values),
                 site_logo => logo.as_ref().map(image_ctx),
                 site_icon => icon.as_ref().map(image_ctx),
                 site_cover => cover.as_ref().map(image_ctx),
@@ -403,6 +349,7 @@ pub(super) async fn render(
                 image_error => image_error,
             }
         }
+        Section::About => blog_about::about_context(state, headers, &about, messages.about),
         Section::Theme => {
             themes_section::section(state, locale, &installed, messages.theme).await?
         }

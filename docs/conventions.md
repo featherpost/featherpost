@@ -89,7 +89,7 @@ web/
 ├── health.rs       GET /healthz
 ├── cookies.rs      session and CSRF cookie names and attributes per deploy mode
 ├── extract.rs      custom extractors (CurrentUser, CsrfToken, CsrfForm, PeerAddr)
-├── upload.rs       upload extractors (CsrfUpload, upload kinds); upload_file.rs streams to disk
+├── upload.rs       upload extractors (CsrfUpload, upload kinds); upload_file.rs streams to disk; temp_upload.rs a file kept only for its handler
 ├── middleware.rs   tower layers (same-origin check, session requirement, no-store)
 ├── public/         mod.rs (routes), posts.rs, tags.rs, search.rs, feeds.rs, cache.rs, …
 ├── admin/          mod.rs (routes), auth.rs (sign-in, sign-out), setup.rs (first run), settings.rs,

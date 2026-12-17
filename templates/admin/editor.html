@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
-{% block title %}{% if id %}{{ t("editor.title") }}{% else %}{{ t("editor.new_title") }}{% endif %}{% endblock %}
+{% block title %}{% if about %}{{ t("about.page") }}{% elif id %}{{ t("editor.title") }}{% else %}{{ t("editor.new_title") }}{% endif %}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="{{ fonts_css_url }}">
 <link rel="stylesheet" href="{{ asset_url('editor.css') }}">
@@ -19,7 +19,8 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="editor-fields"{% if trashed %} disabled{% endif %}>
 <header class="editor-head">
-<a class="back-link" href="/admin/posts" aria-label="{{ t('nav.posts') }}">{{ icon("back") }}<span class="button-label">{{ t("nav.posts") }}</span></a>
+{%- set back_label = t("about.page" if about else "nav.posts") %}
+<a class="back-link" href="{% if about %}{{ about_url }}{% else %}/admin/posts{% endif %}" aria-label="{{ back_label }}">{{ icon("back") }}<span class="button-label">{{ back_label }}</span></a>
 <p id="save-status" class="save-status{% if saved %} is-saved{% endif %}" role="status">{% if saved %}{{ t(saved) }}{% else %}{{ t(status_key) }}{% endif %}</p>
 <div class="editor-actions">
 {#- A new post: enabled by editor.js once the post is created. #}
@@ -76,6 +77,9 @@
 {%- endfor %}
 </select>
 </div>
+{#- The About page has a fixed address and is never scheduled: no time,
+    cover, slug or tags, and no trash. #}
+{%- if not about %}
 <div class="field" id="publish-time-field"{% if primary_action != "schedule" %} hidden{% endif %}>
 <label for="publish-time">{{ t("editor.publish_time") }}</label>
 <input id="publish-time" type="datetime-local" data-utc="{{ publish_at }}" aria-describedby="tz-hint{% if errors.publish_at %} publish-at-error{% endif %}"{% if errors.publish_at %} aria-invalid="true"{% endif %}>
@@ -121,6 +125,7 @@
 <p class="field-error" id="tags-error">{{ t(errors.tags) }}</p>
 {%- endif %}
 </div>
+{%- endif %}
 <div class="field">
 <label for="post-summary">{{ t("editor.summary") }}</label>
 <textarea id="post-summary" name="summary" maxlength="300" rows="4" aria-describedby="summary-hint{% if errors.summary %} summary-error{% endif %}"{% if errors.summary %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
@@ -144,7 +149,7 @@
 <a href="/admin/posts/{{ id }}/revisions">{{ t("editor.view_versions") }}</a>
 </section>
 {%- endif %}
-{%- if not trashed %}
+{%- if not trashed and not about %}
 <button class="link-button action-danger trash-button" type="submit" form="trash-form"{% if not id %} hidden{% endif %}>{{ t("editor.trash") }}</button>
 {%- endif %}
 </aside>
@@ -154,12 +159,14 @@
 <form id="preview-form" method="post"{% if id %} action="/admin/posts/{{ id }}/preview"{% endif %} target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
+{%- if not about %}
 {#- "Remove cover" without JavaScript; editor.js clears the field instead. #}
 <form id="cover-remove-form" method="post"{% if id %} action="/admin/posts/{{ id }}/cover"{% endif %} hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="media_id" value="">
 </form>
-{%- if not trashed %}
+{%- endif %}
+{%- if not trashed and not about %}
 <form id="trash-form" method="post"{% if id %} action="/admin/posts/{{ id }}/trash"{% endif %} hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>

@@ -12,6 +12,7 @@ use minijinja::value::Serde;
 use minijinja::{Value, context};
 use serde::Deserialize;
 
+use super::import_pages::ABOUT_URL;
 use super::post_editor_page::{notice_key, saved_key};
 use super::post_form::{Action, FieldErrors, apply_action};
 use super::posts::{public_base, status_key};
@@ -25,8 +26,9 @@ use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
 use crate::web::admin::{Page, disk_full_text, locale_for, render_page};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
+use crate::web::temp_upload::save_upload;
 use crate::web::upload::HtmlUpload;
-use crate::web::upload_file::{CsrfUploadToFile, Saved};
+use crate::web::upload_file::CsrfUploadToFile;
 
 /// Request body limit of an HTML upload: past [`HTML_ZIP_MAX`] the file is
 /// refused, but the rest of the body is read and dropped up to this limit
@@ -115,7 +117,7 @@ pub(crate) async fn create(
         return render_new(&ctx, StatusCode::UNPROCESSABLE_ENTITY, Some(error), true).await;
     }
     let permit = upload.take_permit().await;
-    let error = match save_upload(&state, &mut upload).await? {
+    let error = match save_upload(&state, "html", &mut upload).await? {
         Err(key) => message(ctx.locale(), key, None),
         Ok(file) => {
             let parts = state.html_parts();
@@ -260,7 +262,7 @@ pub(crate) async fn upload_version(
         return render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await;
     }
     let permit = upload.take_permit().await;
-    let error = match save_upload(&state, &mut upload).await? {
+    let error = match save_upload(&state, "html", &mut upload).await? {
         Err(key) => message(ctx.locale(), key, None),
         Ok(file) => match html_posts::add_version_from_path(
             &state.html_parts(),
@@ -283,50 +285,6 @@ pub(crate) async fn upload_version(
     let mut view = View::stored(html_posts::get(&state.db, &current.user, id).await?);
     view.version_error = Some(error);
     render(&ctx, StatusCode::UNPROCESSABLE_ENTITY, &view).await
-}
-
-/// An upload streamed to `tmp/upload/`, removed once handled.
-struct TempUpload {
-    /// The file name the browser sent.
-    name: String,
-    path: std::path::PathBuf,
-}
-
-impl Drop for TempUpload {
-    fn drop(&mut self) {
-        // Unpacked or refused by now: the copy is not needed. A file left
-        // by a failed removal goes at the next start-up.
-        if let Err(err) = std::fs::remove_file(&self.path) {
-            tracing::warn!(%err, path = %self.path.display(), "cannot remove an upload");
-        }
-    }
-}
-
-/// Stream the upload to a new file under `tmp/upload/`, so a 100 MiB
-/// bundle is never held in memory: the file, or the catalog key of the
-/// refusal (none, empty, too large, a second file).
-async fn save_upload(
-    state: &AppState,
-    upload: &mut CsrfUploadToFile<HtmlUpload>,
-) -> Result<Result<TempUpload, &'static str>, AppError> {
-    let dir = state.cfg.upload_tmp_dir();
-    let saved = upload
-        .save(async |_name: &str| -> Result<_, std::io::Error> {
-            tokio::fs::create_dir_all(&dir).await?;
-            let name = format!("html-{}", crate::security::tokens::random_hex());
-            Ok((dir.join(name), ()))
-        })
-        .await;
-    match saved {
-        Saved::Done { file, .. } => Ok(Ok(TempUpload {
-            name: file.name,
-            path: file.path,
-        })),
-        Saved::Refused { key } | Saved::Failed { key, .. } => Ok(Err(key)),
-        Saved::Rejected(error) | Saved::Broken { error, .. } => {
-            Err(AppError::Internal(anyhow::Error::from(error)))
-        }
-    }
 }
 
 /// `POST /admin/posts/{id}/html/versions/{version}/current`: switch back to
@@ -437,7 +395,9 @@ fn fallback_time(rfc3339: &str) -> String {
 async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Response, AppError> {
     let post = &view.stored.post;
     let trashed = post.deleted_at.is_some();
+    let about = post.is_about();
     let public_url = match (&post.slug, post.status.as_str()) {
+        (_, "published") if about => Some(format!("{}/about", public_base(ctx.state))),
         (Some(slug), "published") if !trashed => {
             Some(format!("{}/posts/{slug}", public_base(ctx.state)))
         }
@@ -462,11 +422,13 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
     let current = view.stored.versions.iter().find(|v| v.current);
     let page = Page {
         template: "html_post.html",
-        active: "posts",
+        active: if about { "blog" } else { "posts" },
         user: Some(ctx.current),
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             id => post.id,
+            about => about,
+            about_url => Value::from_safe_string(ABOUT_URL.to_string()),
             title => &view.title,
             summary => &view.summary,
             slug => &view.slug,

@@ -123,6 +123,19 @@ export function skippedField(paths, maxLines = 2000, maxBytes = 64 * 1024) {
   return out.join("\n");
 }
 
+/**
+ * The fields of the upload request, in the order the server reads them:
+ * the token first (nothing of the file is read without it), then what the
+ * upload is for and what was left out, and the file last.
+ */
+export function uploadFields({ token, target, skipped, blob, name }) {
+  const fields = [["_csrf", token]];
+  if (target) fields.push(["target", target]);
+  if (skipped.length > 0) fields.push(["skipped", skippedField(skipped)]);
+  fields.push(["file", blob, name]);
+  return fields;
+}
+
 /** Replace each `{name}` of `template` with `values[name]`. */
 export function format(template, values) {
   return String(template).replace(/\{(\w+)\}/g, (whole, name) =>

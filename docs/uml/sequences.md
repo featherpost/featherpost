@@ -260,6 +260,34 @@ sequenceDiagram
 
 Two confirms at once run one after the other; the later one replaces the content of the earlier.
 
+The section Blog › About then publishes the page and keeps its PDF. The disk is checked before the upload is stored, and a refused file leaves the old PDF in place:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::blog_about
+    participant T as DATA_DIR/tmp/upload
+    participant S as services::about
+    participant P as services::posts
+    participant C as Page cache
+    A->>W: POST /admin/blog/about/publish
+    W->>P: publish(page id)
+    W->>C: clear (middleware, every admin write)
+    W-->>A: 303 ?saved=published (/about answers, the menu has "About")
+    A->>W: POST /admin/blog/about/pdf (_csrf, file)
+    W->>T: stream the file (disk gate, 10 MiB cap)
+    W->>S: set_pdf(name, path)
+    alt not a PDF, or too large
+        S-->>W: Refused(key)
+        W-->>A: 422, the reason in the PDF card
+    else
+        S->>S: copy to pages/cv/sha256.pdf, row and audit, remove the old file
+        W-->>A: 303 ?saved=pdf#cv-pdf
+    end
+    W->>T: remove the temporary file
+```
+
 ## 6a. Purge a post with stored images (impl.)
 
 ```mermaid
