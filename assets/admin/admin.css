@@ -3565,6 +3565,92 @@ code.system-note { background: transparent; padding: 0; }
   .history-table .cell-details { grid-column: 1 / -1; grid-row: 3; font-size: 13px; }
 }
 
+/* Settings › System › Audit log: a table of days on wide screens; on
+   phones each day is a card of rows (what, on what, who · time). */
+.audit-head h1 { margin: 0; }
+.audit-head p { margin: 4px 0 0; font-size: 14px; }
+.audit-card { display: flex; flex-direction: column; gap: 16px; }
+.audit-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 0; }
+.audit-filters .field { width: 220px; }
+.audit-filters select { height: 40px; }
+.audit-filters.is-auto button[type=submit] { display: none; }
+.audit-clear { display: inline-flex; align-items: center; min-height: 40px; color: var(--text); font-size: 14px; }
+.audit-list { display: flex; flex-direction: column; font-size: 14px; }
+.audit-row {
+  display: grid;
+  grid-template-columns: 56px 150px minmax(0, 1fr) 240px;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--divider);
+}
+.audit-columns { padding: 0 0 8px; border-top: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
+.audit-day-rows > .audit-row:first-child { border-top: 0; }
+.audit-day-label {
+  margin: 0;
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+}
+.audit-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.audit-who { display: inline-flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.audit-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--selected);
+  font-size: 11px;
+  font-weight: 700;
+}
+.audit-what { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.audit-target { min-width: 0; overflow-wrap: anywhere; }
+.audit-empty { margin: 0; padding: 24px 0; text-align: center; }
+.audit-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.audit-pager-links { display: flex; gap: 8px; }
+.audit-pager .button[aria-disabled] { opacity: 0.5; cursor: not-allowed; }
+.audit-note { margin: 0; font-size: 13px; }
+.settings-audit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-audit span { display: flex; flex-direction: column; gap: 2px; }
+.settings-audit .muted { font-size: 13px; }
+@media (max-width: 767px) {
+  .audit-card { padding: 0; border: 0; background: none; box-shadow: none; gap: 14px; }
+  .audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .audit-filters .field { width: auto; min-width: 0; }
+  .audit-filters select { height: 44px; }
+  .audit-clear { min-height: 44px; }
+  .audit-columns { display: none; }
+  .audit-list { gap: 14px; }
+  .audit-day { display: flex; flex-direction: column; gap: 6px; }
+  .audit-day-label { padding: 0 4px; border: 0; }
+  .audit-day-rows {
+    padding: 0 16px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .audit-row {
+    grid-template-columns: auto 1fr;
+    grid-template-areas: "what what" "target target" "who time";
+    gap: 4px 0;
+    padding: 12px 0;
+    line-height: 1.45;
+  }
+  .audit-what { grid-area: what; font-weight: 600; gap: 6px 8px; }
+  .audit-target { grid-area: target; font-size: 13px; }
+  .audit-target:empty { display: none; }
+  .audit-who { grid-area: who; font-size: 12px; color: var(--muted); }
+  .audit-avatar { display: none; }
+  .audit-time { grid-area: time; font-size: 12px; }
+  .audit-time::before { content: "\00a0·\00a0"; }
+  .audit-pager .button { min-height: 44px; }
+  .audit-note { font-size: 12px; }
+}
+
 /* Members (Thành viên): the table on wide screens, a list of people on
    phones; dialogs and the person sheet are drawn over the list. */
 .members-title { display: flex; flex-direction: column; gap: 4px; }

@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("audit.title") }}{% endblock %}
+{% block content %}
+<a class="back-link backup-wide" href="/admin/settings/system">{{ icon("back", 16) }}{{ t("audit.back") }}</a>
+<div class="page-head storage-head audit-head">
+<a class="storage-back history-back" href="/admin/settings/system" aria-label="{{ t('audit.back') }}">{{ icon("back", 22) }}</a>
+<div><h1>{{ t("audit.title") }}</h1><p class="muted">{{ t("audit.subtitle") }}</p></div>
+</div>
+
+<section class="card audit-card">
+<form class="audit-filters" method="get" action="/admin/audit">
+<label class="field"><span class="field-label">{{ t("audit.filter_kind") }}</span>
+<select name="kind" data-auto-submit>
+{%- for k in kinds %}<option value="{{ k.value }}"{% if k.selected %} selected{% endif %}>{{ k.label }}</option>{% endfor %}
+</select></label>
+<label class="field"><span class="field-label">{{ t("audit.filter_who") }}</span>
+<select name="who" data-auto-submit>
+{%- for p in people %}<option value="{{ p.value }}"{% if p.selected %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+</select></label>
+<button class="button" type="submit">{{ t("audit.filter_apply") }}</button>
+{%- if filtered %}<a class="audit-clear" href="/admin/audit">{{ t("audit.filter_clear") }}</a>{% endif %}
+</form>
+
+{%- if days %}
+<div class="audit-list" role="table" aria-label="{{ t('audit.title') }}">
+<div class="audit-row audit-columns" role="row"><span role="columnheader">{{ t("audit.col_time") }}</span><span role="columnheader">{{ t("audit.col_who") }}</span><span role="columnheader">{{ t("audit.col_what") }}</span><span role="columnheader">{{ t("audit.col_target") }}</span></div>
+{%- for day in days %}
+<div class="audit-day" role="rowgroup">
+<div role="row"><h2 class="audit-day-label" role="rowheader"><time datetime="{{ day.date }}">{{ day.label }}</time></h2></div>
+<div class="audit-day-rows" role="presentation">
+{%- for row in day.rows %}
+<div class="audit-row" role="row">
+<span class="audit-time" role="cell"><time datetime="{{ row.at }}">{{ row.time }}</time></span>
+<span class="audit-who" role="cell"><span class="audit-avatar" aria-hidden="true">{{ row.initial }}</span>{{ row.who }}</span>
+<span class="audit-what" role="cell">{% if row.failed %}<span class="chip chip-danger">{{ t("audit.failed") }}</span>{% endif %}<span>{{ row.what }}</span></span>
+<span class="audit-target" role="cell">{% if row.target %}{% if row.href %}<a href="{{ row.href }}">{{ row.target }}</a>{% else %}{{ row.target }}{% endif %}{% endif %}</span>
+</div>
+{%- endfor %}
+</div>
+</div>
+{%- endfor %}
+</div>
+{%- else %}
+<p class="muted audit-empty">{{ t("audit.empty_filtered" if filtered else "audit.empty") }}</p>
+{%- endif %}
+
+{%- if newer_url or older_url %}
+<footer class="audit-pager">
+<span class="muted">{{ t("audit.per_page") }}</span>
+<span class="audit-pager-links">
+{%- if newer_url %}<a class="button" href="{{ newer_url }}" rel="prev">{{ t("audit.newer") }}</a>{% else %}<span class="button" aria-disabled="true">{{ t("audit.newer") }}</span>{% endif %}
+{%- if older_url %}<a class="button" href="{{ older_url }}" rel="next">{{ t("audit.older") }}</a>{% else %}<span class="button" aria-disabled="true">{{ t("audit.older") }}</span>{% endif %}
+</span>
+</footer>
+{%- endif %}
+</section>
+<p class="hint audit-note">{{ t("audit.note") }}</p>
+{% endblock %}

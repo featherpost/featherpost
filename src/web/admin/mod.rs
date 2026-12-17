@@ -20,6 +20,8 @@ use crate::web::middleware::{
 
 mod about_text;
 mod assets;
+mod audit;
+mod audit_text;
 mod auth;
 mod backup;
 mod backup_history;
@@ -89,7 +91,8 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(gate(blog_about::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))
         .merge(gate(storage::routes(), Perm::StorageManage))
-        .merge(gate(users::routes(), Perm::UserManage));
+        .merge(gate(users::routes(), Perm::UserManage))
+        .merge(gate(audit::routes(), Perm::AuditView));
     let protected = Router::new()
         .merge(gated)
         .merge(dashboard::routes())
