@@ -472,10 +472,15 @@ mod tests {
                 .await
             }
         });
-        // The blocking work has started; now the client goes away.
-        tokio::task::spawn_blocking(move || started_rx.recv().unwrap())
-            .await
-            .unwrap();
+        // The blocking work has started; now the client goes away. A
+        // refusal before the hook would never send: fail rather than hang.
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("the upload never reached its blocking work (refused early?)")
+        })
+        .await
+        .unwrap();
         drop(hook);
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
