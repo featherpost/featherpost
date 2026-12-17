@@ -19,7 +19,7 @@ use super::themes::message;
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
-use crate::services::about::{self, Content, Overview, PDF_MAX, Pdf};
+use crate::services::about::{self, Content, Overview, PDF_MAX, Pdf, PdfShown};
 use crate::services::{ServiceError, posts};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 use crate::web::temp_upload::save_upload;
@@ -54,6 +54,25 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 struct Empty {}
 
+/// The hidden fields of the PDF forms: what their tab showed. A form from
+/// before they existed lacks them and is refused like an old tab's.
+#[derive(Deserialize)]
+struct ShownForm {
+    #[serde(default)]
+    pdf: String,
+    #[serde(default)]
+    changed_at: String,
+}
+
+impl From<ShownForm> for PdfShown {
+    fn from(form: ShownForm) -> Self {
+        Self {
+            sha256: form.pdf,
+            content_changed_at: form.changed_at,
+        }
+    }
+}
+
 /// Notices and errors of the section.
 #[derive(Default)]
 pub(super) struct Messages {
@@ -80,6 +99,7 @@ impl Messages {
             Some("pdf") => (None, Some("about.saved_pdf")),
             Some("pdf_removed") => (None, Some("about.saved_pdf_removed")),
             Some("pdf_confirmed") => (None, Some("about.saved_pdf_confirmed")),
+            Some("pdf_changed") => (None, Some("about.pdf_changed")),
             _ => (None, None),
         };
         Self {
@@ -205,21 +225,31 @@ async fn upload_pdf(
 async fn remove_pdf(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<ShownForm>,
 ) -> Result<Response, AppError> {
-    about::remove_pdf(&state.about_parts(), &current.user).await?;
-    Ok(back(&format!("?saved=pdf_removed{PDF_CARD}")))
+    let shown = PdfShown::from(form);
+    let done = about::remove_pdf(&state.about_parts(), &current.user, &shown).await;
+    pdf_answer(done, "pdf_removed")
 }
 
 async fn confirm_pdf(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<ShownForm>,
 ) -> Result<Response, AppError> {
-    match about::confirm_pdf(&state.about_parts(), &current.user).await {
-        Ok(()) => Ok(back(&format!("?saved=pdf_confirmed{PDF_CARD}"))),
-        // Removed in the meantime: the card says there is none.
-        Err(ServiceError::NotFound) => Ok(back(PDF_CARD)),
+    let shown = PdfShown::from(form);
+    let done = about::confirm_pdf(&state.about_parts(), &current.user, &shown).await;
+    pdf_answer(done, "pdf_confirmed")
+}
+
+/// Back to the PDF card with the notice `saved`, or with the one saying
+/// the PDF or the page changed in another tab (nothing was done).
+fn pdf_answer(done: Result<(), ServiceError>, saved: &str) -> Result<Response, AppError> {
+    match done {
+        Ok(()) => Ok(back(&format!("?saved={saved}{PDF_CARD}"))),
+        Err(ServiceError::Conflict("pdf_changed")) => {
+            Ok(back(&format!("?saved=pdf_changed{PDF_CARD}")))
+        }
         Err(err) => Err(err.into()),
     }
 }
@@ -289,6 +319,8 @@ pub(super) fn about_context(
     context! {
         page => overview.content.as_ref().map(|c| content_context(state, headers, c)),
         pdf => overview.pdf.as_ref().map(pdf_context),
+        // Sent back by the PDF forms (see `ShownForm`).
+        changed_at => overview.content_changed_at.as_deref().unwrap_or_default(),
         pdf_max => PDF_MAX,
         button_key => if has_pdf { "about.button_pdf" } else { "about.button_print" },
         prints_own_css => html && !has_pdf,
@@ -329,6 +361,7 @@ fn content_context(state: &AppState, headers: &HeaderMap, content: &Content) -> 
 
 fn pdf_context(pdf: &Pdf) -> Value {
     context! {
+        sha256 => &pdf.sha256,
         name => &pdf.name,
         size => size_label(u64::try_from(pdf.size).unwrap_or(0)),
         uploaded_at => &pdf.uploaded_at,
@@ -369,6 +402,7 @@ mod tests {
             "pdf",
             "pdf_removed",
             "pdf_confirmed",
+            "pdf_changed",
         ] {
             let messages = Messages::from_query(Some(value));
             let key = messages.saved.or(messages.pdf_saved).unwrap();

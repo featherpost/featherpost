@@ -281,9 +281,10 @@ async fn button_follows_the_pdf() {
             "{body}"
         );
 
-        about::remove_pdf(&app.state.about_parts(), &admin(&app).await)
-            .await
-            .unwrap();
+        let admin = admin(&app).await;
+        let parts = app.state.about_parts();
+        let shown = about::overview(&parts, &admin).await.unwrap().pdf_shown();
+        about::remove_pdf(&parts, &admin, &shown).await.unwrap();
         let (_, body) = page(&app, HOST, "/about").await;
         assert!(body.contains("In &#x2f; Lưu PDF"), "{body}");
     }

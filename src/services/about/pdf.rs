@@ -46,6 +46,17 @@ pub struct Pdf {
     pub missing: bool,
 }
 
+/// What the admin's tab showed when it sent a PDF form. A form acts only
+/// on the state it showed; one from an older tab, or without these fields,
+/// is refused with `Conflict("pdf_changed")`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PdfShown {
+    /// The PDF's hash; empty for none.
+    pub sha256: String,
+    /// The content's stored change stamp; empty for none.
+    pub content_changed_at: String,
+}
+
 /// Where the PDF with this hash is stored.
 pub fn pdf_path(pages_dir: &Path, sha256: &str) -> PathBuf {
     cv_dir(pages_dir).join(format!("{sha256}.pdf"))
@@ -300,16 +311,24 @@ async fn store(
     Ok(())
 }
 
-/// Remove the PDF (row and file). Nothing to remove is not an error.
-pub async fn remove_pdf(parts: &AboutParts<'_>, actor: &User) -> Result<(), ServiceError> {
+/// Remove the PDF (row and file), if it is the one `shown`. Nothing to
+/// remove is not an error.
+pub async fn remove_pdf(
+    parts: &AboutParts<'_>,
+    actor: &User,
+    shown: &PdfShown,
+) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let (owned, actor) = (parts.owned(), actor.clone());
+    let (owned, actor, shown) = (parts.owned(), actor.clone(), shown.sha256.clone());
     detached(async move {
         let _change = CHANGE.lock().await;
         let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
         let Some(old) = repo::about::get(&mut *tx).await?.pdf_sha256 else {
             return Ok(());
         };
+        if old != shown {
+            return Err(ServiceError::Conflict("pdf_changed"));
+        }
         repo::about::clear_pdf(&mut *tx).await?;
         repo::audit::insert(
             &mut *tx,
@@ -327,14 +346,25 @@ pub async fn remove_pdf(parts: &AboutParts<'_>, actor: &User) -> Result<(), Serv
     .await
 }
 
-/// Say the PDF still matches the page ("the PDF is still right").
-pub async fn confirm_pdf(parts: &AboutParts<'_>, actor: &User) -> Result<(), ServiceError> {
+/// Say the PDF still matches the page ("the PDF is still right"), if the
+/// PDF and the page are as `shown`.
+pub async fn confirm_pdf(
+    parts: &AboutParts<'_>,
+    actor: &User,
+    shown: &PdfShown,
+) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let (owned, actor) = (parts.owned(), actor.clone());
+    let (owned, actor, shown) = (parts.owned(), actor.clone(), shown.clone());
     detached(async move {
         let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
-        if !repo::about::confirm_pdf(&mut *tx).await? {
-            return Err(ServiceError::NotFound);
+        let row = repo::about::get(&mut *tx).await?;
+        let now = PdfShown {
+            sha256: row.pdf_sha256.unwrap_or_default(),
+            content_changed_at: row.content_changed_at.unwrap_or_default(),
+        };
+        // No PDF any more is a change too.
+        if now != shown || now.sha256.is_empty() || !repo::about::confirm_pdf(&mut *tx).await? {
+            return Err(ServiceError::Conflict("pdf_changed"));
         }
         repo::audit::insert(
             &mut *tx,

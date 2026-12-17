@@ -350,7 +350,8 @@ async fn pdf_upload_replace_remove_confirm() {
     assert!(html.contains("The page changed on <time "), "{html}");
     assert!(html.contains("2026-12-12"));
     assert!(html.contains("The PDF is still right"));
-    let reply = submit(&app, &cookie, "pdf/confirm").await;
+    let confirm = hidden_fields(&html, "pdf/confirm");
+    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
     let to = "/admin/blog/about?saved=pdf_confirmed#cv-pdf";
     assert_eq!(location(&reply), to);
     assert!(!card().await.contains("/pdf/confirm"));
@@ -363,14 +364,18 @@ async fn pdf_upload_replace_remove_confirm() {
     assert!(html.contains("The file is missing on the server"), "{html}");
     assert!(html.contains("new.pdf") && html.contains("Print &#x2f; Save as PDF"));
 
-    let reply = submit(&app, &cookie, "pdf/remove").await;
+    let remove = hidden_fields(&html, "pdf/remove");
+    let reply = send_form(&app, &cookie, "pdf/remove", &remove).await;
     let to = "/admin/blog/about?saved=pdf_removed#cv-pdf";
     assert_eq!(location(&reply), to);
     assert!(stored(&app).await.is_none());
     assert!(card().await.contains("Choose PDF"));
-    // Nothing left to confirm (another tab): back to the section.
-    let reply = submit(&app, &cookie, "pdf/confirm").await;
-    assert_eq!(location(&reply), "/admin/blog/about#cv-pdf");
+    // Nothing left to confirm (another tab): the card says so.
+    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
+    assert_eq!(
+        location(&reply),
+        "/admin/blog/about?saved=pdf_changed#cv-pdf"
+    );
 }
 
 #[tokio::test]
@@ -688,4 +693,116 @@ async fn section_texts_hold_for_every_theme_and_state() {
     submit(&app, &cookie, "unpublish").await;
     let body = page(&app, &cookie, ABOUT).await;
     assert!(section(&body, "cv-pdf").contains("the page has the print button"));
+}
+
+/// The hidden fields of the section's form posting to `action`, as a form
+/// body after the CSRF field.
+fn hidden_fields(body: &str, action: &str) -> String {
+    let start = body
+        .find(&format!(r#"action="{ABOUT}/{action}""#))
+        .unwrap_or_else(|| panic!("no form for {action}: {body}"));
+    let form = &body[start..start + body[start..].find("</form>").unwrap()];
+    let mut fields = vec![format!("_csrf={CSRF}")];
+    for input in form.split("<input ").skip(1) {
+        let attr = |name: &str| {
+            let (_, rest) = input.split_once(&format!(r#"{name}=""#))?;
+            Some(rest.split_once('"')?.0.to_string())
+        };
+        if let (Some(name), Some(value)) = (attr("name"), attr("value"))
+            && name != "_csrf"
+        {
+            fields.push(format!("{name}={value}"));
+        }
+    }
+    fields.join("&")
+}
+
+async fn send_form(app: &TestApp, cookie: &str, action: &str, body: &str) -> Reply {
+    let path = format!("{ABOUT}/{action}");
+    post_form_from(app, HOST, &path, cookie, body, &[], None).await
+}
+
+/// "Remove" and "The PDF is still right" act only on what their tab
+/// showed: after a change in another tab, or from a form without the
+/// fields, nothing changes and the card says why.
+#[tokio::test]
+async fn pdf_forms_from_an_old_tab_change_nothing() {
+    let app = app_with(&[]).await;
+    about_post(&app, "text", false).await;
+    let cookie = signed_in(&app).await;
+    let changed = "/admin/blog/about?saved=pdf_changed#cv-pdf";
+    upload_pdf(&app, &cookie, "a.pdf", PDF).await;
+    make_stale(&app).await;
+    let old_tab = page(&app, &cookie, ABOUT).await;
+    let old_remove = hidden_fields(&old_tab, "pdf/remove");
+    let old_confirm = hidden_fields(&old_tab, "pdf/confirm");
+    assert!(old_remove.contains("&pdf="), "{old_remove}");
+    assert!(
+        old_confirm.contains("&changed_at=2026-12-12T08:00:00.000Z"),
+        "{old_confirm}"
+    );
+
+    // Another tab replaces the PDF.
+    upload_pdf(&app, &cookie, "b.pdf", b"%PDF-1.7 b").await;
+    make_stale(&app).await;
+    for (action, body) in [("pdf/remove", &old_remove), ("pdf/confirm", &old_confirm)] {
+        assert_eq!(
+            location(&send_form(&app, &cookie, action, body).await),
+            changed
+        );
+    }
+    // Another tab changes the page.
+    let tab = page(&app, &cookie, ABOUT).await;
+    let confirm = hidden_fields(&tab, "pdf/confirm");
+    sqlx::query("UPDATE about_page SET content_changed_at = '2026-12-13T08:00:00.000Z'")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
+    assert_eq!(location(&reply), changed);
+    // A form from before the fields existed.
+    for action in ["pdf/remove", "pdf/confirm"] {
+        assert_eq!(location(&submit(&app, &cookie, action).await), changed);
+    }
+    let pdf = stored(&app).await.unwrap();
+    assert_eq!((pdf.name.as_str(), pdf.stale), ("b.pdf", true));
+
+    for (lang, notice) in [
+        ("en", "The PDF or the page changed in another tab"),
+        ("vi", "PDF hoặc trang đã thay đổi ở một tab khác"),
+    ] {
+        let headers: &[(&str, &[u8])] = &[
+            ("cookie", cookie.as_bytes()),
+            ("accept-language", lang.as_bytes()),
+        ];
+        let (_, _, body) = get_with(&app, HOST, changed, headers).await;
+        assert!(section(&body, "cv-pdf").contains(notice), "{lang}: {body}");
+    }
+
+    // The forms of the page as it is now work.
+    let tab = page(&app, &cookie, ABOUT).await;
+    let reply = send_form(
+        &app,
+        &cookie,
+        "pdf/confirm",
+        &hidden_fields(&tab, "pdf/confirm"),
+    )
+    .await;
+    assert_eq!(
+        location(&reply),
+        "/admin/blog/about?saved=pdf_confirmed#cv-pdf"
+    );
+    let tab = page(&app, &cookie, ABOUT).await;
+    let reply = send_form(
+        &app,
+        &cookie,
+        "pdf/remove",
+        &hidden_fields(&tab, "pdf/remove"),
+    )
+    .await;
+    assert_eq!(
+        location(&reply),
+        "/admin/blog/about?saved=pdf_removed#cv-pdf"
+    );
+    assert!(stored(&app).await.is_none());
 }

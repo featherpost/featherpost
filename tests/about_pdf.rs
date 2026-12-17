@@ -64,6 +64,14 @@ async fn stored(app: &TestApp, actor: &User) -> Option<about::Pdf> {
         .pdf
 }
 
+/// What the admin's tab shows now, as the PDF forms send it back.
+async fn shown(app: &TestApp, actor: &User) -> about::PdfShown {
+    about::overview(&app.state.about_parts(), actor)
+        .await
+        .unwrap()
+        .pdf_shown()
+}
+
 async fn stale(app: &TestApp, actor: &User) -> bool {
     stored(app, actor).await.unwrap().stale
 }
@@ -181,13 +189,13 @@ async fn removing_deletes_row_and_file() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     put(&app, &admin, "a.pdf", &pdf("x")).await.unwrap();
-    about::remove_pdf(&app.state.about_parts(), &admin)
+    about::remove_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
     assert!(stored(&app, &admin).await.is_none());
     assert!(files(&app).is_empty());
     // Nothing to remove is not an error.
-    about::remove_pdf(&app.state.about_parts(), &admin)
+    about::remove_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
 }
@@ -242,7 +250,7 @@ async fn stale_follows_the_content() {
     assert!(stale(&app, &admin).await);
 
     rewind(&app).await;
-    about::confirm_pdf(&app.state.about_parts(), &admin)
+    about::confirm_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
     assert!(!stale(&app, &admin).await);
@@ -292,7 +300,7 @@ async fn stale_after_an_html_version_and_a_rollback() {
     assert!(stale(&app, &admin).await);
 
     rewind(&app).await;
-    about::confirm_pdf(&app.state.about_parts(), &admin)
+    about::confirm_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
     assert!(!stale(&app, &admin).await);
@@ -330,11 +338,11 @@ async fn editor_is_not_found() {
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::remove_pdf(&parts, &editor).await,
+        about::remove_pdf(&parts, &editor, &about::PdfShown::default()).await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::confirm_pdf(&parts, &editor).await,
+        about::confirm_pdf(&parts, &editor, &about::PdfShown::default()).await,
         Err(ServiceError::NotFound)
     ));
     // Nothing changed.
@@ -512,8 +520,12 @@ async fn audit_rows() {
     let admin = admin(&app).await;
     let parts = app.state.about_parts();
     put(&app, &admin, "a.pdf", &pdf("au")).await.unwrap();
-    about::confirm_pdf(&parts, &admin).await.unwrap();
-    about::remove_pdf(&parts, &admin).await.unwrap();
+    about::confirm_pdf(&parts, &admin, &shown(&app, &admin).await)
+        .await
+        .unwrap();
+    about::remove_pdf(&parts, &admin, &shown(&app, &admin).await)
+        .await
+        .unwrap();
     let actions: Vec<String> =
         sqlx::query_scalar("SELECT action FROM audit_log WHERE action LIKE 'about.%' ORDER BY id")
             .fetch_all(&app.db.read)

@@ -51,9 +51,9 @@ async fn a_pdf_change_is_a_change_for_the_backup() {
     assert!(scheduled(12).await, "a PDF was added");
     assert!(!scheduled(18).await, "nothing changed");
 
-    about::confirm_pdf(&app.state.about_parts(), &admin)
-        .await
-        .unwrap();
+    let parts = app.state.about_parts();
+    let shown = about::overview(&parts, &admin).await.unwrap().pdf_shown();
+    about::confirm_pdf(&parts, &admin, &shown).await.unwrap();
     assert!(scheduled(24).await, "the PDF was confirmed");
 }
 

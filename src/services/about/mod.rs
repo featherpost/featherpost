@@ -16,7 +16,7 @@ use crate::services::ClearPages;
 pub use blank::start_blank;
 pub use overview::{Content, Overview, is_published, overview};
 pub use pdf::{
-    PDF_MAX, Pdf, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf, stored_pdf,
+    PDF_MAX, Pdf, PdfShown, confirm_pdf, pdf_path, published_pdf, remove_pdf, set_pdf, stored_pdf,
 };
 
 /// The parts of the application state the About page services work on

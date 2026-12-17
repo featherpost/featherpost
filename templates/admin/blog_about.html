@@ -80,6 +80,7 @@
 {%- if pdf %}
 <form method="post" action="/admin/blog/about/pdf/remove">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
 <button class="button" type="submit" aria-label="{{ t('about.pdf_remove_label') }}">{{ t("about.pdf_remove") }}</button>
 </form>
 {%- endif %}
@@ -97,6 +98,8 @@
 <div class="tool-warning tone-warn about-stale" role="note">{{ icon("warning", 18) }}<p>{{ t("about.stale_before") }} <time datetime="{{ page.changed_at if page else pdf.uploaded_at }}" data-format="date">{{ page.changed_date if page else pdf.uploaded_date }}</time>{{ t("about.stale_after") }}</p>
 <form method="post" action="/admin/blog/about/pdf/confirm">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
+<input type="hidden" name="changed_at" value="{{ changed_at }}">
 <button class="button" type="submit">{{ t("about.pdf_confirm") }}</button>
 </form>
 </div>
