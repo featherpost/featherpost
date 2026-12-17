@@ -75,8 +75,9 @@ level in red, `/healthz` answers `503` with `"reason":"disk"`, backups fail.
    compact the database (`VACUUM`, which needs free space about the size of
    the database, so run it last).
 4. **Never** delete `featherpost.db`, `featherpost.db-wal`,
-   `featherpost.db-shm`, `media/`, `pages/`, `themes/` or `secrets/` by hand.
-   `tmp/` holds only work in progress: stop the blog before clearing it.
+   `featherpost.db-shm`, `media/`, `pages/` (HTML posts, and the About
+   page's PDF in `pages/cv/`), `themes/` or `secrets/` by hand. `tmp/` holds
+   only work in progress: stop the blog before clearing it.
 5. If the disk is still too small, grow it (or move `DATA_PATH` to a larger
    one: stop the blog, copy the whole folder keeping owners, point
    `DATA_PATH` at it, start).

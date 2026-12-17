@@ -57,6 +57,12 @@ Quản trị viên mời người khác ở mục **Thành viên** trong admin: 
 
 Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá. Ai cũng có thể liên kết một tài khoản Google trong Cài đặt › Tài khoản để đăng nhập bằng nó từ trang đăng nhập; đăng nhập Google không bao giờ tự tạo tài khoản, và quản trị viên có thể gỡ liên kết Google của người khác (người đó vẫn còn mật khẩu).
 
+### Trang Giới thiệu và CV
+
+Ở **Blog › Giới thiệu**, quản trị viên tạo một trang về tác giả blog tại `/about`. Tải lên một file Markdown, một trang HTML, một thư mục hoặc file `.zip`, hoặc viết trực tiếp trong trình soạn bài; lần tải lên sau thay nội dung cũ, và trang HTML giữ nguyên thiết kế riêng. Trang mới tạo là bản nháp. Khi đã đăng, trang có trên menu của blog, và không bao giờ nằm trong danh sách bài, tìm kiếm, tag hay RSS.
+
+Trang có một nút. Thêm CV dạng PDF (tối đa 10 MB) thì nút tải file đó về; không có PDF thì nút mở bản in để người đọc in hoặc lưu thành PDF. Khi nội dung trang đổi sau lúc tải PDF lên, admin nhắc bạn kiểm tra lại PDF. Theme tải lên cũng hiện trang và nút này, nhưng chỉ có mục trên menu khi theme dùng `nav.about` ([themes](docs/themes.md#5-context-variables)).
+
 ## Triển khai lên server
 
 Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:

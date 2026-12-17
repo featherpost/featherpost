@@ -164,6 +164,9 @@ Everything a template may use is in [themes.md](themes.md):
 - `t()`, `asset_url()` and the filters: [§4](themes.md#4-functions-and-filters);
 - the variables of each template: [§5](themes.md#5-context-variables).
   An undefined variable is an error, not an empty string;
+- the About page: a theme made before it shows the page and its button
+  through `post.html`. Add the menu item with `{% if nav.about %}`, and an
+  `about.html` to place the button yourself (the starter theme has both);
 - escaping: [§6](themes.md#6-escaping). Only `post.body_html` may be marked
   `|safe`;
 - assets and the allowed file types: [§7](themes.md#7-assets);

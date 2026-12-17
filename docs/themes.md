@@ -220,7 +220,8 @@ About page has no use for them.
 A theme without `about.html` still works: the page is rendered with `post.html` (no tags and no
 neighbours) and the server puts the button at the start of `post.body_html`, as
 `<p class="fp-about-action"><a href="…">…</a></p>`, labelled in the site language. The class name
-`fp-about-action` is part of contract v1, so such a theme can style it.
+`fp-about-action` is part of contract v1, so such a theme can style it. The menu item is the
+theme's own: it is missing until `base.html` uses `nav.about`.
 
 Timestamps (`published_at`) are UTC strings: pass them through `date` or
 `iso`, never print them raw.
@@ -351,8 +352,8 @@ A theme is a `.zip` of the layout in §1.
   Vietnamese (options at their defaults and varied, §2); the samples include
   a text post, an embedded HTML post (`kind` `html`, `post.html` set) and an
   HTML item in the lists, and, when the theme has `about.html`, the About
-  page as text with a PDF and as HTML without one. A theme that fails
-  is not installed; nothing is left on disk.
+  page as text with a PDF, as HTML without one and as a preview. A theme
+  that fails is not installed; nothing is left on disk.
 - **The same checks outside the admin:** the upload, `fpost theme
   check` and `fpost-theme check` all run one function, `check_zip` of the
   `fp-theme` library (`crates/fp-theme`). The two commands check a folder by
