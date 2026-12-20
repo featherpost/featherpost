@@ -15,6 +15,13 @@ use sha2::{Digest, Sha256};
 /// Upper bound of [`PageCache::bytes`].
 pub const PAGE_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
+/// Marks a page whose opening counts as a view (`web::public::views`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    /// The post shown, if the page is one post.
+    pub post_id: Option<i64>,
+}
+
 /// One rendered page, ready to send.
 #[derive(Debug)]
 pub struct CachedPage {
@@ -26,6 +33,8 @@ pub struct CachedPage {
     /// The page's own `Content-Security-Policy` when it is not the public
     /// one (a page framing an HTML post), sent again on every hit.
     pub csp: Option<String>,
+    /// Set when opening the page counts as a view.
+    pub view: Option<View>,
 }
 
 /// The strong `ETag` of a response body: the first 16 hex characters of its
@@ -143,6 +152,7 @@ mod tests {
 
     fn page(body: &str) -> CachedPage {
         CachedPage {
+            view: None,
             status: 200,
             content_type: "text/html; charset=utf-8",
             body: Bytes::from(body.to_string()),

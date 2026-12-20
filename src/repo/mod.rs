@@ -34,3 +34,4 @@ pub mod tags;
 pub mod themes;
 pub mod user_identities;
 pub mod users;
+pub mod views;

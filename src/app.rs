@@ -31,6 +31,7 @@ use crate::services::remote::drive_connect::DriveEndpoints;
 use crate::services::senders::{RealSenders, Senders};
 use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
 use crate::services::themes::{self, ThemeParts};
+use crate::services::views::Views;
 use crate::web;
 use fp_theme::Theme;
 
@@ -61,6 +62,8 @@ pub struct AppState {
     pub preview_key: Arc<[u8; 32]>,
     /// Rendered public pages; cleared after every write.
     pub pages: Arc<PageCache>,
+    /// Page views not written yet; `jobs::views` writes them.
+    pub views: Arc<Views>,
     /// Wakes the media job (`jobs::media_variants`): notify it after a
     /// commit that stored media.
     pub media_jobs: Arc<tokio::sync::Notify>,
@@ -116,6 +119,7 @@ impl AppState {
             setup_token: Arc::new(Mutex::new(None)),
             preview_key: Arc::new(preview_key),
             pages: Arc::new(PageCache::new(PAGE_CACHE_BYTES)),
+            views: Arc::new(Views::default()),
             media_jobs: Arc::new(tokio::sync::Notify::new()),
             storage_snapshot: Arc::new(RwLock::new(None)),
             disk_probe: Arc::new(RwLock::new(None)),

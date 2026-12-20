@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 
 use crate::config::Config;
 use crate::error::AppError;
-use crate::page_cache::CachedPage;
 pub use crate::page_cache::etag;
+use crate::page_cache::{CachedPage, View};
 use crate::web::frame;
 use crate::web::pages::PRINT_JS;
 
@@ -71,6 +71,7 @@ fn build_document(
         content_type,
         etag: tag,
         csp,
+        view: None,
     });
     res
 }
@@ -82,20 +83,38 @@ pub struct Document {
     pub etag: String,
     /// The page's own policy; `None` is [`PUBLIC_CSP`].
     pub csp: Option<String>,
+    /// Set by [`counted`].
+    pub view: Option<View>,
+}
+
+/// Mark a page built by [`page`] or [`page_with_csp`] as one whose opening
+/// counts as a view (of the post `post_id`, when it shows one). The mark is
+/// kept with the page in the page cache; `views::count` reads it.
+pub(super) fn counted(mut res: Response, post_id: Option<i64>) -> Response {
+    let view = View { post_id };
+    if let Some(document) = res.extensions_mut().get_mut::<Document>() {
+        document.view = Some(view);
+    }
+    res.extensions_mut().insert(view);
+    res
 }
 
 /// A page from the page cache, with the same headers as [`document`]
 /// (its own policy included).
 pub fn cached(request: &HeaderMap, page: &CachedPage) -> Response {
     let status = StatusCode::from_u16(page.status).unwrap_or(StatusCode::OK);
-    revalidated(
+    let mut res = revalidated(
         request,
         status,
         page.content_type,
         page.body.clone(),
         &page.etag,
         page.csp.as_deref(),
-    )
+    );
+    if let Some(view) = page.view {
+        res.extensions_mut().insert(view);
+    }
+    res
 }
 
 /// The policy of a public page showing an HTML post: [`PUBLIC_CSP`] with

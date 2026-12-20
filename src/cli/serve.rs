@@ -10,6 +10,10 @@ use featherpost::db;
 /// How long, in all, shutdown waits for the background jobs.
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The least time the last page views get to be written, even when the jobs
+/// used up [`SHUTDOWN_WAIT`].
+const LAST_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
@@ -54,6 +58,9 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         state.media_jobs.clone(),
         stop_rx.clone(),
     );
+    let views = state.views.clone();
+    let view_writer =
+        featherpost::jobs::views::spawn(database.clone(), views.clone(), stop_rx.clone());
     let storage = featherpost::jobs::storage::spawn(state.clone(), stop_rx.clone());
     // It starts on the deliveries left pending (a restart).
     let notify = featherpost::jobs::notify::spawn(state.clone(), stop_rx.clone());
@@ -146,6 +153,7 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         ("update check", update_check),
         ("cleanup runner", cleanup),
         ("media job", media_jobs),
+        ("page views", view_writer),
         ("backup job", backup_job),
     ];
     let jobs = jobs
@@ -160,6 +168,15 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
                 "a job did not stop in time"
             );
         }
+    }
+    // The views of the last requests, counted after the job stopped.
+    let last = featherpost::services::views::flush(&database, &views, jiff::Timestamp::now());
+    match tokio::time::timeout_at(deadline.max(tokio::time::Instant::now() + LAST_WRITE), last)
+        .await
+    {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => tracing::warn!(%err, "the last page views could not be written"),
+        Err(_) => tracing::warn!("the last page views were not written in time"),
     }
     served?;
 

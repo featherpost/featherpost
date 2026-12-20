@@ -15,6 +15,7 @@ mod search;
 mod tags;
 pub(crate) mod theme_preview;
 mod theme_render;
+mod views;
 
 pub(crate) use posts::{Framed, render_preview};
 pub(crate) use request::base_url;
@@ -41,7 +42,9 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(tags::routes())
         .merge(about::routes())
         .merge(feeds::routes())
-        .route_layer(from_fn_with_state(state.clone(), cache::page_cache));
+        .route_layer(from_fn_with_state(state.clone(), cache::page_cache))
+        // Outside the page cache, so pages served from it count too.
+        .route_layer(from_fn_with_state(state.clone(), views::count));
     Router::new()
         .merge(cached)
         .merge(search::routes())

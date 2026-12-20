@@ -53,6 +53,7 @@ pub(super) async fn page_cache(
         return headers::internal_error();
     };
     let page = CachedPage {
+        view: document.view,
         status: StatusCode::OK.as_u16(),
         content_type: document.content_type,
         body,

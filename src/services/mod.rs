@@ -43,6 +43,7 @@ pub mod updates;
 pub mod user_identities;
 pub mod users;
 pub mod variants;
+pub mod views;
 
 /// Error returned by every service; handlers map it to a response.
 #[derive(Debug, thiserror::Error)]

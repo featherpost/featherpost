@@ -67,14 +67,16 @@ async fn render(state: &AppState, req_headers: &HeaderMap) -> Result<Response, A
         .await?
         .ok_or(AppError::NotFound)?;
     let pdf = services::about::stored_pdf(&state.about_parts()).await?;
+    let post_id = post.id;
     let (html, framed) = render_page(state, req_headers, Page::live(post, pdf)).await?;
-    Ok(match framed {
+    let res = match framed {
         Framed::Nothing => headers::page(req_headers, html),
         Framed::WithListener | Framed::Bare => {
             let csp = headers::html_post_csp(&state.cfg, true);
             headers::page_with_csp(req_headers, html, csp)
         }
-    })
+    };
+    Ok(headers::counted(res, Some(post_id)))
 }
 
 /// A preview of the About page `post`, published or not, with its button
