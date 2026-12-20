@@ -10,8 +10,7 @@ use featherpost::db;
 /// How long, in all, shutdown waits for the background jobs.
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// The least time the last page views get to be written, even when the jobs
-/// used up [`SHUTDOWN_WAIT`].
+/// The part of [`SHUTDOWN_WAIT`] kept for writing the last page views.
 const LAST_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
@@ -59,8 +58,12 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         stop_rx.clone(),
     );
     let views = state.views.clone();
-    let view_writer =
-        featherpost::jobs::views::spawn(database.clone(), views.clone(), stop_rx.clone());
+    let view_writer = featherpost::jobs::views::spawn(
+        database.clone(),
+        views.clone(),
+        featherpost::jobs::views::PERIOD,
+        stop_rx.clone(),
+    );
     let storage = featherpost::jobs::storage::spawn(state.clone(), stop_rx.clone());
     // It starts on the deliveries left pending (a restart).
     let notify = featherpost::jobs::notify::spawn(state.clone(), stop_rx.clone());
@@ -161,23 +164,19 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .chain(heartbeat.map(|h| ("heartbeat", h)))
         .chain(metrics.map(|m| ("metrics listener", m)));
     for (name, job) in jobs {
-        if tokio::time::timeout_at(deadline, job).await.is_err() {
+        if tokio::time::timeout_at(deadline - LAST_WRITE, job)
+            .await
+            .is_err()
+        {
             tracing::warn!(
                 job = name,
-                wait_s = SHUTDOWN_WAIT.as_secs(),
+                wait_s = (SHUTDOWN_WAIT - LAST_WRITE).as_secs(),
                 "a job did not stop in time"
             );
         }
     }
     // The views of the last requests, counted after the job stopped.
-    let last = featherpost::services::views::flush(&database, &views, jiff::Timestamp::now());
-    match tokio::time::timeout_at(deadline.max(tokio::time::Instant::now() + LAST_WRITE), last)
-        .await
-    {
-        Ok(Ok(_)) => {}
-        Ok(Err(err)) => tracing::warn!(%err, "the last page views could not be written"),
-        Err(_) => tracing::warn!("the last page views were not written in time"),
-    }
+    featherpost::jobs::views::write_last(&database, &views, deadline).await;
     served?;
 
     // A backup that outlasted the wait above still holds a connection:

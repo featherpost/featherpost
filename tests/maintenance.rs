@@ -99,8 +99,8 @@ async fn maintenance_step_failure_does_not_stop_the_run() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
     let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
-    // The session, notification, account-link, backup-run and audit
-    // purges, checkpoint and optimize need the write pool; the integrity
+    // The session, notification, account-link, backup-run, audit and
+    // referrer purges, checkpoint and optimize need the write pool; the integrity
     // check reads, so it still ran.
     assert_eq!(report.failures, 8, "{report:?}");
     assert!(report.integrity_ok.is_some());

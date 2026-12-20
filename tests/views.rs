@@ -197,3 +197,63 @@ async fn split_mode_leaves_out_links_from_the_admin() {
     assert_eq!(counted(&app).await, 2);
     assert_eq!(referrers(&app).await, [("news.example.org".to_string(), 1)]);
 }
+
+#[tokio::test]
+async fn html_posts_count_in_both_display_modes() {
+    let app = app_with(&[]).await;
+    signed_in(&app).await;
+    let id = repo::posts::insert_html(&app.db.write, 1).await.unwrap();
+    let version = repo::html_posts::insert(
+        &app.db.write,
+        &repo::html_posts::NewVersion {
+            post_id: id,
+            version: 1,
+            entry_file: "index.html",
+            file_count: 1,
+            size_bytes: 10,
+            sha256: "a",
+            skipped: "[]",
+            word_count: 1,
+            excerpt: "",
+            created_by: None,
+        },
+    )
+    .await
+    .unwrap();
+    repo::posts::set_current_html_version(&app.db.write, id, version)
+        .await
+        .unwrap();
+    for mode in ["embedded", "fullscreen"] {
+        sqlx::query(
+            "UPDATE posts SET title = 'H', slug = 'h', status = 'published', \
+             published_at = '2026-12-01T00:00:00.000Z', display_mode = ? WHERE id = ?",
+        )
+        .bind(mode)
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+        app.state.pages.clear();
+        let (status, _, body) = open(&app, HOST, "/posts/h", &[]).await;
+        assert_eq!(status, StatusCode::OK, "{mode}");
+        assert!(body.contains("<iframe"), "{mode}: {body}");
+        assert_eq!(counted(&app).await, 1, "{mode}");
+    }
+    assert_eq!(post_views(&app).await, HashMap::from([(id, 2)]));
+}
+
+#[tokio::test]
+async fn split_mode_with_only_www_between_blog_and_admin() {
+    let app = app_with(&[
+        ("DEPLOY_MODE", "split"),
+        ("PUBLIC_HOST", "www.example.com"),
+        ("ADMIN_HOST", "example.com"),
+        ("PAGES_HOST", "pages.example.com"),
+    ])
+    .await;
+    let blog = "www.example.com";
+    open(&app, blog, "/", &[("referer", b"https://www.example.com/")]).await;
+    assert_eq!(counted(&app).await, 1);
+    open(&app, blog, "/", &[("referer", b"https://example.com/")]).await;
+    assert_eq!(counted(&app).await, 0);
+}

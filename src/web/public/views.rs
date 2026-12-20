@@ -15,7 +15,7 @@ use crate::web::cookies;
 
 /// Parts of a User-Agent (lower case) that name a program, among those that
 /// call themselves a browser.
-const BOTS: [&str; 9] = [
+const BOTS: [&str; 13] = [
     "bot",
     "crawl",
     "spider",
@@ -25,10 +25,18 @@ const BOTS: [&str; 9] = [
     "lighthouse",
     "web preview",
     "pingdom",
+    "bingpreview",
+    "google-inspectiontool",
+    "googleother",
+    // Fetches for a chat assistant: Claude-User/1.0, ChatGPT-User/1.0.
+    "-user/",
 ];
 
 /// Longest referrer host kept.
 const MAX_HOST: usize = 100;
+
+/// Endings of names used inside a home or company network.
+const PRIVATE_NAMES: [&str; 5] = [".local", ".lan", ".internal", ".home", ".home.arpa"];
 
 /// Count the request when its answer is marked as a view
 /// ([`super::headers::counted`]) and a reader opened it. Wraps the page
@@ -64,7 +72,8 @@ fn opened_by_reader(cfg: &Config, headers: &HeaderMap) -> bool {
     let signed_in = cookies::read(headers, cookies::names(cfg.mode).session).is_some();
     let from_admin = cfg.public_host != cfg.admin_host
         && cfg.admin_host.is_some()
-        && referrer_host(headers) == cfg.admin_host.as_deref().map(bare_host);
+        // Compared whole: the blog may be the admin's name plus `www.`.
+        && referrer(headers) == cfg.admin_host.as_deref().map(full_host);
     !(prefetch || framed || signed_in || from_admin)
         && !is_bot(text(header::USER_AGENT.as_str()).unwrap_or_default())
 }
@@ -81,15 +90,27 @@ fn is_bot(user_agent: &str) -> bool {
     BOTS.iter().any(|bot| name.contains(bot))
 }
 
-/// The host of an `http(s)` `Referer`, as [`bare_host`] writes it; `None`
-/// for anything that does not look like a public host name.
-fn referrer_host(headers: &HeaderMap) -> Option<String> {
+/// The host of an `http(s)` `Referer`, as [`full_host`] writes it.
+fn referrer(headers: &HeaderMap) -> Option<String> {
     let uri: Uri = headers.get(header::REFERER)?.to_str().ok()?.parse().ok()?;
     if !matches!(uri.scheme_str(), Some("http" | "https")) {
         return None;
     }
-    let host = bare_host(uri.host()?);
-    let valid = host.len() <= MAX_HOST
+    Some(full_host(uri.host()?))
+}
+
+/// The referrer as it may be stored, without `www.`; `None` for anything
+/// that does not look like a public host name. An IP address is refused: it
+/// can be the reader's own.
+fn referrer_host(headers: &HeaderMap) -> Option<String> {
+    let host = bare_host(&referrer(headers)?);
+    let address = host
+        .rsplit('.')
+        .next()
+        .is_some_and(|end| end.bytes().all(|b| b.is_ascii_digit()));
+    let valid = !address
+        && !PRIVATE_NAMES.iter().any(|end| host.ends_with(end))
+        && host.len() <= MAX_HOST
         && host.contains('.')
         && host
             .bytes()
@@ -97,11 +118,16 @@ fn referrer_host(headers: &HeaderMap) -> Option<String> {
     valid.then_some(host)
 }
 
-/// Lower case, without a port and a leading `www.`.
-fn bare_host(host: &str) -> String {
+/// Lower case, without a port.
+fn full_host(host: &str) -> String {
     let host = host.trim().to_ascii_lowercase();
-    let host = host.split(':').next().unwrap_or_default();
-    host.strip_prefix("www.").unwrap_or(host).to_string()
+    host.split(':').next().unwrap_or_default().to_string()
+}
+
+/// [`full_host`] without a leading `www.`.
+fn bare_host(host: &str) -> String {
+    let host = full_host(host);
+    host.strip_prefix("www.").unwrap_or(&host).to_string()
 }
 
 /// Whether `host` is the blog itself: a reader moving between its pages.
@@ -139,6 +165,10 @@ mod tests {
             "facebookexternalhit/1.1",
             "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
             "Mozilla/5.0 (compatible; Yahoo! Slurp)",
+            "Mozilla/5.0 (Windows NT 6.1) (KHTML, like Gecko) BingPreview/1.0b",
+            "Mozilla/5.0 (compatible; Google-InspectionTool/1.0;)",
+            "Mozilla/5.0 (compatible; GoogleOther)",
+            "Mozilla/5.0 (compatible; Claude-User/1.0)",
             "Mozilla/5.0 (Linux; CUBOT) (compatible; AhrefsBot/7.0)",
             "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0 Safari/537.36",
         ] {
@@ -167,6 +197,10 @@ mod tests {
             "https://localhost/",
             "https://[::1]/",
             "https://a_b.example/",
+            "http://203.0.113.5:8123/",
+            "http://wiki.corp.local/",
+            "http://nas.home.arpa/",
+            "https://example./",
             &long,
         ] {
             assert_eq!(host(bad), None, "{bad}");

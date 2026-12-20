@@ -48,7 +48,11 @@ impl Tally {
 
 /// The counter the public pages add to.
 #[derive(Debug, Default)]
-pub struct Views(Mutex<Tally>);
+pub struct Views {
+    tally: Mutex<Tally>,
+    /// Held by [`flush`]: the write at shutdown waits for one in progress.
+    writing: tokio::sync::Mutex<()>,
+}
 
 impl Views {
     /// Count one view: of `post_id` when the page is a post, coming from
@@ -64,11 +68,13 @@ impl Views {
         }
     }
 
-    fn take(&self) -> Tally {
-        std::mem::take(&mut *self.lock())
+    fn take(&self) -> Unwritten<'_> {
+        Unwritten {
+            views: self,
+            tally: std::mem::take(&mut *self.lock()),
+        }
     }
 
-    /// Add back what could not be written.
     fn put_back(&self, unwritten: Tally) {
         let mut tally = self.lock();
         tally.site += unwritten.site;
@@ -82,7 +88,20 @@ impl Views {
 
     fn lock(&self) -> MutexGuard<'_, Tally> {
         // Plain numbers: usable even after a panic elsewhere.
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+        self.tally.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// Views taken to be written: dropped before that is done (an error, a
+/// panic, a write cut off), they go back to the counter.
+struct Unwritten<'a> {
+    views: &'a Views,
+    tally: Tally,
+}
+
+impl Drop for Unwritten<'_> {
+    fn drop(&mut self) {
+        self.views.put_back(std::mem::take(&mut self.tally));
     }
 }
 
@@ -90,17 +109,14 @@ impl Views {
 /// zone; returns how many. When that fails they stay counted, for the next
 /// try.
 pub async fn flush(db: &Db, views: &Views, now: jiff::Timestamp) -> Result<u64, ServiceError> {
-    let tally = views.take();
-    if tally.site == 0 {
+    let _turn = views.writing.lock().await;
+    let mut taken = views.take();
+    if taken.tally.site == 0 {
         return Ok(0);
     }
-    match write(db, &tally, now).await {
-        Ok(()) => Ok(tally.site.unsigned_abs()),
-        Err(err) => {
-            views.put_back(tally);
-            Err(err)
-        }
-    }
+    write(db, &taken.tally, now).await?;
+    let written = std::mem::take(&mut taken.tally);
+    Ok(written.site.unsigned_abs())
 }
 
 async fn write(db: &Db, tally: &Tally, now: jiff::Timestamp) -> Result<(), ServiceError> {
@@ -343,6 +359,23 @@ mod tests {
             [("a.example".to_string(), 2)]
         );
         assert_eq!(rows(&db, "SELECT day, views FROM post_views").await[0].1, 2);
+    }
+
+    #[tokio::test]
+    async fn a_write_cut_off_keeps_the_numbers() {
+        let (_dir, db) = test_db().await;
+        let views = Views::default();
+        let now = at("2026-12-21T10:00:00Z");
+        views.record(None, None);
+        // The only write connection is taken: the write waits, then is dropped.
+        let busy = db.write.acquire().await.unwrap();
+        let cut = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            flush(&db, &views, now),
+        );
+        assert!(cut.await.is_err());
+        drop(busy);
+        assert_eq!(flush(&db, &views, now).await.unwrap(), 1);
     }
 
     #[tokio::test]
