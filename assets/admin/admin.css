@@ -3655,6 +3655,10 @@ code.system-note { background: transparent; padding: 0; }
    phones; dialogs and the person sheet are drawn over the list. */
 .members-title { display: flex; flex-direction: column; gap: 4px; }
 .member { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* The person sheet closes from the X at its top right, as other dialogs do. */
+.person-head { display: flex; align-items: flex-start; gap: 8px; }
+.person-head .member { flex: 1; }
+.person-close { flex: none; width: 36px; padding: 0; justify-content: center; margin: -4px -8px 0 0; }
 .member-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .member-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .member-name strong { overflow-wrap: anywhere; }

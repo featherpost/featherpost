@@ -8,6 +8,7 @@
 <a class="overlay-backdrop" href="/admin/users" tabindex="-1" aria-hidden="true"></a>
 <section class="card dialog-card" role="dialog" aria-modal="true" aria-labelledby="person-title">
 <span class="sheet-handle" aria-hidden="true"></span>
+<div class="person-head">
 <div class="member">
 <span class="avatar avatar-large">{{ person.initial }}</span>
 <span class="member-text">
@@ -17,6 +18,8 @@
 <span class="member-meta member-google">{{ google_mark(14) }}<span>{{ person.google_email }}</span></span>
 {%- endif %}
 </span>
+</div>
+<a class="icon-action person-close" href="/admin/users" aria-label="{{ t('members.close') }}">{{ icon("close", 20) }}</a>
 </div>
 {%- if person.can_change and not confirm_lock and not confirm_role and not confirm_unlink %}
 <form id="person-role" method="post" action="/admin/users/{{ person.id }}/role">
@@ -91,12 +94,11 @@
 </div>
 <p class="hint">{{ t("members.sheet_note_google" if person.google_email else "members.sheet_note", name=person.display_name) }}</p>
 {%- endif %}
-<div class="dialog-actions">
-<a class="button" href="/admin/users">{{ t("members.close") }}</a>
 {%- if person.can_change and not confirm_lock and not confirm_role and not confirm_unlink %}
+<div class="dialog-actions">
 <button class="button button-primary" type="submit" form="person-role">{{ t("members.save_role") }}</button>
-{%- endif %}
 </div>
+{%- endif %}
 </section>
 </div>
 {% endblock %}
