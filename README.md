@@ -55,7 +55,7 @@ An administrator invites people from **Members** (Thành viên) in the admin: an
 | Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images and tags |
 | Author | write, publish and trash their own posts, import Markdown, upload images and delete their own |
 
-The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Every change in the admin, every sign-in and the `fpost` account commands are recorded in the audit log: administrators read it in Settings › System › Audit log, filtered by kind (failures only, sign-ins, posts, …) and by person. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
+The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Every change in the admin, every sign-in and the `fpost` account commands are recorded in the audit log: administrators read it under Audit log in the menu, filtered by kind (failures only, sign-ins, posts, …) and by person. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
 
 ### About page
 

@@ -3626,9 +3626,6 @@ code.system-note { background: transparent; padding: 0; }
 .audit-pager-links { display: flex; gap: 8px; }
 .audit-pager .button[aria-disabled] { opacity: 0.5; cursor: not-allowed; }
 .audit-note { margin: 0; font-size: 13px; }
-.settings-audit { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.settings-audit span { display: flex; flex-direction: column; gap: 2px; }
-.settings-audit .muted { font-size: 13px; }
 @media (max-width: 767px) {
   .audit-card { padding: 0; border: 0; background: none; box-shadow: none; gap: 14px; }
   .audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

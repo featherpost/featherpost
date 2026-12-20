@@ -1356,10 +1356,11 @@
 "posts.trash_note_author" = "Xóa sẽ chuyển vào Thùng rác; chỉ Biên tập viên và Quản trị viên xóa vĩnh viễn được."
 "posts.empty_trash_author" = "Thùng rác trống. Bài bị xóa sẽ nằm ở đây cho tới khi Biên tập viên hoặc Quản trị viên xóa vĩnh viễn. Không có gì bị xóa tự động."
 
-# Settings › System › Audit log (/admin/audit).
+# Audit log (/admin/audit).
+"nav.audit" = "Nhật ký thao tác"
+"more.audit_desc" = "Ai làm gì, lúc nào"
 "audit.title" = "Nhật ký thao tác"
 "audit.subtitle" = "Ai làm gì, lúc nào. Mới nhất ở trên."
-"audit.back" = "Cài đặt"
 "audit.filter_kind" = "Việc"
 "audit.filter_who" = "Người làm"
 "audit.filter_apply" = "Lọc"
@@ -1388,7 +1389,7 @@
 "audit.per_page" = "50 việc mỗi trang"
 "audit.newer" = "Mới hơn"
 "audit.older" = "Cũ hơn"
-"audit.note" = "Chỉ Quản trị viên xem được. Ghi mọi thay đổi trong admin, mọi lần đăng nhập và các lệnh fpost. Không ghi mật khẩu, mã hay email. Việc không đổi gì (xem trước, phân tích file nhập, tải theme) thì không ghi. Lần đăng nhập thất bại giữ 90 ngày, còn lại giữ 2 năm."
+"audit.note" = "Chỉ Quản trị viên xem được. Ghi mọi thay đổi trong admin, mọi lần đăng nhập và các lệnh fpost. Không ghi mật khẩu, mã hay email. Việc không đổi gì (xem trước, phân tích file nhập, tải theme) thì không ghi. Lần đăng nhập thất bại giữ 90 ngày, còn lại giữ 6 tháng."
 "audit.gone_post" = "Bài #{id} (đã xóa hẳn)"
 "audit.gone_media" = "Ảnh #{id} (đã xóa)"
 "audit.in_trash" = "{title} (thùng rác)"
@@ -1396,9 +1397,6 @@
 "audit.reset_link" = "Link đặt lại #{id}"
 "audit.cleanup_run" = "Lần chạy #{id}"
 "audit.note_link" = "nhật ký thao tác"
-"audit.settings_link" = "Nhật ký thao tác"
-"audit.settings_desc" = "Ai làm gì, lúc nào: mọi thay đổi trong admin, mọi lần đăng nhập."
-"audit.settings_open" = "Mở nhật ký"
 "audit.do.auth_login_succeeded" = "Đăng nhập"
 "audit.do.login_google" = "Đăng nhập bằng Google"
 "audit.do.login_failed" = "Đăng nhập không được"

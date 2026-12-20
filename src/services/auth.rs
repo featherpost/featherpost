@@ -128,8 +128,8 @@ pub(crate) async fn start_session(
 /// rows (one per wrong password) and only matter for recent attacks.
 pub const AUDIT_FAILED_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 90);
 
-/// How long every other audit row stays.
-pub const AUDIT_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 730);
+/// How long every other audit row stays: six months.
+pub const AUDIT_KEEP: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 183);
 
 /// Delete sign-in failures older than [`AUDIT_FAILED_KEEP`] and other
 /// audit rows older than [`AUDIT_KEEP`]; returns how many.

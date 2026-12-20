@@ -179,9 +179,14 @@ async fn pages_of_fifty_go_older_and_newer() {
 async fn only_administrators_see_the_log_and_its_links() {
     let app = app_with(&[]).await;
     let admin = signed_in(&app).await;
-    let (_, body) = page(&app, &admin, "/admin/settings/system").await;
+    let (_, body) = page(&app, &admin, "/admin/audit").await;
     assert!(
-        body.contains(r#"<a class="button" href="/admin/audit">Open the log</a>"#),
+        body.contains(r#"<a href="/admin/audit" aria-current="page" class="nav-item">"#),
+        "{body}"
+    );
+    let (_, body) = page(&app, &admin, "/admin/more").await;
+    assert!(
+        body.contains(r#"<a class="list-item" href="/admin/audit">"#),
         "{body}"
     );
     let (_, body) = page(&app, &admin, "/admin/settings").await;
@@ -195,5 +200,7 @@ async fn only_administrators_see_the_log_and_its_links() {
     assert_eq!(status, 404);
     let (_, body) = page(&app, &editor, "/admin/settings").await;
     assert!(body.contains("recorded in the audit log."), "{body}");
+    assert!(!body.contains("/admin/audit"));
+    let (_, body) = page(&app, &editor, "/admin/more").await;
     assert!(!body.contains("/admin/audit"));
 }

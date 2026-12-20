@@ -2,9 +2,8 @@
 {% from "macros.html" import icon %}
 {% block title %}{{ t("audit.title") }}{% endblock %}
 {% block content %}
-<a class="back-link backup-wide" href="/admin/settings/system">{{ icon("back", 16) }}{{ t("audit.back") }}</a>
 <div class="page-head storage-head audit-head">
-<a class="storage-back history-back" href="/admin/settings/system" aria-label="{{ t('audit.back') }}">{{ icon("back", 22) }}</a>
+<a class="storage-back history-back" href="/admin/more" aria-label="{{ t('nav.more') }}">{{ icon("back", 22) }}</a>
 <div><h1>{{ t("audit.title") }}</h1><p class="muted">{{ t("audit.subtitle") }}</p></div>
 </div>
 

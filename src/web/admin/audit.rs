@@ -133,7 +133,7 @@ async fn show(
 
     let page_view = Page {
         template: "audit.html",
-        active: "settings",
+        active: "audit",
         user: Some(&current),
         csrf: Some(&csrf.value),
         extra: context! {
