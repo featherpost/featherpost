@@ -231,6 +231,7 @@ pub(crate) async fn render_page(
         blog => can(Perm::BlogManage),
         storage => can(Perm::StorageManage),
         users => can(Perm::UserManage),
+        audit => can(Perm::AuditView),
         settings_admin => can(Perm::SettingsManage),
         html => can(Perm::HtmlPostUpload),
         purge => can(Perm::PostPurge),

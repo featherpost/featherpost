@@ -3,7 +3,7 @@
     Never mark user data safe. The third value says whether the account
     may open the item (`can`, from `render_page`). -#}
 {#- `can` comes from `render_page`; nothing is offered without it. -#}
-{%- set can = can if can is defined else {"blog": false, "storage": false, "users": false} -%}
+{%- set can = can if can is defined else {"blog": false, "storage": false, "users": false, "audit": false} -%}
 {%- set sidebar = [
   ["dashboard", "/admin", true],
   ["posts", "/admin/posts", true],
@@ -11,6 +11,7 @@
   ["blog", "/admin/blog", can.blog],
   ["storage", "/admin/storage", can.storage],
   ["users", "/admin/users", can.users],
+  ["audit", "/admin/audit", can.audit],
   ["settings", "/admin/settings", true],
 ] -%}
 {#- Unread notifications, read once per page by `render_page`. -#}

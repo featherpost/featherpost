@@ -94,6 +94,18 @@ pub enum Who {
     Cli,
 }
 
+impl Who {
+    /// The SQL condition on `a.user_id` and `a.action` (fixed text; a
+    /// user id is bound).
+    fn clause(self) -> &'static str {
+        match self {
+            Who::Anyone => "1",
+            Who::User(_) => "a.user_id = ?",
+            Who::Cli => "(a.user_id IS NULL AND a.action LIKE 'cli.%')",
+        }
+    }
+}
+
 /// Actions whose target is an account id (the others name an invite or
 /// reset link by its id, or something else).
 const ACCOUNT_TARGETS: &str = "'user.disabled', 'user.enabled', 'user.google_unlinked', \
@@ -128,11 +140,6 @@ pub async fn page(
     limit: i64,
     offset: i64,
 ) -> anyhow::Result<Vec<AuditRow>> {
-    let who_clause = match who {
-        Who::Anyone => "1",
-        Who::User(_) => "a.user_id = ?",
-        Who::Cli => "(a.user_id IS NULL AND a.action LIKE 'cli.%')",
-    };
     let sql = format!(
         "SELECT a.id, a.user_id, u.display_name AS user_name, a.action, a.target, a.detail, \
                 a.created_at, p.title AS post_title, (p.deleted_at IS NOT NULL) AS post_trashed, \
@@ -145,9 +152,10 @@ pub async fn page(
               AND m.id = CAST(substr(a.target, 7) AS INTEGER) \
          LEFT JOIN users tu ON a.action IN ({ACCOUNT_TARGETS}) \
               AND tu.id = CAST(a.target AS INTEGER) \
-         WHERE {} AND {who_clause} \
+         WHERE {} AND {} \
          ORDER BY a.id DESC LIMIT ? OFFSET ?",
-        group.clause()
+        group.clause(),
+        who.clause()
     );
     // Every part of `sql` is fixed text chosen above; values are bound.
     let mut query = sqlx::query_as::<_, AuditRow>(sqlx::AssertSqlSafe(sql));
@@ -155,6 +163,21 @@ pub async fn page(
         query = query.bind(id);
     }
     Ok(query.bind(limit).bind(offset).fetch_all(db).await?)
+}
+
+/// How many rows match `group` and `who`.
+pub async fn count(db: impl SqliteExecutor<'_>, group: Group, who: Who) -> anyhow::Result<i64> {
+    let sql = format!(
+        "SELECT COUNT(*) FROM audit_log a WHERE {} AND {}",
+        group.clause(),
+        who.clause()
+    );
+    // Fixed text only, as in `page`.
+    let mut query = sqlx::query_scalar(sqlx::AssertSqlSafe(sql));
+    if let Who::User(id) = who {
+        query = query.bind(id);
+    }
+    Ok(query.fetch_one(db).await?)
 }
 
 /// The accounts that appear in the log as actors, by display name.
@@ -270,6 +293,14 @@ mod tests {
                 .len(),
             2
         );
+        assert_eq!(count(&db.read, Group::All, Who::Anyone).await.unwrap(), 8);
+        assert_eq!(
+            count(&db.read, Group::Login, Who::User(admin))
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(count(&db.read, Group::Users, Who::Cli).await.unwrap(), 1);
         assert_eq!(
             actors(&db.read).await.unwrap(),
             [(admin, "Ann".to_string())]

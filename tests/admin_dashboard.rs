@@ -303,6 +303,7 @@ async fn admin_sidebar_has_members_item() {
             "/admin/blog",
             "/admin/storage",
             "/admin/users",
+            "/admin/audit",
             "/admin/settings",
         ]
     );
@@ -334,6 +335,7 @@ async fn admin_more_counts_pending_invites() {
             "/admin/blog",
             "/admin/storage",
             "/admin/users",
+            "/admin/audit",
             "/admin/settings"
         ]
     );

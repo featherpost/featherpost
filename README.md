@@ -55,7 +55,7 @@ An administrator invites people from **Members** (Thành viên) in the admin: an
 | Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images and tags |
 | Author | write, publish and trash their own posts, import Markdown, upload images and delete their own |
 
-The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
+The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Every change in the admin, every sign-in and the `fpost` account commands are recorded in the audit log: administrators read it under Audit log in the menu, filtered by kind (failures only, sign-ins, posts, …) and by person. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
 
 ### About page
 
@@ -279,7 +279,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
-- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in
+- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in, an About page with a downloadable PDF, theme download as a zip, and an audit log page for administrators
 - **Later**: importers (WordPress, Ghost, Hugo), the community theme store, and password invites confirmed by an emailed code
 
 ## Contributing

@@ -273,12 +273,6 @@
 {%- endfor %}
 <div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
 </dl>
-{%- if may_audit %}
-<div class="settings-audit section-split">
-<span><strong>{{ t("audit.settings_link") }}</strong><span class="muted">{{ t("audit.settings_desc") }}</span></span>
-<a class="button" href="/admin/audit">{{ t("audit.settings_open") }}</a>
-</div>
-{%- endif %}
 </section>
 {%- else %}
 <section class="card section" id="appearance">
@@ -309,7 +303,7 @@
 </form>
 </section>
 {%- endif %}
-<p class="muted">{{ audit_mention("settings.audit_note_before", "settings.audit_note_after", may_audit) }}</p>
+<p class="muted">{{ audit_mention("settings.audit_note_before", "settings.audit_note_after", can.audit) }}</p>
 </div>
 </div>
 {% endblock %}

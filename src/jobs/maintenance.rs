@@ -68,7 +68,7 @@ pub struct Report {
     /// removed.
     pub links_removed: u64,
     /// Old audit rows removed (daily): sign-in failures after 90 days,
-    /// the rest after two years.
+    /// the rest after six months.
     pub audit_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,

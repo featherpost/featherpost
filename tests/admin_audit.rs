@@ -157,15 +157,36 @@ async fn pages_of_fifty_go_older_and_newer() {
         "{body}"
     );
     assert!(body.contains(r#"<span class="button" aria-disabled="true">Older</span>"#));
+
+    // Past the end: the last page, which links back to the one before.
+    let (_, body) = page(&app, &cookie, "/admin/audit?kind=media&page=99").await;
+    assert_eq!(
+        body.matches(r#"<div class="audit-row" role="row">"#)
+            .count(),
+        10
+    );
+    assert!(
+        body.contains(r#"href="/admin/audit?kind=media" rel="prev""#),
+        "{body}"
+    );
+    // A filter with no rows at all stays empty, without a pager.
+    let (_, body) = page(&app, &cookie, "/admin/audit?kind=about&page=3").await;
+    assert!(body.contains("Nothing matches these filters."));
+    assert!(!body.contains("audit-pager"));
 }
 
 #[tokio::test]
 async fn only_administrators_see_the_log_and_its_links() {
     let app = app_with(&[]).await;
     let admin = signed_in(&app).await;
-    let (_, body) = page(&app, &admin, "/admin/settings/system").await;
+    let (_, body) = page(&app, &admin, "/admin/audit").await;
     assert!(
-        body.contains(r#"<a class="button" href="/admin/audit">Open the log</a>"#),
+        body.contains(r#"<a href="/admin/audit" aria-current="page" class="nav-item">"#),
+        "{body}"
+    );
+    let (_, body) = page(&app, &admin, "/admin/more").await;
+    assert!(
+        body.contains(r#"<a class="list-item" href="/admin/audit">"#),
         "{body}"
     );
     let (_, body) = page(&app, &admin, "/admin/settings").await;
@@ -179,5 +200,7 @@ async fn only_administrators_see_the_log_and_its_links() {
     assert_eq!(status, 404);
     let (_, body) = page(&app, &editor, "/admin/settings").await;
     assert!(body.contains("recorded in the audit log."), "{body}");
+    assert!(!body.contains("/admin/audit"));
+    let (_, body) = page(&app, &editor, "/admin/more").await;
     assert!(!body.contains("/admin/audit"));
 }

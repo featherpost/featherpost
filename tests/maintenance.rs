@@ -242,8 +242,8 @@ async fn old_audit_rows_are_removed_daily() {
     for (action, days) in [
         ("auth.login_failed", 10),
         ("auth.login_failed", 100),
-        ("user.invited", 100),
-        ("user.invited", 800),
+        ("user.invited", 180),
+        ("user.invited", 190),
     ] {
         sqlx::query("INSERT INTO audit_log (action, created_at) VALUES (?, ?)")
             .bind(action)
@@ -263,7 +263,7 @@ async fn old_audit_rows_are_removed_daily() {
         left,
         [
             ("auth.login_failed".to_string(), at(10)),
-            ("user.invited".to_string(), at(100))
+            ("user.invited".to_string(), at(180))
         ]
     );
 }
