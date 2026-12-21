@@ -273,7 +273,7 @@
 "settings.backup_drive_not_connected" = "Chưa kết nối. Bấm nút, đăng nhập Google và cho phép. Featherpost chỉ được thấy các file do nó tạo, không đọc phần còn lại của Drive."
 "settings.backup_connect" = "Kết nối Google Drive"
 "settings.backup_disconnect" = "Ngắt kết nối"
-"settings.backup_drive_tip" = "Để app ở chế độ In production trong Google Cloud, nếu không Google hủy quyền sau 7 ngày."
+"settings.backup_drive_tip" = "Để app ở In production, không thì Google hủy quyền sau 7 ngày."
 "settings.backup_drive_https" = "Cần địa chỉ admin chạy https để kết nối Google Drive."
 "settings.backup_s3" = "Kho S3"
 "settings.backup_s3_set" = "Đã cấu hình: {host} · bucket {bucket}."

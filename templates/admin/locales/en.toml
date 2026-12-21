@@ -273,7 +273,7 @@
 "settings.backup_drive_not_connected" = "Not connected. Press the button, sign in to Google and allow access. Featherpost only sees the files it creates, not the rest of your Drive."
 "settings.backup_connect" = "Connect Google Drive"
 "settings.backup_disconnect" = "Disconnect"
-"settings.backup_drive_tip" = "Keep the app In production in Google Cloud, or Google revokes access after 7 days."
+"settings.backup_drive_tip" = "Keep the app In production, or Google revokes access in 7 days."
 "settings.backup_drive_https" = "Google Drive needs the admin address on https."
 "settings.backup_s3" = "S3 store"
 "settings.backup_s3_set" = "Set up: {host} · bucket {bucket}."
