@@ -1591,6 +1591,9 @@ mod site_reset {
         assert!(reply.2.contains("Chữ xác nhận chưa đúng."), "{}", reply.2);
         // What was typed comes back.
         assert!(reply.2.contains(r#"value="featherpost""#), "{}", reply.2);
+        // A space after the word is a mismatch too.
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST+")).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
         assert_eq!(description(&app).await.as_deref(), Some("Test"));
     }
 
@@ -1601,7 +1604,7 @@ mod site_reset {
             .await
             .unwrap();
         let admin = signed_in(&app).await;
-        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=+FEATHERPOST+")).await;
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
         assert_eq!(reply.0, 303, "{}", reply.2);
         assert_eq!(reply.1["location"], "/admin/settings/system?saved=reset");
         assert_eq!(description(&app).await, None);

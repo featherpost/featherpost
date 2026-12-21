@@ -93,7 +93,7 @@ pub fn confirm_word(title: &str) -> String {
     }
 }
 
-/// Reset the site when `typed_title` (trimmed) is exactly the
+/// Reset the site when `typed_title` is exactly (spaces included) the
 /// [`confirm_word`] of the site title. Refused
 /// with `error.reset_busy` while a backup or cleanup runs and with
 /// `error.reset_needs_backup` while the backup lags behind.
@@ -117,7 +117,7 @@ pub async fn reset(
         return Err(ServiceError::InvalidInput("error.reset_needs_backup"));
     }
     let title = settings::site_title_on(&mut *tx).await?;
-    if typed_title.trim() != confirm_word(&title) {
+    if typed_title != confirm_word(&title) {
         return Err(ServiceError::InvalidInput("error.reset_title"));
     }
 

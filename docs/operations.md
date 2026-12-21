@@ -239,8 +239,8 @@ admin; recovery is the backup taken first.
      export first if you want a way back.
 3. Type the confirmation word the page shows, the blog name in capitals
    without accents, spaces or punctuation ("Ghi chép nhỏ" is `GHICHEPNHO`;
-   `RESET` when the name has no Latin letter or digit), and choose "Reset to
-   defaults". It is refused while a backup or a storage cleanup is running; try
+   `RESET` when the name has no Latin letter or digit), exactly, with no space
+   before or after it, and choose "Reset to defaults". It is refused while a backup or a storage cleanup is running; try
    again afterwards.
 
 The change is one transaction: it happens completely or not at all.

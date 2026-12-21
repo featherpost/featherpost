@@ -2,9 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { titleMatches } from "../src/site_reset.js";
 
-test("the typed word matches when trimmed", () => {
+test("only the exact word matches", () => {
   assert.equal(titleMatches("GHICHEPNHO", "GHICHEPNHO"), true);
-  assert.equal(titleMatches("  GHICHEPNHO \n", "GHICHEPNHO"), true);
+  assert.equal(titleMatches("GHICHEPNHO ", "GHICHEPNHO"), false);
+  assert.equal(titleMatches(" GHICHEPNHO", "GHICHEPNHO"), false);
 });
 
 test("case, accents and inner spaces count", () => {

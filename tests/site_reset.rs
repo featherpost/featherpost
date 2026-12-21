@@ -255,12 +255,12 @@ async fn audit_log_keeps_only_reset_row() {
 }
 
 #[tokio::test]
-async fn typed_word_is_trimmed_and_exact() {
+async fn typed_word_is_exact() {
     let (app, admin) = setup(&[]).await;
     repo::settings::set(&app.db.write, "site_description", "Kept until reset")
         .await
         .unwrap();
-    for typed in ["blog", "Blog", "B LOG", ""] {
+    for typed in ["blog", "Blog", "B LOG", "BLOG ", " BLOG", ""] {
         assert_eq!(
             invalid(reset(&app, &admin, typed).await),
             "error.reset_title",
@@ -272,7 +272,7 @@ async fn typed_word_is_trimmed_and_exact() {
         "Kept until reset",
         "nothing changed"
     );
-    reset(&app, &admin, "  BLOG  ").await.unwrap();
+    reset(&app, &admin, "BLOG").await.unwrap();
     assert_eq!(settings::site(&app.db).await.unwrap().description, "");
 }
 
