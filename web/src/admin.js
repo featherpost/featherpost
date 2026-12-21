@@ -7,6 +7,7 @@ import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./medi
 import { initStorage } from "./storage.js";
 import { initBackup, initBackupProgress } from "./backup.js";
 import { initShare } from "./share.js";
+import { initSiteReset } from "./site_reset.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -186,3 +187,4 @@ initStorage(document);
 initBackup(document);
 initBackupProgress(document);
 initShare(document, navigator);
+initSiteReset(document);

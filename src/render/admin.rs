@@ -194,6 +194,10 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/purge.html"),
     ),
     (
+        "site_reset.html",
+        include_str!("../../templates/admin/site_reset.html"),
+    ),
+    (
         "html_new.html",
         include_str!("../../templates/admin/html_new.html"),
     ),

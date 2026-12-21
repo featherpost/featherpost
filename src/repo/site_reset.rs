@@ -184,6 +184,33 @@ pub async fn counts(db: impl SqliteExecutor<'_> + Copy) -> anyhow::Result<Cleare
     })
 }
 
+/// What a reset keeps, counted for the confirm page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// Every post, trashed ones included.
+    pub posts: u64,
+    pub media: u64,
+    /// Every account, locked ones included.
+    pub members: u64,
+}
+
+/// The numbers of what a reset keeps.
+pub async fn kept(db: impl SqliteExecutor<'_> + Copy) -> anyhow::Result<Kept> {
+    Ok(Kept {
+        posts: count(db, "posts").await?,
+        media: count(db, "media").await?,
+        members: count(db, "users").await?,
+    })
+}
+
+/// The first day with page views (`YYYY-MM-DD`), if any.
+pub async fn first_view_day(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar("SELECT MIN(day) FROM site_views")
+        .fetch_one(db)
+        .await
+        .context("cannot read the first view day")
+}
+
 async fn count(db: impl SqliteExecutor<'_>, table: &str) -> anyhow::Result<u64> {
     let n: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .fetch_one(db)

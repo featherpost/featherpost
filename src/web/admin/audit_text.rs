@@ -127,6 +127,17 @@ pub(super) fn sentence(locale: Locale, action: &str, detail: &Json, row: &AuditR
         "user.role_changed" => t("user_role_changed")
             .replace("{from}", &role(locale, field(detail, "from")))
             .replace("{to}", &role(locale, field(detail, "to"))),
+        "site.reset" => {
+            let n = |key: &str| detail.get(key).and_then(Json::as_u64).unwrap_or(0);
+            let themes = detail
+                .get("themes")
+                .and_then(Json::as_array)
+                .map_or(0, Vec::len);
+            t("site_reset")
+                .replace("{themes}", &themes.to_string())
+                .replace("{notifications}", &n("notifications").to_string())
+                .replace("{audit}", &n("audit_rows").to_string())
+        }
         "user.google_unlinked" if detail.get("by_admin") == Some(&Json::Bool(true)) => {
             t("user_google_unlinked_admin")
         }
@@ -277,6 +288,14 @@ mod tests {
         assert_eq!(
             say("storage.trash", Some("3"), r#"{"status":"done"}"#),
             "Chạy công cụ “Làm trống thùng rác”"
+        );
+        assert_eq!(
+            say(
+                "site.reset",
+                Some("settings:system"),
+                r#"{"settings":4,"themes":[["mono","0.4.1"],["paper","1.0.0"]],"site_images":1,"view_days":9,"notifications":14,"audit_rows":326}"#
+            ),
+            "Khôi phục mặc định (2 theme, 14 thông báo, 326 dòng nhật ký)"
         );
         // Unknown actions show their code.
         assert_eq!(say("future.thing", None, "{}"), "future.thing");

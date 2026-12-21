@@ -11,7 +11,7 @@ use sqlx::SqliteConnection;
 
 use crate::db::Db;
 use crate::repo;
-use crate::repo::site_reset::Cleared;
+use crate::repo::site_reset::{Cleared, Kept};
 use crate::repo::users::User;
 use crate::services::backup::run::LAST_SEQ_KEY;
 use crate::services::backup::{self, BackupParts, LAST_SUCCESS_AT_KEY};
@@ -47,6 +47,10 @@ pub struct Preview {
     pub gate: Gate,
     /// What a reset would clear now.
     pub counts: Cleared,
+    /// What it keeps.
+    pub kept: Kept,
+    /// The first day of the page views it would clear (`YYYY-MM-DD`).
+    pub views_since: Option<String>,
     /// A backup or cleanup run is in progress: the reset must wait.
     pub busy: bool,
     /// The title to type back.
@@ -61,10 +65,14 @@ pub async fn preview(parts: &ResetParts<'_>, actor: &User) -> Result<Preview, Se
     let busy = busy(&mut conn).await?;
     drop(conn);
     let counts = repo::site_reset::counts(&parts.db.read).await?;
+    let kept = repo::site_reset::kept(&parts.db.read).await?;
+    let views_since = repo::site_reset::first_view_day(&parts.db.read).await?;
     let site_title = settings::site_title(parts.db).await?;
     Ok(Preview {
         gate,
         counts,
+        kept,
+        views_since,
         busy,
         site_title,
     })

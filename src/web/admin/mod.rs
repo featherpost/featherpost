@@ -57,6 +57,7 @@ mod settings;
 mod settings_account;
 mod settings_admin;
 mod setup;
+mod site_reset;
 mod stats;
 mod storage;
 mod storage_tools;
