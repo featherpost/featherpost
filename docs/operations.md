@@ -213,8 +213,9 @@ admin; recovery is the backup taken first.
   that cannot be removed is left for the "Orphan files" tool in Storage).
 - Alert channels (email, Telegram) and the update check choice.
 - View statistics, notifications, and the audit log. One `site.reset` row is
-  written afterwards, with who ran it and how many themes, notifications and
-  log rows went.
+  written afterwards, with who ran it, which uploaded themes went (name and
+  version) and how many settings, images, view rows, notifications and log
+  rows.
 
 **Kept**
 
