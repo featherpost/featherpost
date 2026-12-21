@@ -308,6 +308,30 @@ async fn busy_backup_refuses() {
 }
 
 #[tokio::test]
+async fn busy_cleanup_refuses() {
+    let (app, admin) = setup(&[]).await;
+    repo::settings::set(&app.db.write, "site_description", "Test")
+        .await
+        .unwrap();
+    repo::cleanup::insert_running(&app.db.write, "trash", &serde_json::json!([]), 0, None)
+        .await
+        .unwrap()
+        .unwrap();
+    let preview = site_reset::preview(&app.state.reset_parts(), &admin)
+        .await
+        .unwrap();
+    assert!(preview.busy);
+    assert_eq!(
+        invalid(reset(&app, &admin, TITLE).await),
+        "error.reset_busy"
+    );
+    let kept: Option<String> = repo::settings::get(&app.db.read, "site_description")
+        .await
+        .unwrap();
+    assert_eq!(kept.as_deref(), Some("Test"), "nothing was reset");
+}
+
+#[tokio::test]
 async fn gate_states() {
     let (app, admin) = setup(&[]).await;
     assert_eq!(gate(&app, &admin).await, Gate::NoBackup { failing: false });
