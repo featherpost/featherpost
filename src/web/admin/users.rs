@@ -60,7 +60,7 @@ pub(super) fn role_key(role: Role) -> &'static str {
 
 /// The day of a stored UTC timestamp in the blog's time zone: `14/12/2026`
 /// (Vietnamese) or `2026-12-14`; the stored text if it does not parse.
-fn local_date(locale: Locale, tz: &TimeZone, stamp: &str) -> String {
+pub(super) fn local_date(locale: Locale, tz: &TimeZone, stamp: &str) -> String {
     let Ok(at) = stamp.parse::<Timestamp>() else {
         return stamp.to_string();
     };

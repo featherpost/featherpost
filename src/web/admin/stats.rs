@@ -14,13 +14,16 @@ use super::{Page, locale_for, render_page, text};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
+use crate::repo;
 use crate::security::permissions::Perm;
-use crate::services::access;
 use crate::services::views::{self, Period};
-use crate::web::extract::CurrentUser;
+use crate::services::{ServiceError, access, settings};
+use crate::web::extract::{CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/admin/stats", get(show))
+    Router::new()
+        .route("/admin/stats", get(show))
+        .route("/admin/posts/{id}/stats", get(show_post))
 }
 
 /// The "↑ 22% so với 7 ngày trước" line under a number, if there is one.
@@ -101,6 +104,90 @@ async fn show(
             empty => stats.period.last_30_days == 0,
             top_posts => top_posts,
             referrers => referrers,
+        },
+    };
+    render_page(&state, &headers, page).await
+}
+
+/// `/admin/posts/{id}/stats`: the numbers of one post. Not found for the
+/// About page and for a post the account may not see.
+async fn show_post(
+    State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
+    PathParams(id): PathParams<i64>,
+    headers: HeaderMap,
+) -> Result<Html<String>, AppError> {
+    let locale = locale_for(&headers, Some(&current));
+    let now = jiff::Timestamp::now();
+    let stats = views::post_stats(&state.db, &current.user, id, now).await?;
+    let tz = settings::site(&state.db).await?.timezone;
+    let post = &stats.post;
+    let author = match post.author_id {
+        Some(author_id) => repo::users::find_by_id(&state.db.read, author_id)
+            .await
+            .map_err(ServiceError::from)?
+            .map(|u| u.display_name),
+        None => None,
+    };
+    let published = post
+        .published_at
+        .as_deref()
+        .map(|at| super::users::local_date(locale, &tz, at));
+    let meta = published.as_ref().map(|date| {
+        fill(
+            locale,
+            "stats.post_meta",
+            &[
+                ("author", author.clone().unwrap_or_default()),
+                ("date", date.clone()),
+            ],
+        )
+    });
+    let published_day = post
+        .published_at
+        .as_deref()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+        .map(|at| tz.to_datetime(at).date());
+    let total_note = match (published_day, &published) {
+        (Some(day), Some(date)) => {
+            let today = tz.to_datetime(now).date();
+            let days = (today - day).get_days().max(0);
+            Some(fill(
+                locale,
+                "stats.post_total_note",
+                &[
+                    ("days", count(locale, i64::from(days))),
+                    ("date", date.clone()),
+                ],
+            ))
+        }
+        _ => None,
+    };
+    let mut cards = vec![context! {
+        label => text(locale, "stats.post_total"),
+        value => count(locale, stats.total),
+        note => total_note,
+    }];
+    let mut rest = kpis(locale, &stats.period);
+    // The post page reads "since published, 30 days, 7 days, today".
+    rest.reverse();
+    cards.extend(rest);
+    let public_path = post.slug.as_ref().map(|slug| format!("/posts/{slug}"));
+    let page = Page {
+        template: "post_stats.html",
+        active: "stats",
+        user: Some(&current),
+        csrf: None,
+        extra: context! {
+            tab_active => "posts",
+            title => &post.title,
+            status => &post.status,
+            status_key => super::posts::status_key(&post.status),
+            meta => meta,
+            public_path => public_path,
+            kpis => cards,
+            chart => views_chart::chart(locale, &stats.period),
+            referrers => access::can(&current.user, Perm::PostEditAny),
         },
     };
     render_page(&state, &headers, page).await

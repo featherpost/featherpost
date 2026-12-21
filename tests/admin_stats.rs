@@ -130,3 +130,45 @@ async fn an_empty_blog_still_shows_the_page() {
     assert!(body.contains("Chưa có lượt xem nào trong 30 ngày qua."));
     assert!(!body.contains("so với"));
 }
+
+#[tokio::test]
+async fn a_post_has_its_own_page() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let admin = user(&app, USERNAME).await;
+    let id = publish(&app, &admin, "Self-hosting on a small VPS", "vps").await;
+    views(&app, None, 9).await;
+    views(&app, Some(id), 6).await;
+
+    let (status, body) = page(&app, &cookie, &format!("/admin/posts/{id}/stats")).await;
+    assert_eq!(status, 200, "{body}");
+    for text in [
+        "<h1>Self-hosting on a small VPS</h1>",
+        "Từ khi đăng",
+        "<span class=\"stat-value\">6</span>",
+        "href=\"/admin/stats\"",
+        "/posts/vps",
+        "<svg class=\"views-svg\"",
+    ] {
+        assert!(body.contains(text), "{text}: {body}");
+    }
+    // Published today: nothing earlier to compare with.
+    assert!(!body.contains("so với"), "{body}");
+}
+
+#[tokio::test]
+async fn other_authors_posts_and_the_about_page_are_hidden() {
+    let app = app_with(&[]).await;
+    // Resets the administrator, which signs them out: before the sign-ins.
+    let about = about_post(&app, "text", true).await;
+    let author = signed_in_as(&app, "author").await;
+    let admin_cookie = signed_in(&app).await;
+    let admin = user(&app, USERNAME).await;
+    let id = publish(&app, &admin, "Admin only", "admin-only").await;
+    let (status, _) = page(&app, &author, &format!("/admin/posts/{id}/stats")).await;
+    assert_eq!(status, 404);
+    let (status, _) = page(&app, &admin_cookie, &format!("/admin/posts/{about}/stats")).await;
+    assert_eq!(status, 404);
+    let (status, _) = page(&app, &admin_cookie, "/admin/posts/999/stats").await;
+    assert_eq!(status, 404);
+}

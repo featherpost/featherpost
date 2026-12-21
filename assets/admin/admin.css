@@ -4048,3 +4048,11 @@ body.has-sheet { overflow: hidden; }
   .views-kpis .stat-value { font-size: 22px; }
   .views-plot, .views-svg, .views-y { height: 160px; }
 }
+.views-back { margin: 0 0 8px; font-size: 13px; }
+.views-back a { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); text-decoration: none; }
+.views-back a:hover { color: var(--text); }
+.views-post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.views-kpis:has(> .stat:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .views-kpis:has(> .stat:nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
