@@ -131,7 +131,13 @@ pub async fn wipe(tx: &mut SqliteConnection) -> anyhow::Result<Cleared> {
     }
     // Deliveries go with their notification (ON DELETE CASCADE).
     let notifications = delete_all(&mut *tx, "notifications").await?;
-    let audit_rows = delete_all(&mut *tx, "audit_log").await?;
+    // Earlier resets stay on record: a second reset must not erase what
+    // the first one cleared.
+    let audit_rows = sqlx::query("DELETE FROM audit_log WHERE action != 'site.reset'")
+        .execute(&mut *tx)
+        .await
+        .context("cannot delete audit_log")?
+        .rows_affected();
 
     Ok(Cleared {
         settings,
@@ -180,7 +186,14 @@ pub async fn counts(db: impl SqliteExecutor<'_> + Copy) -> anyhow::Result<Cleare
         site_images,
         view_days,
         notifications: count(db, "notifications").await?,
-        audit_rows: count(db, "audit_log").await?,
+        audit_rows: {
+            let n: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM audit_log WHERE action != 'site.reset'")
+                    .fetch_one(db)
+                    .await
+                    .context("cannot count audit_log")?;
+            n.unsigned_abs()
+        },
     })
 }
 
