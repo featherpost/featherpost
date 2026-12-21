@@ -120,7 +120,7 @@ async fn render(
         user: Some(current),
         csrf: Some(&csrf.value),
         extra: context! {
-            site_title => &preview.site_title,
+            confirm_word => &preview.confirm_word,
             themes => counts.themes.len(),
             notifications => counts.notifications,
             audit_rows => counts.audit_rows,

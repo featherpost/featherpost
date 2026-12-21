@@ -212,10 +212,10 @@ admin; recovery is the backup taken first.
   every uploaded theme (the folders are removed after the database change; one
   that cannot be removed is left for the "Orphan files" tool in Storage).
 - Alert channels (email, Telegram) and the update check choice.
-- View statistics, notifications, and the audit log. One `site.reset` row is
-  written afterwards, with who ran it, which uploaded themes went (name and
-  version) and how many settings, images, view rows, notifications and log
-  rows.
+- View statistics, notifications, and the audit log, except the `site.reset`
+  rows of earlier resets. One new `site.reset` row is written afterwards, with
+  who ran it, which uploaded themes went (name and version) and how many
+  settings, images, view rows, notifications and log rows.
 
 **Kept**
 
@@ -237,7 +237,9 @@ admin; recovery is the backup taken first.
    - "No usable backup yet" (no place chosen, or the last backup failed): a
      warning with "Download an export". The reset is still allowed; download an
      export first if you want a way back.
-3. Type the blog name exactly (upper and lower case count) and choose "Reset to
+3. Type the confirmation word the page shows, the blog name in capitals
+   without accents, spaces or punctuation ("Ghi chép nhỏ" is `GHICHEPNHO`;
+   `RESET` when the name has no Latin letter or digit), and choose "Reset to
    defaults". It is refused while a backup or a storage cleanup is running; try
    again afterwards.
 

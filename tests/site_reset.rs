@@ -15,6 +15,8 @@ use featherpost::services::{ServiceError, settings, staging, themes, views};
 
 const HOST: &str = "localhost";
 const TITLE: &str = "Blog";
+/// What an admin types to confirm a reset of [`TITLE`].
+const WORD: &str = "BLOG";
 
 const S3: [(&str, &str); 4] = [
     ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
@@ -165,7 +167,7 @@ async fn reset_restores_defaults_and_keeps_content() {
     .unwrap();
     posts::publish(db, &admin, post).await.unwrap();
 
-    let cleared = site_reset::reset(&app.state.reset_parts(), &admin, TITLE)
+    let cleared = site_reset::reset(&app.state.reset_parts(), &admin, WORD)
         .await
         .unwrap();
     assert_eq!(cleared.themes, vec![("paper".into(), "1.0.0".into())]);
@@ -213,7 +215,7 @@ async fn reset_clears_active_and_preview_theme() {
     );
     assert!(parts.preview().is_some());
 
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
     assert!(parts.preview().is_none());
     assert_eq!(parts.active().key(), "default");
     assert!(!parts.themes_dir.join("ink").exists());
@@ -224,7 +226,7 @@ async fn reset_clears_active_and_preview_theme() {
 async fn views_counted_before_reset_are_gone() {
     let (app, admin) = setup(&[]).await;
     app.state.views.record(None, None);
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
     views::flush(&app.db, &app.state.views, jiff::Timestamp::now())
         .await
         .unwrap();
@@ -236,7 +238,7 @@ async fn audit_log_keeps_only_reset_row() {
     let (app, admin) = setup(&[]).await;
     install(&app, &admin, "paper", "1.0.0").await;
     assert!(count(&app, "audit_log").await > 0);
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
     let rows: Vec<(Option<i64>, String, Option<String>, String)> =
         sqlx::query_as("SELECT user_id, action, target, detail FROM audit_log")
             .fetch_all(&app.db.read)
@@ -253,23 +255,65 @@ async fn audit_log_keeps_only_reset_row() {
 }
 
 #[tokio::test]
-async fn typed_title_is_trimmed_and_case_sensitive() {
+async fn typed_word_is_trimmed_and_exact() {
     let (app, admin) = setup(&[]).await;
     repo::settings::set(&app.db.write, "site_description", "Kept until reset")
         .await
         .unwrap();
-    assert_eq!(
-        invalid(reset(&app, &admin, "blog").await),
-        "error.reset_title"
-    );
-    assert_eq!(invalid(reset(&app, &admin, "").await), "error.reset_title");
+    for typed in ["blog", "Blog", "B LOG", ""] {
+        assert_eq!(
+            invalid(reset(&app, &admin, typed).await),
+            "error.reset_title",
+            "{typed:?}"
+        );
+    }
     assert_eq!(
         settings::site(&app.db).await.unwrap().description,
         "Kept until reset",
         "nothing changed"
     );
-    reset(&app, &admin, "  Blog  ").await.unwrap();
+    reset(&app, &admin, "  BLOG  ").await.unwrap();
     assert_eq!(settings::site(&app.db).await.unwrap().description, "");
+}
+
+#[tokio::test]
+async fn confirm_word_of_a_vietnamese_title() {
+    let (app, admin) = setup(&[]).await;
+    repo::settings::set(&app.db.write, "site_title", "Ghi chép nhỏ của Đức")
+        .await
+        .unwrap();
+    let preview = site_reset::preview(&app.state.reset_parts(), &admin)
+        .await
+        .unwrap();
+    assert_eq!(preview.confirm_word, "GHICHEPNHOCUADUC");
+    assert_eq!(
+        invalid(reset(&app, &admin, "Ghi chép nhỏ của Đức").await),
+        "error.reset_title"
+    );
+    reset(&app, &admin, "GHICHEPNHOCUADUC").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_second_reset_keeps_the_first_on_record() {
+    // No backup place: a second reset is allowed at once.
+    let (app, admin) = setup(&[]).await;
+    install(&app, &admin, "paper", "1.0.0").await;
+    reset(&app, &admin, WORD).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
+    let details: Vec<String> =
+        sqlx::query_scalar("SELECT detail FROM audit_log WHERE action = 'site.reset' ORDER BY id")
+            .fetch_all(&app.db.read)
+            .await
+            .unwrap();
+    assert_eq!(details.len(), 2, "{details:?}");
+    let first: serde_json::Value = serde_json::from_str(&details[0]).unwrap();
+    assert_eq!(first["themes"], serde_json::json!([["paper", "1.0.0"]]));
+    let second: serde_json::Value = serde_json::from_str(&details[1]).unwrap();
+    assert_eq!(
+        second["audit_rows"], 0,
+        "the first reset's row is not counted as cleared"
+    );
+    assert_eq!(count(&app, "audit_log").await, 2);
 }
 
 #[tokio::test]
@@ -281,7 +325,7 @@ async fn non_admin_is_refused() {
         .unwrap()
         .unwrap();
     assert!(matches!(
-        reset(&app, &editor, TITLE).await,
+        reset(&app, &editor, WORD).await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
@@ -301,10 +345,7 @@ async fn busy_backup_refuses() {
         .await
         .unwrap();
     assert!(preview.busy);
-    assert_eq!(
-        invalid(reset(&app, &admin, TITLE).await),
-        "error.reset_busy"
-    );
+    assert_eq!(invalid(reset(&app, &admin, WORD).await), "error.reset_busy");
 }
 
 #[tokio::test]
@@ -321,10 +362,7 @@ async fn busy_cleanup_refuses() {
         .await
         .unwrap();
     assert!(preview.busy);
-    assert_eq!(
-        invalid(reset(&app, &admin, TITLE).await),
-        "error.reset_busy"
-    );
+    assert_eq!(invalid(reset(&app, &admin, WORD).await), "error.reset_busy");
     let kept: Option<String> = repo::settings::get(&app.db.read, "site_description")
         .await
         .unwrap();
@@ -335,7 +373,7 @@ async fn busy_cleanup_refuses() {
 async fn gate_states() {
     let (app, admin) = setup(&[]).await;
     assert_eq!(gate(&app, &admin).await, Gate::NoBackup { failing: false });
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
 
     let (app, admin) = setup(&S3).await;
     repo::settings::set(&app.db.write, "site_description", "Test")
@@ -343,7 +381,7 @@ async fn gate_states() {
         .unwrap();
     assert_eq!(gate(&app, &admin).await, Gate::NeedsBackup);
     assert_eq!(
-        invalid(reset(&app, &admin, TITLE).await),
+        invalid(reset(&app, &admin, WORD).await),
         "error.reset_needs_backup"
     );
 
@@ -387,7 +425,7 @@ async fn gate_states() {
         .await
         .unwrap();
     assert_eq!(gate(&app, &admin).await, Gate::NoBackup { failing: true });
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
 }
 
 #[tokio::test]
@@ -395,10 +433,10 @@ async fn second_reset_without_backup_is_refused() {
     let (app, admin) = setup(&S3).await;
     backed_up(&app).await;
     assert!(matches!(gate(&app, &admin).await, Gate::Ready { .. }));
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
     assert_eq!(gate(&app, &admin).await, Gate::NeedsBackup);
     assert_eq!(
-        invalid(reset(&app, &admin, TITLE).await),
+        invalid(reset(&app, &admin, WORD).await),
         "error.reset_needs_backup"
     );
 }
@@ -412,7 +450,7 @@ async fn still_true_warning_comes_back() {
             .unwrap()
     );
     assert!(raw(&app, UNSET_NOTIFIED_KEY).await.is_some());
-    reset(&app, &admin, TITLE).await.unwrap();
+    reset(&app, &admin, WORD).await.unwrap();
     assert_eq!(count(&app, "notifications").await, 0);
     assert!(
         alerts::notify_unconfigured(&app.state.backup_parts())

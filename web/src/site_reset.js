@@ -1,13 +1,14 @@
 // Settings › System › Reset to defaults: the reset button opens once the
-// blog name is typed back (trimmed, case-sensitive), unless the page says
+// confirmation word (the blog name in capitals, without accents or spaces)
+// is typed back exactly, spaces around it aside, unless the page says
 // the reset must wait (a backup to make first, a run in progress). The
 // server renders the button shut only while the reset must wait and checks
-// the name again; without JavaScript a wrong name is refused there.
+// the word again; without JavaScript a wrong word is refused there.
 
-/** Whether `typed` is the blog name `title`: spaces around it do not
+/** Whether `typed` is the confirmation `word`: spaces around it do not
  * count, case does. */
-export function titleMatches(typed, title) {
-  return String(typed).trim() === String(title);
+export function titleMatches(typed, word) {
+  return String(typed).trim() === String(word);
 }
 
 /** Wire the confirm form on `doc` when the page shows it. */

@@ -56,8 +56,8 @@
 <form class="reset-form" method="post" action="/admin/settings/reset" data-blocked="{{ 'true' if blocked else 'false' }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field reset-field">
-<label for="reset-title-input">{{ t("site_reset.type_label", title=site_title) }}</label>
-<input id="reset-title-input" name="title" autocomplete="off" spellcheck="false" value="{{ typed }}" data-reset-title="{{ site_title }}" aria-describedby="reset-title-hint">
+<label for="reset-title-input">{{ t("site_reset.type_label", word=confirm_word) }}</label>
+<input id="reset-title-input" name="title" autocomplete="off" spellcheck="false" value="{{ typed }}" data-reset-title="{{ confirm_word }}" aria-describedby="reset-title-hint">
 <span class="hint" id="reset-title-hint" aria-live="polite" data-reset-hint data-text-case="{{ t('site_reset.hint_case') }}" data-text-match="{{ t('site_reset.hint_match') }}">{% if gate.kind == "need" %}{{ t("site_reset.hint_wait") }}{% else %}{{ t("site_reset.hint_case") }}{% endif %}</span>
 </div>
 <div class="reset-actions">

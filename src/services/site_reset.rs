@@ -12,6 +12,7 @@ use serde_json::json;
 use sqlx::SqliteConnection;
 
 use crate::db::Db;
+use crate::render::slug::slugify;
 use crate::repo;
 use crate::repo::site_reset::{Cleared, Kept};
 use crate::repo::users::User;
@@ -55,8 +56,8 @@ pub struct Preview {
     pub views_since: Option<String>,
     /// A backup or cleanup run is in progress: the reset must wait.
     pub busy: bool,
-    /// The title to type back.
-    pub site_title: String,
+    /// The word to type back: see [`confirm_word`].
+    pub confirm_word: String,
 }
 
 /// The gate, the counts and the busy state for the confirm page.
@@ -69,18 +70,31 @@ pub async fn preview(parts: &ResetParts<'_>, actor: &User) -> Result<Preview, Se
     let counts = repo::site_reset::counts(&parts.db.read).await?;
     let kept = repo::site_reset::kept(&parts.db.read).await?;
     let views_since = repo::site_reset::first_view_day(&parts.db.read).await?;
-    let site_title = settings::site_title(parts.db).await?;
+    let confirm_word = confirm_word(&settings::site_title(parts.db).await?);
     Ok(Preview {
         gate,
         counts,
         kept,
         views_since,
         busy,
-        site_title,
+        confirm_word,
     })
 }
 
-/// Reset the site when `typed_title` (trimmed) is the site title. Refused
+/// The word an admin types to confirm a reset: the site title without
+/// accents, spaces or punctuation, in capitals ("Ghi chép nhỏ" →
+/// `GHICHEPNHO`); `RESET` when the title has no Latin letter or digit.
+pub fn confirm_word(title: &str) -> String {
+    let word = slugify(title).replace('-', "").to_ascii_uppercase();
+    if word.is_empty() {
+        "RESET".to_string()
+    } else {
+        word
+    }
+}
+
+/// Reset the site when `typed_title` (trimmed) is exactly the
+/// [`confirm_word`] of the site title. Refused
 /// with `error.reset_busy` while a backup or cleanup runs and with
 /// `error.reset_needs_backup` while the backup lags behind.
 pub async fn reset(
@@ -103,7 +117,7 @@ pub async fn reset(
         return Err(ServiceError::InvalidInput("error.reset_needs_backup"));
     }
     let title = settings::site_title_on(&mut *tx).await?;
-    if typed_title.trim() != title {
+    if typed_title.trim() != confirm_word(&title) {
         return Err(ServiceError::InvalidInput("error.reset_title"));
     }
 
@@ -178,4 +192,22 @@ async fn gate(conn: &mut SqliteConnection, backup: &BackupParts<'_>) -> anyhow::
     Ok(Gate::Ready {
         backup_at: backup_at.and_then(|at| at.parse().ok()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm_word;
+
+    #[test]
+    fn confirm_word_drops_accents_spaces_and_case() {
+        assert_eq!(confirm_word("Ghi chép nhỏ"), "GHICHEPNHO");
+        assert_eq!(confirm_word("Đường về – 2026!"), "DUONGVE2026");
+        assert_eq!(confirm_word("Featherpost"), "FEATHERPOST");
+    }
+
+    #[test]
+    fn confirm_word_without_latin_letters_is_reset() {
+        assert_eq!(confirm_word("日本の日記"), "RESET");
+        assert_eq!(confirm_word("  "), "RESET");
+    }
 }

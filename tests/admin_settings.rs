@@ -1506,7 +1506,7 @@ mod site_reset {
             let cookie = signed_in_as(&app, role).await;
             let (status, _) = vi_page(&app, &cookie, "/admin/settings/reset").await;
             assert_eq!(status, 404, "{role}");
-            let reply = post_vi(&app, &cookie, &format!("_csrf={CSRF}&title=Featherpost")).await;
+            let reply = post_vi(&app, &cookie, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
             assert_eq!(reply.0, 404, "{role}");
         }
         assert_eq!(description(&app).await.as_deref(), Some("Test"));
@@ -1520,11 +1520,8 @@ mod site_reset {
         assert_eq!(status, 200, "{body}");
         assert!(body.contains("Sẽ xóa"), "{body}");
         assert!(body.contains("Được giữ"), "{body}");
-        assert!(
-            body.contains("Gõ tên blog “Featherpost” để xác nhận"),
-            "{body}"
-        );
-        assert!(body.contains(r#"data-reset-title="Featherpost""#), "{body}");
+        assert!(body.contains("Gõ “FEATHERPOST” để xác nhận"), "{body}");
+        assert!(body.contains(r#"data-reset-title="FEATHERPOST""#), "{body}");
         assert!(body.contains(r#"aria-label="Đường dẫn""#), "{body}");
         // No backup place: the warning and the export link.
         assert!(body.contains("Chưa có bản sao lưu dùng được."), "{body}");
@@ -1562,7 +1559,7 @@ mod site_reset {
         assert!(submit.contains("disabled"), "{submit}");
 
         // "Back up now" comes back to the confirm page.
-        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=Featherpost")).await;
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
         assert_eq!(reply.0, 422, "{}", reply.2);
         assert!(reply.2.contains("Cần sao lưu trước khi khôi phục."));
         let back = post_form_from(
@@ -1591,7 +1588,7 @@ mod site_reset {
         let admin = signed_in(&app).await;
         let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=featherpost")).await;
         assert_eq!(reply.0, 422, "{}", reply.2);
-        assert!(reply.2.contains("Tên blog không khớp."), "{}", reply.2);
+        assert!(reply.2.contains("Chữ xác nhận chưa đúng."), "{}", reply.2);
         // What was typed comes back.
         assert!(reply.2.contains(r#"value="featherpost""#), "{}", reply.2);
         assert_eq!(description(&app).await.as_deref(), Some("Test"));
@@ -1604,7 +1601,7 @@ mod site_reset {
             .await
             .unwrap();
         let admin = signed_in(&app).await;
-        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=+Featherpost+")).await;
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=+FEATHERPOST+")).await;
         assert_eq!(reply.0, 303, "{}", reply.2);
         assert_eq!(reply.1["location"], "/admin/settings/system?saved=reset");
         assert_eq!(description(&app).await, None);
@@ -1626,7 +1623,7 @@ mod site_reset {
             .await
             .unwrap();
         let admin = signed_in(&app).await;
-        for body in ["title=Featherpost", "_csrf=wrong-token&title=Featherpost"] {
+        for body in ["title=FEATHERPOST", "_csrf=wrong-token&title=FEATHERPOST"] {
             let reply = post_vi(&app, &admin, body).await;
             assert_eq!(reply.0, 403, "{body}");
         }
