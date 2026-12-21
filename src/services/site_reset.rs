@@ -5,6 +5,8 @@
 //! cleanup, and is refused while a configured backup does not cover the
 //! current state.
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -87,6 +89,10 @@ pub async fn reset(
     typed_title: &str,
 ) -> Result<Cleared, ServiceError> {
     access::require_admin(actor)?;
+    // A view flush in progress finishes first and none starts until the
+    // pending views are dropped: none counted before the reset is written
+    // after it. Same order as the flush: this, then the write connection.
+    let views_held = parts.views.hold_writes().await;
     // The write lock is taken at once: no backup or cleanup can start, and
     // nothing can change the state the gate looks at, before the commit.
     let mut tx = parts.db.begin_immediate().await?;
@@ -96,8 +102,7 @@ pub async fn reset(
     if gate(&mut tx, &parts.backup).await? == Gate::NeedsBackup {
         return Err(ServiceError::InvalidInput("error.reset_needs_backup"));
     }
-    let title: Option<String> = repo::settings::get(&mut *tx, "site_title").await?;
-    let title = title.unwrap_or_else(|| settings::DEFAULT_SITE_TITLE.to_string());
+    let title = settings::site_title_on(&mut *tx).await?;
     if typed_title.trim() != title {
         return Err(ServiceError::InvalidInput("error.reset_title"));
     }
@@ -121,6 +126,7 @@ pub async fn reset(
     themes.set_active(themes.builtin.clone());
     themes.set_preview(None);
     parts.views.discard();
+    drop(views_held);
     for (name, version) in &cleared.themes {
         staging::remove_dir(&themes.version_dir(name, version));
     }
@@ -139,10 +145,8 @@ pub async fn reset(
 }
 
 /// The theme names in `cleared`, each once.
-fn uploaded_names(cleared: &Cleared) -> Vec<&str> {
-    let mut names: Vec<&str> = cleared.themes.iter().map(|(n, _)| n.as_str()).collect();
-    names.dedup();
-    names
+fn uploaded_names(cleared: &Cleared) -> BTreeSet<&str> {
+    cleared.themes.iter().map(|(n, _)| n.as_str()).collect()
 }
 
 /// Whether a backup or cleanup run is in progress.
