@@ -30,6 +30,7 @@ pub mod revisions;
 pub mod sessions;
 pub mod settings;
 pub mod site_images;
+pub mod site_reset;
 pub mod tags;
 pub mod themes;
 pub mod user_identities;

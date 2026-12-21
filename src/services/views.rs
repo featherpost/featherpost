@@ -69,6 +69,12 @@ impl Views {
         }
     }
 
+    /// Drop the views not written yet (after a site reset: they belong to
+    /// the traffic that was just cleared).
+    pub fn discard(&self) {
+        *self.lock() = Tally::default();
+    }
+
     fn take(&self) -> Unwritten<'_> {
         Unwritten {
             views: self,
@@ -350,6 +356,21 @@ pub async fn purge_referrers(db: &Db, now: jiff::Timestamp) -> Result<u64, Servi
 mod tests {
     use super::*;
     use crate::db::test_db;
+
+    #[tokio::test]
+    async fn discard_drops_pending_views() {
+        let (_dir, db) = test_db().await;
+        let views = Views::default();
+        views.record(None, Some("x.org"));
+        views.record(None, None);
+        views.discard();
+        assert_eq!(
+            flush(&db, &views, at("2026-12-01T10:00:00Z"))
+                .await
+                .unwrap(),
+            0
+        );
+    }
 
     fn at(text: &str) -> jiff::Timestamp {
         text.parse().unwrap()
