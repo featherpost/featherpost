@@ -1538,6 +1538,7 @@
 "stats.note_referrers" = "Nguồn truy cập chỉ Quản trị viên và Biên tập viên xem được."
 "stats.post_total" = "Từ khi đăng"
 "stats.post_total_note" = "{days} ngày, từ {date}"
+"stats.post_total_counted" = "{days} ngày, đếm từ {date}"
 "stats.post_meta" = "{author} · đăng {date}"
 "stats.post_note" = "Chỉ tính trang của bài này. Bài mới đăng chưa đủ 30 ngày thì đường bắt đầu từ ngày đăng và không có kỳ trước để so sánh."
 "stats.post_note_referrers" = "Nguồn truy cập không tính riêng cho từng bài: xem mục “Người đọc đến từ” ở trang Thống kê chung."

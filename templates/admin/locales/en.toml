@@ -1538,6 +1538,7 @@
 "stats.note_referrers" = "Only administrators and editors see where readers came from."
 "stats.post_total" = "Since published"
 "stats.post_total_note" = "{days} days, since {date}"
+"stats.post_total_counted" = "{days} days, counted since {date}"
 "stats.post_meta" = "{author} · published {date}"
 "stats.post_note" = "Only this post's page is counted. A post published less than 30 days ago starts its line on that day and has no earlier period to compare with."
 "stats.post_note_referrers" = "Where readers came from is not kept per post: see “Where readers came from” on the Statistics page."

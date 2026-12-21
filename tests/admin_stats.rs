@@ -172,3 +172,22 @@ async fn other_authors_posts_and_the_about_page_are_hidden() {
     let (status, _) = page(&app, &admin_cookie, "/admin/posts/999/stats").await;
     assert_eq!(status, 404);
 }
+
+#[tokio::test]
+async fn an_old_post_says_since_when_it_is_counted() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let admin = user(&app, USERNAME).await;
+    let id = publish(&app, &admin, "Old post", "old").await;
+    sqlx::query("UPDATE posts SET published_at = '2025-03-01T00:00:00Z' WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    views(&app, None, 9).await;
+    views(&app, Some(id), 6).await;
+    let (status, body) = page(&app, &cookie, &format!("/admin/posts/{id}/stats")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("0 ngày, đếm từ"), "{body}");
+    assert!(body.contains("đăng 01/03/2025"), "{body}");
+}

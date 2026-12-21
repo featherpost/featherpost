@@ -6,7 +6,7 @@
 <p class="views-back"><a href="/admin/stats">{{ icon("back", 16) }}{{ t("stats.title") }}</a></p>
 <div class="page-head views-post-head">
 <div><h1>{{ title }}</h1>
-<p class="muted views-post-meta"><span class="chip chip-{{ status }}">{{ t(status_key) }}</span>{% if meta %} {{ meta }}{% endif %}{% if public_path %} · {{ public_path }}{% endif %}</p></div>
+<p class="muted views-post-meta"><span class="chip chip-{{ status }}">{{ t(status_key) }}</span> {{ meta }}{% if public_path %} · {{ public_path }}{% endif %}</p></div>
 </div>
 {{ kpi_row(kpis) }}
 {{ views_chart(chart) }}

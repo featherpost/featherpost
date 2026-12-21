@@ -132,6 +132,7 @@ const POST_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/admin/posts/{id}/cover", "media_id="),
     ("GET", "/admin/posts/{id}/revisions", ""),
+    ("GET", "/admin/posts/{id}/stats", ""),
     (
         "POST",
         "/admin/posts/{id}/revisions/{revision_id}/restore",

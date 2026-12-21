@@ -102,8 +102,8 @@ async fn show_dashboard(
         })
         .collect();
     // Not worth failing the dashboard for.
-    let views = match crate::services::views::stats(&state.db, &current.user, now).await {
-        Ok(stats) => Some(views_card(locale, &stats.period)),
+    let views = match crate::services::views::week(&state.db, &current.user, now).await {
+        Ok(period) => Some(views_card(locale, &period)),
         Err(err) => {
             tracing::warn!(?err, "cannot read the page views");
             None

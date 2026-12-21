@@ -14,10 +14,9 @@ use super::{Page, locale_for, render_page, text};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::i18n::Locale;
-use crate::repo;
 use crate::security::permissions::Perm;
+use crate::services::access;
 use crate::services::views::{self, Period};
-use crate::services::{ServiceError, access, settings};
 use crate::web::extract::{CurrentUser, PathParams};
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -37,6 +36,14 @@ fn change_text(locale: Locale, now: i64, before: Option<i64>, period_key: &str) 
             ("period", text(locale, period_key)),
         ],
     ))
+}
+
+/// A day with its year: `01/03/2025` or `2025-03-01`, as elsewhere in the admin.
+fn full_date(locale: Locale, day: jiff::civil::Date) -> String {
+    match locale {
+        Locale::Vi => day.strftime("%d/%m/%Y").to_string(),
+        Locale::En => day.to_string(),
+    }
 }
 
 /// The number cards shared by both statistics pages: today, 7 and 30 days.
@@ -110,7 +117,7 @@ async fn show(
 }
 
 /// `/admin/posts/{id}/stats`: the numbers of one post. Not found for the
-/// About page and for a post the account may not see.
+/// About page, a post never published and a post the account may not see.
 async fn show_post(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
@@ -118,51 +125,36 @@ async fn show_post(
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
     let locale = locale_for(&headers, Some(&current));
-    let now = jiff::Timestamp::now();
-    let stats = views::post_stats(&state.db, &current.user, id, now).await?;
-    let tz = settings::site(&state.db).await?.timezone;
+    let stats = views::post_stats(&state.db, &current.user, id, jiff::Timestamp::now()).await?;
     let post = &stats.post;
-    let author = match post.author_id {
-        Some(author_id) => repo::users::find_by_id(&state.db.read, author_id)
-            .await
-            .map_err(ServiceError::from)?
-            .map(|u| u.display_name),
-        None => None,
-    };
-    let published = post
-        .published_at
-        .as_deref()
-        .map(|at| super::users::local_date(locale, &tz, at));
-    let meta = published.as_ref().map(|date| {
+    let published = full_date(locale, stats.published);
+    let meta = fill(
+        locale,
+        "stats.post_meta",
+        &[
+            ("author", stats.author_name.clone().unwrap_or_default()),
+            ("date", published.clone()),
+        ],
+    );
+    // All views since the first day counted: the publish day, or the day
+    // counting began when the post is older than that.
+    let total_note = stats.period.start.map(|start| {
+        let today = stats.period.days.last().map_or(start, |(day, _)| *day);
+        let days = (today - start).get_days().max(0);
+        let key = if start > stats.published {
+            "stats.post_total_counted"
+        } else {
+            "stats.post_total_note"
+        };
         fill(
             locale,
-            "stats.post_meta",
+            key,
             &[
-                ("author", author.clone().unwrap_or_default()),
-                ("date", date.clone()),
+                ("days", count(locale, i64::from(days))),
+                ("date", full_date(locale, start)),
             ],
         )
     });
-    let published_day = post
-        .published_at
-        .as_deref()
-        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-        .map(|at| tz.to_datetime(at).date());
-    let total_note = match (published_day, &published) {
-        (Some(day), Some(date)) => {
-            let today = tz.to_datetime(now).date();
-            let days = (today - day).get_days().max(0);
-            Some(fill(
-                locale,
-                "stats.post_total_note",
-                &[
-                    ("days", count(locale, i64::from(days))),
-                    ("date", date.clone()),
-                ],
-            ))
-        }
-        _ => None,
-    };
     let mut cards = vec![context! {
         label => text(locale, "stats.post_total"),
         value => count(locale, stats.total),

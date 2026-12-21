@@ -177,6 +177,10 @@ pub struct PostStats {
     pub post: Post,
     /// All its views.
     pub total: i64,
+    /// The day it was published, in the site time zone.
+    pub published: Date,
+    /// Its author's display name, if the account is still there.
+    pub author_name: Option<String>,
     pub period: Period,
 }
 
@@ -220,9 +224,8 @@ fn period(dates: &[Date], rows: Vec<(String, i64)>, start: Option<Date>) -> Peri
     }
 }
 
-/// The views `actor` may see at `now`: every page of the blog for those who
-/// may edit anybody's posts, else their own posts. Up to a minute behind.
-pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats, ServiceError> {
+/// The days of the last 30 days and the 30 before that `actor` may see.
+async fn blog_period(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Period, ServiceError> {
     let tz = settings::site(db).await?.timezone;
     let dates = sixty_days(tz.to_datetime(now).date());
     let author_id = AuthorFilter::Any.author_id(actor);
@@ -231,7 +234,20 @@ pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats,
         .await?
         .as_deref()
         .and_then(parse_day);
-    let period = period(&dates, rows, start);
+    Ok(period(&dates, rows, start))
+}
+
+/// The views `actor` may see at `now`, without the lists (for the
+/// dashboard): every page of the blog, or their own posts.
+pub async fn week(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Period, ServiceError> {
+    blog_period(db, actor, now).await
+}
+
+/// The views `actor` may see at `now`: every page of the blog for those who
+/// may edit anybody's posts, else their own posts. Up to a minute behind.
+pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats, ServiceError> {
+    let period = blog_period(db, actor, now).await?;
+    let author_id = AuthorFilter::Any.author_id(actor);
     let since = period.days[0].0.to_string();
     Ok(Stats {
         top_posts: repo::views::top_posts(&db.read, author_id, &since, TOP).await?,
@@ -244,8 +260,8 @@ pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats,
     })
 }
 
-/// The numbers of post `id` at `now`. `NotFound` for the About page and for
-/// a post `actor` may not see.
+/// The numbers of post `id` at `now`. `NotFound` for the About page, for a
+/// post never published and for a post `actor` may not see.
 pub async fn post_stats(
     db: &Db,
     actor: &User,
@@ -257,20 +273,26 @@ pub async fn post_stats(
         return Err(ServiceError::NotFound);
     }
     let tz = settings::site(db).await?.timezone;
+    let Some(published) = post
+        .published_at
+        .as_deref()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+        .map(|at| tz.to_datetime(at).date())
+    else {
+        return Err(ServiceError::NotFound);
+    };
     let dates = sixty_days(tz.to_datetime(now).date());
     let rows = repo::views::post_by_day(&db.read, id, &dates[0].to_string()).await?;
     let counted = repo::views::first_day(&db.read)
         .await?
         .as_deref()
         .and_then(parse_day);
-    let published = post
-        .published_at
-        .as_deref()
-        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-        .map(|at| tz.to_datetime(at).date());
-    let start = match (counted, published) {
-        (Some(counted), Some(published)) => Some(counted.max(published)),
-        _ => None,
+    let start = counted.map(|counted| counted.max(published));
+    let author_name = match post.author_id {
+        Some(id) => repo::users::find_by_id(&db.read, id)
+            .await?
+            .map(|u| u.display_name),
+        None => None,
     };
     let total = repo::views::totals(&db.read, None, &[id])
         .await?
@@ -278,6 +300,8 @@ pub async fn post_stats(
         .map_or(0, |(_, views)| *views);
     Ok(PostStats {
         period: period(&dates, rows, start),
+        published,
+        author_name,
         total,
         post,
     })
@@ -610,7 +634,36 @@ mod tests {
             post_stats(&db, &user(1, "admin"), 3, now).await,
             Err(ServiceError::NotFound)
         ));
+        sqlx::query("UPDATE posts SET status = 'published', published_at = '2026-12-01T00:00:00Z' WHERE id = 1")
+            .execute(&db.write)
+            .await
+            .unwrap();
         assert!(post_stats(&db, &user(1, "admin"), 1, now).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_unpublished_post_has_no_stats() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        assert!(matches!(
+            post_stats(&db, &user(1, "admin"), 1, at("2026-12-21T05:00:00Z")).await,
+            Err(ServiceError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_week_matches_the_stats() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        for d in ["2026-12-01", "2026-12-15", "2026-12-21"] {
+            repo::views::add_site(&db.write, d, 4).await.unwrap();
+        }
+        let now = at("2026-12-21T05:00:00Z");
+        let admin = user(1, "admin");
+        assert_eq!(
+            week(&db, &admin, now).await.unwrap(),
+            stats(&db, &admin, now).await.unwrap().period
+        );
     }
 
     #[tokio::test]

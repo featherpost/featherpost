@@ -158,7 +158,8 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/posts/{id}", "/admin/posts/{post}", Form("title=Edited&content_json=%7B%22type%22%3A%22doc%22%2C%22content%22%3A%5B%5D%7D&action=save"), [SEE, SEE, GONE, SEE]),
     row("POST", "/admin/posts/{id}/cover", "/admin/posts/{post}/cover", Form("media_id="), [SEE, SEE, GONE, SEE]),
     row("GET", "/admin/posts/{id}/revisions", "/admin/posts/{post}/revisions", Nothing, [OK, OK, GONE, SEE]),
-    row("GET", "/admin/posts/{id}/stats", "/admin/posts/{post}/stats", Nothing, [OK, OK, GONE, SEE]),
+    // The walked post is a draft: a post never published has no numbers.
+    row("GET", "/admin/posts/{id}/stats", "/admin/posts/{post}/stats", Nothing, [GONE, GONE, GONE, SEE]),
     row("POST", "/admin/posts/{id}/revisions/{revision_id}/restore", "/admin/posts/{post}/revisions/{revision}/restore", Form(""), [SEE, SEE, GONE, SEE]),
     row("POST", "/admin/posts/{id}/preview", "/admin/posts/{post}/preview", Form(""), [SEE, SEE, GONE, SEE]),
     row("POST", "/admin/posts/{id}/trash", "/admin/posts/{trash_me}/trash", Form(""), [SEE, SEE, GONE, SEE]),
