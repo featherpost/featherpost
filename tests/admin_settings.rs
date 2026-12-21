@@ -1520,7 +1520,10 @@ mod site_reset {
         assert_eq!(status, 200, "{body}");
         assert!(body.contains("Sẽ xóa"), "{body}");
         assert!(body.contains("Được giữ"), "{body}");
-        assert!(body.contains("Gõ “FEATHERPOST” để xác nhận"), "{body}");
+        assert!(
+            body.contains("Gõ “<strong>FEATHERPOST</strong>” để xác nhận"),
+            "{body}"
+        );
         assert!(body.contains(r#"data-reset-title="FEATHERPOST""#), "{body}");
         assert!(body.contains(r#"aria-label="Đường dẫn""#), "{body}");
         // No backup place: the warning and the export link.
@@ -1591,6 +1594,7 @@ mod site_reset {
         assert!(reply.2.contains("Chữ xác nhận chưa đúng."), "{}", reply.2);
         // What was typed comes back.
         assert!(reply.2.contains(r#"value="featherpost""#), "{}", reply.2);
+        assert!(reply.2.contains(r#"aria-invalid="true""#), "{}", reply.2);
         // A space after the word is a mismatch too.
         let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST+")).await;
         assert_eq!(reply.0, 422, "{}", reply.2);

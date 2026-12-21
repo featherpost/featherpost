@@ -56,9 +56,9 @@
 <form class="reset-form" method="post" action="/admin/settings/reset" data-blocked="{{ 'true' if blocked else 'false' }}">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <div class="field reset-field">
-<label for="reset-title-input">{{ t("site_reset.type_label", word=confirm_word) }}</label>
-<input id="reset-title-input" name="title" autocomplete="off" spellcheck="false" value="{{ typed }}" data-reset-title="{{ confirm_word }}" aria-describedby="reset-title-hint">
-<span class="hint" id="reset-title-hint" aria-live="polite" data-reset-hint data-text-case="{{ t('site_reset.hint_case') }}" data-text-match="{{ t('site_reset.hint_match') }}">{% if gate.kind == "need" %}{{ t("site_reset.hint_wait") }}{% else %}{{ t("site_reset.hint_case") }}{% endif %}</span>
+<label class="reset-word-label" for="reset-title-input">{{ t("site_reset.type_label_before") }}<strong>{{ confirm_word }}</strong>{{ t("site_reset.type_label_after") }}</label>
+<input id="reset-title-input" name="title" autocomplete="off" autocapitalize="characters" spellcheck="false"{% if error == "error.reset_title" %} aria-invalid="true"{% endif %} value="{{ typed }}" data-reset-title="{{ confirm_word }}" aria-describedby="reset-title-hint">
+<span class="hint" id="reset-title-hint" aria-live="polite" data-reset-hint data-text-case="{{ t('site_reset.hint_case') }}" data-text-match="{{ t('site_reset.hint_match') }}" data-text-wrong="{{ t('site_reset.hint_wrong') }}">{% if gate.kind == "need" %}{{ t("site_reset.hint_wait") }}{% else %}{{ t("site_reset.hint_case") }}{% endif %}</span>
 </div>
 <div class="reset-actions">
 <a class="button button-quiet" href="/admin/settings/system">{{ t("site_reset.cancel") }}</a>

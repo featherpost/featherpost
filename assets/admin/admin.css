@@ -4157,6 +4157,9 @@ body.has-sheet { overflow: hidden; }
   border-top: 1px solid var(--divider);
 }
 .reset-field input { max-width: 360px; }
+.reset-word-label { color: var(--danger); }
+.reset-word-label strong { font-weight: 700; }
+.reset-field .hint.is-wrong { color: var(--danger); }
 .reset-actions {
   display: flex;
   flex-wrap: wrap;
