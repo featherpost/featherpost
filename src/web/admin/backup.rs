@@ -166,7 +166,7 @@ const RETURN_TO: [&str; 5] = [
     "/admin/storage/backups",
     SECTION,
     "/admin",
-    super::site_reset::PATH,
+    super::site_reset::RESET_PATH,
 ];
 
 #[derive(Deserialize)]

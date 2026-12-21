@@ -263,6 +263,9 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/settings/alerts/test", "/admin/settings/alerts/test", Form("channel=email"), [OK, GONE, GONE, SEE]),
     row("GET", "/admin/settings/system", "/admin/settings/system", Nothing, [OK, GONE, GONE, SEE]),
     row("POST", "/admin/settings/system", "/admin/settings/system", Form(""), [SEE, GONE, GONE, SEE]),
+    row("GET", "/admin/settings/reset", "/admin/settings/reset", Nothing, [OK, GONE, GONE, SEE]),
+    // No confirmation word: refused, nothing is reset.
+    row("POST", "/admin/settings/reset", "/admin/settings/reset", Form(""), [INVALID, GONE, GONE, SEE]),
     // Thành viên: administrators only.
     row("GET", "/admin/users", "/admin/users", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/audit", "/admin/audit", Nothing, [OK, GONE, GONE, SEE]),

@@ -70,7 +70,7 @@ pub(crate) fn admin_routes() -> Router<AppState> {
         .route("/admin/settings/system", get(show_system).post(save_system))
         // The service refuses non-admins too: the admin 404, like the gate.
         .route(
-            super::site_reset::PATH,
+            super::site_reset::RESET_PATH,
             get(super::site_reset::show).post(super::site_reset::reset),
         )
 }

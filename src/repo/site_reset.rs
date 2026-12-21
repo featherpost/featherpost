@@ -438,7 +438,12 @@ mod tests {
                 found.push(key.to_string());
             }
         }
-        for call in ["settings::set(", "settings::delete("] {
+        // Built, not written out: tests/settings_keys.rs scans for the calls.
+        let calls = [
+            ["settings::", "set("].concat(),
+            ["settings::", "delete("].concat(),
+        ];
+        for call in &calls {
             for (at, _) in source.match_indices(call) {
                 let args = &source[at + call.len()..];
                 let Some((_, second)) = args.split_once(',') else {

@@ -22,7 +22,7 @@ use crate::services::{ServiceError, settings};
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser};
 
 /// The confirm page's address; "Back up now" may return to it.
-pub(super) const PATH: &str = "/admin/settings/reset";
+pub(super) const RESET_PATH: &str = "/admin/settings/reset";
 
 #[derive(Deserialize)]
 pub(super) struct NoticeQuery {
