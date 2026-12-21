@@ -14,8 +14,9 @@ use crate::services::views::Period;
 /// The SVG box: 600 × 200, stretched to the page width.
 const WIDTH: f64 = 600.0;
 const HEIGHT: f64 = 200.0;
-/// The last columns open their tip leftwards.
-const END_COLUMNS: usize = 8;
+/// The right half of the columns opens its tip leftwards, so it stays on
+/// a phone's screen.
+const END_COLUMNS: usize = 15;
 
 /// The top of the axis and its step: the smallest step of 1, 2 or 5 × 10ᵏ
 /// that reaches `max` in at most four steps; `max` is taken as at least 4.
@@ -25,9 +26,9 @@ pub(super) fn axis(max: i64) -> (i64, i64) {
     loop {
         for unit in [1, 2, 5] {
             let step = unit * power;
-            let steps = (max + step - 1) / step;
+            let steps = max / step + i64::from(max % step != 0);
             if steps <= 4 {
-                return (steps * step, step);
+                return (steps.saturating_mul(step), step);
             }
         }
         power = power.saturating_mul(10);
@@ -70,6 +71,16 @@ pub(super) fn fill(locale: Locale, key: &str, values: &[(&str, String)]) -> Stri
             .find(|(n, _)| *n == name)
             .map(|(_, v)| v.clone())
     })
+}
+
+/// "12 lượt" / "12 views", "1 view".
+pub(super) fn views_text(locale: Locale, n: i64) -> String {
+    let key = if n == 1 {
+        "stats.views_one"
+    } else {
+        "stats.views_n"
+    };
+    fill(locale, key, &[("n", count(locale, n))])
 }
 
 /// A count with the locale's separators.
@@ -146,12 +157,20 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
         .rev()
         .map(|i| count(locale, i * step))
         .collect();
-    let mut x_labels: Vec<String> = [0, 7, 14, 21]
+    // Each label sits under its own day: `at` is the day's index, which
+    // the page turns into a class placing it in a 30-column grid.
+    let x_labels: Vec<Value> = [0, 7, 14, 21, last]
         .iter()
-        .filter_map(|i| days.get(*i))
-        .map(|(date, _)| short_date(locale, *date))
+        .filter_map(|i| days.get(*i).map(|(date, _)| (*i, *date)))
+        .map(|(i, date)| {
+            let label = if i == last {
+                text(locale, "stats.today_axis")
+            } else {
+                short_date(locale, date)
+            };
+            context! { at => i, text => label }
+        })
         .collect();
-    x_labels.push(text(locale, "stats.today_axis"));
 
     let columns: Vec<Value> = days
         .iter()
@@ -168,14 +187,14 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
             let previous_text = previous.and_then(|prev| prev.get(i)).map(|(d, v)| {
                 fill(
                     locale,
-                    "stats.previous_tip",
+                    if *v == 1 { "stats.previous_tip_one" } else { "stats.previous_tip" },
                     &[("date", short_date(locale, *d)), ("n", count(locale, *v))],
                 )
             });
             context! {
                 date_text => date_text,
                 views => count(locale, *views),
-                views_text => fill(locale, "stats.views_n", &[("n", count(locale, *views))]),
+                views_text => views_text(locale, *views),
                 previous_views => previous.and_then(|prev| prev.get(i)).map(|(_, v)| count(locale, *v)),
                 previous_text => previous_text,
                 counted => i >= first,
@@ -195,12 +214,25 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
         )
     };
     let legend_previous = previous.filter(|p| !p.is_empty()).map(range);
-    let (peak_day, peak) = days[first..]
+    // The first of the highest days; none while every day is 0.
+    let peak = days[first..]
         .iter()
+        .rev()
         .max_by_key(|(_, v)| *v)
-        .copied()
-        .unwrap_or(days[last]);
-    let total: i64 = days.iter().map(|(_, v)| v).sum();
+        .filter(|(_, v)| *v > 0)
+        .map(|(day, views)| {
+            fill(
+                locale,
+                "stats.summary_peak",
+                &[
+                    ("peak", count(locale, *views)),
+                    ("peak_day", short_date(locale, *day)),
+                ],
+            )
+        })
+        .unwrap_or_default();
+    // The days the line draws.
+    let total: i64 = days[first..].iter().map(|(_, v)| v).sum();
     let summary = fill(
         locale,
         "stats.summary",
@@ -214,8 +246,7 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
                     String::new()
                 },
             ),
-            ("peak", count(locale, peak)),
-            ("peak_day", short_date(locale, peak_day)),
+            ("peak", peak),
             ("total", count(locale, total)),
         ],
     );
@@ -319,6 +350,50 @@ mod tests {
         );
         let today = attr(&chart, "today_line").to_string();
         assert_eq!(today, "579.3,150 600,150");
+    }
+
+    #[test]
+    fn the_axis_survives_huge_numbers() {
+        assert!(axis(i64::MAX).1 > 0);
+    }
+
+    #[test]
+    fn an_empty_chart_names_no_peak() {
+        let chart = chart(Locale::Vi, &period(&[0; 30], None, false));
+        let summary = attr(&chart, "summary").to_string();
+        assert!(!summary.contains("{peak}"), "{summary}");
+        assert!(summary.ends_with("Tổng 0 lượt."), "{summary}");
+        assert!(!summary.contains("Cao nhất"), "{summary}");
+    }
+
+    #[test]
+    fn the_peak_is_the_first_highest_day_and_the_total_follows_the_line() {
+        let mut values = [0; 30];
+        values[5] = 9; // before the line: left out
+        values[22] = 4;
+        values[25] = 4;
+        let chart = chart(Locale::Vi, &period(&values, Some(20), false));
+        let summary = attr(&chart, "summary").to_string();
+        assert!(summary.contains("Cao nhất 4 lượt ngày 14/12"), "{summary}");
+        assert!(summary.ends_with("Tổng 8 lượt."), "{summary}");
+    }
+
+    #[test]
+    fn x_labels_sit_under_their_days() {
+        let chart = chart(Locale::Vi, &period(&[1; 30], Some(0), false));
+        let at: Vec<i64> = attr(&chart, "x_labels")
+            .try_iter()
+            .unwrap()
+            .map(|l| i64::try_from(attr(&l, "at")).unwrap())
+            .collect();
+        assert_eq!(at, [0, 7, 14, 21, 29]);
+    }
+
+    #[test]
+    fn one_view_is_singular_in_english() {
+        assert_eq!(views_text(Locale::En, 1), "1 view");
+        assert_eq!(views_text(Locale::En, 2), "2 views");
+        assert_eq!(views_text(Locale::Vi, 1), "1 lượt");
     }
 
     #[test]

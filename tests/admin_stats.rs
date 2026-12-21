@@ -191,3 +191,22 @@ async fn an_old_post_says_since_when_it_is_counted() {
     assert!(body.contains("0 ngày, đếm từ"), "{body}");
     assert!(body.contains("đăng 01/03/2025"), "{body}");
 }
+
+#[tokio::test]
+async fn a_trashed_post_without_author_shows_no_public_path() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let admin = user(&app, USERNAME).await;
+    let id = publish(&app, &admin, "Gone", "gone").await;
+    posts::trash(&app.db, &admin, id).await.unwrap();
+    sqlx::query("UPDATE posts SET author_id = NULL WHERE id = ?")
+        .bind(id)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    let (status, body) = page(&app, &cookie, &format!("/admin/posts/{id}/stats")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains("/posts/gone"), "{body}");
+    assert!(!body.contains(" · đăng"), "{body}");
+    assert!(body.contains("Đăng "), "{body}");
+}

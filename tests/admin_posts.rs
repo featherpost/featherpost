@@ -1038,3 +1038,43 @@ async fn the_list_shows_views_of_published_posts() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn posts_once_published_keep_their_stats_link() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let unpublished = draft(&app, &user, "Gỡ xuống").await;
+    posts::publish(&app.db, &user, unpublished).await.unwrap();
+    posts::unpublish(&app.db, &user, unpublished).await.unwrap();
+    let scheduled = draft(&app, &user, "Hẹn giờ").await;
+    let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48);
+    posts::schedule(&app.db, &user, scheduled, later, jiff::Timestamp::now())
+        .await
+        .unwrap();
+    let trashed = draft(&app, &user, "Bỏ").await;
+    posts::publish(&app.db, &user, trashed).await.unwrap();
+    posts::trash(&app.db, &user, trashed).await.unwrap();
+    let (_, _, body) = list(&app, &cookie, "", &[("accept-language", b"vi")]).await;
+    let body = body.replace("&#x2f;", "/");
+    assert!(
+        body.contains(&format!("/admin/posts/{unpublished}/stats")),
+        "{body}"
+    );
+    assert!(
+        !body.contains(&format!("/admin/posts/{scheduled}/stats")),
+        "{body}"
+    );
+    let (_, _, body) = list(
+        &app,
+        &cookie,
+        "?status=trash",
+        &[("accept-language", b"vi")],
+    )
+    .await;
+    assert!(
+        !body
+            .replace("&#x2f;", "/")
+            .contains(&format!("/admin/posts/{trashed}/stats"))
+    );
+}

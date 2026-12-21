@@ -32,7 +32,7 @@
 </div>
 </div>
 </div>
-<div class="views-x" aria-hidden="true">{% for x in chart.x_labels %}<span>{{ x }}</span>{% endfor %}</div>
+<div class="views-x" aria-hidden="true">{% for x in chart.x_labels %}<span class="x-at x-at-{{ x.at }}">{{ x.text }}</span>{% endfor %}</div>
 <p class="views-legend muted"><span class="legend-now">{{ t("stats.legend_now") }}</span>
 {%- if chart.legend_previous %} <span class="legend-previous">{{ t("stats.legend_previous", range=chart.legend_previous) }}</span>{% endif %}
  <span class="legend-today">{{ t("stats.legend_today") }}</span>

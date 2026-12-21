@@ -273,9 +273,11 @@ pub async fn post_stats(
         return Err(ServiceError::NotFound);
     }
     let tz = settings::site(db).await?.timezone;
+    // A scheduled post has a date but has not been published yet.
     let Some(published) = post
         .published_at
         .as_deref()
+        .filter(|_| post.status != "scheduled")
         .and_then(|at| at.parse::<jiff::Timestamp>().ok())
         .map(|at| tz.to_datetime(at).date())
     else {
@@ -664,6 +666,20 @@ mod tests {
             week(&db, &admin, now).await.unwrap(),
             stats(&db, &admin, now).await.unwrap().period
         );
+    }
+
+    #[tokio::test]
+    async fn a_scheduled_post_has_no_stats() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        sqlx::query("UPDATE posts SET status = 'scheduled', published_at = '2026-12-30T00:00:00Z' WHERE id = 1")
+            .execute(&db.write)
+            .await
+            .unwrap();
+        assert!(matches!(
+            post_stats(&db, &user(1, "admin"), 1, at("2026-12-21T05:00:00Z")).await,
+            Err(ServiceError::NotFound)
+        ));
     }
 
     #[tokio::test]

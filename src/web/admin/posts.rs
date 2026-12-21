@@ -121,7 +121,7 @@ pub(super) fn status_key(status: &str) -> &'static str {
 }
 
 /// One table row for the template.
-fn row(item: PostListItem, public_base: &str, views: String) -> Value {
+fn row(item: PostListItem, public_base: &str, views: String, views_label: String) -> Value {
     let status_key = status_key(&item.status);
     let view_url = match (&item.slug, item.status.as_str()) {
         (Some(slug), "published") if item.deleted_at.is_none() => {
@@ -138,12 +138,15 @@ fn row(item: PostListItem, public_base: &str, views: String) -> Value {
     // `updated_at` is RFC 3339 UTC; its first ten characters are the date,
     // shown until the browser formats the `<time>` element.
     let updated_date: String = item.updated_at.chars().take(10).collect();
-    // Only a published post in place has numbers worth opening.
-    let stats = (item.status == "published" && item.deleted_at.is_none())
-        .then(|| Value::from_safe_string(format!("/admin/posts/{}/stats", item.id)));
+    // A post that was ever published has numbers (an unpublished one keeps
+    // its date); not a scheduled one, nor one in the trash.
+    let stats =
+        (item.published_at.is_some() && item.status != "scheduled" && item.deleted_at.is_none())
+            .then(|| Value::from_safe_string(format!("/admin/posts/{}/stats", item.id)));
     context! {
         stats_url => stats,
         views => views,
+        views_label => views_label,
         id => item.id,
         title => item.title,
         slug => item.slug,
@@ -300,7 +303,16 @@ async fn list(
         .map(|i| {
             let total = totals.get(&i.id).copied().unwrap_or(0);
             let views = i18n::group_digits(locale, total.unsigned_abs());
-            row(i, &base, views)
+            let views_label = super::text(
+                locale,
+                if total == 1 {
+                    "stats.post_link_one"
+                } else {
+                    "stats.post_link"
+                },
+            )
+            .replace("{n}", &views);
+            row(i, &base, views, views_label)
         })
         .collect();
     let tabs: Vec<Value> = TABS

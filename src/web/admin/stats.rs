@@ -108,7 +108,6 @@ async fn show(
             all => all,
             kpis => kpis(locale, &stats.period),
             chart => views_chart::chart(locale, &stats.period),
-            empty => stats.period.last_30_days == 0,
             top_posts => top_posts,
             referrers => referrers,
         },
@@ -128,14 +127,18 @@ async fn show_post(
     let stats = views::post_stats(&state.db, &current.user, id, jiff::Timestamp::now()).await?;
     let post = &stats.post;
     let published = full_date(locale, stats.published);
-    let meta = fill(
-        locale,
-        "stats.post_meta",
-        &[
-            ("author", stats.author_name.clone().unwrap_or_default()),
-            ("date", published.clone()),
-        ],
-    );
+    let meta = match &stats.author_name {
+        Some(author) => fill(
+            locale,
+            "stats.post_meta",
+            &[("author", author.clone()), ("date", published.clone())],
+        ),
+        None => fill(
+            locale,
+            "stats.post_meta_no_author",
+            &[("date", published.clone())],
+        ),
+    };
     // All views since the first day counted: the publish day, or the day
     // counting began when the post is older than that.
     let total_note = stats.period.start.map(|start| {
@@ -164,7 +167,12 @@ async fn show_post(
     // The post page reads "since published, 30 days, 7 days, today".
     rest.reverse();
     cards.extend(rest);
-    let public_path = post.slug.as_ref().map(|slug| format!("/posts/{slug}"));
+    // Only a post readers can open has a public address to show.
+    let public_path = post
+        .slug
+        .as_ref()
+        .filter(|_| post.status == "published" && post.deleted_at.is_none())
+        .map(|slug| format!("/posts/{slug}"));
     let page = Page {
         template: "post_stats.html",
         active: "stats",
