@@ -160,7 +160,10 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
             let date_text = if i == last {
                 text(locale, "stats.today_point")
             } else {
-                format!("{}/{}", short_date(locale, *date), date.year())
+                match locale {
+                    Locale::Vi => format!("{}/{}", short_date(locale, *date), date.year()),
+                    Locale::En => format!("{}, {}", short_date(locale, *date), date.year()),
+                }
             };
             let previous_text = previous.and_then(|prev| prev.get(i)).map(|(d, v)| {
                 fill(

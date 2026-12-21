@@ -1007,3 +1007,34 @@ async fn author_empty_trash_says_who_deletes_for_ever() {
     let body = list(&app, &admin, "?status=trash", &vi).await.2;
     assert!(body.contains("cho tới khi bạn xóa vĩnh viễn"), "{body}");
 }
+
+#[tokio::test]
+async fn the_list_shows_views_of_published_posts() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    let published = draft(&app, &user, "Được đọc").await;
+    posts::publish(&app.db, &user, published).await.unwrap();
+    let unpublished = draft(&app, &user, "Chưa đăng").await;
+    let today = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date()
+        .to_string();
+    repo::views::add_post(&app.db.write, published, &today, 12)
+        .await
+        .unwrap();
+    let (_, _, body) = list(&app, &cookie, "", &[("accept-language", b"vi")]).await;
+    let body = body.replace("&#x2f;", "/");
+    assert!(body.contains("Lượt xem</th>"), "{body}");
+    let link = format!("href=\"/admin/posts/{published}/stats\"");
+    let at = body.find(&link).expect("a stats link");
+    assert!(
+        body[at..].split("</a>").next().unwrap().contains(">12<"),
+        "{body}"
+    );
+    assert!(!body.contains(&format!("/admin/posts/{unpublished}/stats")));
+    assert!(
+        body.contains("<td class=\"cell-views\"><span class=\"muted\">—</span></td>"),
+        "{body}"
+    );
+}

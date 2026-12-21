@@ -279,7 +279,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
-- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in, an About page with a downloadable PDF, theme download as a zip, and an audit log page for administrators
+- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in, an About page with a downloadable PDF, theme download as a zip, an audit log page for administrators, and page views (counted by the server, shown per day for the blog and each post)
 - **Later**: importers (WordPress, Ghost, Hugo), the community theme store, and password invites confirmed by an emailed code
 
 ## Contributing

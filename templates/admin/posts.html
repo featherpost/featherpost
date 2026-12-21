@@ -62,6 +62,7 @@
 <th scope="col">{{ t("posts.col_author") }}</th>
 {%- endif %}
 <th scope="col">{{ t("posts.col_status") }}</th>
+<th scope="col" class="cell-views">{{ t("posts.col_views") }}</th>
 <th scope="col">{{ t("posts.col_tags") }}</th>
 <th scope="col">{{ t("posts.col_updated") }}</th>
 <th scope="col"><span class="visually-hidden">{{ t("posts.col_actions") }}</span></th>
@@ -78,6 +79,7 @@
 <td class="cell-author">{{ post.author_name }}</td>
 {%- endif %}
 <td class="cell-status"><span class="chip chip-{{ post.status }}">{{ t(post.status_key) }}</span></td>
+<td class="cell-views">{% if post.stats_url %}<a class="views-link" href="{{ post.stats_url }}" aria-label="{{ t("stats.post_link", n=post.views) }}">{{ icon("stats", 15) }}<span>{{ post.views }}</span></a>{% else %}<span class="muted">—</span>{% endif %}</td>
 <td class="cell-tags">{% if post.tags %}<ul class="tag-list">{% for tag in post.tags %}<li class="tag">{{ tag.name }}</li>{% endfor %}</ul>{% endif %}</td>
 <td class="cell-updated"><time datetime="{{ post.updated_at }}" data-format="date">{{ post.updated_date }}</time></td>
 <td class="cell-actions">

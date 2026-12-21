@@ -37,6 +37,13 @@
 <span class="stat-label">{{ t("dashboard.trash") }}</span>
 <span class="stat-value">{{ trash }}</span>
 </a>
+{%- if views %}
+<a class="stat stat-link stat-views" href="/admin/stats">
+<span class="stat-label">{{ t("dashboard.views") }}</span>
+<span class="stat-views-row"><span class="stat-value">{{ views.value }}</span><svg class="spark" viewBox="0 0 70 28" aria-hidden="true">{% for b in views.bars %}<rect x="{{ b.x }}" y="{{ b.y }}" width="8" height="{{ b.height }}" rx="2"/>{% endfor %}</svg></span>
+<span class="stat-note">{{ t("dashboard.views_today", n=views.today) }}</span>
+</a>
+{%- endif %}
 {%- if can.storage %}
 <a class="stat stat-link stat-storage" href="/admin/storage">
 <span class="stat-label">{{ t("dashboard.storage") }}</span>

@@ -101,6 +101,14 @@ async fn show_dashboard(
             }
         })
         .collect();
+    // Not worth failing the dashboard for.
+    let views = match crate::services::views::stats(&state.db, &current.user, now).await {
+        Ok(stats) => Some(views_card(locale, &stats.period)),
+        Err(err) => {
+            tracing::warn!(?err, "cannot read the page views");
+            None
+        }
+    };
     let page = super::Page {
         template: "dashboard.html",
         active: "dashboard",
@@ -121,7 +129,29 @@ async fn show_dashboard(
             storage => storage,
             backup => backup,
             backup_message => backup_message,
+            views => views,
         },
     };
     super::render_page(&state, &headers, page).await
+}
+
+/// The "views of 7 days" card: the sum, today's views and one bar per day.
+fn views_card(locale: i18n::Locale, period: &crate::services::views::Period) -> minijinja::Value {
+    let week = &period.days[period.days.len().saturating_sub(7)..];
+    let max = week.iter().map(|(_, v)| *v).max().unwrap_or(0).max(1);
+    let bars: Vec<minijinja::Value> = week
+        .iter()
+        .enumerate()
+        .map(|(i, (_, views))| {
+            // At least 2 of 28 high, so a day without views still shows.
+            let height = (views * 26 / max).max(0) + 2;
+            context! { x => i * 10 + 1, y => 28 - height, height => height }
+        })
+        .collect();
+    let count = |n: i64| i18n::group_digits(locale, n.unsigned_abs());
+    context! {
+        value => count(period.last_7_days),
+        today => count(period.today),
+        bars => bars,
+    }
 }
