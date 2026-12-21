@@ -66,7 +66,7 @@
 {%- elif google.unavailable == "https" %}
 <span class="muted">{{ t("settings.google_https") }}</span>
 {%- else %}
-<span class="muted">{{ t("settings.google_setup_before") }} <code>GOOGLE_CLIENT_ID</code> {{ t("settings.google_setup_and") }} <code>GOOGLE_CLIENT_SECRET</code> {{ t("settings.google_setup_after") }}</span>
+<span class="muted">{{ t("settings.google_setup") }}</span>
 {%- endif %}
 </span>
 {%- if google.email or not google.unavailable %}
@@ -194,7 +194,7 @@
 <input id="backup-start" name="start" type="time" required value="{{ backup.start }}" data-run-start>
 </div>
 </div>
-<div class="backup-wide">
+<div class="backup-wide backup-times-box">
 <p class="hint backup-times" data-run-times data-template="{{ t('settings.backup_times') }}" data-zone="{{ backup.zone }}" aria-live="polite">{{ t("settings.backup_times", times=backup.times, zone=backup.zone) }}</p>
 <p class="hint">{{ t("settings.backup_times_note") }}</p>
 </div>
@@ -204,7 +204,7 @@
 {%- if backup.encrypted %}
 <div class="tool-warning tone-ok" role="note" data-encryption>{{ icon("check", 18) }}<p><strong>{{ t("settings.backup_encrypted") }}</strong> {{ t("settings.backup_encrypted_text") }}</p></div>
 {%- else %}
-<div class="tool-warning tone-warn" role="note" data-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("settings.backup_unencrypted") }}</strong> {{ t("settings.backup_unencrypted_before_" ~ backup.place) }} <code>BACKUP_PASSPHRASE</code> {{ t("settings.backup_unencrypted_after") }}</p></div>
+<div class="tool-warning tone-warn" role="note" data-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("settings.backup_unencrypted") }}</strong> {{ t("settings.backup_unencrypted_text_" ~ backup.place) }}</p></div>
 {%- endif %}
 </div>
 <div class="field-grid field-grid-2">
@@ -267,11 +267,11 @@
 {%- elif system.status.kind == "failed" %}{{ t("settings.system_failed") }}
 {%- else %}{{ t("settings.system_unchecked") }}{% endif -%}
 </span></dt><dd>{{ system.version }}</dd></div>
-<div class="info-row"><dt>{{ t("settings.system_mode") }}<code class="system-note">DEPLOY_MODE</code></dt><dd>{{ system.mode }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.system_mode") }}</dt><dd>{{ system.mode }}</dd></div>
 {%- for host in system.hosts %}
-<div class="info-row"><dt>{{ host.label }}<code class="system-note">{{ host.var }}</code></dt><dd>{{ host.value }}</dd></div>
+<div class="info-row"><dt>{{ host.label }}</dt><dd>{{ host.value }}</dd></div>
 {%- endfor %}
-<div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
+<div class="info-row"><dt>{{ t("settings.system_data_dir") }}</dt><dd>{{ system.data_dir }}</dd></div>
 </dl>
 </section>
 {%- if may_reset %}

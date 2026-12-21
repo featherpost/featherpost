@@ -69,6 +69,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - Release images come with an SBOM and build provenance, and are signed with cosign (keyless); `docs/security.md` shows how to check a signature.
 
 ### Changed
+- Admin screens no longer show environment variable names: Settings › System lists each fact by its label and value, and the hints about Google, S3, the backup passphrase, email and Telegram say what is missing in plain words; the install guide keeps the variable names.
 - `fpost create-admin` creates the first account or resets the password of an existing account of any role; it still refuses to add a second account and now says to invite people from Members.
 - Settings › Account for everyone; Alerts, System and Backup only for administrators. The account section says "Your own account. Add writers under Members."
 - Purging a post now also removes an image that only it used as cover, and keeps an image another post uses as cover. The image library and the "unused images" tool share one "image is used" rule.
@@ -100,6 +101,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Settings › Backup: the two lines under the schedule no longer overlap. The About page's button text, the image search in the editor and the revision picker on phones use the same input style as other fields.
 - Blog › Logo, icon and cover: the notice after changing, removing or framing the cover shows inside the cover row. The page jumps to that row, so on a phone a notice at the top of the section was off screen.
 - `/healthz` no longer reports `disk` when two checks run at the same moment (Docker's and an outside monitor's): each check writes its own probe file.
 - A refused Google sign-in or invite (an unlinked or locked account, another Google address, a used invite) is no longer shown at the callback's address: the browser is sent to the sign-in or invite page with a short-lived signed cookie, so `code` and `state` leave the address bar and a reload does not replay the callback.

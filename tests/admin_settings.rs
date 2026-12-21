@@ -921,8 +921,13 @@ mod alerts {
             .next()
             .unwrap();
         assert!(email.contains("disabled"), "{email}");
-        assert!(html.contains("SMTP_URL"), "{html}");
-        assert!(html.contains("TELEGRAM_BOT_TOKEN"), "{html}");
+        // What is missing, in plain words: no variable names on screen.
+        assert!(html.contains("No mail server set up"), "{html}");
+        assert!(html.contains("No Telegram bot set up"), "{html}");
+        assert!(
+            !html.contains("SMTP_URL") && !html.contains("TELEGRAM_BOT_TOKEN"),
+            "{html}"
+        );
         assert!(html.contains("80"), "{html}");
         assert!(!html.contains("style="), "inline style");
         // The section is in the menu and the phone list.
@@ -1053,7 +1058,7 @@ mod system {
     }
 
     #[tokio::test]
-    async fn shows_the_facts_with_their_variables() {
+    async fn shows_the_facts_without_variable_names() {
         let app = split_app().await;
         let cookie = signed_in(&app).await;
         let (status, _, body) = get_with(
@@ -1065,19 +1070,22 @@ mod system {
         .await;
         assert_eq!(status, 200, "{body}");
         assert!(body.contains(env!("CARGO_PKG_VERSION")), "{body}");
-        assert!(body.contains("DATA_DIR"), "{body}");
+        assert!(body.contains("Data folder"), "{body}");
         // The page escapes `/` as `&#x2f;`.
         let dir = data_dir(&app).to_string_lossy().replace('/', "&#x2f;");
         assert!(body.contains(&format!("<dd>{dir}</dd>")), "{body}");
+        for value in ["Domain mode", "blog.example.com", "pages.example.com"] {
+            assert!(body.contains(value), "{value}: {body}");
+        }
+        // Labels and values only: the variable names stay in the install guide.
         for name in [
             "DEPLOY_MODE",
             "PUBLIC_HOST",
             "ADMIN_HOST",
             "PAGES_HOST",
-            "blog.example.com",
-            "pages.example.com",
+            "DATA_DIR",
         ] {
-            assert!(body.contains(name), "{name}: {body}");
+            assert!(!body.contains(name), "{name}: {body}");
         }
         // The language follows the browser here: English.
         assert!(body.contains("Not checked for new versions"), "{body}");
@@ -1097,8 +1105,8 @@ mod system {
         )
         .await;
         assert_eq!(status, 200, "{body}");
-        assert!(body.contains("DATA_DIR"));
-        assert!(!body.contains("PAGES_HOST"), "{body}");
+        assert!(body.contains("Thư mục dữ liệu"), "{body}");
+        assert!(!body.contains("pages.example.com"), "{body}");
         assert!(body.contains("Chưa kiểm tra bản mới"), "{body}");
         // The phone list sums it up with the version.
         let (_, index) = page_at(&app, &cookie, "/admin/settings").await;
@@ -1408,8 +1416,8 @@ async fn account_google_block_says_why_it_is_not_available() {
     let admin = signed_in(&app).await;
     let body = account_page(&app, HOST, &admin).await;
     assert!(body.contains("Chưa cấu hình Google"), "{body}");
-    assert!(body.contains("<code>GOOGLE_CLIENT_ID</code>"), "{body}");
-    assert!(body.contains("<code>GOOGLE_CLIENT_SECRET</code>"), "{body}");
+    assert!(body.contains("Đặt mã client Google khi cài"), "{body}");
+    assert!(!body.contains("GOOGLE_CLIENT_ID"), "{body}");
     assert!(
         !body.contains("/admin/settings/account/google/link"),
         "{body}"

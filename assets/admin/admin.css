@@ -552,7 +552,11 @@ h1 {
 
 .field input,
 .field select,
-.google-password input {
+.google-password input,
+/* Inputs that sit in a row beside a button rather than in a .field. */
+.about-label-row input,
+.image-library-bar input[type="search"],
+.revision-picker select {
   height: 44px;
   padding: 0 12px;
   border: 1px solid var(--button-border);
@@ -3234,7 +3238,6 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .system-rows dt { display: flex; flex-direction: column; gap: 2px; }
 .system-rows dd { overflow-wrap: anywhere; text-align: right; }
 .system-note { font-size: 12px; font-weight: 400; color: var(--muted); }
-code.system-note { background: transparent; padding: 0; }
 .alert-test {
   display: flex;
   flex-direction: column;
@@ -3281,7 +3284,9 @@ code.system-note { background: transparent; padding: 0; }
 .backup-place .button[disabled],
 .backup-run .button[disabled] { opacity: 0.5; cursor: not-allowed; }
 .backup-times { margin: -6px 0 0; color: var(--text-2); }
-.backup-times + .hint { margin: -10px 0 0; }
+/* The schedule line and its note sit together, a little below the fields. */
+.backup-times-box { display: flex; flex-direction: column; gap: 4px; margin-top: -6px; }
+.backup-times-box .hint { margin: 0; }
 .tool-warning.tone-ok {
   border-color: var(--chip-published-bg);
   background: var(--chip-published-bg);

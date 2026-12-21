@@ -1364,7 +1364,7 @@ async fn the_members_hint_names_the_missing_piece() {
     assert!(page.2.contains("Google cần https"), "{}", page.2);
     assert!(!page.2.contains("GOOGLE_CLIENT_ID"), "{}", page.2);
 
-    // No client at all: the hint names the setting.
+    // No client at all: the hint says Google sign-in is not set up, in plain words.
     let plain = split_app().await;
     let admin = account(&plain, "boss", "admin").await;
     let cookie = session_of(&plain, &admin).await;
@@ -1376,5 +1376,11 @@ async fn the_members_hint_names_the_missing_piece() {
     )
     .await;
     assert_eq!(page.0, 200, "{}", page.2);
-    assert!(page.2.contains("GOOGLE_CLIENT_ID"), "{}", page.2);
+    assert!(
+        page.2
+            .contains("Cần cấu hình đăng nhập Google để mời thành viên"),
+        "{}",
+        page.2
+    );
+    assert!(!page.2.contains("GOOGLE_CLIENT_ID"), "{}", page.2);
 }
