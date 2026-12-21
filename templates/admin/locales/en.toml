@@ -211,6 +211,7 @@
 # Settings › System › Reset to defaults (the confirm page)
 "site_reset.title" = "Reset to defaults"
 "site_reset.crumb" = "Settings › System"
+"site_reset.crumb_label" = "Breadcrumb"
 "site_reset.back" = "Back to System"
 "site_reset.intro" = "Put settings back as after setup and clear test traces, so the blog starts for real. This cannot be undone in the admin."
 "site_reset.cleared" = "Will be cleared"

@@ -1525,6 +1525,7 @@ mod site_reset {
             "{body}"
         );
         assert!(body.contains(r#"data-reset-title="Featherpost""#), "{body}");
+        assert!(body.contains(r#"aria-label="Đường dẫn""#), "{body}");
         // No backup place: the warning and the export link.
         assert!(body.contains("Chưa có bản sao lưu dùng được."), "{body}");
         assert!(body.contains(r#"href="/admin/export""#), "{body}");

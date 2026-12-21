@@ -211,6 +211,7 @@
 # Settings › System › Reset to defaults (the confirm page)
 "site_reset.title" = "Khôi phục mặc định"
 "site_reset.crumb" = "Cài đặt › Hệ thống"
+"site_reset.crumb_label" = "Đường dẫn"
 "site_reset.back" = "Quay lại Hệ thống"
 "site_reset.intro" = "Đưa cài đặt về như lúc mới cài và xóa dấu vết thử nghiệm, để blog bắt đầu chạy chính thức. Không hoàn tác được trong admin."
 "site_reset.cleared" = "Sẽ xóa"
