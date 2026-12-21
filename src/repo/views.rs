@@ -81,6 +81,29 @@ pub async fn by_day(
     Ok(query.fetch_all(db).await?)
 }
 
+/// The first day anything was counted, if any.
+pub async fn first_day(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar("SELECT MIN(day) FROM site_views")
+        .fetch_one(db)
+        .await?)
+}
+
+/// `(day, views)` of post `post_id` from `since` on, oldest first, days
+/// without views left out.
+pub async fn post_by_day(
+    db: impl SqliteExecutor<'_>,
+    post_id: i64,
+    since: &str,
+) -> anyhow::Result<Vec<(String, i64)>> {
+    Ok(sqlx::query_as(
+        "SELECT day, views FROM post_views WHERE post_id = ? AND day >= ? ORDER BY day",
+    )
+    .bind(post_id)
+    .bind(since)
+    .fetch_all(db)
+    .await?)
+}
+
 /// One post in the list of most viewed posts.
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
 pub struct PostViews {

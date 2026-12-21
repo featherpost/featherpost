@@ -6,12 +6,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 
 use jiff::ToSpan;
+use jiff::civil::Date;
 
 use crate::db::Db;
 use crate::repo;
 pub use crate::repo::views::PostViews;
 use crate::security::permissions::Perm;
-use crate::services::posts::AuthorFilter;
+use crate::services::posts::{self, AuthorFilter, Post};
 use crate::services::users::User;
 use crate::services::{ServiceError, access, settings};
 
@@ -137,16 +138,32 @@ async fn write(db: &Db, tally: &Tally, now: jiff::Timestamp) -> Result<(), Servi
     Ok(())
 }
 
-/// The numbers of the last 30 days.
+/// Views per day over the last 30 days, and the 30 days before when the
+/// numbers cover them.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stats {
+pub struct Period {
     pub today: i64,
     /// Today and the six days before.
     pub last_7_days: i64,
     pub last_30_days: i64,
     /// One entry per day, oldest first, today last; 0 for a day without
     /// views.
-    pub days: Vec<(jiff::civil::Date, i64)>,
+    pub days: Vec<(Date, i64)>,
+    /// The first day the numbers cover: the first day anything was counted
+    /// (for a post, not before it was published); `None` before that.
+    pub start: Option<Date>,
+    /// The seven days before the last seven, when the numbers cover them.
+    pub previous_7_days: Option<i64>,
+    /// The 30 days before `days`, when the numbers cover them.
+    pub previous_30_days: Option<i64>,
+    /// Those 30 days one by one, oldest first.
+    pub previous: Option<Vec<(Date, i64)>>,
+}
+
+/// The numbers of the last 30 days.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stats {
+    pub period: Period,
     /// The most viewed posts of the 30 days.
     pub top_posts: Vec<PostViews>,
     /// The hosts most readers came from in the 30 days (`''`: the rest);
@@ -154,37 +171,115 @@ pub struct Stats {
     pub top_referrers: Vec<(String, i64)>,
 }
 
+/// The numbers of one post.
+#[derive(Clone, Debug)]
+pub struct PostStats {
+    pub post: Post,
+    /// All its views.
+    pub total: i64,
+    pub period: Period,
+}
+
+/// Today in the site time zone and the 60 days that end with it, oldest
+/// first, as text for the queries.
+fn sixty_days(today: Date) -> Vec<Date> {
+    (0..2 * STATS_DAYS)
+        .rev()
+        .map(|back| today.saturating_sub(back.days()))
+        .collect()
+}
+
+fn parse_day(text: &str) -> Option<Date> {
+    text.parse().ok()
+}
+
+/// Build a [`Period`] from the rows of the 60 days that end `today`.
+fn period(dates: &[Date], rows: Vec<(String, i64)>, start: Option<Date>) -> Period {
+    let found: HashMap<String, i64> = rows.into_iter().collect();
+    let all: Vec<(Date, i64)> = dates
+        .iter()
+        .map(|date| (*date, found.get(&date.to_string()).copied().unwrap_or(0)))
+        .collect();
+    let split = all.len() - usize::try_from(STATS_DAYS).unwrap_or(30);
+    let (before, days) = all.split_at(split);
+    let sum = |range: &[(Date, i64)]| range.iter().map(|(_, views)| views).sum::<i64>();
+    let last = |n: usize| sum(&days[days.len() - n..]);
+    // An earlier period counts when the numbers start on or before its first day.
+    let covers = |first: Date| start.is_some_and(|start| start <= first);
+    let previous_7 = &days[days.len() - 14..days.len() - 7];
+    let covered_30 = covers(before[0].0);
+    Period {
+        today: last(1),
+        last_7_days: last(7),
+        last_30_days: last(days.len()),
+        previous_7_days: covers(previous_7[0].0).then(|| sum(previous_7)),
+        previous_30_days: covered_30.then(|| sum(before)),
+        previous: covered_30.then(|| before.to_vec()),
+        days: days.to_vec(),
+        start,
+    }
+}
+
 /// The views `actor` may see at `now`: every page of the blog for those who
 /// may edit anybody's posts, else their own posts. Up to a minute behind.
 pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats, ServiceError> {
     let tz = settings::site(db).await?.timezone;
-    let today = tz.to_datetime(now).date();
-    let dates: Vec<jiff::civil::Date> = (0..STATS_DAYS)
-        .rev()
-        .map(|back| today.saturating_sub(back.days()))
-        .collect();
-    let since = dates[0].to_string();
+    let dates = sixty_days(tz.to_datetime(now).date());
     let author_id = AuthorFilter::Any.author_id(actor);
-    let found: HashMap<String, i64> = repo::views::by_day(&db.read, author_id, &since)
+    let rows = repo::views::by_day(&db.read, author_id, &dates[0].to_string()).await?;
+    let start = repo::views::first_day(&db.read)
         .await?
-        .into_iter()
-        .collect();
-    let days: Vec<(jiff::civil::Date, i64)> = dates
-        .into_iter()
-        .map(|date| (date, found.get(&date.to_string()).copied().unwrap_or(0)))
-        .collect();
-    let last = |n: usize| days.iter().rev().take(n).map(|(_, views)| views).sum();
+        .as_deref()
+        .and_then(parse_day);
+    let period = period(&dates, rows, start);
+    let since = period.days[0].0.to_string();
     Ok(Stats {
-        today: last(1),
-        last_7_days: last(7),
-        last_30_days: last(days.len()),
         top_posts: repo::views::top_posts(&db.read, author_id, &since, TOP).await?,
         top_referrers: if access::can(actor, Perm::PostEditAny) {
             repo::views::top_referrers(&db.read, &since, TOP).await?
         } else {
             Vec::new()
         },
-        days,
+        period,
+    })
+}
+
+/// The numbers of post `id` at `now`. `NotFound` for the About page and for
+/// a post `actor` may not see.
+pub async fn post_stats(
+    db: &Db,
+    actor: &User,
+    id: i64,
+    now: jiff::Timestamp,
+) -> Result<PostStats, ServiceError> {
+    let post = posts::get(db, actor, id).await?;
+    if post.placement != "post" {
+        return Err(ServiceError::NotFound);
+    }
+    let tz = settings::site(db).await?.timezone;
+    let dates = sixty_days(tz.to_datetime(now).date());
+    let rows = repo::views::post_by_day(&db.read, id, &dates[0].to_string()).await?;
+    let counted = repo::views::first_day(&db.read)
+        .await?
+        .as_deref()
+        .and_then(parse_day);
+    let published = post
+        .published_at
+        .as_deref()
+        .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+        .map(|at| tz.to_datetime(at).date());
+    let start = match (counted, published) {
+        (Some(counted), Some(published)) => Some(counted.max(published)),
+        _ => None,
+    };
+    let total = repo::views::totals(&db.read, None, &[id])
+        .await?
+        .first()
+        .map_or(0, |(_, views)| *views);
+    Ok(PostStats {
+        period: period(&dates, rows, start),
+        total,
+        post,
     })
 }
 
@@ -397,17 +492,19 @@ mod tests {
         let now = at("2026-12-21T12:00:00Z");
         for role in ["admin", "editor"] {
             let all = stats(&db, &user(1, role), now).await.unwrap();
-            assert_eq!((all.today, all.last_7_days, all.last_30_days), (2, 3, 5));
-            assert_eq!(all.days.len(), 30);
-            assert_eq!(all.days[0], (jiff::civil::date(2026, 11, 22), 1));
-            assert_eq!(all.days[29], (jiff::civil::date(2026, 12, 21), 2));
+            let p = &all.period;
+            assert_eq!((p.today, p.last_7_days, p.last_30_days), (2, 3, 5));
+            assert_eq!(p.days.len(), 30);
+            assert_eq!(p.days[0], (jiff::civil::date(2026, 11, 22), 1));
+            assert_eq!(p.days[29], (jiff::civil::date(2026, 12, 21), 2));
             let top: Vec<(i64, i64)> = all.top_posts.iter().map(|p| (p.id, p.views)).collect();
             assert_eq!(top, [(2, 2), (1, 2)]);
             assert_eq!(all.top_referrers, [("a.example".to_string(), 5)]);
         }
         let author = user(2, "author");
         let own = stats(&db, &author, now).await.unwrap();
-        assert_eq!((own.today, own.last_7_days, own.last_30_days), (1, 1, 2));
+        let p = &own.period;
+        assert_eq!((p.today, p.last_7_days, p.last_30_days), (1, 1, 2));
         assert_eq!(own.top_posts.len(), 1);
         assert!(own.top_referrers.is_empty());
 
@@ -415,6 +512,105 @@ mod tests {
         assert_eq!(all, HashMap::from([(1, 2), (2, 3)]));
         let own = totals(&db, &author, &[1, 2, 3]).await.unwrap();
         assert_eq!(own, HashMap::from([(2, 3)]));
+    }
+
+    fn day(y: i16, m: i8, d: i8) -> jiff::civil::Date {
+        jiff::civil::date(y, m, d)
+    }
+
+    #[tokio::test]
+    async fn the_earlier_period_comes_with_the_numbers() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        let mut d = day(2026, 10, 1);
+        while d <= day(2026, 12, 21) {
+            repo::views::add_site(&db.write, &d.to_string(), 3)
+                .await
+                .unwrap();
+            d = d.tomorrow().unwrap();
+        }
+        let s = stats(&db, &user(1, "admin"), at("2026-12-21T05:00:00Z"))
+            .await
+            .unwrap();
+        let p = s.period;
+        assert_eq!(p.last_7_days, 21);
+        assert_eq!(p.previous_7_days, Some(21));
+        assert_eq!(p.previous_30_days, Some(90));
+        assert_eq!(p.start, Some(day(2026, 10, 1)));
+        let previous = p.previous.unwrap();
+        assert_eq!(previous.len(), 30);
+        assert_eq!(previous[0], (day(2026, 10, 23), 3));
+        assert_eq!(previous[29].0, day(2026, 11, 21));
+    }
+
+    #[tokio::test]
+    async fn no_comparison_before_counting_started() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        for d in ["2026-12-15", "2026-12-21"] {
+            repo::views::add_site(&db.write, d, 2).await.unwrap();
+        }
+        let p = stats(&db, &user(1, "admin"), at("2026-12-21T05:00:00Z"))
+            .await
+            .unwrap()
+            .period;
+        assert_eq!(p.start, Some(day(2026, 12, 15)));
+        assert_eq!(p.last_7_days, 4);
+        assert_eq!((p.previous_7_days, p.previous_30_days), (None, None));
+        assert!(p.previous.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_post_starts_on_its_publish_day() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        sqlx::query(
+            "UPDATE posts SET status = 'published', slug = 'one', \
+             published_at = '2026-12-11T09:00:00Z' WHERE id = 1",
+        )
+        .execute(&db.write)
+        .await
+        .unwrap();
+        repo::views::add_site(&db.write, "2026-10-01", 1)
+            .await
+            .unwrap();
+        repo::views::add_post(&db.write, 1, "2026-12-12", 4)
+            .await
+            .unwrap();
+        repo::views::add_post(&db.write, 1, "2026-12-21", 2)
+            .await
+            .unwrap();
+        let s = post_stats(&db, &user(1, "admin"), 1, at("2026-12-21T05:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(s.post.id, 1);
+        assert_eq!(s.total, 6);
+        let p = s.period;
+        assert_eq!(p.start, Some(day(2026, 12, 11)));
+        assert_eq!((p.today, p.last_30_days), (2, 6));
+        assert_eq!((p.previous_7_days, p.previous_30_days), (None, None));
+    }
+
+    #[tokio::test]
+    async fn post_stats_hide_other_authors_and_the_about_page() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        let now = at("2026-12-21T05:00:00Z");
+        assert!(matches!(
+            post_stats(&db, &user(2, "author"), 1, now).await,
+            Err(ServiceError::NotFound)
+        ));
+        sqlx::query(
+            "INSERT INTO posts (id, author_id, title, placement) VALUES (3, 1, 'About', 'about')",
+        )
+        .execute(&db.write)
+        .await
+        .unwrap();
+        assert!(matches!(
+            post_stats(&db, &user(1, "admin"), 3, now).await,
+            Err(ServiceError::NotFound)
+        ));
+        assert!(post_stats(&db, &user(1, "admin"), 1, now).await.is_ok());
     }
 
     #[tokio::test]
