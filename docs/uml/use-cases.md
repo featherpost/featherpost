@@ -90,6 +90,7 @@ flowchart LR
         setup([First-run setup])
         theme([Install, preview and activate a theme])
         settings([Change settings])
+        reset([Reset to defaults, keeping posts and images<br/>impl.])
         about([Manage the About page and its PDF<br/>impl.])
         importf([Import .md / .html / folder / zip])
         storage([Watch storage and clean up])
@@ -114,6 +115,7 @@ flowchart LR
     admin --> signin
     admin --> theme
     admin --> settings
+    admin --> reset
     admin --> about
     about -. upload content .-> importf
     admin --> storage

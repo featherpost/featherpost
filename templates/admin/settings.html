@@ -274,6 +274,12 @@
 <div class="info-row"><dt>{{ t("settings.system_data_dir") }}<code class="system-note">DATA_DIR</code></dt><dd>{{ system.data_dir }}</dd></div>
 </dl>
 </section>
+{%- if may_reset %}
+<section class="card reset-card" id="reset" aria-labelledby="reset-title">
+<div class="reset-card-text"><h2 id="reset-title">{{ t("settings.reset_title") }}</h2><span class="muted">{{ t("settings.reset_text") }}</span><span class="hint reset-card-only">{{ t("settings.reset_admin_only") }}</span></div>
+<a class="button button-danger-outline" href="/admin/settings/reset">{{ icon("restore", 16) }}{{ t("settings.reset_button") }}</a>
+</section>
+{%- endif %}
 {%- else %}
 <section class="card section" id="appearance">
 <div class="section-head"><h2 class="section-title">{{ t("settings.appearance") }}</h2><span class="muted">{{ t("settings.appearance_desc") }}</span></div>

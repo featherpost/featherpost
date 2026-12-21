@@ -314,6 +314,42 @@ sequenceDiagram
     S->>D: release
 ```
 
+## 6b. Reset to defaults (impl.)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant W as web::admin::site_reset
+    participant S as services::site_reset
+    participant V as Views (page view counter)
+    participant D as db write connection
+    participant FS as DATA_DIR/themes
+    A->>W: POST /admin/settings/reset (_csrf, confirmation word)
+    W->>S: reset(actor, word)
+    S->>S: require_admin (else 404)
+    S->>V: hold writes (a flush in progress finishes first)
+    S->>D: BEGIN IMMEDIATE
+    alt backup or cleanup running
+        S-->>W: error.reset_busy (422)
+    else backup place set and last backup older than the content
+        S-->>W: error.reset_needs_backup (422)
+    else word is not the blog name in capitals, without accents or spaces
+        S-->>W: error.reset_title (422)
+    else
+        S->>D: delete allowlisted settings, themes rows, site images,<br/>view tables, notifications, audit log (but earlier site.reset rows)
+        S->>D: audit site.reset (what went), bump content_version, COMMIT
+        S->>S: active theme = built-in, no preview
+        S->>V: drop pending views, release
+        loop each uploaded theme
+            S->>FS: remove its folder (failure logged, left for Orphan files)
+        end
+        S->>S: clear the page cache
+        S-->>W: Cleared
+        W-->>A: 303 /admin/settings/system?saved=reset
+    end
+```
+
 ## 7. Theme preview and activation
 
 ```mermaid

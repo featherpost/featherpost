@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
 use serde_json::json;
+use sqlx::SqliteExecutor;
 
 use crate::db::Db;
 use crate::repo;
@@ -35,7 +36,13 @@ pub struct SiteInput<'a> {
 
 /// The blog's title, or the default when none is set.
 pub async fn site_title(db: &Db) -> Result<String, ServiceError> {
-    let title: Option<String> = repo::settings::get(&db.read, "site_title").await?;
+    site_title_on(&db.read).await
+}
+
+/// The blog's title read through `db` (a transaction, say), or the default
+/// when none is set.
+pub async fn site_title_on(db: impl SqliteExecutor<'_>) -> Result<String, ServiceError> {
+    let title: Option<String> = repo::settings::get(db, "site_title").await?;
     Ok(title.unwrap_or_else(|| DEFAULT_SITE_TITLE.to_string()))
 }
 

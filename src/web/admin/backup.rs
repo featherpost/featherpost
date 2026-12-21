@@ -161,11 +161,12 @@ async fn disconnect(
 
 /// The pages "Back up now" may return to (its `return_to` field); any
 /// other value goes back to the section. Never a URL from the form as is.
-const RETURN_TO: [&str; 4] = [
+const RETURN_TO: [&str; 5] = [
     "/admin/storage",
     "/admin/storage/backups",
     SECTION,
     "/admin",
+    super::site_reset::RESET_PATH,
 ];
 
 #[derive(Deserialize)]

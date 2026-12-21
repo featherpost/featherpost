@@ -68,6 +68,11 @@ pub(crate) fn admin_routes() -> Router<AppState> {
             get(to_alerts).post(send_test_alert),
         )
         .route("/admin/settings/system", get(show_system).post(save_system))
+        // The service refuses non-admins too: the admin 404, like the gate.
+        .route(
+            super::site_reset::RESET_PATH,
+            get(super::site_reset::show).post(super::site_reset::reset),
+        )
 }
 
 /// Settings › Backup, gated by `BackupManage` like the rest of the backup routes.
@@ -294,6 +299,7 @@ fn saved_messages(query: &SavedQuery) -> Messages {
         Some("preferences") => Some("settings.saved_preferences"),
         Some("alerts") => Some("settings.saved_alerts"),
         Some("system") => Some("settings.saved_system"),
+        Some("reset") => Some("settings.saved_reset"),
         Some("backup") if remove.is_some() => Some("settings.saved_backup_remove"),
         Some("backup") => Some("settings.saved_backup"),
         Some("drive_connected") => Some("settings.saved_drive_connected"),
@@ -480,6 +486,7 @@ pub(super) async fn render(
             backup_message => backup_message,
             backup_error => messages.backup_error,
             system => system,
+            may_reset => services::access::require_admin(&current.user).is_ok(),
             google => google,
         },
     };

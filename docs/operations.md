@@ -196,3 +196,57 @@ off-site backups (see [Backups](../README.md#backups)).
 
 What has no command: the disk (2), alerts (4), host names (5, apart from
 `config check` and `restart`) and the admin's own settings. Use the steps above.
+
+## 8. Reset before going live
+
+While you try the blog out (themes, fonts, alert channels, a test logo, test
+visits), settings and traces pile up. Settings › System › "Reset to defaults…"
+(`/admin/settings/reset`, administrators only) puts the blog back the way it
+was right after setup, so you can start for real. It cannot be undone in the
+admin; recovery is the backup taken first.
+
+**Cleared**
+
+- Blog description, fonts and cover position; the logo, icon and cover images.
+- The active theme (the built-in `default` comes back), every theme option and
+  every uploaded theme (the folders are removed after the database change; one
+  that cannot be removed is left for the "Orphan files" tool in Storage).
+- Alert channels (email, Telegram) and the update check choice.
+- View statistics, notifications, and the audit log, except the `site.reset`
+  rows of earlier resets. One new `site.reset` row is written afterwards, with
+  who ran it, which uploaded themes went (name and version) and how many
+  settings, images, view rows, notifications and log rows.
+
+**Kept**
+
+- Posts with their revisions, drafts and the trash; the image library; the
+  About page and its PDF.
+- Blog name, language and time zone.
+- Members, invites, Google sign-in and sessions (nobody is signed out).
+- Backups: the place, the schedule, the Drive or S3 connection and the backups
+  already made.
+
+**Steps**
+
+1. Open Settings › System and choose "Reset to defaults…". The page lists what
+   goes and what stays, with counts.
+2. Look at the backup box:
+   - "The backup of ... has the current state": go on.
+   - "Back up before resetting": the button stays locked. Choose "Back up now";
+     the page follows the run and unlocks the button when it has finished.
+   - "No usable backup yet" (no place chosen, or the last backup failed): a
+     warning with "Download an export". The reset is still allowed; download an
+     export first if you want a way back.
+3. Type the confirmation word the page shows, the blog name in capitals
+   without accents, spaces or punctuation ("Ghi chép nhỏ" is `GHICHEPNHO`;
+   `RESET` when the name has no Latin letter or digit), exactly, with no space
+   before or after it, and choose "Reset to defaults". It is refused while a backup or a storage cleanup is running; try
+   again afterwards.
+
+The change is one transaction: it happens completely or not at all.
+
+**Going back.** Restore the backup you took (or the export) as in
+[section 3](#3-the-database-is-damaged), for example
+`docker compose run --rm -it featherpost restore --snapshot <stamp> --force`,
+or `fpostctl restore --from drive` / `--file <export.zip>` (section 7). Changes
+made after that backup are lost.

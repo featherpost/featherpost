@@ -94,6 +94,7 @@ All under `/admin`. Require a session unless noted.
 | `/admin/settings/backup…` (Drive connect, callback, disconnect included), `/admin/backup/run` | `BackupManage` |
 | `/admin/export` | `ExportDownload` |
 | `/admin/settings/alerts…`, `/admin/settings/system` | `SettingsManage` |
+| `/admin/settings/reset` | `SettingsManage`, then the service's own administrator check |
 | `/admin/users…` | `UserManage` |
 | `/admin/posts/html/new`, `/admin/posts/{id}/html/versions` (administrators and editors) | `HtmlPostUpload` |
 
@@ -179,6 +180,7 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/notifications` (impl.), `/admin/notifications/{id}/read`, `/admin/notifications/read-all` | GET, POST | Notification centre (30 per page); POST marks one (then opens what it is about) or all as read |
 | `/admin/settings/alerts` (impl.), `/admin/settings/alerts/test` | GET, POST | Alert channels and recipients; test send |
 | `/admin/settings/system` (impl.) | GET, POST | Version and the optional daily update check |
+| `/admin/settings/reset` (impl.) | GET, POST | Administrators only; other roles get the admin `404`. GET: the confirm page (what is cleared and kept with counts, the backup gate: ready, needs a backup with "Back up now", or no usable backup with a link to the export); `?notice=` (`started`, `too_soon`, `busy`, `no_destination`) shows what "Back up now" did, which returns here through `/admin/backup/run` with `return_to=/admin/settings/reset`, and the page drops it from the address when it reloads after the run. POST: `_csrf`, `title` (the confirmation word: the blog name in capitals without accents, spaces or punctuation, `RESET` when nothing is left; exact, spaces included). Clears the settings and test traces in one transaction and audits `site.reset`; `303` to `/admin/settings/system?saved=reset`. A running backup or cleanup, a backup that does not cover the current state (`error.reset_needs_backup`) or a wrong word (`error.reset_title`) is a `422`: the page again with the reason |
 | `/admin/users` (impl.) | GET | Members (administrators only): accounts with role, last sign-in and status, pending invites (email, role, created, expiry; never the link), a Google mark per person and what each role may do. `?done=` shows a notice after an action, `?error=self\|last_admin\|locked` the reason one was refused |
 | `/admin/users/{id}` (impl.) | GET | One person's sheet over the list (the phone layout; also the page without JavaScript): role cards, reset link, sign out, lock or unlock. `?confirm=lock` and `?confirm=unlink` ask once more before locking or unlinking Google (the row menu and the sheet link here; asking changes nothing) |
 | `/admin/users/invite` (impl.) | GET, POST | The invite dialog; POST (`email`, `role` = `admin`\|`editor`\|`author`) makes an invite link valid 48 hours bound to that email and answers `200` with the link shown once (`Cache-Control: no-store`); field errors `422` (an address that already has an account or a pending invite is refused); without a usable Google client the dialog is disabled |

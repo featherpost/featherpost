@@ -15,7 +15,7 @@ use crate::web::extract::CurrentUser;
 
 /// Why a run failed, in the admin's language: the text of a known code,
 /// else the stored text (codes and redacted text only, never a secret).
-fn reason(locale: Locale, error: Option<&str>) -> String {
+pub(super) fn reason(locale: Locale, error: Option<&str>) -> String {
     match error {
         Some(code) if backup::ERROR_CODES.contains(&code) => {
             super::text(locale, &format!("backup.error.{code}"))

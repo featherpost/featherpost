@@ -1435,3 +1435,205 @@ async fn account_google_block_says_why_it_is_not_available() {
     let body = account_page(&app, "192.168.1.5:3000", &author).await;
     assert!(body.contains("Liên hệ quản trị viên"), "{body}");
 }
+
+/// The site reset: the card on Settings › System and its confirm page.
+mod site_reset {
+    use super::*;
+
+    const S3: [(&str, &str); 4] = [
+        ("BACKUP_S3_ENDPOINT", "https://s3.example.com"),
+        ("BACKUP_S3_BUCKET", "b"),
+        ("BACKUP_S3_ACCESS_KEY", "AKIAEXAMPLE"),
+        ("BACKUP_S3_SECRET_KEY", "secret-key"),
+    ];
+
+    async fn vi_page(app: &TestApp, cookie: &str, path: &str) -> (u16, String) {
+        let (status, _, body) = get_with(
+            app,
+            HOST,
+            path,
+            &[("cookie", cookie.as_bytes()), ("accept-language", b"vi")],
+        )
+        .await;
+        (status.as_u16(), body)
+    }
+
+    async fn post_vi(app: &TestApp, cookie: &str, body: &str) -> Reply {
+        post_form_from(
+            app,
+            HOST,
+            "/admin/settings/reset",
+            cookie,
+            body,
+            &[("accept-language", b"vi")],
+            None,
+        )
+        .await
+    }
+
+    async fn description(app: &TestApp) -> Option<String> {
+        featherpost::repo::settings::get(&app.db.read, "site_description")
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn system_page_shows_reset_card_for_admin_only() {
+        let app = app_with(&[]).await;
+        let admin = signed_in(&app).await;
+        let (status, body) = vi_page(&app, &admin, "/admin/settings/system").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains(r#"href="/admin/settings/reset""#), "{body}");
+        assert!(body.contains("Khôi phục mặc định…"), "{body}");
+        // Other sections do not show it.
+        let (_, body) = vi_page(&app, &admin, "/admin/settings/account").await;
+        assert!(!body.contains(r#"href="/admin/settings/reset""#));
+
+        let editor = signed_in_as(&app, "editor").await;
+        for path in ["/admin/settings", "/admin/settings/system"] {
+            let (_, body) = vi_page(&app, &editor, path).await;
+            assert!(!body.contains(r#"href="/admin/settings/reset""#), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn non_admin_gets_not_found() {
+        let app = app_with(&[]).await;
+        featherpost::repo::settings::set(&app.db.write, "site_description", "Test")
+            .await
+            .unwrap();
+        for role in ["editor", "author"] {
+            let cookie = signed_in_as(&app, role).await;
+            let (status, _) = vi_page(&app, &cookie, "/admin/settings/reset").await;
+            assert_eq!(status, 404, "{role}");
+            let reply = post_vi(&app, &cookie, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
+            assert_eq!(reply.0, 404, "{role}");
+        }
+        assert_eq!(description(&app).await.as_deref(), Some("Test"));
+    }
+
+    #[tokio::test]
+    async fn reset_confirm_lists_and_gates() {
+        let app = app_with(&[]).await;
+        let admin = signed_in(&app).await;
+        let (status, body) = vi_page(&app, &admin, "/admin/settings/reset").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("Sẽ xóa"), "{body}");
+        assert!(body.contains("Được giữ"), "{body}");
+        assert!(
+            body.contains("Gõ “<strong>FEATHERPOST</strong>” để xác nhận"),
+            "{body}"
+        );
+        assert!(body.contains(r#"data-reset-title="FEATHERPOST""#), "{body}");
+        assert!(body.contains(r#"aria-label="Đường dẫn""#), "{body}");
+        // No backup place: the warning and the export link.
+        assert!(body.contains("Chưa có bản sao lưu dùng được."), "{body}");
+        assert!(body.contains(r#"href="/admin/export""#), "{body}");
+        assert!(!body.contains(r#"action="/admin/backup/run""#), "{body}");
+        // Not blocked: the button works without JavaScript too.
+        assert!(body.contains(r#"data-blocked="false""#), "{body}");
+        let submit = body
+            .split("data-reset-submit")
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .unwrap();
+        assert!(!submit.contains("disabled"), "{submit}");
+    }
+
+    #[tokio::test]
+    async fn reset_confirm_needs_backup_disables_submit() {
+        let app = app_with(&S3).await;
+        let admin = signed_in(&app).await;
+        let (status, body) = vi_page(&app, &admin, "/admin/settings/reset").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("Hãy sao lưu trước khi khôi phục."), "{body}");
+        assert!(body.contains(r#"action="/admin/backup/run""#), "{body}");
+        assert!(
+            body.contains(r#"name="return_to" value="/admin/settings/reset""#),
+            "{body}"
+        );
+        assert!(body.contains("Sao lưu ngay"), "{body}");
+        assert!(body.contains(r#"data-blocked="true""#), "{body}");
+        let submit = body
+            .split("data-reset-submit")
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .unwrap();
+        assert!(submit.contains("disabled"), "{submit}");
+
+        // "Back up now" comes back to the confirm page.
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
+        assert!(reply.2.contains("Cần sao lưu trước khi khôi phục."));
+        let back = post_form_from(
+            &app,
+            HOST,
+            "/admin/backup/run",
+            &admin,
+            &format!("_csrf={CSRF}&return_to=%2Fadmin%2Fsettings%2Freset"),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(back.0, 303, "{}", back.2);
+        assert_eq!(back.1["location"], "/admin/settings/reset?notice=started");
+        let (_, body) = vi_page(&app, &admin, "/admin/settings/reset?notice=started").await;
+        // The run was asked for: the page follows it.
+        assert!(body.contains("data-backup-running"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn reset_post_wrong_title_is_422() {
+        let app = app_with(&[]).await;
+        featherpost::repo::settings::set(&app.db.write, "site_description", "Test")
+            .await
+            .unwrap();
+        let admin = signed_in(&app).await;
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=featherpost")).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
+        assert!(reply.2.contains("Chữ xác nhận chưa đúng."), "{}", reply.2);
+        // What was typed comes back.
+        assert!(reply.2.contains(r#"value="featherpost""#), "{}", reply.2);
+        assert!(reply.2.contains(r#"aria-invalid="true""#), "{}", reply.2);
+        // A space after the word is a mismatch too.
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST+")).await;
+        assert_eq!(reply.0, 422, "{}", reply.2);
+        assert_eq!(description(&app).await.as_deref(), Some("Test"));
+    }
+
+    #[tokio::test]
+    async fn reset_post_redirects_and_shows_notice() {
+        let app = app_with(&[]).await;
+        featherpost::repo::settings::set(&app.db.write, "site_description", "Test")
+            .await
+            .unwrap();
+        let admin = signed_in(&app).await;
+        let reply = post_vi(&app, &admin, &format!("_csrf={CSRF}&title=FEATHERPOST")).await;
+        assert_eq!(reply.0, 303, "{}", reply.2);
+        assert_eq!(reply.1["location"], "/admin/settings/system?saved=reset");
+        assert_eq!(description(&app).await, None);
+
+        let (_, body) = vi_page(&app, &admin, "/admin/settings/system?saved=reset").await;
+        assert!(body.contains("Đã khôi phục mặc định."), "{body}");
+        let (status, body) = vi_page(&app, &admin, "/admin/audit").await;
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            body.contains("Khôi phục mặc định (0 theme, 0 thông báo,"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn reset_post_without_csrf_is_refused() {
+        let app = app_with(&[]).await;
+        featherpost::repo::settings::set(&app.db.write, "site_description", "Test")
+            .await
+            .unwrap();
+        let admin = signed_in(&app).await;
+        for body in ["title=FEATHERPOST", "_csrf=wrong-token&title=FEATHERPOST"] {
+            let reply = post_vi(&app, &admin, body).await;
+            assert_eq!(reply.0, 403, "{body}");
+        }
+        assert_eq!(description(&app).await.as_deref(), Some("Test"));
+    }
+}

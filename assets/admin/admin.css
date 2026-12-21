@@ -4088,3 +4088,123 @@ body.has-sheet { overflow: hidden; }
   .stats:not(.views-kpis) > .stat:last-child:nth-child(3n + 2) { grid-column: auto; }
   .stats:not(.views-kpis) > .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
+
+/* Settings › System › Reset to defaults: the card under the section and
+   the confirm page (what is cleared and kept, the backup gate, the typed
+   blog name). */
+.reset-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 24px;
+}
+.sections-body > .reset-card { max-width: 760px; }
+.reset-card-text {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.reset-card h2 { margin: 0; font-size: 17px; }
+.reset-card .muted { font-size: 13px; line-height: 1.55; }
+.reset-card .button,
+.reset-gate .button { flex: none; }
+.reset-crumb { margin-bottom: -6px; font-size: 13px; }
+.reset-crumb a { color: var(--text-2); }
+.reset-head { justify-content: flex-start; gap: 8px; }
+.reset-back { display: none; }
+.reset-message { max-width: 860px; }
+.reset-page {
+  max-width: 860px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.reset-intro { margin: 0; font-size: 15px; line-height: 1.6; color: var(--text-2); }
+.reset-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+}
+.reset-list { display: flex; flex-direction: column; gap: 8px; }
+.reset-list h2 { margin: 0; font-size: 15px; }
+.reset-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.reset-list li { display: flex; gap: 8px; }
+.reset-list li .icon { flex: none; margin-top: 3px; }
+.reset-list strong { color: var(--text); font-weight: 600; }
+.reset-gate { flex-wrap: wrap; gap: 10px 12px; }
+.reset-gate p { flex: 1 1 240px; min-width: 0; }
+.reset-why,
+.reset-running { display: block; }
+.reset-gate .button[disabled] { opacity: 0.5; cursor: not-allowed; }
+.reset-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+.reset-field input { max-width: 360px; }
+.reset-word-label { color: var(--danger); }
+.reset-word-label strong { font-weight: 700; }
+.reset-field .hint.is-wrong { color: var(--danger); }
+.reset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.reset-actions .button-danger-solid { padding: 0 18px; }
+.reset-actions .button:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--selected);
+  border-color: var(--selected);
+}
+
+@media (max-width: 767px) {
+  .reset-card { flex-direction: column; align-items: stretch; gap: 10px; }
+  .reset-card-text { flex-basis: auto; }
+  .reset-card h2 { font-size: 16px; }
+  .reset-card-only { display: none; }
+  .reset-card .button { min-height: 44px; font-size: 15px; }
+  .reset-crumb { display: none; }
+  .reset-back {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin: -10px 0 -10px -12px;
+    color: var(--text);
+  }
+  .reset-head h1 { font-size: 20px; }
+  /* On the phone only the two lists sit in a card. */
+  .reset-page { padding: 0; gap: 14px; border: 0; background: none; }
+  .reset-lists {
+    gap: 14px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .reset-intro { font-size: 14px; line-height: 1.55; }
+  .reset-form { gap: 12px; padding-top: 0; border-top: 0; }
+  .reset-field input { max-width: none; }
+  .reset-actions { flex-direction: column-reverse; align-items: stretch; gap: 4px; }
+  .reset-actions .button-danger-solid { min-height: 48px; font-size: 15px; }
+  .reset-actions .button-quiet { min-height: 44px; font-size: 15px; }
+}

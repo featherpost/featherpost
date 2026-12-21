@@ -35,10 +35,16 @@ const DYNAMIC: &[(&str, &str, &str)] = &[
     ("services/backup/alerts.rs", "key", "backup_stale_notified"),
     // The backup job's tests, setting backup keys.
     ("jobs/backup.rs", "key", "backup_last_scheduled_at"),
+    // The reset's tests, setting keys it clears and keys it keeps.
+    ("repo/site_reset.rs", "key", "site_description"),
 ];
 
 /// Written by a test on purpose with an invalid value.
-const TEST_ONLY: &[(&str, &str)] = &[("repo/settings.rs", "nope")];
+const TEST_ONLY: &[(&str, &str)] = &[
+    ("repo/settings.rs", "nope"),
+    // Looks like a font key to a careless prefix match; the reset keeps it.
+    ("repo/site_reset.rs", "fontXbody"),
+];
 
 /// The noisy keys, read from the settings triggers in the migration so the
 /// two cannot drift: `(exact keys, prefixes)`.

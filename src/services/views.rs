@@ -51,7 +51,8 @@ impl Tally {
 #[derive(Debug, Default)]
 pub struct Views {
     tally: Mutex<Tally>,
-    /// Held by [`flush`]: the write at shutdown waits for one in progress.
+    /// Held by [`flush`]: the write at shutdown waits for one in progress,
+    /// and so does a site reset ([`Views::hold_writes`]).
     writing: tokio::sync::Mutex<()>,
 }
 
@@ -67,6 +68,20 @@ impl Views {
         if let Some(host) = referrer {
             tally.add_host(host, 1);
         }
+    }
+
+    /// Wait for a [`flush`] in progress and keep any other from starting
+    /// until the guard is dropped. A site reset holds it across its commit
+    /// and [`Views::discard`], so no flush can write views counted before
+    /// the reset into the emptied tables.
+    pub async fn hold_writes(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.writing.lock().await
+    }
+
+    /// Drop the views not written yet (after a site reset: they belong to
+    /// the traffic that was just cleared).
+    pub fn discard(&self) {
+        *self.lock() = Tally::default();
     }
 
     fn take(&self) -> Unwritten<'_> {
@@ -350,6 +365,46 @@ pub async fn purge_referrers(db: &Db, now: jiff::Timestamp) -> Result<u64, Servi
 mod tests {
     use super::*;
     use crate::db::test_db;
+
+    #[tokio::test]
+    async fn discard_drops_pending_views() {
+        let (_dir, db) = test_db().await;
+        let views = Views::default();
+        views.record(None, Some("x.org"));
+        views.record(None, None);
+        views.discard();
+        assert_eq!(
+            flush(&db, &views, at("2026-12-01T10:00:00Z"))
+                .await
+                .unwrap(),
+            0
+        );
+    }
+
+    #[tokio::test]
+    async fn a_flush_waits_while_writes_are_held() {
+        let (_dir, db) = test_db().await;
+        let views = std::sync::Arc::new(Views::default());
+        views.record(None, Some("x.org"));
+        let held = views.hold_writes().await;
+        let flushing = tokio::spawn({
+            let (db, views) = (db.clone(), views.clone());
+            async move { flush(&db, &views, at("2026-12-01T10:00:00Z")).await }
+        });
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        // The flush has not taken the views: dropped now, nothing is written.
+        assert!(!flushing.is_finished());
+        views.discard();
+        drop(held);
+        assert_eq!(flushing.await.unwrap().unwrap(), 0);
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM site_views")
+            .fetch_one(&db.read)
+            .await
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
 
     fn at(text: &str) -> jiff::Timestamp {
         text.parse().unwrap()
