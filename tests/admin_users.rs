@@ -901,7 +901,7 @@ async fn without_google_nobody_can_be_invited() {
     let admin = signed_in(&app).await;
     let (_, _, page) = get_as(&app, "/admin/users", &admin).await;
     assert!(
-        page.contains("Cần cấu hình Google (GOOGLE_CLIENT_ID) để mời thành viên"),
+        page.contains("Cần cấu hình đăng nhập Google để mời thành viên"),
         "{page}"
     );
     assert!(page.contains(r#"type="button" disabled"#), "{page}");
@@ -921,7 +921,7 @@ async fn without_google_nobody_can_be_invited() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{page}");
     assert!(
-        page.contains(r#"<p class="alert" role="alert">Cần cấu hình Google"#),
+        page.contains(r#"<p class="alert" role="alert">Cần cấu hình đăng nhập Google"#),
         "{page}"
     );
     assert!(!page.contains("/admin/invite/"), "{page}");

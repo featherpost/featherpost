@@ -23,9 +23,9 @@
 </dl>
 <p class="export-file">{{ t("export.file_name") }} <code>{{ file_name }}</code></p>
 {%- if encrypted %}
-<div class="tool-warning tone-ok" role="note" data-export-encryption>{{ icon("check", 18) }}<p><strong>{{ t("export.encrypted_title") }}</strong> {{ t("export.encrypted_before") }}<code>BACKUP_PASSPHRASE</code>{{ t("export.encrypted_after") }}</p></div>
+<div class="tool-warning tone-ok" role="note" data-export-encryption>{{ icon("check", 18) }}<p><strong>{{ t("export.encrypted_title") }}</strong> {{ t("export.encrypted_text") }}</p></div>
 {%- else %}
-<div class="tool-warning" role="note" data-export-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("export.unencrypted_title") }}</strong> {{ t("export.unencrypted_before") }} <code>BACKUP_PASSPHRASE</code> {{ t("export.unencrypted_after") }}</p></div>
+<div class="tool-warning" role="note" data-export-encryption>{{ icon("warning", 18) }}<p><strong>{{ t("export.unencrypted_title") }}</strong> {{ t("export.unencrypted_text") }}</p></div>
 {%- endif %}
 </section>
 

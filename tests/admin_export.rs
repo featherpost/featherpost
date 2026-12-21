@@ -127,7 +127,7 @@ async fn page_shows_estimate_and_encryption() {
     let note = tag_with(&html, "data-export-encryption");
     assert!(!note.contains("tone-ok"), "{note}");
     assert!(
-        html.contains("<strong>Chưa mã hóa.</strong> File chứa toàn bộ blog, kể cả mã băm mật khẩu và email nhận cảnh báo. Cất ở nơi an toàn. Muốn file được mã hóa thì đặt <code>BACKUP_PASSPHRASE</code> khi cài."),
+        html.contains("<strong>Chưa mã hóa.</strong> File chứa toàn bộ blog, kể cả mã băm mật khẩu và email nhận cảnh báo. Cất ở nơi an toàn. Muốn file được mã hóa thì đặt passphrase sao lưu khi cài."),
         "{html}"
     );
     // The form.
@@ -157,7 +157,7 @@ async fn page_shows_estimate_and_encryption() {
     let html = page(&app, "/admin/export").await;
     assert!(tag_with(&html, "data-export-encryption").contains("tone-ok"));
     assert!(
-        html.contains("<strong>Đã mã hóa</strong> bằng passphrase đặt khi cài (<code>BACKUP_PASSPHRASE</code>). Khôi phục cần đúng passphrase đó."),
+        html.contains("<strong>Đã mã hóa</strong> bằng passphrase sao lưu đặt khi cài. Khôi phục cần đúng passphrase đó."),
         "{html}"
     );
     assert!(!html.contains("Chưa mã hóa."), "{html}");

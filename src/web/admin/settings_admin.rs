@@ -228,27 +228,19 @@ pub(super) async fn system_context(
         DeployMode::Local => "local",
     };
     let mut hosts = Vec::new();
-    let host = |label: &str, var: &str, value: &Option<String>| {
+    let host = |label: &str, value: &Option<String>| {
         value.as_ref().map(|value| {
-            context! { label => super::text(locale, label), var => var, value => value }
+            context! { label => super::text(locale, label), value => value }
         })
     };
     match cfg.mode {
         DeployMode::Split => {
-            hosts.extend(host(
-                "settings.system_blog",
-                "PUBLIC_HOST",
-                &cfg.public_host,
-            ));
-            hosts.extend(host("settings.system_admin", "ADMIN_HOST", &cfg.admin_host));
-            hosts.extend(host("settings.system_pages", "PAGES_HOST", &cfg.pages_host));
+            hosts.extend(host("settings.system_blog", &cfg.public_host));
+            hosts.extend(host("settings.system_admin", &cfg.admin_host));
+            hosts.extend(host("settings.system_pages", &cfg.pages_host));
         }
         DeployMode::Single => {
-            hosts.extend(host(
-                "settings.system_blog",
-                "PUBLIC_HOST",
-                &cfg.public_host,
-            ));
+            hosts.extend(host("settings.system_blog", &cfg.public_host));
         }
         DeployMode::Local => {}
     }

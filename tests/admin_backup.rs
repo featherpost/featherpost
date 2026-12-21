@@ -125,7 +125,7 @@ async fn backup_section_renders_states() {
     let app = app_with(&[]).await;
     let html = page(&app, "localhost", "/admin/settings/backup").await;
     assert!(
-        html.contains("Chưa cài GOOGLE_CLIENT_ID và GOOGLE_CLIENT_SECRET"),
+        html.contains("Chưa cài Google (mã client và khóa bí mật). Xem hướng dẫn cài đặt."),
         "{html}"
     );
     assert!(tag_with(&html, "form=\"drive-connect\"").contains(" disabled"));
@@ -154,13 +154,13 @@ async fn backup_section_renders_states() {
     assert!(!tag_with(&html, "form=\"backup-run\"").contains(" disabled"));
 
     // S3 not configured: the hint, the radio disabled.
-    assert!(html.contains("BACKUP_S3_*"));
+    assert!(html.contains("Thông tin kho S3 đặt khi cài"));
     // The phone's shorter lines.
     assert!(
         html.contains(">Đã kết nối: owner@gmail.com</span>"),
         "{html}"
     );
-    assert!(html.contains("Chưa cấu hình (biến BACKUP_S3_* khi cài)"));
+    assert!(html.contains("Chưa cấu hình (đặt khi cài)"));
     assert!(html.contains("<code>fpost restore</code> trước khi khởi động blog (xem hướng dẫn)."));
     assert!(tag_with(&html, "value=\"s3\"").contains(" disabled"));
 
@@ -175,7 +175,7 @@ async fn backup_section_renders_states() {
     // Not encrypted: the amber box.
     assert!(html.contains("Chưa mã hóa."));
     assert!(tag_with(&html, "data-encryption").contains("tone-warn"));
-    assert!(html.contains("Đặt <code>BACKUP_PASSPHRASE</code> khi cài để bật."));
+    assert!(html.contains("Đặt passphrase sao lưu khi cài để bật."));
     assert!(!html.contains("Đã mã hóa"));
 
     // Encrypted: the green box.
@@ -690,7 +690,7 @@ async fn local_mode_non_loopback_host_disables_connect() {
     use_endpoints(&mut app, &root);
     let html = page(&app, "192.168.1.20:8080", "/admin/settings/backup").await;
     assert!(
-        html.contains("Cần ADMIN_HOST có https để kết nối Google Drive"),
+        html.contains("Cần địa chỉ admin chạy https để kết nối Google Drive"),
         "{html}"
     );
     assert!(tag_with(&html, "form=\"drive-connect\"").contains(" disabled"));
