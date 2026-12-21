@@ -34,6 +34,7 @@ pub mod search;
 pub mod senders;
 pub mod settings;
 pub mod site_images;
+pub mod site_reset;
 pub mod slugs;
 pub mod staging;
 pub mod storage;

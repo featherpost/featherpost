@@ -86,7 +86,7 @@ impl ThemeParts<'_> {
     }
 
     /// The folder of an installed version.
-    fn version_dir(&self, name: &str, version: &str) -> PathBuf {
+    pub(crate) fn version_dir(&self, name: &str, version: &str) -> PathBuf {
         self.themes_dir.join(name).join(version)
     }
 }

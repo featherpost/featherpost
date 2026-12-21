@@ -223,6 +223,16 @@ impl AppState {
         }
     }
 
+    /// The parts of the state the site reset works on.
+    pub fn reset_parts(&self) -> crate::services::site_reset::ResetParts<'_> {
+        crate::services::site_reset::ResetParts {
+            db: &self.db,
+            themes: self.theme_parts(),
+            backup: self.backup_parts(),
+            views: &self.views,
+        }
+    }
+
     /// The parts of the state the HTML post services work on.
     pub fn html_parts(&self) -> HtmlParts<'_> {
         HtmlParts {

@@ -13,7 +13,7 @@ use crate::services::ServiceError;
 use crate::services::users::User;
 use fp_theme::SiteLanguage;
 
-const DEFAULT_SITE_TITLE: &str = "Featherpost";
+pub(crate) const DEFAULT_SITE_TITLE: &str = "Featherpost";
 const DEFAULT_ZONE: &str = "UTC";
 
 /// The blog's public identity and display preferences.
