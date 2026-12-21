@@ -3272,14 +3272,16 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .backup-place-choice input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
 .backup-place-choice > span { display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
 .mode-choice:has(input:disabled) { cursor: default; }
+/* The Drive tip wraps to the width of its button, centred under it. */
 .backup-connect {
   display: flex;
-  flex: 0 1 260px;
+  flex: none;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-  text-align: right;
+  align-items: stretch;
+  gap: 6px;
+  text-align: center;
 }
+.backup-connect .hint { width: 0; min-width: 100%; }
 .backup-place .button[disabled],
 .backup-run .button[disabled] { opacity: 0.5; cursor: not-allowed; }
 .backup-times { margin: -6px 0 0; color: var(--text-2); }
