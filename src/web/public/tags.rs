@@ -37,7 +37,7 @@ async fn render_index(state: &AppState, req_headers: &HeaderMap) -> Result<Respo
     let req = Request::load(state, req_headers).await?;
     let ctx = context! { tags => tags, ..req.ctx("/tags") };
     let html = req.render(state, "tags.html", ctx).await?;
-    Ok(headers::page(req_headers, html))
+    Ok(headers::counted(headers::page(req_headers, html), None))
 }
 
 async fn first(
@@ -119,5 +119,5 @@ async fn page(
         ..req.ctx(&page_path(slug, number))
     };
     let html = req.render(state, "tag.html", ctx).await?;
-    Ok(headers::page(req_headers, html))
+    Ok(headers::counted(headers::page(req_headers, html), None))
 }

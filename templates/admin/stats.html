@@ -1,0 +1,46 @@
+{% extends "layout.html" %}
+{% from "stats_chart.html" import kpi_row, views_chart %}
+{% block title %}{{ t("stats.title") }}{% endblock %}
+{% block content %}
+<div class="page-head">
+<div><h1>{{ t("stats.title") }}</h1><p class="muted">{{ t("stats.lead_all" if all else "stats.lead_own") }}</p></div>
+</div>
+{{ kpi_row(kpis) }}
+{{ views_chart(chart) }}
+<div class="views-lists{% if all %} views-lists-two{% endif %}">
+<section class="card views-top">
+<h2>{{ t("stats.top_all" if all else "stats.top_own") }}</h2>
+{%- if top_posts %}
+<table class="views-list">
+<thead><tr><th scope="col" class="num">{{ t("stats.col_rank") }}</th><th scope="col">{{ t("stats.col_post") }}</th><th scope="col" class="num">{{ t("stats.col_views") }}</th></tr></thead>
+<tbody>
+{%- for p in top_posts %}
+<tr><td class="num muted">{{ loop.index }}</td><td><a href="{{ p.href }}">{{ p.title }}</a></td><td class="num">{{ p.views }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- else %}
+<p class="muted">{{ t("stats.top_empty") }}</p>
+{%- endif %}
+</section>
+{%- if all %}
+<section class="card views-referrers">
+<h2>{{ t("stats.referrers") }}</h2>
+{%- if referrers %}
+<table class="views-list">
+<thead><tr><th scope="col">{{ t("stats.col_site") }}</th><th scope="col" class="num">{{ t("stats.col_views") }}</th></tr></thead>
+<tbody>
+{%- for r in referrers %}
+<tr><td>{% if r.other %}<em>{{ t("stats.other_sites") }}</em>{% else %}{{ r.host }}{% endif %}</td><td class="num">{{ r.views }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- else %}
+<p class="muted">{{ t("stats.referrers_empty") }}</p>
+{%- endif %}
+<p class="muted views-small">{{ t("stats.referrers_note") }}</p>
+</section>
+{%- endif %}
+</div>
+<p class="muted views-small">{{ t("stats.note") }} {{ t("stats.note_referrers" if all else "stats.note_own") }}</p>
+{% endblock %}

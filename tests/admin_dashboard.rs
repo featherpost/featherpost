@@ -66,7 +66,7 @@ async fn dashboard_shows_counts_and_recent() {
         body.matches("class=\"stat\"").count() + body.matches("class=\"stat stat-link\"").count(),
         4
     );
-    assert_eq!(stat_values(&body), ["2", "1", "1", "1"]);
+    assert_eq!(stat_values(&body), ["2", "1", "1", "1", "0"]);
     assert!(body.contains("href=\"/admin/posts?status=trash\""));
     assert!(body.contains("data-format=\"datetime\""));
     for id in [drafted, scheduled] {
@@ -276,14 +276,20 @@ fn more_links(body: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn author_sidebar_has_four_items() {
+async fn author_sidebar_has_five_items() {
     let app = app_with(&[]).await;
     for role in ["author", "editor"] {
         let cookie = signed_in_as(&app, role).await;
         let body = page_as(&app, "/admin", &cookie).await;
         assert_eq!(
             sidebar_links(&body),
-            ["/admin", "/admin/posts", "/admin/media", "/admin/settings"],
+            [
+                "/admin",
+                "/admin/posts",
+                "/admin/media",
+                "/admin/stats",
+                "/admin/settings"
+            ],
             "{role}"
         );
     }
@@ -300,6 +306,7 @@ async fn admin_sidebar_has_members_item() {
             "/admin",
             "/admin/posts",
             "/admin/media",
+            "/admin/stats",
             "/admin/blog",
             "/admin/storage",
             "/admin/users",
@@ -315,7 +322,7 @@ async fn author_more_lists_only_settings_with_the_note() {
     measure_at(&app, 82).await;
     let cookie = signed_in_as(&app, "author").await;
     let body = page_as(&app, "/admin/more", &cookie).await;
-    assert_eq!(more_links(&body), ["/admin/settings"]);
+    assert_eq!(more_links(&body), ["/admin/stats", "/admin/settings"]);
     assert!(
         body.contains("Blog, Lưu trữ và Thành viên do quản trị viên quản lý."),
         "{body}"
@@ -332,6 +339,7 @@ async fn admin_more_counts_pending_invites() {
     assert_eq!(
         more_links(&body),
         [
+            "/admin/stats",
             "/admin/blog",
             "/admin/storage",
             "/admin/users",
@@ -377,7 +385,7 @@ async fn author_dashboard_hides_storage_and_backup_cards() {
     assert!(!body.contains("href=\"/admin/storage\""), "{body}");
     assert!(nav_level(&body).is_none());
     // Only the author's own posts: 0 published, 1 draft, 0 scheduled, 0 trash.
-    assert_eq!(stat_values(&body), ["0", "1", "0", "0"]);
+    assert_eq!(stat_values(&body), ["0", "1", "0", "0", "0"]);
     assert!(body.contains("Nháp của tôi"));
     assert!(!body.contains("Của admin một"));
     assert_eq!(body.matches("class=\"recent-row\"").count(), 1);
@@ -394,8 +402,29 @@ async fn editor_dashboard_counts_everybody() {
     posts::publish(&app.db, &admin, id).await.unwrap();
     draft(&app, &me, "Của biên tập").await;
     let body = page_as(&app, "/admin", &cookie).await;
-    assert_eq!(stat_values(&body), ["1", "1", "0", "0"]);
+    assert_eq!(stat_values(&body), ["1", "1", "0", "0", "0"]);
     assert!(body.contains("Của admin") && body.contains("Của biên tập"));
     assert!(!body.contains("stat-storage"), "{body}");
     assert!(!body.contains("stat-backup"), "{body}");
+}
+
+#[tokio::test]
+async fn the_dashboard_shows_views_of_seven_days() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let today = jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
+    for (back, views) in [(0, 96), (3, 1317), (8, 500)] {
+        let day = today.saturating_sub(jiff::ToSpan::days(back)).to_string();
+        repo::views::add_site(&app.db.write, &day, views)
+            .await
+            .unwrap();
+    }
+    let body = page_as(&app, "/admin", &cookie).await;
+    assert!(body.contains("Lượt xem 7 ngày"), "{body}");
+    assert!(body.contains("href=\"/admin/stats\""));
+    assert!(stat_values(&body).contains(&"1.413".to_string()), "{body}");
+    assert!(body.contains("Hôm nay 96"), "{body}");
+    assert!(body.contains("<svg class=\"spark\""), "{body}");
 }

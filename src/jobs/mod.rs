@@ -9,6 +9,7 @@ pub mod notify;
 pub mod scheduler;
 pub mod storage;
 pub mod update_check;
+pub mod views;
 
 /// Run one turn of a background job and catch a panic in it: the turn is
 /// logged as failed and `None` comes back, so the job's loop goes on at

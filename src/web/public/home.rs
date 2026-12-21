@@ -116,7 +116,7 @@ async fn list(
         ..req.ctx(&path)
     };
     let html = req.render(state, "index.html", ctx).await?;
-    Ok(headers::page(req_headers, html))
+    Ok(headers::counted(headers::page(req_headers, html), None))
 }
 
 #[cfg(test)]

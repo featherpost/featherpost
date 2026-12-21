@@ -10,6 +10,9 @@ use featherpost::db;
 /// How long, in all, shutdown waits for the background jobs.
 const SHUTDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The part of [`SHUTDOWN_WAIT`] kept for writing the last page views.
+const LAST_WRITE: std::time::Duration = std::time::Duration::from_secs(1);
+
 pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(cfg.bind_addr)
         .await
@@ -52,6 +55,13 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         featherpost::services::variants::DecodeBudget::from_mib(state.cfg.media_decode_budget_mib),
         state.pages.clone(),
         state.media_jobs.clone(),
+        stop_rx.clone(),
+    );
+    let views = state.views.clone();
+    let view_writer = featherpost::jobs::views::spawn(
+        database.clone(),
+        views.clone(),
+        featherpost::jobs::views::PERIOD,
         stop_rx.clone(),
     );
     let storage = featherpost::jobs::storage::spawn(state.clone(), stop_rx.clone());
@@ -146,6 +156,7 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         ("update check", update_check),
         ("cleanup runner", cleanup),
         ("media job", media_jobs),
+        ("page views", view_writer),
         ("backup job", backup_job),
     ];
     let jobs = jobs
@@ -153,14 +164,19 @@ pub(crate) async fn serve(cfg: Config, database: db::Db) -> anyhow::Result<()> {
         .chain(heartbeat.map(|h| ("heartbeat", h)))
         .chain(metrics.map(|m| ("metrics listener", m)));
     for (name, job) in jobs {
-        if tokio::time::timeout_at(deadline, job).await.is_err() {
+        if tokio::time::timeout_at(deadline - LAST_WRITE, job)
+            .await
+            .is_err()
+        {
             tracing::warn!(
                 job = name,
-                wait_s = SHUTDOWN_WAIT.as_secs(),
+                wait_s = (SHUTDOWN_WAIT - LAST_WRITE).as_secs(),
                 "a job did not stop in time"
             );
         }
     }
+    // The views of the last requests, counted after the job stopped.
+    featherpost::jobs::views::write_last(&database, &views, deadline).await;
     served?;
 
     // A backup that outlasted the wait above still holds a connection:

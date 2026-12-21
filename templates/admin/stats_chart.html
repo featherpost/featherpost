@@ -1,0 +1,55 @@
+{#- Pieces shared by the two statistics pages: the number cards and the
+    line chart (built by `views_chart.rs`; points and paths are numbers
+    only). -#}
+{% macro kpi_row(items) -%}
+<div class="stats views-kpis">
+{%- for k in items %}
+<div class="stat"><span class="stat-label">{{ k.label }}</span><span class="stat-value">{{ k.value }}</span>{% if k.note %}<span class="stat-note">{{ k.note }}</span>{% endif %}</div>
+{%- endfor %}
+</div>
+{%- endmacro %}
+
+{% macro views_chart(chart) -%}
+<section class="card views-card">
+<h2>{{ t("stats.chart_title") }}</h2>
+<div class="views-chart">
+<div class="views-y" aria-hidden="true">{% for y in chart.y_ticks %}<span>{{ y }}</span>{% endfor %}</div>
+<div class="views-plot">
+<svg class="views-svg" viewBox="{{ chart.view_box }}" preserveAspectRatio="none" role="img" aria-label="{{ chart.summary }}">
+{%- set n = chart.y_ticks|length - 1 %}
+<g class="views-grid">{% for y in chart.y_ticks %}<line x1="0" x2="600" y1="{{ loop.index0 * 200 / n }}" y2="{{ loop.index0 * 200 / n }}" vector-effect="non-scaling-stroke"/>{% endfor %}</g>
+<path class="views-area" d="{{ chart.area }}"/>
+{%- if chart.previous_line %}
+<polyline class="views-previous" points="{{ chart.previous_line }}" vector-effect="non-scaling-stroke"/>
+{%- endif %}
+{%- if chart.line %}
+<polyline class="views-line" points="{{ chart.line }}" vector-effect="non-scaling-stroke"/>
+{%- endif %}
+<polyline class="views-today" points="{{ chart.today_line }}" vector-effect="non-scaling-stroke"/>
+{%- if chart.dot %}
+<line class="views-dot" x1="{{ chart.dot.x }}" y1="{{ chart.dot.y }}" x2="{{ chart.dot.x }}" y2="{{ chart.dot.y }}" vector-effect="non-scaling-stroke"/>
+{%- endif %}
+</svg>
+<div class="views-cols" aria-hidden="true">
+{%- for d in chart.days %}<div class="views-col{% if d.end %} views-col-end{% endif %}">{% if d.counted %}<span class="views-tip"><span>{{ d.date_text }}</span><strong>{{ d.views_text }}</strong>{% if d.previous_text %}<span>{{ d.previous_text }}</span>{% endif %}</span>{% endif %}</div>{% endfor -%}
+</div>
+</div>
+</div>
+<div class="views-x" aria-hidden="true">{% for x in chart.x_labels %}<span class="x-at x-at-{{ x.at }}">{{ x.text }}</span>{% endfor %}</div>
+<p class="views-legend muted"><span class="legend-now">{{ t("stats.legend_now") }}</span>
+{%- if chart.legend_previous %} <span class="legend-previous">{{ t("stats.legend_previous", range=chart.legend_previous) }}</span>{% endif %}
+ <span class="legend-today">{{ t("stats.legend_today") }}</span>
+ <span class="hint-hover">{{ t("stats.hint_hover") }}</span><span class="hint-touch">{{ t("stats.hint_touch") }}</span></p>
+<details class="views-table">
+<summary>{{ t("stats.table") }}</summary>
+<table class="views-list">
+<thead><tr><th scope="col">{{ t("stats.col_day") }}</th><th scope="col" class="num">{{ t("stats.col_views") }}</th>{% if chart.legend_previous %}<th scope="col" class="num">{{ t("stats.col_previous") }}</th>{% endif %}</tr></thead>
+<tbody>
+{%- for d in chart.days|reverse if d.counted %}
+<tr><th scope="row">{{ d.date_text }}</th><td class="num">{{ d.views }}</td>{% if chart.legend_previous %}<td class="num">{{ d.previous_views }}</td>{% endif %}</tr>
+{%- endfor %}
+</tbody>
+</table>
+</details>
+</section>
+{%- endmacro %}

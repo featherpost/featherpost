@@ -19,6 +19,7 @@ erDiagram
     media ||--o{ post_media : ""
     media |o--o{ posts : "is cover of"
     posts |o..o| about_page : "holds it (placement about)"
+    posts ||--o{ post_views : "is opened"
 
     users {
         int id PK
@@ -107,6 +108,20 @@ erDiagram
     post_media {
         int post_id FK "cascade on purge"
         int media_id FK "restrict"
+    }
+    post_views {
+        int post_id PK
+        text day PK "site time zone"
+        int views
+    }
+    site_views {
+        text day PK
+        int views "every page"
+    }
+    referrer_views {
+        text day PK
+        text host PK "empty = the rest"
+        int views
     }
     audit_log {
         int id PK

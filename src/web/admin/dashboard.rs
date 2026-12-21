@@ -101,6 +101,14 @@ async fn show_dashboard(
             }
         })
         .collect();
+    // Not worth failing the dashboard for.
+    let views = match crate::services::views::week(&state.db, &current.user, now).await {
+        Ok(period) => Some(views_card(locale, &period)),
+        Err(err) => {
+            tracing::warn!(?err, "cannot read the page views");
+            None
+        }
+    };
     let page = super::Page {
         template: "dashboard.html",
         active: "dashboard",
@@ -121,7 +129,84 @@ async fn show_dashboard(
             storage => storage,
             backup => backup,
             backup_message => backup_message,
+            views => views,
         },
     };
     super::render_page(&state, &headers, page).await
+}
+
+/// The "views of 7 days" card: the sum, today's views and one bar per day.
+fn views_card(locale: i18n::Locale, period: &crate::services::views::Period) -> minijinja::Value {
+    let week = &period.days[period.days.len().saturating_sub(7)..];
+    let max = week.iter().map(|(_, v)| *v).max().unwrap_or(0).max(1);
+    let bars: Vec<minijinja::Value> = week
+        .iter()
+        .enumerate()
+        .map(|(i, (_, views))| {
+            // At least 2 of 28 high, so a day without views still shows.
+            let height = (views * 26 / max).max(0) + 2;
+            context! { x => i * 10 + 1, y => 28 - height, height => height }
+        })
+        .collect();
+    let count = |n: i64| super::views_chart::count(locale, n);
+    context! {
+        value => count(period.last_7_days),
+        today => count(period.today),
+        bars => bars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::views::Period;
+    use jiff::ToSpan;
+
+    #[test]
+    fn the_card_has_a_bar_per_day_of_the_week() {
+        let today = jiff::civil::date(2026, 12, 21);
+        let mut values = [0_i64; 30];
+        values[23] = 52;
+        values[29] = 13;
+        let days = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (today.saturating_sub((29 - i as i64).days()), *v))
+            .collect();
+        let period = Period {
+            today: 13,
+            last_7_days: 65,
+            last_30_days: 65,
+            days,
+            start: Some(today),
+            previous_7_days: None,
+            previous_30_days: None,
+            previous: None,
+        };
+        let card = views_card(i18n::Locale::Vi, &period);
+        let bars: Vec<(i64, i64)> = card
+            .get_attr("bars")
+            .unwrap()
+            .try_iter()
+            .unwrap()
+            .map(|b| {
+                let get = |k: &str| i64::try_from(b.get_attr(k).unwrap()).unwrap();
+                (get("x"), get("height"))
+            })
+            .collect();
+        // The highest day fills the 28 high box, an empty day is 2 high.
+        assert_eq!(
+            bars,
+            [
+                (1, 28),
+                (11, 2),
+                (21, 2),
+                (31, 2),
+                (41, 2),
+                (51, 2),
+                (61, 8)
+            ]
+        );
+        assert_eq!(card.get_attr("value").unwrap().to_string(), "65");
+    }
 }

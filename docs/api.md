@@ -101,11 +101,13 @@ The navigation, the phone More page and Settings list only what the account may 
 
 | Path | Methods | Description |
 |------|---------|-------------|
-| `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, five recent posts |
+| `/admin` (impl.) | GET | Dashboard: post counts by status, next scheduled post, trash link, views of the last 7 days, five recent posts |
 | `/admin/setup?token=` (impl.) | GET, POST | First-run setup; one-time token printed in the logs while no account exists; no session; 404 otherwise |
 | `/admin/login` (impl.) | GET, POST | Password sign-in, no session; failures answer 200 with one generic message, a locked client or username gets 429 |
 | `/admin/logout` (impl.) | POST | Sign-out |
 | `/admin/more` (impl.) | GET | Mobile "More" menu: account, other sections, sign-out |
+| `/admin/stats` (impl.) | GET | Page views of the last 30 days and the 30 before: number cards, a daily line chart, most read posts, referrers; an author sees their own posts and no referrers |
+| `/admin/posts/{id}/stats` (impl.) | GET | Page views of one post since it was published, with its daily line chart. A post has statistics once it was published (an unpublished post keeps them, so does one in the trash) or when it has views; 404 for a scheduled post, a post never published and without views, the About page, and another author's post |
 | `/admin/settings`, `/admin/settings/{account\|appearance}` (impl.) | GET | Settings, one section at a time (the index shows the list of sections on phones and Account on wide screens); `?saved=username\|password\|sessions\|preferences` shows a notice; an unknown section is `404` |
 | `/admin/blog`, `/admin/blog/{info\|about\|logo\|theme\|fonts}` (impl.) | GET | Blog, one section at a time: Blog info, About (while there is no page: step 1, the drop zone of the import and "Write it here", and step 2, the PDF card greyed until the page exists; then its status, content, "Delete page" and PDF; `?delete` draws the confirmation of "Delete page" over the section), Logo, icon and cover, Theme, Fonts (the index shows Blog info on wide screens); `?saved=site\|logo\|icon\|cover\|logo_removed\|icon_removed\|cover_removed\|cover_position`, for About `replaced\|cancelled\|published\|unpublished\|deleted\|delete_changed\|pdf\|pdf_removed\|pdf_confirmed\|pdf_changed` (and the theme notices, `?saved=…&theme=…`) shows a notice; an unknown section is `404` |
 | `/admin/blog/about/write` (impl.) | POST | Starts the About page with an empty draft and opens its editor (`303` to `/admin/posts/{id}/edit`); the same post when there is a page already |

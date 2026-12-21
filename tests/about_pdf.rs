@@ -607,6 +607,7 @@ async fn two_uploads_of_the_same_bytes_keep_the_file() {
 
 fn cached() -> featherpost::page_cache::CachedPage {
     featherpost::page_cache::CachedPage {
+        view: None,
         status: 200,
         content_type: "text/html",
         body: bytes::Bytes::from_static(b"x"),

@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% from "stats_chart.html" import kpi_row, views_chart %}
+{% block title %}{{ title }} · {{ t("stats.title") }}{% endblock %}
+{% block content %}
+<p class="views-back"><a href="/admin/stats">{{ icon("back", 16) }}{{ t("stats.title") }}</a></p>
+<div class="page-head views-post-head">
+<div><h1>{{ title }}</h1>
+<p class="muted views-post-meta"><span class="chip chip-{{ status }}">{{ t(status_key) }}</span> {{ meta }}{% if public_path %} · {{ public_path }}{% endif %}</p></div>
+</div>
+{{ kpi_row(kpis) }}
+{{ views_chart(chart) }}
+<p class="muted views-small">{{ t("stats.post_note") }}{% if referrers %} {{ t("stats.post_note_referrers") }}{% endif %}</p>
+{% endblock %}

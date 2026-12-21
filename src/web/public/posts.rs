@@ -52,7 +52,8 @@ async fn render(
         let site = services::settings::site(&state.db).await?;
         let page = frame::fullscreen_page(site.language.code(), &site.title, &post.title, src);
         let csp = headers::html_post_csp(&state.cfg, false);
-        return Ok(headers::page_with_csp(req_headers, page, csp));
+        let res = headers::page_with_csp(req_headers, page, csp);
+        return Ok(headers::counted(res, Some(post.id)));
     }
     let (body_html, html) = match &shown {
         Some((view, src)) => (
@@ -88,13 +89,14 @@ async fn render(
         ..req.ctx(path)
     };
     let rendered = req.render(state, "post.html", ctx).await?;
-    Ok(match shown {
+    let res = match shown {
         Some(_) => {
             let csp = headers::html_post_csp(&state.cfg, true);
             headers::page_with_csp(req_headers, rendered, csp)
         }
         None => headers::page(req_headers, rendered),
-    })
+    };
+    Ok(headers::counted(res, Some(post.id)))
 }
 
 /// The URL the frame of an HTML post loads: the public URL of its current

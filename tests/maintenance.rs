@@ -99,10 +99,10 @@ async fn maintenance_step_failure_does_not_stop_the_run() {
     let app = app_with(&[]).await;
     app.db.write.close().await;
     let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
-    // The session, notification, account-link, backup-run and audit
-    // purges, checkpoint and optimize need the write pool; the integrity
+    // The session, notification, account-link, backup-run, audit and
+    // referrer purges, checkpoint and optimize need the write pool; the integrity
     // check reads, so it still ran.
-    assert_eq!(report.failures, 7, "{report:?}");
+    assert_eq!(report.failures, 8, "{report:?}");
     assert!(report.integrity_ok.is_some());
 }
 
@@ -266,4 +266,27 @@ async fn old_audit_rows_are_removed_daily() {
             ("user.invited".to_string(), at(180))
         ]
     );
+}
+
+#[tokio::test]
+async fn old_referrers_are_removed_daily() {
+    let app = app_with(&[]).await;
+    let day = |back: i64| {
+        let at = base() - jiff::SignedDuration::from_hours(24 * back);
+        at.strftime("%Y-%m-%d").to_string()
+    };
+    for back in [0, 400, 401] {
+        sqlx::query("INSERT INTO referrer_views (day, host, views) VALUES (?, 'a.example', 1)")
+            .bind(day(back))
+            .execute(&app.db.write)
+            .await
+            .unwrap();
+    }
+    let report = run(&app.db, &dirs(&app), base(), &mut Schedule::default()).await;
+    assert_eq!(report.referrers_removed, 1, "{report:?}");
+    let left: Vec<String> = sqlx::query_scalar("SELECT day FROM referrer_views ORDER BY day DESC")
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+    assert_eq!(left, [day(0), day(400)]);
 }

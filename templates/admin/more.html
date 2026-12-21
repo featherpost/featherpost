@@ -7,6 +7,7 @@
 {#- Literal paths only: the hrefs below are printed with |safe. The third
     value says whether the account may open the item. -#}
 {%- set more_items = [
+  ["stats", "/admin/stats", true],
   ["blog", "/admin/blog", can.blog],
   ["storage", "/admin/storage", can.storage],
   ["users", "/admin/users", can.users],

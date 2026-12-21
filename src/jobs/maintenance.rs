@@ -70,6 +70,8 @@ pub struct Report {
     /// Old audit rows removed (daily): sign-in failures after 90 days,
     /// the rest after six months.
     pub audit_removed: u64,
+    /// Referrer rows of page views removed (daily), after 400 days.
+    pub referrers_removed: u64,
     pub checkpointed: bool,
     pub optimized: bool,
     /// `None` when the weekly check was not due.
@@ -145,6 +147,13 @@ pub async fn run(
             Ok(n) => report.audit_removed = n,
             Err(err) => {
                 tracing::warn!(%err, "maintenance: purging old audit rows failed");
+                report.failures += 1;
+            }
+        }
+        match services::views::purge_referrers(db, now).await {
+            Ok(n) => report.referrers_removed = n,
+            Err(err) => {
+                tracing::warn!(%err, "maintenance: purging old referrers failed");
                 report.failures += 1;
             }
         }

@@ -57,12 +57,14 @@ mod settings;
 mod settings_account;
 mod settings_admin;
 mod setup;
+mod stats;
 mod storage;
 mod storage_tools;
 mod themes;
 mod themes_section;
 mod user_links;
 mod users;
+mod views_chart;
 
 pub(crate) use posts::public_base;
 
@@ -102,6 +104,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(import::routes())
         .merge(media::routes())
         .merge(settings::routes())
+        .merge(stats::routes())
         .merge(auth::protected_routes())
         .merge(errors::routes())
         // Inside the session check: only signed-in writes clear the cache.
