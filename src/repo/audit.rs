@@ -79,7 +79,8 @@ impl Group {
             Group::Settings => format!(
                 "((a.action LIKE 'settings.%' AND a.action NOT IN ({BLOG_SETTINGS})) \
                  OR a.action LIKE 'backup.%' OR a.action LIKE 'storage.%' \
-                 OR a.action LIKE 'alerts.%' OR a.action LIKE 'setup.%')"
+                 OR a.action LIKE 'alerts.%' OR a.action LIKE 'setup.%' \
+                 OR a.action LIKE 'site.%')"
             ),
         }
     }
@@ -216,6 +217,26 @@ mod tests {
         assert_eq!(action, "auth.login_failed");
         assert_eq!(target.as_deref(), Some("x"));
         assert_eq!(detail, r#"{"reason":"unknown_user"}"#);
+    }
+
+    #[tokio::test]
+    async fn the_site_reset_is_a_settings_action() {
+        let (_dir, db) = test_db().await;
+        let empty = serde_json::json!({});
+        insert(
+            &db.write,
+            None,
+            "site.reset",
+            Some("settings:system"),
+            &empty,
+        )
+        .await
+        .unwrap();
+        let rows = page(&db.read, Group::Settings, Who::Anyone, 50, 0)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].action, "site.reset");
     }
 
     #[tokio::test]

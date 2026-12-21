@@ -358,6 +358,7 @@ mod tests {
             "user.google_unlink_password_failed",
             "user.disabled",
             "user.enabled",
+            "site.reset",
         ] {
             for locale in [Locale::Vi, Locale::En] {
                 let row = row(action, None, "{}");

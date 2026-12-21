@@ -1518,7 +1518,7 @@ mod site_reset {
         let admin = signed_in(&app).await;
         let (status, body) = vi_page(&app, &admin, "/admin/settings/reset").await;
         assert_eq!(status, 200, "{body}");
-        assert!(body.contains("Sẽ xoá"), "{body}");
+        assert!(body.contains("Sẽ xóa"), "{body}");
         assert!(body.contains("Được giữ"), "{body}");
         assert!(
             body.contains("Gõ tên blog “Featherpost” để xác nhận"),
@@ -1529,6 +1529,14 @@ mod site_reset {
         assert!(body.contains("Chưa có bản sao lưu dùng được."), "{body}");
         assert!(body.contains(r#"href="/admin/export""#), "{body}");
         assert!(!body.contains(r#"action="/admin/backup/run""#), "{body}");
+        // Not blocked: the button works without JavaScript too.
+        assert!(body.contains(r#"data-blocked="false""#), "{body}");
+        let submit = body
+            .split("data-reset-submit")
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .unwrap();
+        assert!(!submit.contains("disabled"), "{submit}");
     }
 
     #[tokio::test]

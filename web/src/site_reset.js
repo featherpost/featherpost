@@ -1,7 +1,8 @@
 // Settings › System › Reset to defaults: the reset button opens once the
 // blog name is typed back (trimmed, case-sensitive), unless the page says
 // the reset must wait (a backup to make first, a run in progress). The
-// server checks the name again; without JavaScript the button stays shut.
+// server renders the button shut only while the reset must wait and checks
+// the name again; without JavaScript a wrong name is refused there.
 
 /** Whether `typed` is the blog name `title`: spaces around it do not
  * count, case does. */

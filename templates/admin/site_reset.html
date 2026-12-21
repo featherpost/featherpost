@@ -62,7 +62,7 @@
 </div>
 <div class="reset-actions">
 <a class="button button-quiet" href="/admin/settings/system">{{ t("site_reset.cancel") }}</a>
-<button class="button button-danger-solid" type="submit" data-reset-submit disabled>{{ icon("restore", 16) }}{{ t("site_reset.submit") }}</button>
+<button class="button button-danger-solid" type="submit" data-reset-submit{% if blocked %} disabled{% endif %}>{{ icon("restore", 16) }}{{ t("site_reset.submit") }}</button>
 </div>
 </form>
 </section>
