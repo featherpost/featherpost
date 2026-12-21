@@ -276,14 +276,20 @@ fn more_links(body: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn author_sidebar_has_four_items() {
+async fn author_sidebar_has_five_items() {
     let app = app_with(&[]).await;
     for role in ["author", "editor"] {
         let cookie = signed_in_as(&app, role).await;
         let body = page_as(&app, "/admin", &cookie).await;
         assert_eq!(
             sidebar_links(&body),
-            ["/admin", "/admin/posts", "/admin/media", "/admin/settings"],
+            [
+                "/admin",
+                "/admin/posts",
+                "/admin/media",
+                "/admin/stats",
+                "/admin/settings"
+            ],
             "{role}"
         );
     }
@@ -300,6 +306,7 @@ async fn admin_sidebar_has_members_item() {
             "/admin",
             "/admin/posts",
             "/admin/media",
+            "/admin/stats",
             "/admin/blog",
             "/admin/storage",
             "/admin/users",
@@ -315,7 +322,7 @@ async fn author_more_lists_only_settings_with_the_note() {
     measure_at(&app, 82).await;
     let cookie = signed_in_as(&app, "author").await;
     let body = page_as(&app, "/admin/more", &cookie).await;
-    assert_eq!(more_links(&body), ["/admin/settings"]);
+    assert_eq!(more_links(&body), ["/admin/stats", "/admin/settings"]);
     assert!(
         body.contains("Blog, Lưu trữ và Thành viên do quản trị viên quản lý."),
         "{body}"
@@ -332,6 +339,7 @@ async fn admin_more_counts_pending_invites() {
     assert_eq!(
         more_links(&body),
         [
+            "/admin/stats",
             "/admin/blog",
             "/admin/storage",
             "/admin/users",

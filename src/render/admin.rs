@@ -238,6 +238,14 @@ const TEMPLATES: &[(&str, &str)] = &[
         include_str!("../../templates/admin/audit.html"),
     ),
     (
+        "stats_chart.html",
+        include_str!("../../templates/admin/stats_chart.html"),
+    ),
+    (
+        "stats.html",
+        include_str!("../../templates/admin/stats.html"),
+    ),
+    (
         "export.html",
         include_str!("../../templates/admin/export.html"),
     ),
