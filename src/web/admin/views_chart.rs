@@ -39,6 +39,7 @@ pub(super) fn axis(max: i64) -> (i64, i64) {
 /// and the rounded percent. `None` without a number before, or with 0.
 pub(super) fn change(now: i64, before: Option<i64>) -> Option<(&'static str, i64)> {
     let before = before.filter(|b| *b > 0)?;
+    // Views stay far below 2^52, and a percent fits easily in an i64.
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
     let percent = (((now - before) as f64) * 100.0 / before as f64).round() as i64;
     let direction = match percent {
@@ -98,11 +99,13 @@ fn num(value: f64) -> String {
     }
 }
 
+// Day indexes and views are far below 2^52: exact as f64.
 #[allow(clippy::cast_precision_loss)]
 fn x_of(index: usize, len: usize) -> f64 {
     index as f64 * WIDTH / (len.max(2) - 1) as f64
 }
 
+// Day indexes and views are far below 2^52: exact as f64.
 #[allow(clippy::cast_precision_loss)]
 fn y_of(views: i64, top: i64) -> f64 {
     HEIGHT - views as f64 * HEIGHT / top as f64
@@ -140,6 +143,8 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
     let before_today = last.saturating_sub(1);
     let line = (first <= before_today).then(|| points(&indexed[first..=before_today], len, top));
     let today_line = points(&indexed[before_today.max(first)..], len, top);
+    // A single day (a post published today) is a dot, not a line.
+    let dot = (first == last).then(|| (num(x_of(last, len)), num(y_of(days[last].1, top))));
     let area = format!(
         "M{},{} L{} L{},{} Z",
         num(x_of(first, len)),
@@ -225,7 +230,7 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
                 locale,
                 "stats.summary_peak",
                 &[
-                    ("peak", count(locale, *views)),
+                    ("peak", views_text(locale, *views)),
                     ("peak_day", short_date(locale, *day)),
                 ],
             )
@@ -247,7 +252,7 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
                 },
             ),
             ("peak", peak),
-            ("total", count(locale, total)),
+            ("total", views_text(locale, total)),
         ],
     );
 
@@ -255,6 +260,7 @@ pub(super) fn chart(locale: Locale, period: &Period) -> Value {
         view_box => format!("0 0 {} {}", num(WIDTH), num(HEIGHT)),
         line => line,
         today_line => today_line,
+        dot => dot.map(|(x, y)| context! { x => x, y => y }),
         area => area,
         previous_line => previous_line,
         y_ticks => y_ticks,
@@ -394,6 +400,23 @@ mod tests {
         assert_eq!(views_text(Locale::En, 1), "1 view");
         assert_eq!(views_text(Locale::En, 2), "2 views");
         assert_eq!(views_text(Locale::Vi, 1), "1 lượt");
+    }
+
+    #[test]
+    fn a_single_day_is_a_dot() {
+        let mut values = [0; 30];
+        values[29] = 4;
+        let chart = chart(Locale::Vi, &period(&values, Some(29), false));
+        let dot = attr(&chart, "dot");
+        assert_eq!(attr(&dot, "x").to_string(), "600");
+        assert_eq!(attr(&dot, "y").to_string(), "0");
+        assert!(attr(&chart, "line").is_none());
+        let longer = chart_of(&values, Some(20));
+        assert!(attr(&longer, "dot").is_none());
+    }
+
+    fn chart_of(values: &[i64], start: Option<usize>) -> Value {
+        chart(Locale::Vi, &period(values, start, false))
     }
 
     #[test]

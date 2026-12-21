@@ -26,6 +26,9 @@
 <polyline class="views-line" points="{{ chart.line }}" vector-effect="non-scaling-stroke"/>
 {%- endif %}
 <polyline class="views-today" points="{{ chart.today_line }}" vector-effect="non-scaling-stroke"/>
+{%- if chart.dot %}
+<line class="views-dot" x1="{{ chart.dot.x }}" y1="{{ chart.dot.y }}" x2="{{ chart.dot.x }}" y2="{{ chart.dot.y }}" vector-effect="non-scaling-stroke"/>
+{%- endif %}
 </svg>
 <div class="views-cols" aria-hidden="true">
 {%- for d in chart.days %}<div class="views-col{% if d.end %} views-col-end{% endif %}">{% if d.counted %}<span class="views-tip"><span>{{ d.date_text }}</span><strong>{{ d.views_text }}</strong>{% if d.previous_text %}<span>{{ d.previous_text }}</span>{% endif %}</span>{% endif %}</div>{% endfor -%}

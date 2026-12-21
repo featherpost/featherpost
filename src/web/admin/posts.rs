@@ -14,7 +14,6 @@ use serde::Deserialize;
 
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::render::i18n;
 use crate::security::permissions::Perm;
 use crate::security::preview;
 use crate::services::posts::{self, AdminFilter, AuthorFilter, PostListItem};
@@ -27,6 +26,7 @@ use super::post_editor as editor;
 use super::post_html as html;
 use super::post_revisions as revisions;
 use super::post_trash as trash;
+use super::views_chart;
 
 const PER_PAGE: u32 = 20;
 
@@ -120,8 +120,15 @@ pub(super) fn status_key(status: &str) -> &'static str {
     }
 }
 
+/// The views of a row: its total and whether it links to the post's page.
+struct RowViews {
+    text: String,
+    label: String,
+    linked: bool,
+}
+
 /// One table row for the template.
-fn row(item: PostListItem, public_base: &str, views: String, views_label: String) -> Value {
+fn row(item: PostListItem, public_base: &str, views: RowViews) -> Value {
     let status_key = status_key(&item.status);
     let view_url = match (&item.slug, item.status.as_str()) {
         (Some(slug), "published") if item.deleted_at.is_none() => {
@@ -138,15 +145,13 @@ fn row(item: PostListItem, public_base: &str, views: String, views_label: String
     // `updated_at` is RFC 3339 UTC; its first ten characters are the date,
     // shown until the browser formats the `<time>` element.
     let updated_date: String = item.updated_at.chars().take(10).collect();
-    // A post that was ever published has numbers (an unpublished one keeps
-    // its date); not a scheduled one, nor one in the trash.
-    let stats =
-        (item.published_at.is_some() && item.status != "scheduled" && item.deleted_at.is_none())
-            .then(|| Value::from_safe_string(format!("/admin/posts/{}/stats", item.id)));
+    let stats = views
+        .linked
+        .then(|| Value::from_safe_string(format!("/admin/posts/{}/stats", item.id)));
     context! {
         stats_url => stats,
-        views => views,
-        views_label => views_label,
+        views => views.text,
+        views_label => views.label,
         id => item.id,
         title => item.title,
         slug => item.slug,
@@ -302,17 +307,18 @@ async fn list(
         .into_iter()
         .map(|i| {
             let total = totals.get(&i.id).copied().unwrap_or(0);
-            let views = i18n::group_digits(locale, total.unsigned_abs());
-            let views_label = super::text(
-                locale,
-                if total == 1 {
-                    "stats.post_link_one"
-                } else {
-                    "stats.post_link"
-                },
-            )
-            .replace("{n}", &views);
-            row(i, &base, views, views_label)
+            let text = views_chart::count(locale, total);
+            let key = if total == 1 {
+                "stats.post_link_one"
+            } else {
+                "stats.post_link"
+            };
+            let views = RowViews {
+                label: views_chart::fill(locale, key, &[("n", text.clone())]),
+                linked: views::has_stats(&i.status, i.published_at.as_deref(), total),
+                text,
+            };
+            row(i, &base, views)
         })
         .collect();
     let tabs: Vec<Value> = TABS

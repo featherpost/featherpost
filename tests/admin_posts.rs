@@ -1040,7 +1040,7 @@ async fn the_list_shows_views_of_published_posts() {
 }
 
 #[tokio::test]
-async fn posts_once_published_keep_their_stats_link() {
+async fn posts_once_published_keep_their_stats_link_even_in_the_trash() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let user = author(&app).await;
@@ -1072,9 +1072,9 @@ async fn posts_once_published_keep_their_stats_link() {
         &[("accept-language", b"vi")],
     )
     .await;
+    // A post in the trash keeps its numbers.
     assert!(
-        !body
-            .replace("&#x2f;", "/")
+        body.replace("&#x2f;", "/")
             .contains(&format!("/admin/posts/{trashed}/stats"))
     );
 }

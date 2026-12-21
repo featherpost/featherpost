@@ -148,10 +148,65 @@ fn views_card(locale: i18n::Locale, period: &crate::services::views::Period) -> 
             context! { x => i * 10 + 1, y => 28 - height, height => height }
         })
         .collect();
-    let count = |n: i64| i18n::group_digits(locale, n.unsigned_abs());
+    let count = |n: i64| super::views_chart::count(locale, n);
     context! {
         value => count(period.last_7_days),
         today => count(period.today),
         bars => bars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::views::Period;
+    use jiff::ToSpan;
+
+    #[test]
+    fn the_card_has_a_bar_per_day_of_the_week() {
+        let today = jiff::civil::date(2026, 12, 21);
+        let mut values = [0_i64; 30];
+        values[23] = 52;
+        values[29] = 13;
+        let days = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (today.saturating_sub((29 - i as i64).days()), *v))
+            .collect();
+        let period = Period {
+            today: 13,
+            last_7_days: 65,
+            last_30_days: 65,
+            days,
+            start: Some(today),
+            previous_7_days: None,
+            previous_30_days: None,
+            previous: None,
+        };
+        let card = views_card(i18n::Locale::Vi, &period);
+        let bars: Vec<(i64, i64)> = card
+            .get_attr("bars")
+            .unwrap()
+            .try_iter()
+            .unwrap()
+            .map(|b| {
+                let get = |k: &str| i64::try_from(b.get_attr(k).unwrap()).unwrap();
+                (get("x"), get("height"))
+            })
+            .collect();
+        // The highest day fills the 28 high box, an empty day is 2 high.
+        assert_eq!(
+            bars,
+            [
+                (1, 28),
+                (11, 2),
+                (21, 2),
+                (31, 2),
+                (41, 2),
+                (51, 2),
+                (61, 8)
+            ]
+        );
+        assert_eq!(card.get_attr("value").unwrap().to_string(), "65");
     }
 }

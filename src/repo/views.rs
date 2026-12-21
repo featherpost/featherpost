@@ -88,6 +88,19 @@ pub async fn first_day(db: impl SqliteExecutor<'_>) -> anyhow::Result<Option<Str
         .await?)
 }
 
+/// The first day post `post_id` was viewed, if ever.
+pub async fn first_post_day(
+    db: impl SqliteExecutor<'_>,
+    post_id: i64,
+) -> anyhow::Result<Option<String>> {
+    Ok(
+        sqlx::query_scalar("SELECT MIN(day) FROM post_views WHERE post_id = ?")
+            .bind(post_id)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
 /// `(day, views)` of post `post_id` from `since` on, oldest first, days
 /// without views left out.
 pub async fn post_by_day(

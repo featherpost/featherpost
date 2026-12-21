@@ -22,7 +22,7 @@ use crate::services::{ServiceError, access, settings};
 const MAX_HOSTS: usize = 200;
 /// Days of referrers kept.
 const REFERRER_KEEP_DAYS: i64 = 400;
-/// Days in [`Stats::days`], today included.
+/// Days in [`Period::days`], today included.
 const STATS_DAYS: i64 = 30;
 /// Posts and hosts in the "most" lists.
 const TOP: i64 = 10;
@@ -142,9 +142,11 @@ async fn write(db: &Db, tally: &Tally, now: jiff::Timestamp) -> Result<(), Servi
 /// numbers cover them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Period {
+    /// Today's views so far.
     pub today: i64,
     /// Today and the six days before.
     pub last_7_days: i64,
+    /// The 30 days of `days` together.
     pub last_30_days: i64,
     /// One entry per day, oldest first, today last; 0 for a day without
     /// views.
@@ -163,6 +165,7 @@ pub struct Period {
 /// The numbers of the last 30 days.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stats {
+    /// The days and their sums.
     pub period: Period,
     /// The most viewed posts of the 30 days.
     pub top_posts: Vec<PostViews>,
@@ -174,18 +177,19 @@ pub struct Stats {
 /// The numbers of one post.
 #[derive(Clone, Debug)]
 pub struct PostStats {
+    /// The post as stored.
     pub post: Post,
     /// All its views.
     pub total: i64,
-    /// The day it was published, in the site time zone.
-    pub published: Date,
+    /// The day it was published, in the site time zone; `None` when it
+    /// lost its date (a schedule cancelled after an unpublish).
+    pub published: Option<Date>,
     /// Its author's display name, if the account is still there.
     pub author_name: Option<String>,
     pub period: Period,
 }
 
-/// Today in the site time zone and the 60 days that end with it, oldest
-/// first, as text for the queries.
+/// The 60 days that end with `today` (in the site time zone), oldest first.
 fn sixty_days(today: Date) -> Vec<Date> {
     (0..2 * STATS_DAYS)
         .rev()
@@ -237,8 +241,8 @@ async fn blog_period(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Peri
     Ok(period(&dates, rows, start))
 }
 
-/// The views `actor` may see at `now`, without the lists (for the
-/// dashboard): every page of the blog, or their own posts.
+/// The days `actor` may see at `now`, without the lists of [`stats`] (for
+/// the dashboard): every page of the blog, or their own posts.
 pub async fn week(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Period, ServiceError> {
     blog_period(db, actor, now).await
 }
@@ -260,8 +264,16 @@ pub async fn stats(db: &Db, actor: &User, now: jiff::Timestamp) -> Result<Stats,
     })
 }
 
+/// Whether a post has statistics: it was published (an unpublished post
+/// keeps its date) or has views, and is not waiting for its schedule. A post
+/// in the trash keeps them. The post list and [`post_stats`] both ask this.
+pub fn has_stats(status: &str, published_at: Option<&str>, views: i64) -> bool {
+    status != "scheduled" && (published_at.is_some() || views > 0)
+}
+
 /// The numbers of post `id` at `now`. `NotFound` for the About page, for a
-/// post never published and for a post `actor` may not see.
+/// post without statistics ([`has_stats`]) and for a post `actor` may not
+/// see.
 pub async fn post_stats(
     db: &Db,
     actor: &User,
@@ -272,34 +284,44 @@ pub async fn post_stats(
     if post.placement != "post" {
         return Err(ServiceError::NotFound);
     }
+    let total = repo::views::totals(&db.read, None, &[id])
+        .await?
+        .first()
+        .map_or(0, |(_, views)| *views);
+    if !has_stats(&post.status, post.published_at.as_deref(), total) {
+        return Err(ServiceError::NotFound);
+    }
     let tz = settings::site(db).await?.timezone;
-    // A scheduled post has a date but has not been published yet.
-    let Some(published) = post
+    let published = post
         .published_at
         .as_deref()
-        .filter(|_| post.status != "scheduled")
         .and_then(|at| at.parse::<jiff::Timestamp>().ok())
-        .map(|at| tz.to_datetime(at).date())
-    else {
-        return Err(ServiceError::NotFound);
-    };
+        .map(|at| tz.to_datetime(at).date());
     let dates = sixty_days(tz.to_datetime(now).date());
     let rows = repo::views::post_by_day(&db.read, id, &dates[0].to_string()).await?;
     let counted = repo::views::first_day(&db.read)
         .await?
         .as_deref()
         .and_then(parse_day);
-    let start = counted.map(|counted| counted.max(published));
+    // Without a date (a schedule was cancelled after an unpublish), the
+    // numbers start with its first view.
+    let begin = match published {
+        Some(day) => Some(day),
+        None => repo::views::first_post_day(&db.read, id)
+            .await?
+            .as_deref()
+            .and_then(parse_day),
+    };
+    let start = match (counted, begin) {
+        (Some(counted), Some(begin)) => Some(counted.max(begin)),
+        _ => None,
+    };
     let author_name = match post.author_id {
         Some(id) => repo::users::find_by_id(&db.read, id)
             .await?
             .map(|u| u.display_name),
         None => None,
     };
-    let total = repo::views::totals(&db.read, None, &[id])
-        .await?
-        .first()
-        .map_or(0, |(_, views)| *views);
     Ok(PostStats {
         period: period(&dates, rows, start),
         published,
@@ -661,11 +683,15 @@ mod tests {
             repo::views::add_site(&db.write, d, 4).await.unwrap();
         }
         let now = at("2026-12-21T05:00:00Z");
-        let admin = user(1, "admin");
+        let week = week(&db, &user(1, "admin"), now).await.unwrap();
         assert_eq!(
-            week(&db, &admin, now).await.unwrap(),
-            stats(&db, &admin, now).await.unwrap().period
+            (week.today, week.last_7_days, week.last_30_days),
+            (4, 8, 12)
         );
+        assert_eq!(week.start, Some(day(2026, 12, 1)));
+        // The author has no posts with views.
+        let own = super::week(&db, &user(2, "author"), now).await.unwrap();
+        assert_eq!(own.last_30_days, 0);
     }
 
     #[tokio::test]
@@ -680,6 +706,33 @@ mod tests {
             post_stats(&db, &user(1, "admin"), 1, at("2026-12-21T05:00:00Z")).await,
             Err(ServiceError::NotFound)
         ));
+    }
+
+    #[test]
+    fn which_posts_have_stats() {
+        assert!(has_stats("published", Some("2026-12-01T00:00:00Z"), 0));
+        assert!(has_stats("draft", Some("2026-12-01T00:00:00Z"), 0)); // unpublished
+        assert!(has_stats("draft", None, 3)); // lost its date, has views
+        assert!(!has_stats("draft", None, 0));
+        assert!(!has_stats("scheduled", Some("2026-12-30T00:00:00Z"), 3));
+    }
+
+    #[tokio::test]
+    async fn a_post_that_lost_its_date_starts_with_its_first_view() {
+        let (_dir, db) = test_db().await;
+        seed(&db).await;
+        repo::views::add_site(&db.write, "2026-10-01", 1)
+            .await
+            .unwrap();
+        repo::views::add_post(&db.write, 1, "2026-12-10", 3)
+            .await
+            .unwrap();
+        let s = post_stats(&db, &user(1, "admin"), 1, at("2026-12-21T05:00:00Z"))
+            .await
+            .unwrap();
+        assert_eq!(s.published, None);
+        assert_eq!(s.period.start, Some(day(2026, 12, 10)));
+        assert_eq!(s.total, 3);
     }
 
     #[tokio::test]

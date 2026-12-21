@@ -126,34 +126,38 @@ async fn show_post(
     let locale = locale_for(&headers, Some(&current));
     let stats = views::post_stats(&state.db, &current.user, id, jiff::Timestamp::now()).await?;
     let post = &stats.post;
-    let published = full_date(locale, stats.published);
-    let meta = match &stats.author_name {
-        Some(author) => fill(
+    let published = stats.published.map(|day| full_date(locale, day));
+    let meta = match (&stats.author_name, &published) {
+        (Some(author), Some(date)) => fill(
             locale,
             "stats.post_meta",
-            &[("author", author.clone()), ("date", published.clone())],
+            &[("author", author.clone()), ("date", date.clone())],
         ),
-        None => fill(
+        (None, Some(date)) => fill(
             locale,
             "stats.post_meta_no_author",
-            &[("date", published.clone())],
+            &[("date", date.clone())],
         ),
+        (Some(author), None) => author.clone(),
+        (None, None) => String::new(),
     };
     // All views since the first day counted: the publish day, or the day
-    // counting began when the post is older than that.
+    // counting began when the post is older than that. Today counts.
     let total_note = stats.period.start.map(|start| {
         let today = stats.period.days.last().map_or(start, |(day, _)| *day);
-        let days = (today - start).get_days().max(0);
-        let key = if start > stats.published {
-            "stats.post_total_counted"
-        } else {
-            "stats.post_total_note"
+        let days = i64::from((today - start).get_days().max(0)) + 1;
+        let counted = stats.published.is_none_or(|day| start > day);
+        let key = match (counted, days) {
+            (true, 1) => "stats.post_total_counted_one",
+            (true, _) => "stats.post_total_counted",
+            (false, 1) => "stats.post_total_note_one",
+            (false, _) => "stats.post_total_note",
         };
         fill(
             locale,
             key,
             &[
-                ("days", count(locale, i64::from(days))),
+                ("days", count(locale, days)),
                 ("date", full_date(locale, start)),
             ],
         )

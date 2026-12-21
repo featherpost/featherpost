@@ -127,7 +127,11 @@ async fn an_empty_blog_still_shows_the_page() {
     let cookie = signed_in(&app).await;
     let (status, body) = page(&app, &cookie, "/admin/stats").await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("Chưa có lượt xem nào trong 30 ngày qua."));
+    assert!(
+        body.contains("Chưa có bài nào được xem trong 30 ngày qua."),
+        "{body}"
+    );
+    assert!(body.contains("Chưa có trang nào dẫn người đọc tới trong 30 ngày qua."));
     assert!(!body.contains("so với"));
 }
 
@@ -188,7 +192,8 @@ async fn an_old_post_says_since_when_it_is_counted() {
     views(&app, Some(id), 6).await;
     let (status, body) = page(&app, &cookie, &format!("/admin/posts/{id}/stats")).await;
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("0 ngày, đếm từ"), "{body}");
+    // Today counts: one day.
+    assert!(body.contains("1 ngày, đếm từ"), "{body}");
     assert!(body.contains("đăng 01/03/2025"), "{body}");
 }
 
@@ -209,4 +214,34 @@ async fn a_trashed_post_without_author_shows_no_public_path() {
     assert!(!body.contains("/posts/gone"), "{body}");
     assert!(!body.contains(" · đăng"), "{body}");
     assert!(body.contains("Đăng "), "{body}");
+}
+
+#[tokio::test]
+async fn views_without_referrers_say_so_and_keep_the_numbers() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    views(&app, None, 96).await;
+    let (_, body) = page(&app, &cookie, "/admin/stats").await;
+    assert!(
+        body.contains("<span class=\"stat-value\">96</span>"),
+        "{body}"
+    );
+    assert!(body.contains("Chưa có trang nào dẫn người đọc tới trong 30 ngày qua."));
+}
+
+#[tokio::test]
+async fn editors_open_any_post_and_authors_their_own() {
+    let app = app_with(&[]).await;
+    let editor = signed_in_as(&app, "editor").await;
+    let author_cookie = signed_in_as(&app, "author").await;
+    let admin = user(&app, USERNAME).await;
+    let author = user(&app, "author@example.com").await;
+    let admins = publish(&app, &admin, "By the admin", "by-admin").await;
+    let own = publish(&app, &author, "By the author", "by-author").await;
+    let (status, body) = page(&app, &editor, &format!("/admin/posts/{admins}/stats")).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = page(&app, &author_cookie, &format!("/admin/posts/{own}/stats")).await;
+    assert_eq!(status, 200, "{body}");
+    // Authors are not told where readers come from.
+    assert!(!body.contains("Người đọc đến từ"), "{body}");
 }
