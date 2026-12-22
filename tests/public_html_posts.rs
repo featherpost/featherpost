@@ -330,7 +330,12 @@ async fn lists_search_tags_feed_and_sitemap_include_html_posts() {
         assert!(reply.2.contains("Demo &amp; page"), "{path}");
         assert!(reply.2.contains(excerpt_start), "{path}: {}", reply.2);
         assert!(reply.2.contains("3 min read"), "{path}");
-        assert!(reply.2.contains("<span class=\"kind-chip\">HTML page</span>"), "{path}");
+        assert!(
+            reply
+                .2
+                .contains("<span class=\"kind-chip\">HTML page</span>"),
+            "{path}"
+        );
     }
     let tags = get(&app, BLOG, "/tags").await;
     assert!(tags.2.contains("/tags/demos"));
