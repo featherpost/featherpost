@@ -267,6 +267,7 @@
 {%- elif system.status.kind == "failed" %}{{ t("settings.system_failed") }}
 {%- else %}{{ t("settings.system_unchecked") }}{% endif -%}
 </span></dt><dd>{{ system.version }}</dd></div>
+<div class="info-row"><dt>{{ t("admin.source_code") }}<span class="system-note">{{ t("settings.system_source_note") }}</span></dt><dd><a href="{{ source_url }}" rel="noopener noreferrer" target="_blank">{{ t("settings.system_source_open", version=system.version) }}</a></dd></div>
 <div class="info-row"><dt>{{ t("settings.system_mode") }}</dt><dd>{{ system.mode }}</dd></div>
 {%- for host in system.hosts %}
 <div class="info-row"><dt>{{ host.label }}</dt><dd>{{ host.value }}</dd></div>

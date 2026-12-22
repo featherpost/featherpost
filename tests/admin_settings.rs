@@ -1071,6 +1071,15 @@ mod system {
         assert_eq!(status, 200, "{body}");
         assert!(body.contains(env!("CARGO_PKG_VERSION")), "{body}");
         assert!(body.contains("Data folder"), "{body}");
+        // The source of the running version (AGPL-3.0 §13).
+        let source = format!(
+            "{}/tree/v{}",
+            env!("CARGO_PKG_REPOSITORY"),
+            env!("CARGO_PKG_VERSION")
+        )
+        .replace('/', "&#x2f;");
+        assert!(body.contains(&format!("href=\"{source}\"")), "{body}");
+        assert!(body.contains("Source code"), "{body}");
         // The page escapes `/` as `&#x2f;`.
         let dir = data_dir(&app).to_string_lossy().replace('/', "&#x2f;");
         assert!(body.contains(&format!("<dd>{dir}</dd>")), "{body}");

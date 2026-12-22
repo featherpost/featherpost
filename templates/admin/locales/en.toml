@@ -1,4 +1,5 @@
 # Admin UI strings (English). Keep the same keys as vi.toml.
+"admin.source_code" = "Source code"
 "admin.label" = "Admin"
 "nav.dashboard" = "Overview"
 "nav.posts" = "Posts"
@@ -193,6 +194,8 @@
 "settings.system_update_check" = "Check for new versions daily"
 "settings.system_update_hint" = "Off by default. When on, the blog asks GitHub once a day and tells you when a new version is out. No data about the blog is sent; GitHub sees the server's IP address."
 "settings.system_version" = "Version"
+"settings.system_source_open" = "View {version}"
+"settings.system_source_note" = "AGPL-3.0: anyone who uses this blog may get the code it runs"
 "settings.system_mode" = "Domain mode"
 "settings.system_blog" = "Blog"
 "settings.system_admin" = "Admin"

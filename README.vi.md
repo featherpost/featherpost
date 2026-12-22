@@ -178,7 +178,7 @@ Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`
 
 Mời bạn đọc [CONTRIBUTING.md](CONTRIBUTING.md). Muốn báo lỗi bảo mật, xem [SECURITY.md](SECURITY.md).
 
-Featherpost dùng giấy phép [GNU Affero General Public License phiên bản 3](LICENSE) (`AGPL-3.0-only`). Bạn được chạy, sửa và host cho người khác, kể cả thu phí; nếu chạy một bản đã sửa cho người khác dùng qua mạng thì phải cung cấp mã nguồn của bản đó cho họ, theo cùng giấy phép.
+Featherpost dùng giấy phép [GNU Affero General Public License phiên bản 3](LICENSE) (`AGPL-3.0-only`). Bạn được chạy, sửa và host cho người khác, kể cả thu phí; nếu chạy một bản đã sửa cho người khác dùng qua mạng thì phải cung cấp mã nguồn của bản đó cho họ, theo cùng giấy phép. Trang quản trị có link tới mã nguồn của bản đang chạy (trang đăng nhập, Cài đặt › Hệ thống); bản fork thì đổi `repository` trong `Cargo.toml` sang chỗ để mã nguồn của mình.
 
 Giấy phép này áp dụng cho toàn bộ repo: server, lõi theme (`crates/fp-theme`), bộ công cụ theme (`crates/fp-theme-kit`), theme mặc định và theme mẫu. Theme làm từ theme mặc định hoặc theme mẫu là bản sửa đổi của chúng nên cũng theo AGPL; theme tự viết từ đầu thì dùng giấy phép nào cũng được.
 

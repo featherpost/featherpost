@@ -205,6 +205,15 @@ async fn ok_level_has_no_banner_and_no_menu_percent() {
     assert!(nav_level(&body).is_none());
     let (_, _, more) = get_signed_in(&app, HOST, "/admin/more", VI_HDR).await;
     assert!(nav_level(&more).is_none());
+    // The version line links the source of the running version (AGPL-3.0 §13).
+    let source = format!(
+        "{}/tree/v{}",
+        env!("CARGO_PKG_REPOSITORY"),
+        env!("CARGO_PKG_VERSION")
+    )
+    .replace('/', "&#x2f;");
+    assert!(more.contains(&format!("href=\"{source}\"")), "{more}");
+    assert!(more.contains(">Mã nguồn</a>"), "{more}");
 }
 
 #[tokio::test]

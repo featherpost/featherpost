@@ -289,7 +289,7 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md). Secur
 
 ## License
 
-Featherpost is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You may run it, change it and host it for others, also for money; if you run a changed version for others over a network, you must offer them its source under the same licence.
+Featherpost is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You may run it, change it and host it for others, also for money; if you run a changed version for others over a network, you must offer them its source under the same licence. The admin links the source of the running version (sign-in page, Settings › System); a fork points `repository` in `Cargo.toml` at its own source.
 
 This covers the whole repository: the server, the theme core (`crates/fp-theme`), the theme kit (`crates/fp-theme-kit`), the built-in theme and the kit's starter theme. A theme made from the built-in or the starter theme is a changed version of them and stays under the AGPL; a theme written from scratch may use any licence.
 

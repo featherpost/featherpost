@@ -287,6 +287,8 @@ impl AdminTemplates {
         env.add_function("t", t);
         env.add_function("asset_url", asset_url);
         env.add_filter("size", size);
+        // Every admin page may link the source of the running version.
+        env.add_global("source_url", SOURCE_URL);
         Ok(Self { env })
     }
 
@@ -327,6 +329,15 @@ fn size(state: &State, bytes: u64) -> String {
         .unwrap_or(Locale::En);
     i18n::format_bytes(locale, bytes)
 }
+
+/// The source of the running version (AGPL-3.0 §13): the `repository` of
+/// Cargo.toml at the tag `v{VERSION}`. A fork that changes the code points
+/// `repository` at its own source.
+pub const SOURCE_URL: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/tree/v",
+    env!("CARGO_PKG_VERSION")
+);
 
 /// Template function `asset_url(name)`: cache-busting URL of an admin asset.
 /// Marked safe: built only from registered asset names and a hex hash.
