@@ -447,9 +447,16 @@ pub fn builtin_files() -> Vec<(String, Vec<u8>)> {
 }
 
 /// The built-in theme renamed to `name` `version`, whose home page shows
-/// `theme-marker {name} {version}`.
+/// `theme-marker {name} {version}`. Without its screenshot, README and
+/// LICENSE: a bare theme, which tests add those to when they need them.
 pub fn theme_files(name: &str, version: &str) -> Vec<(String, Vec<u8>)> {
     let mut files = builtin_files();
+    files.retain(|(path, _)| {
+        !matches!(
+            path.as_str(),
+            "assets/screenshot.png" | "README.md" | "LICENSE"
+        )
+    });
     for (path, bytes) in &mut files {
         let text = || String::from_utf8(bytes.clone()).unwrap();
         if path == "theme.toml" {

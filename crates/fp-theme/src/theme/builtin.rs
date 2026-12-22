@@ -39,6 +39,9 @@ pub(super) static BUILTIN: &[ThemeFile] = &[
     theme_file!("templates/404.html"),
     theme_file!("assets/style.css"),
     theme_file!("assets/logo.svg"),
+    theme_file!("assets/screenshot.png"),
+    theme_file!("README.md"),
+    theme_file!("LICENSE"),
 ];
 
 /// The built-in theme's files, borrowed from the binary (no copy): what

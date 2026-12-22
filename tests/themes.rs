@@ -86,7 +86,10 @@ async fn install_lists_the_theme_inactive() {
     assert_eq!(installed.name, "paper");
     assert_eq!(installed.version, "1.0.0");
     assert!(!installed.active && !installed.builtin);
-    assert_eq!(installed.file_count, builtin_files().len() as u64);
+    assert_eq!(
+        installed.file_count,
+        theme_files("paper", "1.0.0").len() as u64
+    );
 
     let list = themes::list(&app.state.theme_parts()).await.unwrap();
     let keys: Vec<(&str, bool)> = list.iter().map(|t| (t.key.as_str(), t.active)).collect();
@@ -1148,7 +1151,7 @@ fn check_zip_gives_the_upload_verdict_without_installing() {
     let zip = theme_zip("paper", "1.0.0");
     let checked = check_zip(&zip).unwrap();
     assert_eq!(checked.theme.key(), "paper@1.0.0");
-    assert_eq!(checked.files.len(), builtin_files().len());
+    assert_eq!(checked.files.len(), theme_files("paper", "1.0.0").len());
     assert_eq!(checked.sha256.len(), 64);
 }
 
