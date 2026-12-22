@@ -14,8 +14,8 @@ Featherpost is pre-1.0. Only the latest release series receives security fixes.
 
 | Version | Supported |
 |---------|-----------|
-| 0.3.x (release candidates included) | Yes (security fixes) |
-| < 0.3   | No |
+| 0.4.x (release candidates included) | Yes (security fixes) |
+| < 0.4   | No |
 
 ## Scope notes
 
