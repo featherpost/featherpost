@@ -52,7 +52,7 @@ An administrator invites people from **Members** (Thành viên) in the admin: an
 | Role | Can |
 |------|-----|
 | Administrator | everything, including the blog's look, storage, backups, Members and Settings |
-| Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images and tags |
+| Editor | edit, publish and delete anybody's posts (also from the trash), upload HTML posts, manage images |
 | Author | write, publish and trash their own posts, import Markdown, upload images and delete their own |
 
 The same screen changes a role, makes a password reset link (valid 1 hour), signs someone out of every device, or locks an account (accounts are locked, never deleted, so posts keep their author). The last administrator can never be demoted or locked. Every change in the admin, every sign-in and the `fpost` account commands are recorded in the audit log: administrators read it under Audit log in the menu, filtered by kind (failures only, sign-ins, posts, …) and by person. Everyone can link one Google account in Settings › Account and sign in with it from the sign-in page; Google sign-in never creates an account by itself, and an administrator can unlink someone's Google account (the person keeps their password).
@@ -77,6 +77,7 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 mkdir featherpost && cd featherpost
 # copy deploy/docker-compose.yml, deploy/Caddyfile.split (or .single) and deploy/.env.example here
 cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, SESSION_SECRET, ACME_EMAIL, DATA_PATH
+                                            # single mode: also CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
 docker compose logs featherpost | grep setup   # the one-time /admin/setup?token=… link
@@ -139,7 +140,7 @@ fpost create-admin --username you [--name "Your name"]
                     # join through invite links (Members)
 fpost theme check <dir|zip> [--json] [--strict]   # the admin upload's checks; exit 0 pass, 1 refused, 2 usage
 fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
-                    # restore the blog from a backup or a downloaded copy (see Backups); exit 0 done, 1 refused or failed
+                    # restore the blog from a backup or a downloaded copy (see Backups); exit 0 done, 1 refused or failed, 2 usage
 ```
 
 In Docker: `docker compose exec featherpost fpost create-admin --username you`, then type the password at the `Password:` prompt (it is not shown). From a script, pipe it in instead: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
@@ -262,7 +263,7 @@ Making a theme? The theme kit, `fpost-theme`, starts one from a commented starte
 ```
 cargo install --locked --path crates/fp-theme-kit
 fpost-theme new <dir> [--name N]      # a new theme folder from the starter theme
-fpost-theme dev <dir> [--bind A]      # preview with sample data at http://127.0.0.1:4000/
+fpost-theme dev <dir> [--bind A] [--lang en|vi]   # preview with sample data at http://127.0.0.1:4000/
 fpost-theme check <dir|zip> [--json] [--strict]
 fpost-theme pack <dir> [--out P] [--force]   # <name>-<version>.zip that the admin accepts
 ```

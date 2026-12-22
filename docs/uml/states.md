@@ -64,7 +64,7 @@ A confirmed session keeps only `meta.json` (`state: "confirmed"`, the post id), 
 
 ## 3. Theme version
 
-One installed version under `data/themes/<name>/<version>/` ([architecture §6.3](../architecture.md#63-theme-activation)).
+One installed version under `data/themes/<name>/<version>/` ([architecture §6.3](../architecture.md#63-theme-activation-impl)).
 
 ```mermaid
 stateDiagram-v2

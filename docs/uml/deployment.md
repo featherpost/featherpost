@@ -11,7 +11,7 @@ flowchart LR
     reader([Reader browser])
     admin([Admin browser])
     subgraph vps["VPS: Docker host"]
-        subgraph caddyc["container: caddy:2-alpine"]
+        subgraph caddyc["container: caddy:2.11-alpine"]
             caddy["Caddy<br/>:80, :443 TCP/UDP<br/>TLS, HSTS, compression"]
         end
         subgraph appc["container: featherpost (distroless, non-root, read-only)"]

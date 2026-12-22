@@ -430,7 +430,7 @@ so an SVG with a script cannot run.
 The theme kit, `fpost-theme` (crate `crates/fp-theme-kit`), is a separate binary
 for theme authors; the server keeps only `fpost theme check`. Install
 it with `cargo install --locked --path crates/fp-theme-kit` from a checkout
-(prebuilt binaries come in v0.3). The workflow, examples and common errors
+(prebuilt binaries are planned). The workflow, examples and common errors
 are in the [theme authoring guide](theme-authoring.md). Every command exits
 `0` when the theme passes, `1` when it is refused (or `--strict` and there
 is a warning) and `2` on a usage or I/O problem.

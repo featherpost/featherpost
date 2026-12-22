@@ -27,8 +27,8 @@ Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on eve
 Checks that the database answers and that the data disk takes a write (a 2-byte file in `DATA_DIR/tmp/`, removed at once), so a full or read-only disk shows as unhealthy. The version is given on the admin host (and the one host of `single` and `local` mode) only.
 
 ```json
-200 {"status": "ok", "version": "0.3.0"}
-503 {"status": "error", "reason": "database" | "disk", "version": "0.3.0"}
+200 {"status": "ok", "version": "0.4.0"}
+503 {"status": "error", "reason": "database" | "disk", "version": "0.4.0"}
 200 {"status": "ok"}   (public and pages hosts)
 ```
 
@@ -160,7 +160,6 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/media` (impl.) | POST | Upload: multipart `_csrf`, then one or more `file` fields (each PNG, JPEG, GIF or WebP, at most 20 MiB; request body at most 101 MiB) under the one heavy-upload slot. All stored: `303` to `?id=` of the last one (or back to the cover choice). Some refused: `200` with the page listing each refused file and why (the others are kept); all refused: `422` |
 | `/admin/media/{id}` (impl.) | POST | Save the alt text (`alt`, trimmed, at most 300 characters, empty allowed); `303` to `?id={id}&saved=alt`; too long: `422` with the message |
 | `/admin/media/{id}/delete` (impl.) | GET, POST | Confirmation page, or the posts that use the image; `POST` deletes the row, the original and its variants and `303`s to `/admin/media?deleted=1`. An image used by any revision of any post (trashed posts included) or as a cover is not deleted: `409` with the page listing those posts; when the user may open none of them, GET and the `409` say only that it is used somewhere they cannot open, and when they may open some, the list adds that it is also used elsewhere |
-| `/admin/trash` | GET, POST | Restore or permanently delete |
 | `/admin/themes` (impl.) | GET | `303` to `/admin/blog/theme`, query kept. That section lists the installed themes (the built-in one first), the upload form and the options of the active theme; a warning when the active theme failed to load at startup |
 | `/admin/themes/upload` (impl.) | POST | Multipart `.zip` (at most 20 MiB; `_csrf` field before the file); checked, installed inactive; `303` back with a message (`?saved=installed&theme=…`, plus `&warn=` and the codes of the upload warnings, such as `no_screenshot,no_license,no_readme`, which the page lists), or the reason it was refused |
 | `/admin/themes/{key}/activate`, `/preview`, `/delete` (impl.) | POST | `key` is `default` or `name@version`. Activate (also rolls back to an older version), preview (`303` to the public host's `/preview/theme/{token}`), delete (not the active or built-in theme) |
@@ -339,6 +338,6 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 | `BACKUP_S3_PREFIX` | `featherpost/` | key prefix in the bucket; a trailing `/` is added when missing |
 | `BACKUP_PASSPHRASE` | none | encrypts backups (age, scrypt); at least 12 characters or startup fails. Used as given, never shown or logged |
 
-The secrets (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`) can each come from a file instead: `<NAME>_FILE` holds its path (Docker secrets). The file wins when both are set; only the line ending at its end is removed (a passphrase keeps its spaces), and a file that cannot be read stops startup with an error naming the variable.
+The secrets (`SESSION_SECRET`, `SMTP_URL`, `TELEGRAM_BOT_TOKEN`, `GOOGLE_CLIENT_SECRET`, `BACKUP_S3_SECRET_KEY`, `BACKUP_PASSPHRASE`, `HEARTBEAT_URL`) can each come from a file instead: `<NAME>_FILE` holds its path (Docker secrets). The file wins when both are set; only the line ending at its end is removed (a passphrase keeps its spaces), and a file that cannot be read stops startup with an error naming the variable.
 
 Alert recipients are set in admin Settings › Alerts. Planned: upload limits, `THEME_STORE_ENABLED`, `THEME_STORE_URL`.

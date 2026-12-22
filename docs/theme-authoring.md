@@ -23,13 +23,13 @@ fpost-theme --version
 # fpost-theme 0.1.0 (theme contract 1)
 ```
 
-Prebuilt `fpost-theme` binaries arrive in v0.3; until then, install it this way.
+Prebuilt `fpost-theme` binaries are planned; until then, install it this way.
 The Docker image contains only the server, which can check a theme but not
 create, preview or pack one (§6).
 
 | fp-theme-kit | Theme contract | Featherpost |
 |--------------|----------------|-------------|
-| 0.1.x | 1 | 0.2.x |
+| 0.1.x | 1 | 0.2.x – 0.4.x |
 
 `fpost-theme` needs no database, no running blog and no configuration. It writes
 only where you tell it to: `new` writes into the new folder and `pack`

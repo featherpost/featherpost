@@ -157,7 +157,7 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
 
 | Secret | What a change does | How |
 |--------|--------------------|-----|
-| `SESSION_SECRET` | Signs preview links and the short-lived Google sign-in, invite and Drive-connect states: open previews and a sign-in in progress stop working. Sessions are not signed by it and stay valid. | Set the new value (`openssl rand -hex 32`), `docker compose up -d`. To also end every session, use "Sign out every device" in Settings › Sessions (or per member). |
+| `SESSION_SECRET` | Signs preview links and the short-lived Google sign-in, invite and Drive-connect states: open previews and a sign-in in progress stop working. Sessions are not signed by it and stay valid. | Set the new value (`openssl rand -hex 32`), `docker compose up -d`. To also end every session, use "Sign out all other devices" in Settings › Account (or per member). |
 | `BACKUP_PASSPHRASE` | The next backup starts a new chain encrypted with the new phrase (every file sent once more). Older backups still need the old phrase: keep it until they have aged out of retention. | Set the new value, restart, "Back up now", check the run succeeded. |
 | `BACKUP_S3_ACCESS_KEY` / `BACKUP_S3_SECRET_KEY` | None for the data; the next run uses the new key. | Create the new key with the provider, set it, restart, "Back up now", then revoke the old key. |
 | `GOOGLE_CLIENT_SECRET` | Google sign-in and the Drive connection use the new secret; the Drive refresh token stays valid. | Add a new secret in the Google console, set it, restart, check sign-in and a backup, then delete the old secret. |
