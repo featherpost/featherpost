@@ -5,6 +5,7 @@
 <div class="page-head page-head-dashboard">
 <h1>{{ t("nav.dashboard") }}</h1>
 <div class="actions">
+<a class="button" href="/admin/import">{{ icon("upload") }}{{ t("posts.import") }}</a>
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("dashboard.new_post") }}</a>
 </div>
 </div>
@@ -12,7 +13,7 @@
 <p class="{{ 'alert' if backup_message.is_error else 'notice' }} storage-banner" role="{{ 'alert' if backup_message.is_error else 'status' }}">{{ backup_message.text }}</p>
 {%- endif %}
 {%- if storage and storage.banner %}
-<p class="notice storage-banner level-{{ storage.level }}" role="status">{{ t(storage.banner, percent=storage.percent, free=storage.free) }}</p>
+<p class="notice storage-banner level-{{ storage.level }}" role="status"><span>{{ t(storage.banner, percent=storage.percent, free=storage.free) }}</span>{% if can.storage %} <a class="storage-banner-link" href="/admin/storage">{{ t("dashboard.storage_clean") }}</a>{% endif %}</p>
 {%- endif %}
 <div class="stats">
 <div class="stat">

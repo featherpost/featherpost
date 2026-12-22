@@ -1,5 +1,5 @@
 {% extends "layout.html" %}
-{% from "macros.html" import icon %}
+{% from "macros.html" import icon, logo %}
 {% block title %}{{ t("nav.more") }}{% endblock %}
 {% block content %}
 <h1>{{ t("nav.more") }}</h1>
@@ -26,4 +26,5 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="card logout-button" type="submit">{{ icon("logout", 20) }}{{ t("nav.logout") }}</button>
 </form>
+<p class="muted more-version">{{ logo(14) }}Featherpost {{ version }}{% if update %} · <a href="{{ '/admin/settings/system'|safe }}">{{ t("settings.system_summary_available", version=update) }}</a>{% endif %}</p>
 {% endblock %}

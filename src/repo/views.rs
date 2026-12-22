@@ -123,6 +123,8 @@ pub struct PostViews {
     pub id: i64,
     pub title: String,
     pub views: i64,
+    /// RFC 3339 UTC; `None` for a post never published.
+    pub published_at: Option<String>,
 }
 
 /// The most viewed posts from `since` on, most views first; trashed posts
@@ -134,7 +136,7 @@ pub async fn top_posts(
     limit: i64,
 ) -> anyhow::Result<Vec<PostViews>> {
     Ok(sqlx::query_as(
-        "SELECT p.id, p.title, SUM(v.views) AS views \
+        "SELECT p.id, p.title, SUM(v.views) AS views, p.published_at \
          FROM post_views v JOIN posts p ON p.id = v.post_id \
          WHERE v.day >= ?1 AND (?2 IS NULL OR p.author_id = ?2) \
            AND p.placement = 'post' AND p.deleted_at IS NULL \

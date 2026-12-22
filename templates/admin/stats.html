@@ -15,7 +15,7 @@
 <thead><tr><th scope="col" class="num">{{ t("stats.col_rank") }}</th><th scope="col">{{ t("stats.col_post") }}</th><th scope="col" class="num">{{ t("stats.col_views") }}</th></tr></thead>
 <tbody>
 {%- for p in top_posts %}
-<tr><td class="num muted">{{ loop.index }}</td><td><a href="{{ p.href }}">{{ p.title }}</a></td><td class="num">{{ p.views }}</td></tr>
+<tr><td class="num muted">{{ loop.index }}</td><td><a href="{{ p.href }}">{{ p.title }}</a>{% if p.published %}<span class="views-top-date">{{ p.published }}</span>{% endif %}</td><td class="num">{{ p.views }}</td></tr>
 {%- endfor %}
 </tbody>
 </table>

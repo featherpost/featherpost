@@ -4,12 +4,19 @@
 {% block content %}
 <div class="page-head">
 <h1>{{ t("nav.notifications") }}</h1>
+{%- if unread > 0 or can.settings_admin %}
+<div class="actions">
+{%- if can.settings_admin %}
+<a class="button" href="/admin/settings/alerts">{{ icon("bell") }}{{ t("notif.channels") }}</a>
+{%- endif %}
 {%- if unread > 0 %}
-<form class="actions" method="post" action="/admin/notifications/read-all">
+<form method="post" action="/admin/notifications/read-all">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="tab" value="{{ tab }}">
 <button class="button button-primary" type="submit">{{ icon("checks") }}{{ t("notif.mark_all") }}</button>
 </form>
+{%- endif %}
+</div>
 {%- endif %}
 </div>
 <nav class="segmented segmented-links" aria-label="{{ t('nav.notifications') }}">

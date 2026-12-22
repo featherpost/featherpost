@@ -7,6 +7,16 @@
 <div class="page-head views-post-head">
 <div><h1>{{ title }}</h1>
 <p class="muted views-post-meta"><span class="chip chip-{{ status }}">{{ t(status_key) }}</span> {{ meta }}{% if public_path %} · {{ public_path }}{% endif %}</p></div>
+{%- if view_url or edit_url %}
+<div class="actions">
+{%- if view_url %}
+<a class="button" href="{{ view_url }}" target="_blank" rel="noopener">{{ icon("external") }}{{ t("stats.view_post") }}</a>
+{%- endif %}
+{%- if edit_url %}
+<a class="button" href="{{ edit_url }}">{{ icon("write") }}{{ t("stats.edit_post") }}</a>
+{%- endif %}
+</div>
+{%- endif %}
 </div>
 {{ kpi_row(kpis) }}
 {{ views_chart(chart) }}

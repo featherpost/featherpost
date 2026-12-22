@@ -104,10 +104,10 @@ async fn dashboard_empty_state() {
 }
 
 #[tokio::test]
-async fn dashboard_has_no_import_link() {
+async fn dashboard_links_to_import() {
     let app = app_with(&[]).await;
     let (_, _, body) = get_signed_in(&app, HOST, "/admin", &[]).await;
-    assert!(!body.contains("href=\"/admin/import\""));
+    assert!(body.contains("href=\"/admin/import\""));
 }
 
 #[tokio::test]
