@@ -333,6 +333,7 @@ async fn only_the_about_entry_may_open_dialogs() {
             ("content-security-policy", &widened),
             ("content-type", "text/html; charset=utf-8"),
             ("referrer-policy", "no-referrer"),
+            ("access-control-allow-origin", "*"),
             ("x-content-type-options", "nosniff"),
         ]);
         assert_eq!(stable(headers), expected);
@@ -370,6 +371,7 @@ async fn only_the_about_entry_may_open_dialogs() {
             ("content-security-policy", blog.csp),
             ("content-type", "text/javascript"),
             ("referrer-policy", "no-referrer"),
+            ("access-control-allow-origin", "*"),
             ("x-content-type-options", "nosniff"),
         ]);
         assert_eq!(stable(script.1), expected);
@@ -432,6 +434,7 @@ async fn every_other_pages_response_keeps_its_headers() {
             set.extend(header_set(&[
                 ("content-security-policy", blog.csp),
                 ("referrer-policy", "no-referrer"),
+                ("access-control-allow-origin", "*"),
                 ("x-content-type-options", "nosniff"),
             ]));
             set
