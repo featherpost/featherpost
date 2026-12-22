@@ -394,6 +394,8 @@
 "posts.purge" = "Xóa vĩnh viễn"
 "posts.empty" = "Chưa có bài viết nào"
 "posts.empty_search" = "Không có bài nào khớp với tìm kiếm này."
+"posts.empty_filtered" = "Không có bài nào khớp bộ lọc."
+"posts.clear_filters" = "Bỏ lọc"
 "posts.empty_trash" = "Thùng rác trống. Bài bị xóa sẽ nằm ở đây cho tới khi bạn xóa vĩnh viễn. Không có gì bị xóa tự động."
 "posts.trash_note" = "Xóa sẽ chuyển vào Thùng rác, khôi phục được bất cứ lúc nào."
 "posts.prev" = "Trang trước"

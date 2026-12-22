@@ -394,6 +394,8 @@
 "posts.purge" = "Delete forever"
 "posts.empty" = "No posts yet"
 "posts.empty_search" = "No post matches this search."
+"posts.empty_filtered" = "No post matches these filters."
+"posts.clear_filters" = "Clear filters"
 "posts.empty_trash" = "Trash is empty. Deleted posts stay here until you delete them forever; nothing is deleted automatically."
 "posts.trash_note" = "Deleting moves a post to the Trash; you can restore it at any time."
 "posts.prev" = "Previous page"

@@ -416,6 +416,7 @@ async fn list(
             total => total,
             tags => tag_choices,
             tag => &tag_slug,
+            clear_filters_url => list_url(status, "", 1, AuthorFilter::Any, ""),
             prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1, author, &tag_slug)),
             next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1, author, &tag_slug)),
         },

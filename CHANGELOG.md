@@ -113,6 +113,8 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Post list: a tag or author filter that matches nothing says "No post matches these filters." with "Clear filters", instead of "No posts yet" and "Write a post".
+- Storage tools: the confirm button looks off when nothing is ticked; the black accent swatch has a visible edge on the dark admin.
 - English counts of one in Storage and notifications: "Recompress 1 image", "Delete 1 file", "1 revision", "Cleanup finished: 1 item" (they said "1 images", "1 items").
 - Recompress large originals: the "after" estimate no longer assumes every JPEG or WebP is saved at a high quality. An already compressed file (under 0.3 bytes per pixel) is only counted as shrinking by its size, and sizes fall slower than the area; a 3600 px JPEG of 305 kB was shown freeing ≈ 213 kB and freed 96 kB, it now shows ≈ 122 kB.
 - An HTML post's excerpt no longer repeats its title when the page opens with a heading equal to its `<title>`. Excerpts are made at upload, so posts uploaded before keep theirs until a new version is uploaded.

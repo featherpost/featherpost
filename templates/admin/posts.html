@@ -126,6 +126,9 @@
 <p>{{ t("posts.empty_trash" if can.purge else "posts.empty_trash_author") }}</p>
 {%- elif q %}
 <p>{{ t("posts.empty_search") }}</p>
+{%- elif tag or author %}
+<p>{{ t("posts.empty_filtered") }}</p>
+<a class="button" href="{{ clear_filters_url }}">{{ t("posts.clear_filters") }}</a>
 {%- else %}
 <p>{{ t("posts.empty") }}</p>
 <a class="button button-primary" href="/admin/posts/new">{{ icon("write") }}{{ t("posts.write") }}</a>
