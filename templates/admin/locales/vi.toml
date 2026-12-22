@@ -1,4 +1,5 @@
 # Chuỗi giao diện admin (tiếng Việt). Giữ cùng các key với en.toml.
+"admin.source_code" = "Mã nguồn"
 "admin.label" = "Quản trị"
 "nav.dashboard" = "Tổng quan"
 "nav.posts" = "Bài viết"
@@ -193,6 +194,8 @@
 "settings.system_update_check" = "Kiểm tra bản mới mỗi ngày"
 "settings.system_update_hint" = "Tắt sẵn. Khi bật, blog hỏi GitHub mỗi ngày một lần và báo khi có bản mới. Không gửi dữ liệu của blog; GitHub thấy địa chỉ IP máy chủ."
 "settings.system_version" = "Phiên bản"
+"settings.system_source_open" = "Xem bản {version}"
+"settings.system_source_note" = "AGPL-3.0: ai dùng blog này cũng được lấy mã nguồn nó đang chạy"
 "settings.system_mode" = "Chế độ domain"
 "settings.system_blog" = "Blog"
 "settings.system_admin" = "Admin"

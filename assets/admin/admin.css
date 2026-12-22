@@ -498,6 +498,8 @@ h1 {
   max-width: 420px;
 }
 
+.auth-source { margin: 0; text-align: center; font-size: 12px; }
+
 .auth-brand {
   display: flex;
   align-items: center;

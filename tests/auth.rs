@@ -1096,3 +1096,23 @@ async fn admin_pages_load_while_a_long_write_holds_the_database() {
     .unwrap();
     assert!(!stale, "the idle timer was not reset");
 }
+
+/// The link to the source of the running version (AGPL-3.0 §13), as a page
+/// writes it: minijinja escapes `/` as `&#x2f;`.
+fn source_href() -> String {
+    format!(
+        "href=\"{}/tree/v{}\"",
+        env!("CARGO_PKG_REPOSITORY"),
+        env!("CARGO_PKG_VERSION")
+    )
+    .replace('/', "&#x2f;")
+}
+
+#[tokio::test]
+async fn the_sign_in_page_links_the_source() {
+    let app = app_with(&[]).await;
+    let (status, _, body) = get(&app, "localhost", "/admin/login").await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&source_href()), "{body}");
+    assert!(body.contains(">Source code</a>"), "{body}");
+}

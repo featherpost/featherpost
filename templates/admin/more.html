@@ -26,5 +26,5 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="card logout-button" type="submit">{{ icon("logout", 20) }}{{ t("nav.logout") }}</button>
 </form>
-<p class="muted more-version">{{ logo(14) }}Featherpost {{ version }}{% if update %} · <a href="{{ '/admin/settings/system'|safe }}">{{ t("settings.system_summary_available", version=update) }}</a>{% endif %}</p>
+<p class="muted more-version">{{ logo(14) }}Featherpost {{ version }} · <a href="{{ source_url }}" rel="noopener noreferrer" target="_blank">{{ t("admin.source_code") }}</a>{% if update %} · <a href="{{ '/admin/settings/system'|safe }}">{{ t("settings.system_summary_available", version=update) }}</a>{% endif %}</p>
 {% endblock %}
