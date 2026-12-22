@@ -47,7 +47,7 @@
 {%- if tickable and not view_only %}
 <div class="tool-items-head">
 <label class="tool-select-all" data-select-all-wrap hidden><input type="checkbox" data-select-all> {{ t("storage.select_all", n=tickable|length) }}</label>
-<span class="muted">{{ t("storage.listed_at", time=listed_at) }}</span>
+<span class="muted">{{ t("storage.largest_first") }} · {{ t("storage.listed_at") }} <time datetime="{{ listed_iso }}" data-format="time">{{ listed_at }}</time></span>
 </div>
 {%- endif %}
 <ul class="tool-item-list">
@@ -92,7 +92,8 @@
 {%- if not view_only and items and not refused and not running %}
 <div class="confirm-bar">
 <a class="button" href="/admin/storage">{{ t("storage.cancel") }}</a>
-<button class="button button-primary" type="submit">{{ t("storage.confirm." ~ code, n=count) }}</button>
+{#- data-count-label: the script keeps the number in step with the ticks. #}
+<button class="button button-primary" type="submit" data-count-label="{{ t("storage.confirm." ~ code, n="{n}") }}">{{ t("storage.confirm." ~ code, n=count) }}</button>
 </div>
 {%- endif %}
 {%- if code == "recompress" %}

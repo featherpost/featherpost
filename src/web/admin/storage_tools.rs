@@ -157,13 +157,12 @@ async fn render_tool(
         .fold((0u64, 0u64), |(now, after), r| {
             (now + r.size, after + r.after.unwrap_or(r.size))
         });
-    // The list is worked out as the page opens: "listed at 15:42".
+    // The list is worked out as the page opens: "listed at 15:42", in the
+    // blog's time zone until the script shows it in the reader's.
+    let now = jiff::Timestamp::now();
     let site = crate::services::settings::site(&state.db).await?;
-    let listed_at = site
-        .timezone
-        .to_datetime(jiff::Timestamp::now())
-        .strftime("%H:%M")
-        .to_string();
+    let listed_at = site.timezone.to_datetime(now).strftime("%H:%M").to_string();
+    let listed_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ").to_string();
     let page = Page {
         template: "storage_tool.html",
         active: "storage",
@@ -182,6 +181,7 @@ async fn render_tool(
             size_now => size_now,
             size_after => size_after,
             listed_at => listed_at,
+            listed_iso => listed_iso,
             current_bytes => preview.current_bytes,
             refused => preview.refused,
             running => running,

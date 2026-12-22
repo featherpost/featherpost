@@ -323,10 +323,13 @@ async fn a_narrow_heavy_png_keeps_its_size_and_is_kept_when_not_smaller() {
     }
     assert!(body.contains("Chọn tất cả (2)"), "{body}");
     assert!(body.contains("data-select-all"), "{body}");
+    // The script keeps the confirm button's number in step with the ticks.
+    assert!(body.contains(r#"data-count-label="Nén {n} ảnh""#), "{body}");
     assert!(
-        body.contains("Lớn nhất trước · danh sách tính lúc "),
+        body.contains("Lớn nhất trước · danh sách tính lúc <time datetime=\""),
         "{body}"
     );
+    assert!(body.contains(r#"data-format="time""#), "{body}");
 
     let (status, done, skipped, _, error) = run(&app, &[soft_id, rough_id]).await;
     assert_eq!(

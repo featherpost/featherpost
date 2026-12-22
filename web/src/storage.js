@@ -69,6 +69,12 @@ export function selectAllState(ticked, total) {
   return { checked: total > 0 && ticked === total, indeterminate: ticked > 0 && ticked < total };
 }
 
+/** The confirm button's text for `n` ticked items: `label` with `{n}`
+ * replaced. */
+export function countLabel(label, n) {
+  return String(label).split("{n}").join(String(n));
+}
+
 /** Wire every `[data-select-all]` box on `doc` to the item boxes of its
  * form. Without JavaScript the box is hidden and each item is ticked by
  * hand. */
@@ -80,6 +86,7 @@ export function initSelectAll(doc) {
     if (boxes.length === 0) return;
     var wrap = all.closest("[data-select-all-wrap]");
     if (wrap) wrap.hidden = false;
+    var submit = form.querySelector("button[type=submit][data-count-label]");
     function sync() {
       var ticked = boxes.filter(function (b) {
         return b.checked;
@@ -87,6 +94,10 @@ export function initSelectAll(doc) {
       var state = selectAllState(ticked, boxes.length);
       all.checked = state.checked;
       all.indeterminate = state.indeterminate;
+      if (submit) {
+        submit.textContent = countLabel(submit.getAttribute("data-count-label"), ticked);
+        submit.disabled = ticked === 0;
+      }
     }
     all.addEventListener("change", function () {
       boxes.forEach(function (b) {
