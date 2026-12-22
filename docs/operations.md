@@ -168,7 +168,7 @@ files with the `<NAME>_FILE` variables.
 
 ## 7. With fpostctl
 
-If you deployed with [`fpostctl`](../crates/fp-ctl/README.md), these commands do
+If you deployed with [`fpostctl`](https://github.com/featherpost/fpostctl#readme), these commands do
 the same work as the docker commands above. Add `--dir` if the folder is not
 `/srv/featherpost`, or `--host <user@server>` to run from your own machine.
 

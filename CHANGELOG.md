@@ -69,6 +69,8 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - Release images come with an SBOM and build provenance, and are signed with cosign (keyless); `docs/security.md` shows how to check a signature.
 
 ### Changed
+- `fpostctl` moved to its own repository, [featherpost/fpostctl](https://github.com/featherpost/fpostctl); its releases are published there. `crates/fp-ctl` and the `fpostctl-v*` release workflow are gone from this repository.
+- The update check reads GitHub's list of releases and takes the newest server release (`vX.Y.Z`, not a pre-release) instead of GitHub's "latest" release, which may be a release of another tool of this repository. With only pre-releases published it reports no newer version instead of failing.
 - Admin screens no longer show environment variable names: Settings › System lists each fact by its label and value, and the hints about Google, S3, the backup passphrase, email and Telegram say what is missing in plain words; the install guide keeps the variable names.
 - `fpost create-admin` creates the first account or resets the password of an existing account of any role; it still refuses to add a second account and now says to invite people from Members.
 - Settings › Account for everyone; Alerts, System and Backup only for administrators. The account section says "Your own account. Add writers under Members."

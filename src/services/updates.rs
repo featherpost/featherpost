@@ -1,5 +1,5 @@
 //! The optional update check (Settings › System): once a day, while the
-//! admin has switched it on, ask GitHub for the latest release, remember
+//! admin has switched it on, ask GitHub for the newest server release, remember
 //! the answer and raise `update.available` once per newer version.
 //! Off by default: nothing goes out until the switch is on.
 
@@ -19,9 +19,11 @@ use crate::services::users::User;
 
 /// The running version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Where the latest release is read.
+/// Where the releases are read, newest first. The repository also has
+/// tags of its own tools (`fp-theme-kit-v…`), so GitHub's "latest" is not
+/// necessarily a server release: [`server_release`] picks one.
 pub const RELEASES_URL: &str =
-    "https://api.github.com/repos/featherpost/featherpost/releases/latest";
+    "https://api.github.com/repos/featherpost/featherpost/releases?per_page=30";
 /// Linked when a release reply carries no usable page address.
 const RELEASES_PAGE: &str = "https://github.com/featherpost/featherpost/releases";
 /// "Check for new versions daily" (JSON bool, off when missing).
@@ -128,6 +130,41 @@ pub fn newer(current: &str, release: &Release) -> Option<Version> {
     let found = Version::parse(&release.tag)?;
     let current = Version::parse(current)?;
     (!found.pre && found > current).then_some(found)
+}
+
+/// The server release to compare with, from GitHub's list of releases:
+/// the highest `vX.Y.Z` that is not a pre-release or a draft, else the
+/// highest pre-release (which [`newer`] never offers). Tags that are not
+/// `v` followed by a version, such as `fp-theme-kit-v1.0.0`, are skipped.
+pub fn server_release(list: &serde_json::Value) -> Result<Release, String> {
+    let items = list
+        .as_array()
+        .ok_or_else(|| "the reply is not a list of releases".to_string())?;
+    let mut best: Option<(bool, Version, Release)> = None;
+    for item in items {
+        let Some(tag) = item["tag_name"].as_str() else {
+            continue;
+        };
+        let Some(version) = tag.strip_prefix('v').and_then(Version::parse) else {
+            continue;
+        };
+        let prerelease = version.is_pre()
+            || item["prerelease"].as_bool().unwrap_or(false)
+            || item["draft"].as_bool().unwrap_or(false);
+        // A release ranks above every pre-release, then by version. Pre-releases
+        // of one version compare equal: the first, the newest, is kept.
+        let rank = (!prerelease, version);
+        if best.as_ref().is_none_or(|(r, v, _)| rank > (*r, *v)) {
+            let release = Release {
+                tag: tag.to_string(),
+                url: item["html_url"].as_str().unwrap_or_default().to_string(),
+                prerelease,
+            };
+            best = Some((rank.0, rank.1, release));
+        }
+    }
+    best.map(|(_, _, release)| release)
+        .ok_or_else(|| "no server release found".to_string())
 }
 
 /// The result of the last check, as stored in `update_latest`.
@@ -328,5 +365,50 @@ mod tests {
         let release = Version::parse("0.3.0").unwrap();
         assert!(rc < release && rc.is_pre());
         assert_eq!(Version::parse("1.2.3+build").unwrap().to_string(), "1.2.3");
+    }
+
+    fn release(tag: &str, prerelease: bool, draft: bool) -> serde_json::Value {
+        json!({
+            "tag_name": tag,
+            "html_url": format!("https://github.com/featherpost/featherpost/releases/tag/{tag}"),
+            "prerelease": prerelease,
+            "draft": draft,
+        })
+    }
+
+    #[test]
+    fn newest_server_release_wins_over_other_tags() {
+        let list = json!([
+            release("fp-theme-kit-v9.0.0", false, false),
+            release("fpostctl-v1.0.0", false, false),
+            release("v0.6.0", false, true),
+            release("v0.5.0-rc.1", true, false),
+            release("v0.4.1", false, false),
+            release("v0.4.0", false, false),
+        ]);
+        let found = server_release(&list).unwrap();
+        assert_eq!(found.tag, "v0.4.1");
+        assert!(!found.prerelease);
+        assert!(found.url.ends_with("/v0.4.1"));
+    }
+
+    #[test]
+    fn only_pre_releases_give_the_newest_one_marked_pre() {
+        let list = json!([
+            release("fpostctl-v0.1.0", false, false),
+            release("v0.4.0-rc.3", true, false),
+            release("v0.4.0-rc.1", true, false),
+        ]);
+        let found = server_release(&list).unwrap();
+        assert_eq!(found.tag, "v0.4.0-rc.3");
+        assert!(found.prerelease);
+        assert_eq!(newer("0.3.0", &found), None);
+    }
+
+    #[test]
+    fn no_server_release_is_an_error() {
+        assert!(server_release(&json!([release("fpostctl-v1.0.0", false, false)])).is_err());
+        assert!(server_release(&json!([])).is_err());
+        assert!(server_release(&json!({"message": "Not Found"})).is_err());
     }
 }

@@ -22,13 +22,6 @@ A release candidate is tagged `v<version>-rc.<n>`, for example `v0.2.0-rc.1`, an
 
 ## fpostctl
 
-`fpostctl` (the `crates/fp-ctl` crate) has its own version and its own tags, `fpostctl-v<version>`, apart from the server's `v<version>`. Releasing one does not release the other.
+`fpostctl` lives in its own repository, [featherpost/fpostctl](https://github.com/featherpost/fpostctl), with its own version and its own `vX.Y.Z` tags; its README says how to release it. Releasing the server does not release it. When a server release changes a file in `deploy/`, copy that file to fpostctl's `deploy/` too: fpostctl embeds them and tests against them.
 
-1. The final chain is green on `main` (step 1 above).
-2. In `crates/fp-ctl/CHANGELOG.md`, rename `[Unreleased]` to `[<version>] - <date>`, and add a fresh `[Unreleased]` above it. Check the version links at the bottom.
-3. Set `version` in `crates/fp-ctl/Cargo.toml`, and check that `cargo run -p fp-ctl -- --version` prints `fpostctl <version>`. Commit `Cargo.lock` with it.
-4. Create a signed tag and push it: `git tag -s fpostctl-v<version>` then `git push origin fpostctl-v<version>`.
-5. Watch the release-fpostctl workflow: it stops unless the tag matches the version in `crates/fp-ctl/Cargo.toml` and every Rust check passes on the tagged commit. It then builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` on Linux runners and `aarch64-apple-darwin` on a Mac runner, runs `fpostctl --version` from each archive, and creates the GitHub release with `fpostctl-<target>.tar.gz` for each target, `SHA256SUMS`, and the changelog section as the notes. A tag with a dash, such as `fpostctl-v0.2.0-rc.1`, makes a pre-release.
-6. Download one archive from the release and check it against `SHA256SUMS`.
-
-A release candidate, for example `fpostctl-v0.1.0-rc.1`, follows the same steps with `<version>` set to `0.1.0-rc.1`. Unlike the server's candidates it needs its own changelog section: the workflow takes the notes from the section named after the tag and stops when there is none. For the next candidate or the final release, rename that section to the new version and date, and add what changed since.
+Releases up to `fpostctl-v0.1.0-rc.1` were made from this repository and stay on its releases page.
