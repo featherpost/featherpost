@@ -27,7 +27,7 @@
 - Full rules, threat model and review checklist: [security.md](security.md).
 
 **Dependencies**
-- Licences must be compatible with `MIT OR Apache-2.0` (`deny.toml` is enforced in CI).
+- Dependencies must be permissively licensed (`deny.toml` is enforced in CI); Featherpost itself is `AGPL-3.0-only`.
 - Prefer well-maintained crates; justify each new dependency in the PR description.
 
 ## 2. Code organization
@@ -148,7 +148,7 @@ Example: tags.
 - Admin pages are server-rendered; htmx for small interactions; TipTap for the editor. No SPA framework.
 - Sources in `web/src/`, bundled with esbuild in CI/Docker; the runtime image has no Node.
 - Build the bundle before `cargo build` when you work on the editor: `npm --prefix web ci && npm --prefix web run build` (Node 24). `cargo build` and `cargo test` work without Node: `build.rs` then embeds a stub and prints a `cargo:warning`. JavaScript checks: `npm --prefix web run licenses` and `npm --prefix web test`.
-- Only MIT/permissively licensed packages; no TipTap Pro packages.
+- Only MIT/permissively licensed packages; no TipTap Pro packages. The bundle is part of the server (`AGPL-3.0-only`).
 - Templates (minijinja): auto-escaping on, no inline `<script>` on public pages (CSP `script-src 'none'`).
 - Text in the admin UI goes through the i18n layer (English and Vietnamese).
 

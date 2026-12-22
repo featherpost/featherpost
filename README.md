@@ -289,6 +289,10 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md). Secur
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
+Featherpost is licensed under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You may run it, change it and host it for others, also for money; if you run a changed version for others over a network, you must offer them its source under the same licence.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+This covers the whole repository: the server, the theme core (`crates/fp-theme`), the theme kit (`crates/fp-theme-kit`), the built-in theme and the kit's starter theme. A theme made from the built-in or the starter theme is a changed version of them and stays under the AGPL; a theme written from scratch may use any licence.
+
+Versions up to v0.4.0-rc.5 were released under MIT OR Apache-2.0 and stay so.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you is licensed under `AGPL-3.0-only`, without any additional terms or conditions.

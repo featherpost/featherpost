@@ -178,4 +178,8 @@ Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`
 
 Mời bạn đọc [CONTRIBUTING.md](CONTRIBUTING.md). Muốn báo lỗi bảo mật, xem [SECURITY.md](SECURITY.md).
 
-Dự án dùng giấy phép kép: [Apache-2.0](LICENSE-APACHE) hoặc [MIT](LICENSE-MIT), bạn được chọn một trong hai.
+Featherpost dùng giấy phép [GNU Affero General Public License phiên bản 3](LICENSE) (`AGPL-3.0-only`). Bạn được chạy, sửa và host cho người khác, kể cả thu phí; nếu chạy một bản đã sửa cho người khác dùng qua mạng thì phải cung cấp mã nguồn của bản đó cho họ, theo cùng giấy phép.
+
+Giấy phép này áp dụng cho toàn bộ repo: server, lõi theme (`crates/fp-theme`), bộ công cụ theme (`crates/fp-theme-kit`), theme mặc định và theme mẫu. Theme làm từ theme mặc định hoặc theme mẫu là bản sửa đổi của chúng nên cũng theo AGPL; theme tự viết từ đầu thì dùng giấy phép nào cũng được.
+
+Các bản đến v0.4.0-rc.5 đã phát hành theo MIT OR Apache-2.0 và vẫn giữ giấy phép đó.

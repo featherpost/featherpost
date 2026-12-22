@@ -25,7 +25,7 @@ The full rules are in [docs/conventions.md §6.1](docs/conventions.md#61-pull-re
 - CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and, before each release, a Docker smoke test.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, e.g. `feat: add tag pages`, `fix(admin): ...`. Breaking changes use `feat!:`.
 - Add tests for new behaviour.
-- New dependencies must be licensed compatibly with `MIT OR Apache-2.0` (see `deny.toml`).
+- New dependencies must be permissively licensed (see `deny.toml`).
 
 ## Developer Certificate of Origin (DCO)
 
@@ -38,7 +38,7 @@ git commit -s -m "feat: something useful"
 
 ## License
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you, as defined in the Apache-2.0 license, shall be dual licensed under MIT OR Apache-2.0, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you is licensed under `AGPL-3.0-only` ([LICENSE](LICENSE)), without any additional terms or conditions.
 
 ## Code of conduct
 

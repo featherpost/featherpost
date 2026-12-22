@@ -1,4 +1,4 @@
-# cargo-deny: keep dependencies compatible with "MIT OR Apache-2.0".
+# cargo-deny: keep dependencies permissive.
 # https://embarkstudios.github.io/cargo-deny/
 
 [graph]
@@ -9,6 +9,8 @@ ignore = []
 
 [licenses]
 confidence-threshold = 0.9
+# The allow list is for dependencies. Featherpost's own crates are
+# `publish = false` and AGPL-3.0-only, so they are not checked against it.
 allow = [
     "MIT",
     "MIT-0",
@@ -33,6 +35,9 @@ exceptions = [
     # root certificates that lettre and ureq use for TLS; see decision 78.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
+
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "allow"

@@ -52,7 +52,7 @@ folder's name is not a valid theme name, pass `--name`.
 my-theme/
 ├── theme.toml          name, version, featherpost = "1", license, four options
 ├── README.md           for you: what each file is for
-├── LICENSE             MIT-0; replace it with your own licence
+├── LICENSE             AGPL-3.0-only, kept by a theme made from the starter
 ├── locales/
 │   ├── en.toml         every string the theme shows, English
 │   └── vi.toml         the same keys, Vietnamese
@@ -78,8 +78,10 @@ starter has one option of each type: `accent` (colour), `width` (select),
 `show_reading_time` (boolean) and `footer_note` (text). It ships no web
 fonts (it reads the blog's font settings, with system fallbacks), loads
 nothing from another site and runs no script. It is licensed
-MIT-0: copy it, change it and relicense it, with no attribution needed.
-Change `license` in `theme.toml` and replace `LICENSE` with yours.
+AGPL-3.0-only, like Featherpost: a theme made from it is a changed version and
+stays under the AGPL, so keep `license` in `theme.toml` and `LICENSE`. A theme
+written from scratch, without copying the starter or the default theme, may
+use any licence.
 
 ## 3. Preview while you edit: `fpost-theme dev`
 

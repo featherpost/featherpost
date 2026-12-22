@@ -37,7 +37,7 @@ ARG REVISION=""
 LABEL org.opencontainers.image.title="Featherpost" \
       org.opencontainers.image.description="A lightweight, self-hosted blog engine" \
       org.opencontainers.image.source="https://github.com/featherpost/featherpost" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 

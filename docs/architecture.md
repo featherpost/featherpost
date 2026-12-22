@@ -147,7 +147,7 @@ crates/
 │   └── tests/         dependency allowlist, folder, pack, report goldens (shared by both binaries' CLI tests), fixtures/minimal
 └── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
     ├── src/           main.rs (clap, exit codes), pack.rs (atomic write), starter.rs (embedded starter, `new`), dev/ (axum preview server: server.rs routes, state and host check; reload.rs reload by polling; serve.rs theme pages and assets; kit.rs the kit page and settings; pages.rs: kit and error page HTML)
-    ├── starter/       the starter theme (MIT-0), embedded in the binary
+    ├── starter/       the starter theme (AGPL-3.0-only), embedded in the binary
     ├── assets/        logo, icon and cover placeholders for `fpost-theme dev`
     └── tests/         cli, pack, starter, dev
 ```
