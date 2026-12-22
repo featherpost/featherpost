@@ -47,8 +47,7 @@ no second validator.
 
 - `builtin`: embeds the built-in default theme (`themes/default/` at the
   repository root) and enables `Theme::load_builtin`. The server turns it
-  on; the theme kit does not, so it does not carry the default theme's
-  fonts. `BUILTIN_NAME` (the reserved name) exists either way.
+  on; the theme kit does not, so it does not carry the default theme. `BUILTIN_NAME` (the reserved name) exists either way.
 
 ## The pre-rendered sample document
 

@@ -52,16 +52,16 @@ Quản trị viên mời người khác ở mục **Thành viên** trong admin: 
 | Vai trò | Làm được gì |
 |---------|-------------|
 | Quản trị viên | mọi thứ, kể cả giao diện blog, Lưu trữ, sao lưu, Thành viên và Cài đặt |
-| Biên tập viên | sửa, đăng và xoá bài của mọi người (cả trong thùng rác), tải bài HTML lên, quản lý ảnh và tag |
+| Biên tập viên | sửa, đăng và xoá bài của mọi người (cả trong thùng rác), tải bài HTML lên, quản lý ảnh |
 | Tác giả | viết, đăng và bỏ vào thùng rác bài của mình, nhập Markdown, tải ảnh lên và xoá ảnh của mình |
 
-Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá. Ai cũng có thể liên kết một tài khoản Google trong Cài đặt › Tài khoản để đăng nhập bằng nó từ trang đăng nhập; đăng nhập Google không bao giờ tự tạo tài khoản, và quản trị viên có thể gỡ liên kết Google của người khác (người đó vẫn còn mật khẩu).
+Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt lại mật khẩu (còn hạn 1 giờ), đăng xuất một người khỏi mọi thiết bị, hoặc khoá tài khoản (tài khoản chỉ bị khoá chứ không bị xoá, để bài cũ vẫn giữ tên tác giả). Quản trị viên cuối cùng không bao giờ bị hạ vai trò hay bị khoá. Ai cũng có thể liên kết một tài khoản Google trong Cài đặt › Tài khoản để đăng nhập bằng nó từ trang đăng nhập; đăng nhập Google không bao giờ tự tạo tài khoản, và quản trị viên có thể gỡ liên kết Google của người khác (người đó vẫn còn mật khẩu). Mọi thay đổi trong admin, mọi lần đăng nhập và các lệnh tài khoản của `fpost` đều được ghi vào nhật ký thao tác: quản trị viên xem ở mục Nhật ký thao tác trên menu, lọc theo loại (chỉ lỗi, đăng nhập, bài viết, …) và theo người.
 
-### Trang Giới thiệu và CV
+### Trang Giới thiệu
 
 Ở **Blog › Giới thiệu**, quản trị viên tạo một trang về tác giả blog tại `/about`. Tải lên một file Markdown, một trang HTML, một thư mục hoặc file `.zip`, hoặc viết trực tiếp trong trình soạn bài; lần tải lên sau thay nội dung cũ, và trang HTML giữ nguyên thiết kế riêng. Trang mới tạo là bản nháp. Khi đã đăng, trang có trên menu của blog, và không bao giờ nằm trong danh sách bài, tìm kiếm, tag hay RSS.
 
-Trang có một nút. Thêm CV dạng PDF (tối đa 10 MB) thì nút tải file đó về; không có PDF thì nút mở bản in để người đọc in hoặc lưu thành PDF. Khi nội dung trang đổi sau lúc tải PDF lên, admin nhắc bạn kiểm tra lại PDF. Theme tải lên cũng hiện trang và nút này, nhưng chỉ có mục trên menu khi theme dùng `nav.about` ([themes](docs/themes.md#5-context-variables)).
+Có thể thêm một file PDF (tối đa 10 MB): CV, portfolio hay bất cứ thứ gì người đọc nên giữ lại. Khi đó trang có hai nút: một nút tải PDF về, với chữ trên nút do bạn đặt (để trống thì là "Tải PDF"), và nút "In trang" mở bản in. Không có PDF thì chỉ có một nút mở bản in, để người đọc in hoặc lưu thành PDF. Khi nội dung trang đổi sau lúc tải PDF lên, admin nhắc bạn kiểm tra lại PDF. "Xóa trang" chuyển trang vào thùng rác và xóa PDF của nó. Theme tải lên cũng hiện trang và các nút này, nhưng chỉ có mục trên menu khi theme dùng `nav.about` ([themes](docs/themes.md#5-context-variables)).
 
 ## Triển khai lên server
 
@@ -77,6 +77,7 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 mkdir featherpost && cd featherpost
 # chép deploy/docker-compose.yml, deploy/Caddyfile.split (hoặc .single) và deploy/.env.example vào đây
 cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, SESSION_SECRET, ACME_EMAIL, DATA_PATH
+                                       # chế độ single: thêm CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
 docker compose logs featherpost | grep setup   # link /admin/setup?token=… dùng một lần
@@ -84,7 +85,20 @@ docker compose logs featherpost | grep setup   # link /admin/setup?token=… dù
 
 `SESSION_SECRET` bắt buộc ở chế độ `split` và `single`, dài ít nhất 32 byte; tạo bằng `openssl rand -hex 32`.
 
-Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml`.
+Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml` và đọc phần cấu hình proxy ở đầu file (header chuyển tiếp, và body tới 110 MB: Nginx mặc định chỉ nhận 1 MB).
+
+### Triển khai bằng fpostctl
+
+`fpostctl` làm giúp các bước trên, và về sau nâng cấp server với snapshot và tự quay về bản cũ khi lỗi. Tải từ [trang release của fpostctl](https://github.com/featherpost/fpostctl/releases), rồi trên server:
+
+```bash
+fpostctl init                  # hỏi vài câu, tạo thư mục, khởi động server
+fpostctl status
+fpostctl update                # snapshot, pull, khởi động lại, chờ healthy; lỗi thì tự quay về
+fpostctl --host me@blog.example.com status   # như trên nhưng chạy từ máy của bạn, qua SSH
+```
+
+`init` cần chạy trong terminal. Blog chỉ ngừng trong lúc chép database để làm snapshot. Mọi lệnh có trong [README của fpostctl](https://github.com/featherpost/fpostctl#readme) (tiếng Anh).
 
 Danh sách đầy đủ các biến cấu hình (tiếng Anh): [Configuration](README.md#configuration).
 
@@ -100,7 +114,7 @@ fpost create-admin --username you [--name "Tên của bạn"]
                     # Người khác vào blog bằng link mời (Thành viên)
 fpost theme check <thư-mục|zip> [--json] [--strict]   # kiểm tra như khi tải theme lên admin; mã 0 đạt, 1 bị từ chối, 2 sai cú pháp
 fpost restore [--list] [--snapshot STAMP] [--check] [--force] [--from drive|s3] [--file PATH]
-                    # khôi phục blog từ một bản sao lưu hoặc bản export; mã 0 xong, 1 bị từ chối hoặc lỗi
+                    # khôi phục blog từ một bản sao lưu hoặc bản export; mã 0 xong, 1 bị từ chối hoặc lỗi, 2 sai cú pháp
 ```
 
 Trong Docker: `docker compose exec featherpost fpost create-admin --username you`, rồi gõ mật khẩu ở dòng `Password:` (không hiện ra màn hình). Trong script thì truyền mật khẩu qua pipe: `printf '%s\n' "$PASSWORD" | docker compose exec -T featherpost fpost create-admin --username you`.
@@ -129,7 +143,7 @@ Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đ�
 
 File `.zip` phải đọc được bởi uid 65532 (`sudo chown 65532:65532 <file>`); xoá nó khỏi thư mục dữ liệu khi blog đã chạy lại, vì bản không mã hoá chứa hash mật khẩu.
 
-**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`. Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu; image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
+**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`. Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu (mỗi lần nâng cấp một bản, giữ 3 bản mới nhất; ổ đĩa không đủ chỗ cho bản sao thì việc nâng cấp dừng lại); image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
 
 Cách tạo client Google (dùng chung cho đăng nhập và Drive): xem [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 
@@ -140,10 +154,12 @@ Muốn tự làm theme? Bộ công cụ theme `fpost-theme` tạo theme mới t�
 ```
 cargo install --locked --path crates/fp-theme-kit
 fpost-theme new <thư-mục> [--name N]   # thư mục theme mới từ theme khởi đầu
-fpost-theme dev <thư-mục> [--bind A]   # xem trước với dữ liệu mẫu tại http://127.0.0.1:4000/
+fpost-theme dev <thư-mục> [--bind A] [--lang en|vi]   # xem trước với dữ liệu mẫu tại http://127.0.0.1:4000/
 fpost-theme check <thư-mục|zip> [--json] [--strict]
 fpost-theme pack <thư-mục> [--out P] [--force]   # <name>-<version>.zip mà admin nhận
 ```
+
+Muốn bắt đầu từ một theme có sẵn thì tải nó về ở Blog › Theme ("Tải .zip"; theme có sẵn tải về sẽ mang tên `default-copy`), giải nén rồi sửa thư mục đó.
 
 Quy trình, các trang xem trước và lỗi thường gặp (tiếng Anh): [docs/theme-authoring.md](docs/theme-authoring.md). Quy ước của theme: [docs/themes.md](docs/themes.md).
 

@@ -110,7 +110,7 @@ web/
 - Each version owns its error shape: its `mod.rs` defines the error type and the answer the shared layers in `web/api/mod.rs` give for a refused same-origin check (`v1::same_origin_rejected`). Services stay version-agnostic: a handler maps its DTOs to service types.
 - A new version is a new folder. It contains only the resources that changed; unchanged resources are re-used from the previous version with `pub(crate) use super::super::v1::tags;` in its `mod.rs`.
 - Removing a version deletes its folder and its line in `web/api/mod.rs`; services do not change.
-- Each version has its own integration test file: `tests/api_v1.rs`, `tests/api_v2.rs`.
+- Each version has its own integration test file: `tests/api.rs` (with `tests/api_media.rs` for media) for v1; a later version gets its own file.
 
 ### 2.5 Visibility
 
@@ -200,7 +200,7 @@ Every change reaches `main` through a pull request; nobody pushes to `main` dire
 - **Description** follows the PR template: what and why, the linked issue, how it was tested, and the checklists.
 - **Draft** while work is in progress; **ready** when it is done.
 - **Merge condition**: the checks that ran are green. A review is not required for now; the author may merge their own PR. To save Actions minutes the checks run only where they matter, and not again on `main` after the merge:
-  - **CI** (fmt, clippy, tests, cargo-deny): every PR except docs-only and editor-only changes (`web/src/toolbar.js` still counts); weekly on `main`.
+  - **CI** (fmt, clippy, tests, cargo-deny): every PR except docs-only and editor-only changes (`web/schema.json` and `web/src/editor.css` still count: Rust code embeds or checks them); weekly on `main`.
   - **Web** (editor bundle, JS licences and tests): PRs that touch `web/`.
   - **Docker** (image build and smoke test): only on a release tag, before anything is published, or by hand (Actions › Docker › Run workflow). Not on PRs or `main`.
   - Dependabot opens one grouped PR per ecosystem each month.
@@ -211,7 +211,7 @@ Every change reaches `main` through a pull request; nobody pushes to `main` dire
 - [Semantic Versioning](https://semver.org/). Before 1.0, minor versions may contain breaking changes, which are always listed in the changelog with upgrade notes.
 - Three versions, one per crate:
   - the server (`featherpost`, root `Cargo.toml`): tags `vX.Y.Z` trigger the multi-arch image release (`:X.Y.Z`, `:X.Y`, `:latest`; `:X` from 1.0);
-  - the theme kit (`crates/fp-theme-kit`): tagged `fp-theme-kit-vX.Y.Z` when its version changes. The tag does not start with `v`, so it starts no image release. No workflow builds kit binaries until v0.3; authors install it with `cargo install --locked --path crates/fp-theme-kit`;
+  - the theme kit (`crates/fp-theme-kit`): tagged `fp-theme-kit-vX.Y.Z` when its version changes. The tag does not start with `v`, so it starts no image release. No workflow builds kit binaries yet (planned); authors install it with `cargo install --locked --path crates/fp-theme-kit`;
   - the theme library (`crates/fp-theme`): versioned in its `Cargo.toml` only, no tags.
   No crate is published to crates.io (`publish = false`); they depend on each other by path.
 - `CHANGELOG.md` follows Keep a Changelog; every user-visible PR adds a line under `Unreleased`. The root changelog is the server's; each crate in `crates/` keeps its own.
