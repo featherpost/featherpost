@@ -98,7 +98,7 @@ fn source_and_action(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
-fn item(locale: Locale, n: &NotificationView, now: jiff::Timestamp) -> Value {
+pub(super) fn item(locale: Locale, n: &NotificationView, now: jiff::Timestamp) -> Value {
     let (source, action) = source_and_action(&n.kind);
     context! {
         id => n.id,

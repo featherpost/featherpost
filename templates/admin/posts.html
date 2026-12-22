@@ -34,10 +34,24 @@
 <form class="author-filter" method="get" action="/admin/posts">
 {%- if status != "all" %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
 {%- if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}
+{%- if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
 <label class="visually-hidden" for="author-filter">{{ t("posts.author_filter") }}</label>
 <select id="author-filter" name="author" data-auto-submit>
 {%- for a in authors %}
 <option value="{{ a.value }}"{% if a.selected %} selected{% endif %}>{{ a.label }}</option>
+{%- endfor %}
+</select>
+<button class="button" type="submit">{{ t("posts.author_apply") }}</button>
+</form>
+{%- endif %}
+{%- if tags %}
+<form class="author-filter tag-filter" method="get" action="/admin/posts">
+{%- if status != "all" %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+{%- if author %}<input type="hidden" name="author" value="{{ author }}">{% endif %}
+<label class="visually-hidden" for="tag-filter">{{ t("posts.tag_filter") }}</label>
+<select id="tag-filter" name="tag" data-auto-submit>
+{%- for c in tags %}
+<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>
 {%- endfor %}
 </select>
 <button class="button" type="submit">{{ t("posts.author_apply") }}</button>

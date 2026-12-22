@@ -428,3 +428,38 @@ async fn the_dashboard_shows_views_of_seven_days() {
     assert!(body.contains("Hôm nay 96"), "{body}");
     assert!(body.contains("<svg class=\"spark\""), "{body}");
 }
+
+#[tokio::test]
+async fn dashboard_shows_the_newest_notices() {
+    use featherpost::services::notifications::{self, Channels, Severity};
+    let app = app_with(&[]).await;
+    for version in ["9.0.1", "9.0.2", "9.0.3", "9.0.4"] {
+        let mut tx = app.db.write.begin().await.unwrap();
+        notifications::raise(
+            &mut tx,
+            "update.available",
+            Severity::Info,
+            &serde_json::json!({"version": version, "url": "https://github.com/x"}),
+            None,
+            false,
+            &Channels::default(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let (status, _, body) = get_signed_in(&app, HOST, "/admin", &[]).await;
+    assert_eq!(status, 200, "{body}");
+    let card = body.split("dashboard-notices").nth(1).unwrap();
+    assert!(card.contains("9.0.4") && card.contains("9.0.2"), "{card}");
+    assert!(!card.contains("9.0.1"), "only the three newest: {card}");
+    assert!(card.contains("notifications\""), "links to the list");
+}
+
+#[tokio::test]
+async fn dashboard_notices_empty() {
+    let app = app_with(&[]).await;
+    let (_, _, body) = get_signed_in(&app, HOST, "/admin", &[]).await;
+    let card = body.split("dashboard-notices").nth(1).unwrap();
+    assert!(card.contains("recent-empty"), "{card}");
+}

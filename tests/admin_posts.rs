@@ -1078,3 +1078,56 @@ async fn posts_once_published_keep_their_stats_link_even_in_the_trash() {
             .contains(&format!("/admin/posts/{trashed}/stats"))
     );
 }
+
+#[tokio::test]
+async fn list_filters_by_tag() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    draft(&app, &user, "Bài về Rust").await;
+    let other = posts::create(&app.db, &user).await.unwrap();
+    let d = Draft {
+        title: "Bài về SQLite",
+        summary: "",
+        slug: None,
+        content_json: r#"{"type":"doc","content":[]}"#,
+        tags: &["sqlite"],
+        cover_media_id: None,
+    };
+    posts::save(&app.db, &user, other, &d).await.unwrap();
+
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(body.contains("id=\"tag-filter\""), "{body}");
+    assert!(body.contains("<option value=\"sqlite\">"));
+
+    let body = list(&app, &cookie, "?tag=sqlite", &[]).await.2;
+    assert!(body.contains("Bài về SQLite"));
+    assert!(!body.contains("Bài về Rust"));
+    assert!(body.contains("<option value=\"sqlite\" selected>"));
+    // The tabs keep the tag.
+    assert!(body.contains("posts?status=draft&amp;tag=sqlite\""));
+
+    // An unknown tag lists everything.
+    let body = list(&app, &cookie, "?tag=nope", &[]).await.2;
+    assert!(body.contains("Bài về SQLite") && body.contains("Bài về Rust"));
+}
+
+#[tokio::test]
+async fn list_has_an_html_tab() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let user = author(&app).await;
+    draft(&app, &user, "Bài thường").await;
+    let html = draft(&app, &user, "Trang tương tác").await;
+    sqlx::query("UPDATE posts SET kind = 'html' WHERE id = ?")
+        .bind(html)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+
+    let body = list(&app, &cookie, "", &[]).await.2;
+    assert!(body.contains("posts?status=html\""));
+    let body = list(&app, &cookie, "?status=html", &[]).await.2;
+    assert!(body.contains("Trang tương tác"));
+    assert!(!body.contains("Bài thường"));
+}

@@ -87,6 +87,8 @@ struct ListQuery {
     /// `mine` or the ID of an account; anything else, an unknown ID
     /// included, shows everybody's posts (an author only ever sees their own).
     author: Option<String>,
+    /// A tag's slug; an unknown one is dropped.
+    tag: Option<String>,
 }
 
 /// The `author` query value as a filter.
@@ -103,11 +105,12 @@ fn author_filter(value: Option<&str>) -> AuthorFilter {
 }
 
 /// The tabs, in display order: query value, catalog key, filter.
-const TABS: [(&str, &str, AdminFilter); 5] = [
+const TABS: [(&str, &str, AdminFilter); 6] = [
     ("all", "posts.tab_all", AdminFilter::All),
     ("published", "posts.tab_published", AdminFilter::Published),
     ("draft", "posts.tab_draft", AdminFilter::Drafts),
     ("scheduled", "posts.tab_scheduled", AdminFilter::Scheduled),
+    ("html", "posts.tab_html", AdminFilter::Html),
     ("trash", "posts.tab_trash", AdminFilter::Trash),
 ];
 
@@ -207,8 +210,8 @@ fn author_value(author: AuthorFilter) -> Option<String> {
     }
 }
 
-/// A list URL for a tab, search text, page and author filter.
-fn list_url(status: &str, q: &str, page: u32, author: AuthorFilter) -> String {
+/// A list URL for a tab, search text, page, author and tag filter.
+fn list_url(status: &str, q: &str, page: u32, author: AuthorFilter, tag: &str) -> String {
     let mut pairs: Vec<(&str, String)> = Vec::new();
     if status != "all" {
         pairs.push(("status", status.to_string()));
@@ -221,6 +224,9 @@ fn list_url(status: &str, q: &str, page: u32, author: AuthorFilter) -> String {
     }
     if let Some(value) = author_value(author) {
         pairs.push(("author", value));
+    }
+    if !tag.is_empty() {
+        pairs.push(("tag", tag.to_string()));
     }
     let query = serde_urlencoded::to_string(&pairs).unwrap_or_default();
     if query.is_empty() {
@@ -237,8 +243,11 @@ async fn list(
     csrf: CsrfToken,
     headers: HeaderMap,
 ) -> Result<Html<String>, AppError> {
+    // The HTML tab is for those who may upload HTML posts.
+    let html_tab = access::can(&current.user, Perm::HtmlPostUpload);
     let (status, filter) = TABS
         .iter()
+        .filter(|(name, _, _)| html_tab || *name != "html")
         .find(|(name, _, _)| Some(*name) == query.status.as_deref())
         .map_or(("all", AdminFilter::All), |(name, _, f)| (*name, *f));
     // Search only applies to the "All" tab.
@@ -267,11 +276,21 @@ async fn list(
         AuthorFilter::User(id) if !people.iter().any(|p| p.id == id) => AuthorFilter::Any,
         author => author,
     };
+    // The tag filter's choices; an unknown slug shows every tag's posts.
+    let tags = posts::admin_tags(&state.db, &current.user).await?;
+    let tag = query
+        .tag
+        .as_deref()
+        .filter(|_| q.is_empty())
+        .map(str::trim)
+        .and_then(|slug| tags.iter().find(|t| t.slug == slug));
+    let tag_id = tag.map(|t| t.id);
+    let tag_slug = tag.map(|t| t.slug.clone()).unwrap_or_default();
     let fetch = |page_no| {
         let (db, actor, q) = (&state.db, &current.user, &q);
         async move {
             if q.is_empty() {
-                posts::list_admin(db, actor, filter, author, page_no, PER_PAGE).await
+                posts::list_admin_tagged(db, actor, filter, author, tag_id, page_no, PER_PAGE).await
             } else {
                 posts::search_admin(db, actor, q, author, page_no, PER_PAGE).await
             }
@@ -323,10 +342,11 @@ async fn list(
         .collect();
     let tabs: Vec<Value> = TABS
         .iter()
+        .filter(|(name, _, _)| html_tab || *name != "html")
         .map(|(name, key, _)| {
             context! {
                 key => *key,
-                href => list_url(name, "", 1, author),
+                href => list_url(name, "", 1, author, &tag_slug),
                 current => *name == status,
             }
         })
@@ -359,6 +379,18 @@ async fn list(
         None
     };
 
+    // Search does not filter by tag, so the filter is not offered with it.
+    let tag_choices: Option<Vec<Value>> = (q.is_empty() && !tags.is_empty()).then(|| {
+        let mut choices = vec![context! {
+            value => "",
+            label => super::text(locale, "posts.tag_any"),
+            selected => tag_slug.is_empty(),
+        }];
+        choices.extend(tags.iter().map(|t| {
+            context! { value => &t.slug, label => &t.name, selected => t.slug == tag_slug }
+        }));
+        choices
+    });
     let notice = query.notice.as_deref().and_then(trash::notice_key);
     let undo_id = match (query.notice.as_deref(), query.post.as_deref()) {
         (Some("trashed"), Some(id)) => id.parse::<i64>().ok(),
@@ -382,8 +414,10 @@ async fn list(
             first => first,
             last => last,
             total => total,
-            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1, author)),
-            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1, author)),
+            tags => tag_choices,
+            tag => &tag_slug,
+            prev_url => (current_page > 1).then(|| list_url(status, &q, current_page - 1, author, &tag_slug)),
+            next_url => (current_page < pages).then(|| list_url(status, &q, current_page + 1, author, &tag_slug)),
         },
     };
     super::render_page(&state, &headers, page).await

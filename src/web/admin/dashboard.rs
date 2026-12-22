@@ -109,6 +109,26 @@ async fn show_dashboard(
             None
         }
     };
+    // The three newest notices; the dashboard still shows without them.
+    let notices: Vec<_> = match crate::services::notifications::list(
+        &state.db,
+        &current.user,
+        crate::services::notifications::Tab::All,
+        1,
+    )
+    .await
+    {
+        Ok(page) => page
+            .items
+            .iter()
+            .take(3)
+            .map(|n| super::notifications::item(locale, n, now))
+            .collect(),
+        Err(err) => {
+            tracing::warn!(?err, "cannot read the notifications");
+            Vec::new()
+        }
+    };
     let page = super::Page {
         template: "dashboard.html",
         active: "dashboard",
@@ -130,6 +150,7 @@ async fn show_dashboard(
             backup => backup,
             backup_message => backup_message,
             views => views,
+            notices => notices,
         },
     };
     super::render_page(&state, &headers, page).await
