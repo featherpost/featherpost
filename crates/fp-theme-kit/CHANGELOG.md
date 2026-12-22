@@ -5,6 +5,12 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ## [Unreleased]
 
+### Changed
+
+- Licence: `fp-theme-kit` and its starter theme are now `AGPL-3.0-only` (were
+  MIT OR Apache-2.0 and MIT-0), like the rest of Featherpost. A theme made with
+  `fpost-theme new` starts from the starter and stays under the AGPL.
+
 ### Added
 
 - The starter theme has `about.html` (the About page with its download or
@@ -28,7 +34,7 @@ The first version.
 ### Added
 
 - `fpost-theme new <DIR> [--name <NAME>]`: a new theme folder from the embedded
-  starter theme (MIT-0), renamed, at version `0.1.0`.
+  starter theme, renamed, at version `0.1.0`.
 - `fpost-theme check <PATH> [--json] [--strict]`: the admin's upload check on a
   theme folder or zip, with the same output as `fpost theme check`.
 - `fpost-theme pack <DIR> [--out <PATH>] [--force]`: a deterministic

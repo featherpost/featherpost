@@ -60,7 +60,7 @@ fn the_manifest_has_the_agreed_values() {
         "name = \"starter\"",
         "version = \"1.0.0\"",
         "featherpost = \"1\"",
-        "license = \"MIT-0\"",
+        "license = \"AGPL-3.0-only\"",
     ] {
         assert!(
             manifest.lines().any(|l| l.starts_with(line)),

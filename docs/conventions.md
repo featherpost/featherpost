@@ -27,7 +27,7 @@
 - Full rules, threat model and review checklist: [security.md](security.md).
 
 **Dependencies**
-- Dependencies must be permissively licensed (`deny.toml` is enforced in CI): the server is `AGPL-3.0-only`, while `fp-theme`, `fp-theme-kit` and the default theme are `MIT OR Apache-2.0` and must stay usable under it.
+- Dependencies must be permissively licensed (`deny.toml` is enforced in CI); Featherpost itself is `AGPL-3.0-only`.
 - Prefer well-maintained crates; justify each new dependency in the PR description.
 
 ## 2. Code organization

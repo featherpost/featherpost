@@ -25,7 +25,7 @@ The full rules are in [docs/conventions.md §6.1](docs/conventions.md#61-pull-re
 - CI must pass: formatting, clippy (no warnings), tests, license/advisory checks (`cargo-deny`) and, before each release, a Docker smoke test.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages, e.g. `feat: add tag pages`, `fix(admin): ...`. Breaking changes use `feat!:`.
 - Add tests for new behaviour.
-- New dependencies must be permissively licensed (see `deny.toml`): they are used by the AGPL server and by the MIT OR Apache-2.0 theme crates alike.
+- New dependencies must be permissively licensed (see `deny.toml`).
 
 ## Developer Certificate of Origin (DCO)
 
@@ -38,11 +38,7 @@ git commit -s -m "feat: something useful"
 
 ## License
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you is licensed as the part it changes, without any additional terms or conditions:
-
-- the server (everything not listed below): `AGPL-3.0-only` ([LICENSE](LICENSE));
-- `themes/default`, `crates/fp-theme` and `crates/fp-theme-kit`: `MIT OR Apache-2.0` (the `LICENSE-MIT` and `LICENSE-APACHE` files in each crate, `themes/default/LICENSE`);
-- the theme kit's starter theme: MIT-0.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you is licensed under `AGPL-3.0-only` ([LICENSE](LICENSE)), without any additional terms or conditions.
 
 ## Code of conduct
 

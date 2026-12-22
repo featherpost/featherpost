@@ -7,10 +7,11 @@ font settings and falls back to the reader's own system fonts.
 
 ## Make it yours
 
-1. Change `name` (`fpost-theme new` already did) and `license` in `theme.toml`,
-   and replace `LICENSE` with the licence you publish under. The starter
-   itself is MIT-0: copy it, change it and relicense it, no attribution
-   needed.
+1. Change `name` in `theme.toml` (`fpost-theme new` already did). The
+   starter is licensed AGPL-3.0-only, like Featherpost: a theme made from it
+   is a changed version, so keep `license = "AGPL-3.0-only"` and `LICENSE`,
+   and offer its source to those you give it to. A theme written from
+   scratch may use any licence.
 2. Edit the templates and `assets/style.css`. Every template starts with a
    comment that lists the variables it reads.
 3. Before each upload, raise `version` in `theme.toml`: the admin never

@@ -34,7 +34,7 @@ themes/{name}/
 └── assets/             CSS, fonts, images (served with hashed URLs)
 ```
 
-The starter theme of the theme kit (`crates/fp-theme-kit/starter/`, MIT-0)
+The starter theme of the theme kit (`crates/fp-theme-kit/starter/`, AGPL-3.0-only)
 has exactly this layout, with every template commented and one option of
 each type; `fpost-theme new` copies it (§11).
 
@@ -44,7 +44,7 @@ each type; `fpost-theme new` copies it (§11).
 name = "default"          # 1-40 lowercase letters, digits, '-'; used in asset URLs
 version = "1.0.0"         # MAJOR.MINOR.PATCH, digits only
 featherpost = "1"         # theme contract version
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-only"
 ```
 
 All four fields are required; other top-level keys are ignored, except

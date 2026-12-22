@@ -4,7 +4,7 @@
 name = "starter"         # 1-40 lowercase letters, digits or '-'; "default" is taken
 version = "1.0.0"        # MAJOR.MINOR.PATCH; raise it before each upload
 featherpost = "1"        # the theme contract this theme follows
-license = "MIT-0"
+license = "AGPL-3.0-only"
 
 # Options: settings the site owner changes in the admin (Themes › Options).
 # Templates read them as `options.<key>`. There is one of each type here;

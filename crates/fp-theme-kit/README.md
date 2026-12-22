@@ -40,8 +40,8 @@ it is empty), then prints the next steps (`cd <DIR>`, `fpost-theme dev .`).
 - In `theme.toml` only `name` and `version` (`0.1.0`) change.
 - The starter (`crates/fp-theme-kit/starter/`, embedded in the binary) is
   a complete theme with one option of each type, both languages, light and
-  dark styles, no web fonts and no script. It is licensed MIT-0: copy and
-  relicense it freely.
+  dark styles, no web fonts and no script. It is licensed AGPL-3.0-only,
+  like the rest of Featherpost: a theme made from it stays under the AGPL.
 
 ### `fpost-theme check <PATH> [--json] [--strict]`
 
@@ -139,5 +139,5 @@ yet (they are planned): install from a checkout as above.
 
 ## License
 
-MIT OR Apache-2.0. The starter theme in `starter/` is a separate work under
-MIT-0 (its own `LICENSE`).
+AGPL-3.0-only, like the rest of Featherpost (see the repository's
+`LICENSE`). The starter theme in `starter/` carries its own copy.
