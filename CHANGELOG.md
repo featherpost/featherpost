@@ -10,7 +10,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - Dashboard: a "Notifications" card beside "Recent posts" with the three newest notices and a link to all of them.
 - Post list: a tag filter ("Any tag") and an "HTML posts" tab for those who may upload HTML posts. The tabs and pages keep the tag; search does not filter by tag.
 - Notifications say where each one went: "Sent by email, Telegram", "Telegram failed", "Sending by email" or "In the admin only".
-- Storage › Recompress large originals: the summary shows how many images, what they take now, about how much after, and what is freed; every storage tool with ticks has "Select all (n)" and "Largest first · listed at 15:42".
+- Storage › Recompress large originals: the summary shows how many images, what they take now, about how much after, and what is freed; every storage tool with ticks has "Select all (n)", "Largest first · listed at 15:42" (in the reader's time, like the other admin times) and a confirm button that counts the ticked items and is off when none is ticked.
 - Theme options: a colour option has quick picks (black, blue, orange, green) beside the colour field.
 - Dashboard: an "Import file" button beside "New post", and a "Clean up" link to Storage in the disk banner (for those who manage storage).
 - Statistics: each of the most read posts shows its publish date; a post's statistics page has "View post" and "Edit post" buttons.
@@ -114,6 +114,11 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Post list: a tag or author filter that matches nothing says "No post matches these filters." with "Clear filters", instead of "No posts yet" and "Write a post".
+- Storage tools: the confirm button looks off when nothing is ticked; the black accent swatch has a visible edge on the dark admin.
+- English counts of one in Storage and notifications: "Recompress 1 image", "Delete 1 file", "1 revision", "Cleanup finished: 1 item" (they said "1 images", "1 items").
+- Recompress large originals: the "after" estimate no longer assumes every JPEG or WebP is saved at a high quality. An already compressed file (under 0.3 bytes per pixel) is only counted as shrinking by its size, and sizes fall slower than the area; a 3600 px JPEG of 305 kB was shown freeing ≈ 213 kB and freed 96 kB, it now shows ≈ 122 kB.
+- An HTML post's excerpt no longer repeats its title when the page opens with a heading equal to its `<title>`. Excerpts are made at upload, so posts uploaded before keep theirs until a new version is uploaded.
 - Audit log: a row about a post now in the trash links to the trash list (`/admin/posts?status=trash`) instead of `/admin/trash`, which does not exist and gave a 404.
 - Docs: single mode now says to set `CADDYFILE=./Caddyfile.single` (README and `deploy/.env.example`); the update check is described as it works (highest non-pre-release `vX.Y.Z` among the releases, 2 MiB limit); supported versions in SECURITY.md are 0.4.x; README.vi.md catches up with the English README.
 - HTML posts can read files of their own package: every response under `/p/` (or on `PAGES_HOST`) carries `Access-Control-Allow-Origin: *`. The sandbox gives a page the `null` origin, so its `fetch('data.json')`, web fonts and module scripts were cross-origin requests the browser refused ("Failed to fetch").

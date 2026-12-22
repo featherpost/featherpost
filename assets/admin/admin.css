@@ -2199,7 +2199,8 @@ button.button { cursor: pointer; font-family: inherit; }
 }
 .theme-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--text); }
 .theme-swatch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.swatch-black { background: #15171c; }
+/* The black swatch keeps a visible edge on the dark admin. */
+.swatch-black { background: #15171c; box-shadow: 0 0 0 1px var(--muted); }
 .swatch-blue { background: #2448a8; }
 .swatch-orange { background: #c2410c; }
 .swatch-green { background: #1d6b4a; }
@@ -3504,6 +3505,7 @@ button.media-tile:focus-visible { border-color: var(--accent); }
   background: var(--bg);
 }
 .confirm-bar .button { min-height: 48px; }
+.confirm-bar .button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 @media (max-width: 767px) {
   /* Above the tab bar (48 px tabs, 12 px padding, 1 px border). */

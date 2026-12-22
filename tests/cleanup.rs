@@ -963,7 +963,8 @@ async fn old_html_versions_go_with_their_folders_and_the_live_page_stays() {
         .unwrap();
     assert_eq!(keys(&preview), [id.to_string().as_str()]);
     let item = &preview.items[0];
-    assert_eq!(item.note.as_deref(), Some("storage.versions_note"));
+    // One version: "1 version".
+    assert_eq!(item.note.as_deref(), Some("storage.versions_note_one"));
     assert_eq!(item.count, Some(1));
     assert_eq!(item.bytes, v2 as u64);
     let (_, _, body) =

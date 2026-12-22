@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardState, nextPoll, selectAllState } from "../src/storage.js";
+import { cardState, countLabel, nextPoll, selectAllState } from "../src/storage.js";
 
 test("polls every 2 s while the run is running", () => {
   assert.equal(nextPoll({ status: "running" }), 2000);
@@ -24,4 +24,11 @@ test("select all is checked, mixed or clear", () => {
   assert.deepEqual(selectAllState(5, 38), { checked: false, indeterminate: true });
   assert.deepEqual(selectAllState(0, 38), { checked: false, indeterminate: false });
   assert.deepEqual(selectAllState(0, 0), { checked: false, indeterminate: false });
+});
+
+test("the confirm button counts the ticked items", () => {
+  assert.equal(countLabel("Recompress {n} images", 2), "Recompress 2 images");
+  assert.equal(countLabel("Nén lại {n} ảnh", 0), "Nén lại 0 ảnh");
+  assert.equal(countLabel("Recompress {n} images", 1, "Recompress {n} image"), "Recompress 1 image");
+  assert.equal(countLabel("Recompress {n} images", 1), "Recompress 1 images");
 });

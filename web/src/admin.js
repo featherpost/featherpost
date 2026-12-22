@@ -1,4 +1,4 @@
-// Formats <time datetime data-format="date|datetime"> and revision options in
+// Formats <time datetime data-format="date|datetime|time"> and revision options in
 // the browser's locale and time zone. The server-rendered UTC text stays
 // when JavaScript is off.
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";

@@ -45,3 +45,10 @@ test("schedule fields go from UTC to local input and back", async () => {
   assert.equal(fromLocalInput(""), "");
   assert.equal(fromLocalInput("nope"), "");
 });
+
+test("a time alone is hours and minutes in the given zone", () => {
+  assert.equal(
+    formatTime("2026-12-22T12:35:00Z", "time", { lang: "en-GB", timeZone: "Asia/Ho_Chi_Minh" }),
+    "19:35",
+  );
+});
