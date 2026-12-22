@@ -4,7 +4,7 @@
 import { formatTime, fromLocalInput, optionText, toLocalInput } from "./time_format.js";
 import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
-import { initStorage } from "./storage.js";
+import { initSelectAll, initStorage } from "./storage.js";
 import { initBackup, initBackupProgress } from "./backup.js";
 import { initShare } from "./share.js";
 import { initSiteReset } from "./site_reset.js";
@@ -184,6 +184,7 @@ import { initSiteReset } from "./site_reset.js";
 
 initBlogFonts(document);
 initStorage(document);
+initSelectAll(document);
 initBackup(document);
 initBackupProgress(document);
 initShare(document, navigator);

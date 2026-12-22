@@ -3426,6 +3426,11 @@ button.media-tile:focus-visible { border-color: var(--accent); }
 .tool-stats dd { margin: 0; font-size: 20px; font-weight: 700; }
 .tool-form { display: flex; flex-direction: column; gap: 16px; }
 .tool-item-list { margin: 0; padding: 0; list-style: none; }
+.tool-items-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding-bottom: 10px; font-size: 14px; }
+.tool-items-head .muted { font-size: 13px; }
+.tool-select-all { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: 44px; }
+.tool-select-all[hidden] { display: none; }
+.tool-select-all input { width: 20px; height: 20px; margin: 0; }
 .tool-item {
   display: flex;
   align-items: center;

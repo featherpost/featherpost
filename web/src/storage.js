@@ -62,3 +62,41 @@ export function initStorage(doc) {
 
   setTimeout(poll, 2000);
 }
+
+/** The "select all" box for `ticked` of `total` items: checked when all
+ * are, mixed when only some are. */
+export function selectAllState(ticked, total) {
+  return { checked: total > 0 && ticked === total, indeterminate: ticked > 0 && ticked < total };
+}
+
+/** Wire every `[data-select-all]` box on `doc` to the item boxes of its
+ * form. Without JavaScript the box is hidden and each item is ticked by
+ * hand. */
+export function initSelectAll(doc) {
+  doc.querySelectorAll("[data-select-all]").forEach(function (all) {
+    var form = all.form;
+    if (!form) return;
+    var boxes = Array.prototype.slice.call(form.querySelectorAll('input[type=checkbox][name="item"]'));
+    if (boxes.length === 0) return;
+    var wrap = all.closest("[data-select-all-wrap]");
+    if (wrap) wrap.hidden = false;
+    function sync() {
+      var ticked = boxes.filter(function (b) {
+        return b.checked;
+      }).length;
+      var state = selectAllState(ticked, boxes.length);
+      all.checked = state.checked;
+      all.indeterminate = state.indeterminate;
+    }
+    all.addEventListener("change", function () {
+      boxes.forEach(function (b) {
+        b.checked = all.checked;
+      });
+      sync();
+    });
+    boxes.forEach(function (b) {
+      b.addEventListener("change", sync);
+    });
+    sync();
+  });
+}

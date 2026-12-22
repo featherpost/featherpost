@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardState, nextPoll } from "../src/storage.js";
+import { cardState, nextPoll, selectAllState } from "../src/storage.js";
 
 test("polls every 2 s while the run is running", () => {
   assert.equal(nextPoll({ status: "running" }), 2000);
@@ -17,4 +17,11 @@ test("the card shows handled / total", () => {
   assert.deepEqual(cardState({ done: 12, total: 38 }), { pct: 31, label: "12 / 38" });
   assert.deepEqual(cardState({ done: 10, skipped: 2, total: 38 }), { pct: 31, label: "12 / 38" });
   assert.deepEqual(cardState({ done: 0, total: 0 }), { pct: 0, label: "0 / 0" });
+});
+
+test("select all is checked, mixed or clear", () => {
+  assert.deepEqual(selectAllState(38, 38), { checked: true, indeterminate: false });
+  assert.deepEqual(selectAllState(5, 38), { checked: false, indeterminate: true });
+  assert.deepEqual(selectAllState(0, 38), { checked: false, indeterminate: false });
+  assert.deepEqual(selectAllState(0, 0), { checked: false, indeterminate: false });
 });

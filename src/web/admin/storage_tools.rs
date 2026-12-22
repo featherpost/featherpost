@@ -149,6 +149,21 @@ async fn render_tool(
         .iter()
         .filter(|i| i.ticked || (whole && !i.tickable))
         .count();
+    // Recompress: what the listed images take now and about after.
+    let (size_now, size_after) = preview
+        .items
+        .iter()
+        .filter_map(|i| i.resize)
+        .fold((0u64, 0u64), |(now, after), r| {
+            (now + r.size, after + r.after.unwrap_or(r.size))
+        });
+    // The list is worked out as the page opens: "listed at 15:42".
+    let site = crate::services::settings::site(&state.db).await?;
+    let listed_at = site
+        .timezone
+        .to_datetime(jiff::Timestamp::now())
+        .strftime("%H:%M")
+        .to_string();
     let page = Page {
         template: "storage_tool.html",
         active: "storage",
@@ -164,6 +179,9 @@ async fn render_tool(
             count => count,
             more => preview.more,
             total_bytes => preview.total_bytes,
+            size_now => size_now,
+            size_after => size_after,
+            listed_at => listed_at,
             current_bytes => preview.current_bytes,
             refused => preview.refused,
             running => running,
