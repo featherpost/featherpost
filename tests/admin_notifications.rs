@@ -651,3 +651,31 @@ async fn locked_author_notice_goes_to_admins_only() {
     assert_eq!(ids(&app, &admin).await.len(), 1);
     assert!(ids(&app, &author).await.is_empty());
 }
+
+#[tokio::test]
+async fn page_says_where_each_notice_went() {
+    let app = app_with(&[]).await;
+    raise(&app, "theme.installed", Severity::Info, json!({})).await;
+    let sent = raise(
+        &app,
+        "update.available",
+        Severity::Info,
+        json!({"version": "9.9.9"}),
+    )
+    .await;
+    for (channel, status) in [("email", "sent"), ("telegram", "failed")] {
+        sqlx::query(
+            "INSERT INTO notification_deliveries (notification_id, channel, status) VALUES (?, ?, ?)",
+        )
+        .bind(sent)
+        .bind(channel)
+        .bind(status)
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    }
+    let (status, _, body) = get_signed_in(&app, HOST, "/admin/notifications", &[]).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("In the admin only"), "{body}");
+    assert!(body.contains("Sent by email · Telegram failed"), "{body}");
+}

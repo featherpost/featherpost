@@ -317,6 +317,16 @@ async fn a_narrow_heavy_png_keeps_its_size_and_is_kept_when_not_smaller() {
     }
     let (_, _, body) = get_signed_in(&app, HOST, "/admin/storage/recompress", VI).await;
     assert!(body.contains("1200 × 1000 · giữ kích thước"), "{body}");
+    // The summary: how many, what they take now and after, what is freed.
+    for label in ["Ảnh sẽ nén", "Hiện chiếm", "Sau khi nén", "Giải phóng"] {
+        assert!(body.contains(label), "{label}: {body}");
+    }
+    assert!(body.contains("Chọn tất cả (2)"), "{body}");
+    assert!(body.contains("data-select-all"), "{body}");
+    assert!(
+        body.contains("Lớn nhất trước · danh sách tính lúc "),
+        "{body}"
+    );
 
     let (status, done, skipped, _, error) = run(&app, &[soft_id, rough_id]).await;
     assert_eq!(

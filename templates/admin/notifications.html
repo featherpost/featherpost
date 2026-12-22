@@ -35,7 +35,7 @@
 {%- if not n.read %}<span class="visually-hidden">{{ t("notif.unread_label") }}: </span>{% endif -%}
 {%- if n.severity_key %}<span class="visually-hidden">{{ t(n.severity_key) }}: </span>{% endif -%}
 {{ n.text }}</p>
-<p class="notif-meta"><time datetime="{{ n.created_at }}" title="{{ n.created_at }}">{{ n.when }}</time> · {{ t(n.source_key) }}</p>
+<p class="notif-meta"><time datetime="{{ n.created_at }}" title="{{ n.created_at }}">{{ n.when }}</time> · {{ t(n.source_key) }} · {{ n.delivery }}</p>
 </div>
 {%- if n.action_key or not n.read %}
 <form class="notif-action" method="post" action="/admin/notifications/{{ n.id }}/read">

@@ -39,6 +39,8 @@ pub enum AdminFilter {
     Drafts,
     Scheduled,
     Published,
+    /// Every uploaded HTML post not in the trash.
+    Html,
     Trash,
 }
 
@@ -87,20 +89,46 @@ pub async fn list_admin(
     page: u32,
     per_page: u32,
 ) -> Result<Page<PostListItem>, ServiceError> {
+    list_admin_tagged(db, actor, filter, author, None, page, per_page).await
+}
+
+/// The tags the filter of the admin list offers `actor`: those on posts
+/// they may see.
+pub async fn admin_tags(
+    db: &Db,
+    actor: &User,
+) -> Result<Vec<crate::repo::tags::Tag>, ServiceError> {
+    let author_id = AuthorFilter::Any.author_id(actor);
+    Ok(repo::tags::used_in_admin(&db.read, author_id).await?)
+}
+
+/// [`list_admin`], only the posts with tag `tag_id` when given.
+pub async fn list_admin_tagged(
+    db: &Db,
+    actor: &User,
+    filter: AdminFilter,
+    author: AuthorFilter,
+    tag_id: Option<i64>,
+    page: u32,
+    per_page: u32,
+) -> Result<Page<PostListItem>, ServiceError> {
     let author_id = author.author_id(actor);
     let (page, per_page, limit, offset) = paging(page, per_page);
-    let (status, trashed) = match filter {
-        AdminFilter::All => (None, false),
-        AdminFilter::Drafts => (Some("draft"), false),
-        AdminFilter::Scheduled => (Some("scheduled"), false),
-        AdminFilter::Published => (Some("published"), false),
-        AdminFilter::Trash => (None, true),
+    let (status, trashed, kind) = match filter {
+        AdminFilter::All => (None, false, None),
+        AdminFilter::Drafts => (Some("draft"), false, None),
+        AdminFilter::Scheduled => (Some("scheduled"), false, None),
+        AdminFilter::Published => (Some("published"), false, None),
+        AdminFilter::Html => (None, false, Some("html")),
+        AdminFilter::Trash => (None, true, None),
     };
     let (items, total) = repo::posts::list_admin(
         &db.read,
         status,
         trashed,
         author_id,
+        kind,
+        tag_id,
         limit,
         offset,
         access::can(actor, Perm::BlogManage),

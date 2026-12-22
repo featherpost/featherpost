@@ -64,6 +64,7 @@
 </a>
 {%- endif %}
 </div>
+<div class="dashboard-lists">
 <section class="card recent">
 <div class="recent-head">
 <h2>{{ t("dashboard.recent") }}</h2>
@@ -83,4 +84,29 @@
 <p class="recent-empty">{{ t("dashboard.empty") }}</p>
 {%- endif %}
 </section>
+<section class="card recent dashboard-notices">
+<div class="recent-head">
+<h2>{{ t("nav.notifications") }}</h2>
+<a class="recent-all" href="/admin/notifications">{{ t("dashboard.all") }}{{ icon("chevron", 16) }}</a>
+</div>
+{%- if notices %}
+<ul class="notif-list">
+{%- for n in notices %}
+<li class="notif{% if not n.read %} is-unread{% endif %}">
+<span class="notif-dot notif-{{ n.severity }}" aria-hidden="true"></span>
+<div class="notif-body">
+<p class="notif-text">
+{%- if not n.read %}<span class="visually-hidden">{{ t("notif.unread_label") }}: </span>{% endif -%}
+{%- if n.severity_key %}<span class="visually-hidden">{{ t(n.severity_key) }}: </span>{% endif -%}
+{{ n.text }}</p>
+<p class="notif-meta"><time datetime="{{ n.created_at }}" title="{{ n.created_at }}">{{ n.when }}</time></p>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- else %}
+<p class="recent-empty">{{ t("notif.empty") }}</p>
+{%- endif %}
+</section>
+</div>
 {% endblock %}

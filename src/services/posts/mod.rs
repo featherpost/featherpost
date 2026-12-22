@@ -25,7 +25,10 @@ pub(crate) use fields::{Meta, check_meta, derive_slug, write_meta};
 pub use lifecycle::{
     publish, publish_due, purge, purge_as, restore, schedule, trash, unpublish, unschedule,
 };
-pub use listing::{AdminFilter, AuthorFilter, Page, PostListItem, list_admin, search_admin};
+pub use listing::{
+    AdminFilter, AuthorFilter, Page, PostListItem, admin_tags, list_admin, list_admin_tagged,
+    search_admin,
+};
 pub use preview::{PreviewPost, check_preview_link, check_previewable, preview};
 pub use public::{
     PostLink, PublicPost, SitemapEntry, last_change, latest_for_feed, list_published,

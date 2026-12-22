@@ -21,6 +21,11 @@
 {%- if current_bytes is not none %}
 <div><dt>{{ t("storage.db_size") }}</dt><dd>{{ current_bytes|size }}</dd></div>
 <div><dt>{{ t("storage.db_reclaim") }}</dt><dd class="tool-frees">≈ {{ total_bytes|size }}</dd></div>
+{%- elif code == "recompress" and items %}
+<div><dt>{{ t("storage.recompress_count") }}</dt><dd>{{ items|length }}</dd></div>
+<div><dt>{{ t("storage.recompress_now") }}</dt><dd>{{ size_now|size }}</dd></div>
+<div><dt>{{ t("storage.recompress_after") }}</dt><dd>≈ {{ size_after|size }}</dd></div>
+<div><dt>{{ t("storage.frees_label") }}</dt><dd class="tool-frees">≈ {{ total_bytes|size }}</dd></div>
 {%- else %}
 <div><dt>{{ t("storage.items") }}</dt><dd>{{ items|length }}</dd></div>
 <div><dt>{% if view_only %}{{ t("storage.total_label") }}{% else %}{{ t("storage.frees_label") }}{% endif %}</dt><dd{% if not view_only %} class="tool-frees"{% endif %}>{% if not view_only %}≈ {% endif %}{{ total_bytes|size }}</dd></div>
@@ -38,6 +43,13 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <section class="card tool-items">
 {%- if items %}
+{%- set tickable = items|selectattr("tickable")|list %}
+{%- if tickable and not view_only %}
+<div class="tool-items-head">
+<label class="tool-select-all" data-select-all-wrap hidden><input type="checkbox" data-select-all> {{ t("storage.select_all", n=tickable|length) }}</label>
+<span class="muted">{{ t("storage.listed_at", time=listed_at) }}</span>
+</div>
+{%- endif %}
 <ul class="tool-item-list">
 {%- for item in items %}
 <li class="tool-item">

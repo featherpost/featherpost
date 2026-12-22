@@ -63,6 +63,24 @@ pub async fn find_by_slug(db: impl SqliteExecutor<'_>, slug: &str) -> anyhow::Re
     )
 }
 
+/// Tags on at least one post of the admin list (any status, the trash
+/// included), only on posts of `author_id` when given; by name.
+pub async fn used_in_admin(
+    db: impl SqliteExecutor<'_>,
+    author_id: Option<i64>,
+) -> anyhow::Result<Vec<Tag>> {
+    Ok(sqlx::query_as(
+        "SELECT DISTINCT tags.id, tags.slug, tags.name FROM tags \
+         JOIN post_tags ON post_tags.tag_id = tags.id \
+         JOIN posts ON posts.id = post_tags.post_id \
+         WHERE posts.placement = 'post' AND (?1 IS NULL OR posts.author_id = ?1) \
+         ORDER BY tags.name COLLATE NOCASE, tags.id",
+    )
+    .bind(author_id)
+    .fetch_all(db)
+    .await?)
+}
+
 /// A tag with the number of published posts that use it.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct TagCountRow {

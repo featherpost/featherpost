@@ -98,13 +98,17 @@ const LIST_COLUMNS: &str = concat!(
 
 /// One page of posts for the admin, most recently changed first: trashed
 /// posts only (`trashed`), or live posts, optionally with one status and
-/// one author (`author_id`). The About page is never listed; `about`
-/// (the reader may manage it) adds a replaced About page to the trash.
+/// one author (`author_id`), one kind (`text` or `html`) and one tag
+/// (`tag_id`). The About page is never listed; `about` (the reader may
+/// manage it) adds a replaced About page to the trash.
+#[allow(clippy::too_many_arguments)]
 pub async fn list_admin<'c, E>(
     db: E,
     status: Option<&str>,
     trashed: bool,
     author_id: Option<i64>,
+    kind: Option<&str>,
+    tag_id: Option<i64>,
     limit: i64,
     offset: i64,
     about: bool,
@@ -116,7 +120,9 @@ where
     // A replaced About page is always trashed, so it only ever matches there.
     let filter = format!(
         "WHERE deleted_at {trash} AND (placement = 'post' OR (?3 AND placement = 'about_old')) \
-         AND (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR author_id = ?2)"
+         AND (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR author_id = ?2) \
+         AND (?6 IS NULL OR kind = ?6) \
+         AND (?7 IS NULL OR id IN (SELECT post_id FROM post_tags WHERE tag_id = ?7))"
     );
     let rows = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT {LIST_COLUMNS} FROM posts {filter} ORDER BY updated_at DESC, id DESC LIMIT ?4 OFFSET ?5"
@@ -126,6 +132,8 @@ where
     .bind(about)
     .bind(limit)
     .bind(offset)
+    .bind(kind)
+    .bind(tag_id)
     .fetch_all(db)
     .await?;
     let total = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
@@ -134,6 +142,10 @@ where
     .bind(status)
     .bind(author_id)
     .bind(about)
+    .bind(limit)
+    .bind(offset)
+    .bind(kind)
+    .bind(tag_id)
     .fetch_one(db)
     .await?;
     Ok((rows, total))
