@@ -75,14 +75,24 @@ async fn show(
     let locale = locale_for(&headers, Some(&current));
     let stats = views::stats(&state.db, &current.user, jiff::Timestamp::now()).await?;
     let all = access::can(&current.user, Perm::PostEditAny);
+    let tz = crate::services::settings::site(&state.db).await?.timezone;
     let top_posts: Vec<Value> = stats
         .top_posts
         .iter()
         .map(|post| {
+            let published = post
+                .published_at
+                .as_deref()
+                .and_then(|at| at.parse::<jiff::Timestamp>().ok())
+                .map(|at| {
+                    let day = views_chart::short_date(locale, tz.to_datetime(at).date());
+                    fill(locale, "stats.published_on", &[("date", day)])
+                });
             context! {
                 // Built from a number: nothing to escape.
                 href => Value::from_safe_string(format!("/admin/posts/{}/stats", post.id)),
                 title => &post.title,
+                published => published,
                 views => count(locale, post.views),
             }
         })
@@ -177,6 +187,18 @@ async fn show_post(
         .as_ref()
         .filter(|_| post.status == "published" && post.deleted_at.is_none())
         .map(|slug| format!("/posts/{slug}"));
+    let view_url = public_path
+        .as_ref()
+        .map(|path| format!("{}{path}", super::posts::public_base(&state)));
+    // A trashed post is restored before it is edited. An HTML post is
+    // edited on its own page.
+    let edit_url = post.deleted_at.is_none().then(|| {
+        if post.kind == "html" {
+            format!("/admin/posts/{id}/html")
+        } else {
+            format!("/admin/posts/{id}/edit")
+        }
+    });
     let page = Page {
         template: "post_stats.html",
         active: "stats",
@@ -189,6 +211,8 @@ async fn show_post(
             status_key => super::posts::status_key(&post.status),
             meta => meta,
             public_path => public_path,
+            view_url => view_url,
+            edit_url => edit_url,
             kpis => cards,
             chart => views_chart::chart(locale, &stats.period),
             referrers => access::can(&current.user, Perm::PostEditAny),

@@ -23,7 +23,13 @@
 {% endif %}<h1 class="post-title">{{ post.title }}</h1>
 <p class="meta"><time datetime="{{ post.published_at|iso }}">{{ post.published_at|date }}</time> · {{ t('post.minutes', n=post.reading_minutes) }}</p>
 </header>
-<div class="prose">
+{% if options.show_toc and post.outline|length >= 2 %}<details class="toc-inline">
+<summary>{{ t('post.toc') }}</summary>
+<ol>
+{% for heading in post.outline %}<li class="toc-level-{{ heading.level }}"><a href="#{{ heading.id }}">{{ heading.text }}</a></li>
+{% endfor %}</ol>
+</details>
+{% endif %}<div class="prose">
 {# body_html is sanitised by render::doc and ammonia (an HTML post: the server's frame markup): the only |safe in the theme. #}
 {{ post.body_html|safe }}
 </div>

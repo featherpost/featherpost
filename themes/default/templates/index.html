@@ -14,7 +14,7 @@
 {% endif %}<p class="eyebrow">{{ t('home.lead') }}{% if lead.tags %} · <a href="{{ lead.tags[0].url }}">{{ lead.tags[0].name }}</a>{% endif %}</p>
 <h2 class="lead-title"><a href="{{ lead.url }}">{{ lead.title }}</a></h2>
 {% if lead.summary %}<p class="lead-summary">{{ lead.summary }}</p>
-{% endif %}<p class="meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time> · {{ t('post.minutes', n=lead.reading_minutes) }}</p>
+{% endif %}<p class="meta"><time datetime="{{ lead.published_at|iso }}">{{ lead.published_at|date }}</time> · {{ t('post.minutes', n=lead.reading_minutes) }}{% if lead.kind == 'html' %} <span class="kind-chip">{{ t('post.html_kind') }}</span>{% endif %}</p>
 </article>
 {% endif %}{% if posts or not lead %}<section class="latest">
 <h2 class="section-title">{{ t('home.latest') }}</h2>

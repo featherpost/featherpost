@@ -1943,6 +1943,7 @@ button.button { cursor: pointer; font-family: inherit; }
 .stat-value { font-size: 28px; font-weight: 700; line-height: 1.2; }
 .stat-note { color: var(--muted); font-size: 13px; }
 .storage-banner { margin-bottom: 14px; }
+.storage-banner-link { color: inherit; font-weight: 600; white-space: nowrap; }
 .level-dot {
   display: inline-block;
   width: 8px;
@@ -1968,6 +1969,7 @@ button.button { cursor: pointer; font-family: inherit; }
 .nav-count { background: var(--chip-bg); color: var(--chip-text); }
 /* Why the phone menu has fewer entries for editors and authors. */
 .more-note { margin: 0; font-size: 13px; text-align: center; }
+.more-version { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 16px 0 0; font-size: 12px; }
 .recent { padding: 18px 20px; }
 .recent-head {
   display: flex;
@@ -4054,6 +4056,7 @@ body.has-sheet { overflow: hidden; }
 .views-list th, .views-list td { padding: 8px 0; border-bottom: 1px solid var(--divider); text-align: left; font-weight: 500; }
 .views-list thead th { color: var(--muted); font-size: 12px; font-weight: 500; }
 .views-list .num { text-align: right; font-variant-numeric: tabular-nums; }
+.views-top-date { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
 .views-list td.num:first-child, .views-list th.num:first-child { width: 32px; text-align: left; }
 .views-list a { color: var(--text); font-weight: 600; text-decoration: none; }
 .views-list a:hover { text-decoration: underline; }

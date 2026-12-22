@@ -28,12 +28,25 @@ async fn show_more(
     } else {
         0
     };
+    // "có bản 0.4.1" only for those who may update the server.
+    let update = if access::can(&current.user, Perm::SettingsManage) {
+        match crate::services::updates::status(&state.db).await? {
+            crate::services::updates::Status::Available { version, .. } => Some(version),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let page = super::Page {
         template: "more.html",
         active: "more",
         user: Some(&current),
         csrf: Some(&csrf.value),
-        extra: minijinja::context! { pending_invites => pending_invites },
+        extra: minijinja::context! {
+            pending_invites => pending_invites,
+            version => crate::services::updates::VERSION,
+            update => update,
+        },
     };
     let html = super::render_page(&state, &headers, page).await?;
     Ok(csrf.attach(html.into_response()))

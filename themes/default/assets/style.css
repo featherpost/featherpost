@@ -534,6 +534,21 @@ main.wrap {
   text-decoration: underline;
 }
 
+.toc-inline {
+  display: none;
+}
+
+.kind-chip {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* ---- Post ---- */
 
 .preview-banner {
@@ -1094,6 +1109,38 @@ main.wrap {
 
   .toc {
     display: none;
+  }
+
+  .toc-inline {
+    display: block;
+    margin: 0 0 24px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 15px;
+  }
+
+  .toc-inline summary {
+    padding: 12px 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .toc-inline ol {
+    list-style: none;
+    margin: 0;
+    padding: 0 14px 12px;
+  }
+
+  .toc-inline li {
+    margin: 0 0 8px;
+  }
+
+  .toc-inline .toc-level-3 {
+    padding-left: 14px;
+  }
+
+  .toc-inline a {
+    text-decoration: none;
   }
 
   .lead-title {
