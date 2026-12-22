@@ -85,6 +85,8 @@ docker compose logs featherpost | grep setup   # the one-time /admin/setup?token
 
 Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`, and read the proxy settings at its top (forwarded headers, and bodies up to 110 MB: Nginx accepts 1 MB by default).
 
+To publish the app or Caddy on more addresses or ports, for example a private address for a proxy on another server, copy `deploy/docker-compose.override.example.yml` to `docker-compose.override.yml` beside `docker-compose.yml` and edit it: `docker compose` adds its ports to the others, and `fpostctl` keeps the file across updates. Its comments say how to keep that port closed to everyone but the proxy.
+
 ### Deploy with fpostctl
 
 `fpostctl` does the steps above for you, and updates the server later with a snapshot and an automatic rollback. Download it from the [fpostctl releases](https://github.com/featherpost/fpostctl/releases), then, on the server:

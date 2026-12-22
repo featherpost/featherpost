@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 ships together as 0.4.0.
 
 ### Added
+- `deploy/docker-compose.override.example.yml`: publish the app or Caddy on more addresses and ports (one line each, for example a private address for a reverse proxy on another server) without editing the Compose file. Copied to `docker-compose.override.yml`, `docker compose` adds its ports to the others; its comments cover the firewall (ufw does not filter ports Docker publishes; the app trusts the last `X-Forwarded-For`) and plain HTTP between servers.
 - A "Source code" link to the running version's tag (AGPL-3.0 §13) under the sign-in box, in the version line of the mobile "More" page and in Settings › System. It is built from `repository` and `version` in Cargo.toml, so a fork that changes `repository` links its own source.
 - Dashboard: a "Notifications" card beside "Recent posts" with the three newest notices and a link to all of them.
 - Post list: a tag filter ("Any tag") and an "HTML posts" tab for those who may upload HTML posts. The tabs and pages keep the tag; search does not filter by tag.
