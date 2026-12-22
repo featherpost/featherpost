@@ -24,4 +24,4 @@ A release candidate is tagged `v<version>-rc.<n>`, for example `v0.2.0-rc.1`, an
 
 `fpostctl` lives in its own repository, [featherpost/fpostctl](https://github.com/featherpost/fpostctl), with its own version and its own `vX.Y.Z` tags; its README says how to release it. Releasing the server does not release it. When a server release changes a file in `deploy/`, copy that file to fpostctl's `deploy/` too: fpostctl embeds them and tests against them.
 
-Releases up to `fpostctl-v0.1.0-rc.1` were made from this repository and stay on its releases page.
+fpostctl 0.1.0-rc.1 was built from this repository; its release and its `fpostctl-v0.1.0-rc.1` tag have been removed. The server's update check still skips tags that are not `vX.Y.Z`.
