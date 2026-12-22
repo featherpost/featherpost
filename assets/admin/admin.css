@@ -1974,7 +1974,7 @@ button.button { cursor: pointer; font-family: inherit; }
 .dashboard-lists { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 .dashboard-lists > .recent { flex: 2 1 420px; min-width: 0; }
 .dashboard-lists > .dashboard-notices { flex: 1 1 300px; }
-.dashboard-notices .notif { padding: 12px 0; gap: 10px; border-top: 1px solid var(--border); }
+.dashboard-notices .notif { flex-wrap: nowrap; padding: 12px 0; gap: 10px; border-top: 1px solid var(--border); }
 .dashboard-notices .notif-dot { width: 8px; height: 8px; }
 .dashboard-notices .notif-body { flex-basis: auto; }
 .dashboard-notices .notif-text { font-size: 14px; }
