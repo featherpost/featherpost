@@ -41,7 +41,7 @@ git commit -s -m "feat: something useful"
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Featherpost by you is licensed as the part it changes, without any additional terms or conditions:
 
 - the server (everything not listed below): `AGPL-3.0-only` ([LICENSE](LICENSE));
-- `themes/default`, `crates/fp-theme` and `crates/fp-theme-kit`: `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE));
+- `themes/default`, `crates/fp-theme` and `crates/fp-theme-kit`: `MIT OR Apache-2.0` (the `LICENSE-MIT` and `LICENSE-APACHE` files in each crate, `themes/default/LICENSE`);
 - the theme kit's starter theme: MIT-0.
 
 ## Code of conduct

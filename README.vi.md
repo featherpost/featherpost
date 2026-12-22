@@ -182,7 +182,7 @@ Featherpost (phần server) dùng giấy phép [GNU Affero General Public Licens
 
 Phần dành cho người làm theme vẫn dùng giấy phép dễ dãi, nên theme không bị ràng buộc bởi AGPL:
 
-- theme mặc định (`themes/default`), lõi theme (`crates/fp-theme`) và bộ công cụ theme (`crates/fp-theme-kit`): [Apache-2.0](LICENSE-APACHE) hoặc [MIT](LICENSE-MIT), tùy bạn chọn;
+- theme mặc định (`themes/default`), lõi theme (`crates/fp-theme`) và bộ công cụ theme (`crates/fp-theme-kit`): Apache-2.0 hoặc MIT, tùy bạn chọn; văn bản giấy phép nằm trong từng thư mục (`LICENSE-APACHE`, `LICENSE-MIT`, `themes/default/LICENSE`);
 - theme mẫu của bộ công cụ: MIT-0.
 
 Các bản đến v0.4.0-rc.5 đã phát hành theo MIT OR Apache-2.0 và vẫn giữ giấy phép đó.
