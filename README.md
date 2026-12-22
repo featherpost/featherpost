@@ -86,7 +86,7 @@ Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik o
 
 ### Deploy with fpostctl
 
-`fpostctl` does the steps above for you, and updates the server later with a snapshot and an automatic rollback. Download it from the releases tagged `fpostctl-vX.Y.Z`, then, on the server:
+`fpostctl` does the steps above for you, and updates the server later with a snapshot and an automatic rollback. Download it from the [fpostctl releases](https://github.com/featherpost/fpostctl/releases), then, on the server:
 
 ```bash
 fpostctl init                  # asks a few questions, writes the folder, starts the server
@@ -95,7 +95,7 @@ fpostctl update                # snapshot, pull, restart, wait for health; rolls
 fpostctl --host me@blog.example.com status   # the same from your own machine, over SSH
 ```
 
-`init` needs a terminal. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](crates/fp-ctl/README.md) for every command.
+`init` needs a terminal. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](https://github.com/featherpost/fpostctl#readme) for every command.
 
 ## Configuration
 

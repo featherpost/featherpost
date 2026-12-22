@@ -18,7 +18,7 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 
 use crate::config::{Config, SmtpSecurity, SmtpUrl};
-use crate::services::updates::{RELEASES_URL, Release};
+use crate::services::updates::{RELEASES_URL, Release, server_release};
 
 /// How long one send may take.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(20);
@@ -64,8 +64,8 @@ pub trait Senders: Send + Sync {
         thread: Option<&'a str>,
         text: &'a str,
     ) -> BoxFuture<'a, Result<(), String>>;
-    /// The latest release on GitHub ([`RELEASES_URL`]); no cookies, no
-    /// data about the blog.
+    /// The newest server release on GitHub ([`RELEASES_URL`],
+    /// [`server_release`]); no cookies, no data about the blog.
     fn latest_release(&self) -> BoxFuture<'_, Result<Release, String>>;
 }
 
@@ -289,10 +289,10 @@ impl RealSenders {
     }
 }
 
-/// The most bytes read of a release reply (its notes can be long).
-const RELEASE_BODY_LIMIT: u64 = 1024 * 1024;
+/// The most bytes read of the list of releases (their notes can be long).
+const RELEASE_BODY_LIMIT: u64 = 2 * 1024 * 1024;
 
-/// Ask GitHub for the latest release (blocking).
+/// Ask GitHub for the newest server release (blocking).
 fn release_get(agent: &ureq::Agent) -> Result<Release, String> {
     let mut response = agent
         .get(RELEASES_URL)
@@ -311,15 +311,7 @@ fn release_get(agent: &ureq::Agent) -> Result<Release, String> {
         .map_err(|err| err.to_string())?;
     let reply: serde_json::Value =
         serde_json::from_str(&body).map_err(|_| "the reply is not JSON".to_string())?;
-    let tag = reply["tag_name"]
-        .as_str()
-        .ok_or_else(|| "the reply has no tag_name".to_string())?;
-    Ok(Release {
-        tag: tag.to_string(),
-        url: reply["html_url"].as_str().unwrap_or_default().to_string(),
-        prerelease: reply["prerelease"].as_bool().unwrap_or(false)
-            || reply["draft"].as_bool().unwrap_or(false),
-    })
+    server_release(&reply)
 }
 
 /// Post to the Bot API (blocking). The error is the API's `description`,
