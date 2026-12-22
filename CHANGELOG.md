@@ -113,6 +113,8 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Audit log: a row about a post now in the trash links to the trash list (`/admin/posts?status=trash`) instead of `/admin/trash`, which does not exist and gave a 404.
+- Docs: single mode now says to set `CADDYFILE=./Caddyfile.single` (README and `deploy/.env.example`); the update check is described as it works (highest non-pre-release `vX.Y.Z` among the releases, 2 MiB limit); supported versions in SECURITY.md are 0.4.x; README.vi.md catches up with the English README.
 - HTML posts can read files of their own package: every response under `/p/` (or on `PAGES_HOST`) carries `Access-Control-Allow-Origin: *`. The sandbox gives a page the `null` origin, so its `fetch('data.json')`, web fonts and module scripts were cross-origin requests the browser refused ("Failed to fetch").
 - The built-in theme downloaded from Blog › Theme (`default-copy-<version>.zip`) now includes `assets/screenshot.png`, `README.md` and `LICENSE`, so uploading it warns about none of them; the built-in theme's card shows its picture.
 - Reset to defaults: counts read "1 theme", "1 member", "1 post" in the singular; the post count leaves the About page out (it has a line of its own); "with their invites, Google sign-in and sessions" follows the member count. The audit row says "Reset to defaults (1 theme, 3 notifications, 12 log rows)".

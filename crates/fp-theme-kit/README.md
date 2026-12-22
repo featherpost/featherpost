@@ -19,7 +19,7 @@ From a checkout of the Featherpost repository:
 cargo install --locked --path crates/fp-theme-kit
 ```
 
-This installs the `fpost-theme` binary. Prebuilt binaries come in v0.3; until
+This installs the `fpost-theme` binary. Prebuilt binaries are planned; until
 then, this is the way to install it. `fpost-theme --version` prints the kit's version
 and the theme contract it checks against:
 
@@ -128,14 +128,14 @@ Reports go to stdout; I/O problems print `error: …` on stderr.
 
 | fp-theme-kit | Theme contract | Featherpost |
 |--------------|----------------|-------------|
-| 0.1.x | 1 | 0.2.x |
+| 0.1.x | 1 | 0.2.x – 0.4.x |
 
 ## Releases
 
 The kit has its own version, in `crates/fp-theme-kit/Cargo.toml`, and its
 own [changelog](CHANGELOG.md). A release is tagged `fp-theme-kit-vX.Y.Z`;
 the server's tags (`vX.Y.Z`) are separate. There are no prebuilt binaries
-until v0.3: install from a checkout as above.
+yet (they are planned): install from a checkout as above.
 
 ## License
 

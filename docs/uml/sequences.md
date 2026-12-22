@@ -52,7 +52,7 @@ sequenceDiagram
         W->>S: sign_in(username, password)
         S->>U: find_by_username
         U-->>S: user or none
-        S->>S: argon2id verify (spawn_blocking)
+        S->>S: argon2id verify (dedicated argon2 thread)
         alt wrong username or password
             S->>AU: login_failed
             S-->>W: InvalidCredentials

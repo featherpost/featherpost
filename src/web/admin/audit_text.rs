@@ -184,7 +184,7 @@ pub(super) fn target(locale: Locale, row: &AuditRow) -> Option<(String, Option<S
         return Some(if row.post_trashed == Some(true) {
             (
                 text(locale, "audit.in_trash").replace("{title}", &title),
-                Some("/admin/trash".to_string()),
+                Some("/admin/posts?status=trash".to_string()),
             )
         } else {
             (title, Some(format!("/admin/posts/{id}/edit")))
@@ -388,7 +388,7 @@ mod tests {
         post.post_trashed = Some(true);
         assert_eq!(
             target(Locale::Vi, &post).unwrap().1.as_deref(),
-            Some("/admin/trash")
+            Some("/admin/posts?status=trash")
         );
         post.post_title = None;
         assert_eq!(target(Locale::Vi, &post).unwrap().1, None);
