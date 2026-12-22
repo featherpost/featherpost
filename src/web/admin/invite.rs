@@ -212,8 +212,12 @@ pub(super) async fn render(
 }
 
 /// The limiter key of the client.
-pub(super) fn limiter_key(peer: Option<std::net::SocketAddr>, headers: &HeaderMap) -> [String; 1] {
-    [ip_key(client_ip(peer, headers))]
+pub(super) fn limiter_key(
+    state: &AppState,
+    peer: Option<std::net::SocketAddr>,
+    headers: &HeaderMap,
+) -> [String; 1] {
+    [ip_key(client_ip(state.cfg.mode, peer, headers))]
 }
 
 /// The page of a link for a GET: the form, the dead page or the lock.
@@ -227,7 +231,7 @@ async fn show(
 ) -> Result<Response, AppError> {
     let (status, html) = if let Err(remaining) = state
         .limiter
-        .check(&limiter_key(peer, headers), Instant::now())
+        .check(&limiter_key(state, peer, headers), Instant::now())
     {
         let view = View::Locked(minutes(remaining));
         let html = render(state, headers, &csrf.value, kind, view).await?;
@@ -330,7 +334,7 @@ async fn reset(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<ResetForm>,
 ) -> Result<Response, AppError> {
-    let keys = limiter_key(peer, &headers);
+    let keys = limiter_key(&state, peer, &headers);
     let kind = LinkKind::Reset;
     if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         let outcome = Outcome::Locked(minutes(remaining));
@@ -370,7 +374,7 @@ async fn start_google(
     headers: HeaderMap,
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
-    let keys = limiter_key(peer, &headers);
+    let keys = limiter_key(&state, peer, &headers);
     let kind = LinkKind::Invite;
     if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         let outcome = Outcome::Locked(minutes(remaining));
