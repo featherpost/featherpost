@@ -138,7 +138,7 @@ pub(super) async fn show_setup(
 ) -> Result<Response, AppError> {
     if let Err(remaining) = state
         .limiter
-        .check(&limiter_key(peer, &headers), Instant::now())
+        .check(&limiter_key(&state, peer, &headers), Instant::now())
     {
         return setup_dead_end(&state, &headers, &csrf, Some(minutes(remaining))).await;
     }
@@ -193,7 +193,7 @@ pub(super) async fn finish_setup(
     headers: HeaderMap,
     CsrfForm(form): CsrfForm<SetupForm>,
 ) -> Result<Response, AppError> {
-    let keys = limiter_key(peer, &headers);
+    let keys = limiter_key(&state, peer, &headers);
     if let Err(remaining) = state.limiter.check(&keys, Instant::now()) {
         return setup_dead_end(&state, &headers, &csrf, Some(minutes(remaining))).await;
     }

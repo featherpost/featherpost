@@ -114,11 +114,27 @@ pub(super) fn drop_context() -> Value {
             .iter()
             .filter(|e| !import::MARKDOWN_BUNDLE_EXTENSIONS.contains(e)),
     );
+    // Someone who may not import HTML (an author) is offered Markdown only:
+    // the template picks these when `can.html` is false.
+    let not_html = |list: &str| {
+        list.split(',')
+            .filter(|e| !matches!(*e, ".html" | ".htm"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let markdown_only: Vec<&str> = import::ACCEPTED_EXTENSIONS
+        .iter()
+        .copied()
+        .filter(|e| !matches!(*e, "html" | "htm"))
+        .collect();
     context! {
         accept => ACCEPT,
+        accept_md => not_html(ACCEPT),
         accept_files => ACCEPT_FILES,
+        accept_files_md => not_html(ACCEPT_FILES),
         keep => keep.join(" "),
         accepted => import::ACCEPTED_EXTENSIONS.join(" "),
+        accepted_md => markdown_only.join(" "),
         images => IMAGE_EXTENSIONS,
         max_bytes => import::IMPORT_UPLOAD_MAX,
         max_image => media::IMAGE_MAX,

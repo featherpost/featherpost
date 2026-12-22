@@ -242,7 +242,7 @@ mod tests {
         let builtin = Theme::load_builtin().unwrap();
         assert_eq!(builtin.key(), "default");
         assert_eq!(builtin.version(), "1.1.0");
-        assert!(!builtin.has_screenshot());
+        assert!(builtin.has_screenshot());
 
         let theme = Theme::from_entries(uploaded(), ThemeSource::Uploaded).unwrap();
         assert_eq!(theme.name(), "paper");

@@ -464,3 +464,35 @@ async fn still_true_warning_comes_back() {
         .unwrap();
     assert_eq!(kinds, vec!["backup.unconfigured".to_string()]);
 }
+
+#[tokio::test]
+async fn the_page_counts_in_words_and_leaves_the_about_page_out_of_posts() {
+    let (app, admin) = setup(&[]).await;
+    install(&app, &admin, "paper", "1.0.0").await;
+    about_post(&app, "text", true).await;
+    let cookie = signed_in(&app).await;
+    let page_of = |path: &'static str| {
+        let (app, cookie) = (&app, &cookie);
+        async move {
+            get_with(app, "localhost", path, &[("cookie", cookie.as_bytes())])
+                .await
+                .2
+        }
+    };
+    let page = page_of("/admin/settings/reset").await;
+    // One of each: the singular, and the About page is not one of the posts.
+    assert!(page.contains("removes 1 uploaded theme and"), "{page}");
+    assert!(page.contains("<strong>0 posts</strong>"), "{page}");
+    assert!(page.contains("<strong>1 member</strong>"), "{page}");
+    assert!(
+        page.contains("with their invites, Google sign-in and sessions"),
+        "{page}"
+    );
+    assert!(!page.contains("1 members") && !page.contains("1 uploaded themes"));
+
+    backed_up(&app).await;
+    reset(&app, &admin, WORD).await.unwrap();
+    let log = page_of("/admin/audit").await;
+    assert!(log.contains("Reset to defaults (1 theme, "), "{log}");
+    assert!(!log.contains("1 themes"), "{log}");
+}

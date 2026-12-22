@@ -230,6 +230,15 @@ pub fn routes(state: &AppState) -> Router<AppState> {
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
         ))
+        // The sandbox gives a page an opaque origin (`null`), so its own
+        // `fetch`, fonts and module scripts are cross-origin requests to
+        // these routes. Everything here is public (a published post) or
+        // reached through a signed preview token, and no cookie is ever
+        // sent or read, so any origin may read it.
+        .layer(SetResponseHeaderLayer::overriding(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        ))
 }
 
 /// `GET {base}/_featherpost/resize.js`.

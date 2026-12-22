@@ -104,5 +104,10 @@ mod tests {
         let zip = pack_bytes(&files);
         let checked = fp_theme::check::check_zip(&zip).unwrap();
         assert_eq!(checked.theme.name(), BUILTIN_COPY_NAME);
+        // A copy to start from: picture, licence and readme included, so
+        // the upload shows no "missing" warning for them.
+        for path in ["assets/screenshot.png", "LICENSE", "README.md"] {
+            assert!(files.iter().any(|(p, _)| p == path), "{path}");
+        }
     }
 }

@@ -124,7 +124,7 @@ pub(super) async fn start_unless_locked(
     purpose: FlowPurpose,
     select_account: bool,
 ) -> Result<Response, AppError> {
-    let keys = [ip_key(client_ip(peer, headers))];
+    let keys = [ip_key(client_ip(state.cfg.mode, peer, headers))];
     if state.limiter.check(&keys, Instant::now()).is_err() {
         return locked_page(state, headers).await;
     }

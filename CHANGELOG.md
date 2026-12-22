@@ -103,6 +103,12 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- HTML posts can read files of their own package: every response under `/p/` (or on `PAGES_HOST`) carries `Access-Control-Allow-Origin: *`. The sandbox gives a page the `null` origin, so its `fetch('data.json')`, web fonts and module scripts were cross-origin requests the browser refused ("Failed to fetch").
+- The built-in theme downloaded from Blog › Theme (`default-copy-<version>.zip`) now includes `assets/screenshot.png`, `README.md` and `LICENSE`, so uploading it warns about none of them; the built-in theme's card shows its picture.
+- Reset to defaults: counts read "1 theme", "1 member", "1 post" in the singular; the post count leaves the About page out (it has a line of its own); "with their invites, Google sign-in and sessions" follows the member count. The audit row says "Reset to defaults (1 theme, 3 notifications, 12 log rows)".
+- The audit log says "Published the About page" and "Took the About page off the blog" (actions `about.published`, `about.unpublished`) instead of "Published a post", and its About filter shows them.
+- The audit log's time column names the time zone it uses ("Time (UTC)"): its rows are in the blog's time zone, while the rest of the admin shows the browser's.
+- Import, step 1, for an author: the choices, the accepted list and the file check offer Markdown only (`.md`, `.markdown`, `.zip`) and say HTML posts are uploaded by editors and administrators, instead of refusing an HTML file after the upload.
 - Settings › Backup: the two lines under the schedule no longer overlap. The About page's button text, the image search in the editor and the revision picker on phones use the same input style as other fields. The site icon preview in Blog › Logo, icon and cover has a border on all four sides, and the Google Drive In production tip is shorter.
 - Blog › Logo, icon and cover: the notice after changing, removing or framing the cover shows inside the cover row. The page jumps to that row, so on a phone a notice at the top of the section was off screen.
 - `/healthz` no longer reports `disk` when two checks run at the same moment (Docker's and an outside monitor's): each check writes its own probe file.
@@ -157,6 +163,8 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - A second `fpost serve` on the same data folder refuses to start instead of running beside the first.
 
 ### Security
+- Password hashing no longer grows the memory by about 19 MiB per failed sign-in: argon2 runs on two threads of its own, each reusing one memory block, instead of allocating it per attempt (the C allocator kept each freed copy; a few dozen wrong passwords pushed a 256 MiB container out of memory, which also cleared the in-memory sign-in locks).
+- `DEPLOY_MODE=local` ignores `X-Forwarded-For` and counts the connection's address: there is no proxy of ours in front, and behind Docker's port mapping every client comes from a private address, so the header let anyone pick a new address per attempt and slip past the per-address lock (the per-account lock still held). `single` and `split` still read the header from a proxy on a private or loopback address.
 - A full sign-in rate limiter drops address keys and unlocked keys first, so failures from many addresses (an IPv6 range) can no longer push out the lock on the account they target.
 - The one-time code of the Google Drive callback is hidden in request logs, like the sign-in callback's.
 - Every GitHub Action in the workflows is pinned to a commit instead of a movable tag or `@master`.

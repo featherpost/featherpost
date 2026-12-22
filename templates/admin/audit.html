@@ -23,7 +23,7 @@
 
 {%- if days %}
 <div class="audit-list" role="table" aria-label="{{ t('audit.title') }}">
-<div class="audit-row audit-columns" role="row"><span role="columnheader">{{ t("audit.col_time") }}</span><span role="columnheader">{{ t("audit.col_who") }}</span><span role="columnheader">{{ t("audit.col_what") }}</span><span role="columnheader">{{ t("audit.col_target") }}</span></div>
+<div class="audit-row audit-columns" role="row"><span role="columnheader">{{ t("audit.col_time_zone", zone=timezone) }}</span><span role="columnheader">{{ t("audit.col_who") }}</span><span role="columnheader">{{ t("audit.col_what") }}</span><span role="columnheader">{{ t("audit.col_target") }}</span></div>
 {%- for day in days %}
 <div class="audit-day" role="rowgroup">
 <div role="row"><h2 class="audit-day-label" role="rowheader"><time datetime="{{ day.date }}">{{ day.label }}</time></h2></div>

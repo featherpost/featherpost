@@ -89,6 +89,8 @@ fn assert_isolated(reply: &Reply, csp: &str, what: &str) {
     assert_eq!(header(reply, "content-security-policy"), csp, "{what}");
     assert_eq!(header(reply, "referrer-policy"), "no-referrer", "{what}");
     assert_eq!(header(reply, "x-content-type-options"), "nosniff", "{what}");
+    // A sandboxed page (origin `null`) reads its own files with `fetch`.
+    assert_eq!(header(reply, "access-control-allow-origin"), "*", "{what}");
 }
 
 fn assert_not_found(reply: &Reply, csp: &str, what: &str) {

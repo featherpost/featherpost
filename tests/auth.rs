@@ -410,26 +410,25 @@ async fn login_locks_after_five_failures() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
 }
 
-#[tokio::test]
-async fn login_ip_lock_across_usernames() {
-    let app = app_with(&[]).await;
-    with_admin(&app).await;
+/// Five failures from one client, each with another username, through
+/// `app` on `host` with `X-Forwarded-For: 203.0.113.7` from a loopback peer;
+/// then the status of a sixth from `203.0.113.7` and of one from
+/// `198.51.100.4`.
+async fn ip_lock_behind_a_proxy(app: &TestApp, host: &str) -> (StatusCode, StatusCode) {
+    with_admin(app).await;
     let proxy: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
-    let attempt = |username: String, xff: &'static [u8]| {
-        let app = &app;
-        async move {
-            post_form_from(
-                app,
-                "localhost",
-                "/admin/login",
-                &csrf_cookie(app),
-                &login_body(&username, "wrong password here", ""),
-                &[("x-forwarded-for", xff)],
-                Some(proxy),
-            )
-            .await
-            .0
-        }
+    let attempt = |username: String, xff: &'static [u8]| async move {
+        post_form_from(
+            app,
+            host,
+            "/admin/login",
+            &csrf_cookie(app),
+            &login_body(&username, "wrong password here", ""),
+            &[("x-forwarded-for", xff)],
+            Some(proxy),
+        )
+        .await
+        .0
     };
     for i in 0..5 {
         assert_eq!(
@@ -437,15 +436,28 @@ async fn login_ip_lock_across_usernames() {
             StatusCode::OK
         );
     }
-    assert_eq!(
+    (
         attempt("other@example.com".into(), b"203.0.113.7").await,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-    // Another client behind the same proxy is not locked.
-    assert_eq!(
         attempt("other@example.com".into(), b"198.51.100.4").await,
-        StatusCode::OK
-    );
+    )
+}
+
+#[tokio::test]
+async fn login_ip_lock_across_usernames() {
+    let app = app_with(&[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", "myblog.test")]).await;
+    let (same, other) = ip_lock_behind_a_proxy(&app, "myblog.test").await;
+    assert_eq!(same, StatusCode::TOO_MANY_REQUESTS);
+    // Another client behind the same proxy is not locked.
+    assert_eq!(other, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn local_mode_does_not_trust_x_forwarded_for() {
+    let app = app_with(&[]).await;
+    let (same, other) = ip_lock_behind_a_proxy(&app, "localhost").await;
+    assert_eq!(same, StatusCode::TOO_MANY_REQUESTS);
+    // A made-up address in the header is the same client: still locked.
+    assert_eq!(other, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

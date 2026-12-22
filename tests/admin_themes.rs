@@ -567,19 +567,27 @@ async fn screenshots_are_served_for_installed_themes() {
         .find("/admin/themes/paper@1.0.0/screenshot.png?v=")
         .unwrap_or_else(|| panic!("{paper}"));
     let url = &paper[start..paper[start..].find('"').unwrap() + start];
-    // The built-in theme has none: a placeholder with its name.
-    assert!(!card(&body, "default").contains("screenshot.png"));
+    // The built-in theme ships one too.
+    assert!(card(&body, "default").contains("/admin/themes/default/screenshot.png?v="));
+    let (status, headers, _) = get_with(
+        &app,
+        HOST,
+        "/admin/themes/default/screenshot.png",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "image/png");
 
     let (status, headers, _) = get_with(&app, HOST, url, &[("cookie", cookie.as_bytes())]).await;
     assert_eq!(status, 200);
     assert_eq!(headers["content-type"], "image/png");
     assert_eq!(headers["x-content-type-options"], "nosniff");
     assert!(headers["cache-control"].contains("immutable"));
-    // Unknown or malformed keys, and themes without one.
+    // Unknown or malformed keys.
     for path in [
         "/admin/themes/paper@9.0.0/screenshot.png",
         "/admin/themes/..%2F..@1.0.0/screenshot.png",
-        "/admin/themes/default/screenshot.png",
     ] {
         let (status, _, _) = get_with(&app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
         assert_eq!(status, 404, "{path}");
