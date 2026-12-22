@@ -21,7 +21,7 @@ use crate::services::{ServiceError, staging};
 
 use super::bundle::{base_name, unpack, unpack_file};
 use super::edit::{editable, editable_html_post};
-use super::text::{excerpt, word_count};
+use super::text::{after_title, excerpt, word_count};
 use super::{EXCERPT_CHARS, HtmlParts, internal, post_dir, version_dir};
 
 /// A bundle written to a temporary folder in `pages/`, ready to be moved.
@@ -94,6 +94,10 @@ fn stage_blocking(
             }
         }
     };
+    let excerpt = excerpt(
+        after_title(&bundle.text, bundle.title.as_deref()),
+        EXCERPT_CHARS,
+    );
     Ok(Staged {
         tmp,
         entry: bundle.entry,
@@ -103,7 +107,7 @@ fn stage_blocking(
         skipped: bundle.skipped,
         title: bundle.title,
         word_count: word_count(&bundle.text),
-        excerpt: excerpt(&bundle.text, EXCERPT_CHARS),
+        excerpt,
         text: bundle.text,
     })
 }

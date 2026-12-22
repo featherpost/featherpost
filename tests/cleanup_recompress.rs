@@ -201,8 +201,12 @@ async fn a_wide_jpeg_is_scaled_to_2560_keeping_its_hash_path_and_variants() {
     let resize = item.resize.unwrap();
     assert_eq!((resize.w, resize.h, resize.to_w), (4000, 3000, Some(2560)));
     assert_eq!(resize.size, original.len() as u64);
-    // ≈ size × (2560/4000)² × 0.6.
-    let after = (original.len() as f64 * 0.4096 * 0.6).round() as u64;
+    let after = featherpost::services::cleanup::recompress::estimate_after(
+        "image/jpeg",
+        4000,
+        3000,
+        original.len() as u64,
+    );
     assert_eq!(resize.after, Some(after));
     assert_eq!(item.bytes, original.len() as u64 - after);
     let estimate = cleanup::estimate(&app.state, Tool::Recompress)

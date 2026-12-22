@@ -69,10 +69,11 @@ export function selectAllState(ticked, total) {
   return { checked: total > 0 && ticked === total, indeterminate: ticked > 0 && ticked < total };
 }
 
-/** The confirm button's text for `n` ticked items: `label` with `{n}`
- * replaced. */
-export function countLabel(label, n) {
-  return String(label).split("{n}").join(String(n));
+/** The confirm button's text for `n` ticked items: `one` when n is 1
+ * (and given), else `label`, with `{n}` replaced. */
+export function countLabel(label, n, one) {
+  var text = n === 1 && one ? one : label;
+  return String(text).split("{n}").join(String(n));
 }
 
 /** Wire every `[data-select-all]` box on `doc` to the item boxes of its
@@ -95,7 +96,11 @@ export function initSelectAll(doc) {
       all.checked = state.checked;
       all.indeterminate = state.indeterminate;
       if (submit) {
-        submit.textContent = countLabel(submit.getAttribute("data-count-label"), ticked);
+        submit.textContent = countLabel(
+          submit.getAttribute("data-count-label"),
+          ticked,
+          submit.getAttribute("data-count-label-one"),
+        );
         submit.disabled = ticked === 0;
       }
     }

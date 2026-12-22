@@ -43,15 +43,28 @@ pub fn link(kind: &str, params: &Value) -> Option<String> {
 /// placeholders are filled from `params`.
 pub fn text_key(kind: &str, params: &Value) -> &'static str {
     let param = |name: &str| params.get(name).and_then(Value::as_str);
+    // "1 item" against "2 items".
+    let one = params.get("done").and_then(Value::as_u64) == Some(1);
     match kind {
         "disk.level" if param("level") == Some("ok") => "notif.disk.ok",
         "disk.level" => "notif.disk.warning",
         "post.scheduled_published" => "notif.post_published",
         "theme.installed" => "notif.theme_installed",
         "cleanup.finished" if param("status") == Some("failed") && param("error").is_some() => {
-            "notif.cleanup_failed_reason"
+            if one {
+                "notif.cleanup_failed_reason_one"
+            } else {
+                "notif.cleanup_failed_reason"
+            }
         }
-        "cleanup.finished" if param("status") == Some("failed") => "notif.cleanup_failed",
+        "cleanup.finished" if param("status") == Some("failed") => {
+            if one {
+                "notif.cleanup_failed_one"
+            } else {
+                "notif.cleanup_failed"
+            }
+        }
+        "cleanup.finished" if one => "notif.cleanup_done_one",
         "cleanup.finished" => "notif.cleanup_done",
         "update.available" => "notif.update",
         TEST_KIND => "notif.test",
@@ -147,7 +160,7 @@ pub fn message(
 }
 
 /// Every key [`text_key`] can return.
-pub const TEXT_KEYS: [&str; 19] = [
+pub const TEXT_KEYS: [&str; 22] = [
     "notif.google_linked",
     "notif.integrity_failed",
     "notif.theme_render_failed",
@@ -159,6 +172,9 @@ pub const TEXT_KEYS: [&str; 19] = [
     "notif.cleanup_done",
     "notif.cleanup_failed",
     "notif.cleanup_failed_reason",
+    "notif.cleanup_done_one",
+    "notif.cleanup_failed_one",
+    "notif.cleanup_failed_reason_one",
     "notif.update",
     "notif.test",
     "notif.backup.failed",
@@ -198,6 +214,14 @@ mod tests {
         assert_eq!(
             text_key("cleanup.finished", &json!({"status": "done"})),
             "notif.cleanup_done"
+        );
+        assert_eq!(
+            text_key("cleanup.finished", &json!({"status": "done", "done": 1})),
+            "notif.cleanup_done_one"
+        );
+        assert_eq!(
+            text_key("cleanup.finished", &json!({"status": "failed", "done": 1})),
+            "notif.cleanup_failed_one"
         );
         assert_eq!(text_key("nope", &json!({})), "notif.unknown");
     }

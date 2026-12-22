@@ -92,8 +92,13 @@
 {%- if not view_only and items and not refused and not running %}
 <div class="confirm-bar">
 <a class="button" href="/admin/storage">{{ t("storage.cancel") }}</a>
-{#- data-count-label: the script keeps the number in step with the ticks. #}
-<button class="button button-primary" type="submit" data-count-label="{{ t("storage.confirm." ~ code, n="{n}") }}">{{ t("storage.confirm." ~ code, n=count) }}</button>
+{#- data-count-label(-one): the script keeps the number in step with the ticks. #}
+{%- set key = "storage.confirm." ~ code %}
+{%- if code == "vacuum" %}
+<button class="button button-primary" type="submit">{{ t(key) }}</button>
+{%- else %}
+<button class="button button-primary" type="submit" data-count-label="{{ t(key, n="{n}") }}" data-count-label-one="{{ t(key ~ "_one", n="{n}") }}">{{ t(key ~ "_one" if count == 1 else key, n=count) }}</button>
+{%- endif %}
 </div>
 {%- endif %}
 {%- if code == "recompress" %}

@@ -29,4 +29,6 @@ test("select all is checked, mixed or clear", () => {
 test("the confirm button counts the ticked items", () => {
   assert.equal(countLabel("Recompress {n} images", 2), "Recompress 2 images");
   assert.equal(countLabel("Nén lại {n} ảnh", 0), "Nén lại 0 ảnh");
+  assert.equal(countLabel("Recompress {n} images", 1, "Recompress {n} image"), "Recompress 1 image");
+  assert.equal(countLabel("Recompress {n} images", 1), "Recompress 1 images");
 });

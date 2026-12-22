@@ -113,6 +113,9 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- English counts of one in Storage and notifications: "Recompress 1 image", "Delete 1 file", "1 revision", "Cleanup finished: 1 item" (they said "1 images", "1 items").
+- Recompress large originals: the "after" estimate no longer assumes every JPEG or WebP is saved at a high quality. An already compressed file (under 0.3 bytes per pixel) is only counted as shrinking by its size, and sizes fall slower than the area; a 3600 px JPEG of 305 kB was shown freeing ≈ 213 kB and freed 96 kB, it now shows ≈ 122 kB.
+- An HTML post's excerpt no longer repeats its title when the page opens with a heading equal to its `<title>`. Excerpts are made at upload, so posts uploaded before keep theirs until a new version is uploaded.
 - Audit log: a row about a post now in the trash links to the trash list (`/admin/posts?status=trash`) instead of `/admin/trash`, which does not exist and gave a 404.
 - Docs: single mode now says to set `CADDYFILE=./Caddyfile.single` (README and `deploy/.env.example`); the update check is described as it works (highest non-pre-release `vX.Y.Z` among the releases, 2 MiB limit); supported versions in SECURITY.md are 0.4.x; README.vi.md catches up with the English README.
 - HTML posts can read files of their own package: every response under `/p/` (or on `PAGES_HOST`) carries `Access-Control-Allow-Origin: *`. The sandbox gives a page the `null` origin, so its `fetch('data.json')`, web fonts and module scripts were cross-origin requests the browser refused ("Failed to fetch").

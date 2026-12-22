@@ -30,22 +30,29 @@ pub async fn preview(state: &impl CleanupSource) -> Result<Preview, crate::servi
     let items = repo::revisions::prunable_posts(&db.read, KEEP)
         .await?
         .into_iter()
-        .map(|post| Item {
-            key: post.id.to_string(),
-            label: post.title,
-            bytes: u64::try_from(post.bytes).unwrap_or(0),
-            ticked: true,
-            tickable: true,
-            note: Some(if post.kind == "html" {
-                "storage.versions_note".into()
-            } else {
-                "storage.revisions_note".into()
-            }),
-            count: Some(u64::try_from(post.count).unwrap_or(0)),
-            used_by: Vec::new(),
-            thumb: None,
-            when: None,
-            resize: None,
+        .map(|post| {
+            let one = post.count == 1;
+            Item {
+                key: post.id.to_string(),
+                label: post.title,
+                bytes: u64::try_from(post.bytes).unwrap_or(0),
+                ticked: true,
+                tickable: true,
+                note: Some(
+                    match (post.kind == "html", one) {
+                        (true, true) => "storage.versions_note_one",
+                        (true, false) => "storage.versions_note",
+                        (false, true) => "storage.revisions_note_one",
+                        (false, false) => "storage.revisions_note",
+                    }
+                    .into(),
+                ),
+                count: Some(u64::try_from(post.count).unwrap_or(0)),
+                used_by: Vec::new(),
+                thumb: None,
+                when: None,
+                resize: None,
+            }
         })
         .collect();
     Ok(Preview::new(Tool::Revisions, items))
