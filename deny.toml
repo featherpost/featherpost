@@ -9,6 +9,10 @@ ignore = []
 
 [licenses]
 confidence-threshold = 0.9
+# The allow list is for dependencies. Featherpost's own crates are
+# `publish = false` and are licensed as their Cargo.toml says (the server
+# AGPL-3.0-only, fp-theme and fp-theme-kit MIT OR Apache-2.0); every
+# dependency stays permissive, so it fits both.
 allow = [
     "MIT",
     "MIT-0",
@@ -33,6 +37,9 @@ exceptions = [
     # root certificates that lettre and ureq use for TLS; see decision 78.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
 ]
+
+[licenses.private]
+ignore = true
 
 [bans]
 multiple-versions = "allow"

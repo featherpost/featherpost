@@ -79,6 +79,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - Release images come with an SBOM and build provenance, and are signed with cosign (keyless); `docs/security.md` shows how to check a signature.
 
 ### Changed
+- **Licence: the server is now `AGPL-3.0-only`** (was MIT OR Apache-2.0). The theme core (`fp-theme`), the theme kit (`fp-theme-kit`) and the default theme stay MIT OR Apache-2.0, and the starter theme MIT-0, so themes are not bound by the AGPL. Releases up to v0.4.0-rc.5 keep their licence. See README "License" and [decision 112](docs/decisions.md).
 - `fpostctl` moved to its own repository, [featherpost/fpostctl](https://github.com/featherpost/fpostctl); its releases are published there. `crates/fp-ctl` and the `fpostctl-v*` release workflow are gone from this repository.
 - The update check reads GitHub's list of releases and takes the newest server release (`vX.Y.Z`, not a pre-release) instead of GitHub's "latest" release, which may be a release of another tool of this repository. With only pre-releases published it reports no newer version instead of failing.
 - Admin screens no longer show environment variable names: Settings › System lists each fact by its label and value, and the hints about Google, S3, the backup passphrase, email and Telegram say what is missing in plain words; the install guide keeps the variable names.
