@@ -29,6 +29,20 @@ pub fn excerpt(text: &str, max: usize) -> String {
     out
 }
 
+/// `text` without a leading `title`: a page's text usually opens with an
+/// `<h1>` repeating its `<title>`, which lists already show above the
+/// excerpt. Unchanged when it does not start with the whole title.
+pub fn after_title<'a>(text: &'a str, title: Option<&str>) -> &'a str {
+    let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) else {
+        return text;
+    };
+    let text = text.trim_start();
+    match text.strip_prefix(title) {
+        Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => rest.trim_start(),
+        _ => text,
+    }
+}
+
 /// The number of words in `text` (runs of non-space characters).
 pub(super) fn word_count(text: &str) -> i64 {
     i64::try_from(text.split_whitespace().count()).unwrap_or(i64::MAX)
@@ -290,6 +304,24 @@ mod tests {
             let _ = page_text(page);
         }
         assert_eq!(page_text(b"\xff<p>ok</p>").text, "\u{fffd} ok");
+    }
+
+    #[test]
+    fn the_excerpt_skips_a_heading_that_repeats_the_title() {
+        let text = "Trang demo tương tác Một trang HTML nhỏ.";
+        assert_eq!(
+            after_title(text, Some("Trang demo tương tác")),
+            "Một trang HTML nhỏ."
+        );
+        // Only the whole title at the very start, on a word boundary.
+        assert_eq!(
+            after_title(text, Some("Trang demo")),
+            "tương tác Một trang HTML nhỏ."
+        );
+        assert_eq!(after_title(text, Some("Trang dem")), text);
+        assert_eq!(after_title(text, Some("Khác")), text);
+        assert_eq!(after_title(text, None), text);
+        assert_eq!(after_title("Tiêu đề", Some("Tiêu đề")), "");
     }
 
     #[test]

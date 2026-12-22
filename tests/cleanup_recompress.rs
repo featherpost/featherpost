@@ -201,8 +201,12 @@ async fn a_wide_jpeg_is_scaled_to_2560_keeping_its_hash_path_and_variants() {
     let resize = item.resize.unwrap();
     assert_eq!((resize.w, resize.h, resize.to_w), (4000, 3000, Some(2560)));
     assert_eq!(resize.size, original.len() as u64);
-    // ≈ size × (2560/4000)² × 0.6.
-    let after = (original.len() as f64 * 0.4096 * 0.6).round() as u64;
+    let after = featherpost::services::cleanup::recompress::estimate_after(
+        "image/jpeg",
+        4000,
+        3000,
+        original.len() as u64,
+    );
     assert_eq!(resize.after, Some(after));
     assert_eq!(item.bytes, original.len() as u64 - after);
     let estimate = cleanup::estimate(&app.state, Tool::Recompress)
@@ -323,10 +327,13 @@ async fn a_narrow_heavy_png_keeps_its_size_and_is_kept_when_not_smaller() {
     }
     assert!(body.contains("Chọn tất cả (2)"), "{body}");
     assert!(body.contains("data-select-all"), "{body}");
+    // The script keeps the confirm button's number in step with the ticks.
+    assert!(body.contains(r#"data-count-label="Nén {n} ảnh""#), "{body}");
     assert!(
-        body.contains("Lớn nhất trước · danh sách tính lúc "),
+        body.contains("Lớn nhất trước · danh sách tính lúc <time datetime=\""),
         "{body}"
     );
+    assert!(body.contains(r#"data-format="time""#), "{body}");
 
     let (status, done, skipped, _, error) = run(&app, &[soft_id, rough_id]).await;
     assert_eq!(

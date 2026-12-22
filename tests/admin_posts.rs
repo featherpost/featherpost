@@ -1110,6 +1110,14 @@ async fn list_filters_by_tag() {
     // An unknown tag lists everything.
     let body = list(&app, &cookie, "?tag=nope", &[]).await.2;
     assert!(body.contains("Bài về SQLite") && body.contains("Bài về Rust"));
+
+    // Nothing matches: say so, with a way back to the whole tab.
+    let body = list(&app, &cookie, "?status=published&tag=sqlite", &[])
+        .await
+        .2;
+    assert!(body.contains("No post matches these filters."), "{body}");
+    assert!(body.contains("Clear filters"), "{body}");
+    assert!(!body.contains("No posts yet"), "{body}");
 }
 
 #[tokio::test]

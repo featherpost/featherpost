@@ -1,13 +1,15 @@
-// How admin.js formats <time datetime data-format="date|datetime">, kept
+// How admin.js formats <time datetime data-format="date|datetime|time">, kept
 // free of the DOM so it can be tested.
 
 const OPTIONS = {
   date: { year: "numeric", month: "short", day: "numeric" },
   datetime: { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" },
+  time: { hour: "2-digit", minute: "2-digit" },
 };
 
 /**
- * The text for a `datetime` value in `format` ("date" or "datetime"), in
+ * The text for a `datetime` value in `format` ("date", "datetime" or
+ * "time"), in
  * the locale `lang` and the time zone `timeZone` (both default to the
  * browser's). Null when the format is unknown, the date is invalid or the
  * locale is rejected: the server-rendered text then stays.
