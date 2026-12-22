@@ -98,6 +98,34 @@ fn source_and_action(kind: &str) -> (&'static str, &'static str) {
     }
 }
 
+/// "Đã gửi email, Telegram", "Gửi Telegram lỗi", or "Chỉ trong admin" when
+/// it went nowhere else.
+fn delivery_text(locale: Locale, deliveries: &[(String, String)]) -> String {
+    if deliveries.is_empty() {
+        return text(locale, "notif.delivery_admin_only");
+    }
+    let channel = |c: &str| match c {
+        "telegram" => text(locale, "notif.channel_telegram"),
+        _ => text(locale, "notif.channel_email"),
+    };
+    let mut parts = Vec::new();
+    for (status, key) in [
+        ("sent", "notif.delivery_sent"),
+        ("pending", "notif.delivery_pending"),
+        ("failed", "notif.delivery_channel_failed"),
+    ] {
+        let channels: Vec<String> = deliveries
+            .iter()
+            .filter(|(_, s)| s == status)
+            .map(|(c, _)| channel(c))
+            .collect();
+        if !channels.is_empty() {
+            parts.push(text(locale, key).replace("{channels}", &channels.join(", ")));
+        }
+    }
+    parts.join(" · ")
+}
+
 pub(super) fn item(locale: Locale, n: &NotificationView, now: jiff::Timestamp) -> Value {
     let (source, action) = source_and_action(&n.kind);
     context! {
@@ -113,6 +141,7 @@ pub(super) fn item(locale: Locale, n: &NotificationView, now: jiff::Timestamp) -
         created_at => &n.created_at,
         when => relative_time(locale, &n.created_at, now),
         source_key => source,
+        delivery => delivery_text(locale, &n.deliveries),
         action_key => n.link.is_some().then_some(action),
     }
 }
@@ -238,6 +267,25 @@ mod tests {
             "3 ngày trước"
         );
         assert_eq!(relative_time(vi, "garbage", now), "garbage");
+    }
+
+    #[test]
+    fn delivery_texts() {
+        let vi = Locale::Vi;
+        let d = |c: &str, s: &str| (c.to_string(), s.to_string());
+        assert_eq!(delivery_text(vi, &[]), "Chỉ trong admin");
+        assert_eq!(
+            delivery_text(vi, &[d("email", "sent"), d("telegram", "sent")]),
+            "Đã gửi email, Telegram"
+        );
+        assert_eq!(
+            delivery_text(vi, &[d("email", "sent"), d("telegram", "failed")]),
+            "Đã gửi email · Gửi Telegram lỗi"
+        );
+        assert_eq!(
+            delivery_text(Locale::En, &[d("email", "pending")]),
+            "Sending by email"
+        );
     }
 
     #[test]

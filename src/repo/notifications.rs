@@ -13,6 +13,10 @@ pub struct Row {
     pub params: String,
     pub read_at: Option<String>,
     pub created_at: String,
+    /// `channel:status` of each delivery, comma separated, in queue order;
+    /// only [`list`] reads it.
+    #[sqlx(default)]
+    pub deliveries: Option<String>,
 }
 
 /// Which rows a list shows.
@@ -115,7 +119,11 @@ pub async fn list(
     offset: i64,
 ) -> anyhow::Result<Vec<Row>> {
     let sql = format!(
-        "SELECT id, kind, severity, params, read_at, created_at FROM notifications \
+        "SELECT id, kind, severity, params, read_at, created_at, \
+         (SELECT group_concat(d.channel || ':' || d.status, ',') FROM \
+          (SELECT channel, status FROM notification_deliveries \
+           WHERE notification_id = notifications.id ORDER BY id) d) AS deliveries \
+         FROM notifications \
          WHERE {READER} AND {} ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4",
         filter.clause()
     );

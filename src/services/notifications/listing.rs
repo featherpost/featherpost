@@ -47,6 +47,10 @@ pub struct NotificationView {
     pub created_at: String,
     /// The admin page the notification is about.
     pub link: Option<String>,
+    /// Where it went besides the admin: `(channel, status)` with channel
+    /// `email` or `telegram` and status `pending`, `sent` or `failed`.
+    /// Empty: shown in the admin only.
+    pub deliveries: Vec<(String, String)>,
 }
 
 impl From<repo::notifications::Row> for NotificationView {
@@ -61,6 +65,14 @@ impl From<repo::notifications::Row> for NotificationView {
             kind: row.kind,
             params,
             link,
+            deliveries: row
+                .deliveries
+                .as_deref()
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|d| d.split_once(':'))
+                .map(|(channel, status)| (channel.to_string(), status.to_string()))
+                .collect(),
         }
     }
 }
