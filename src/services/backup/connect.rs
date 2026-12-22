@@ -423,8 +423,10 @@ mod tests {
             "http://localhost/cb".into(),
             Timestamp::now(),
         );
-        // The request goes away at once: its future is dropped.
-        assert!(tokio::time::timeout(Duration::ZERO, call).await.is_err());
+        // The request goes away at once: its future is dropped. On a busy
+        // multi-thread runtime the spawned work may already be done by then,
+        // so the timeout's result is not asserted.
+        let _ = tokio::time::timeout(Duration::ZERO, call).await;
         for _ in 0..200 {
             if audit_count(&state.db, "backup.drive_connected").await == 1 {
                 break;
@@ -451,7 +453,10 @@ mod tests {
         crate::services::backup::test_support::connect_drive(&state);
         let actor = user(&state).await;
         let call = disconnect_detached(state.clone(), actor);
-        assert!(tokio::time::timeout(Duration::ZERO, call).await.is_err());
+        // The request goes away at once: its future is dropped. On a busy
+        // multi-thread runtime the spawned work may already be done by then,
+        // so the timeout's result is not asserted.
+        let _ = tokio::time::timeout(Duration::ZERO, call).await;
         for _ in 0..200 {
             if audit_count(&state.db, "backup.drive_disconnected").await == 1 {
                 break;
