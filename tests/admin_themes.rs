@@ -105,6 +105,10 @@ async fn page_lists_the_builtin_theme_as_active() {
     assert!(body.contains(r#"type="color""#));
     assert!(body.contains(r##"value="#15171c""##));
     assert!(body.contains("Accent colour"));
+    // Quick picks beside the colour field, shown by the script.
+    assert!(body.contains(r#"data-swatches="option-accent" hidden"#));
+    assert!(body.contains(r##"data-color="#2448a8""##));
+    assert!(body.contains(r#"aria-label="Blue""#));
     assert!(body.contains(r#"name="show_toc""#));
     assert!(body.contains("Show the table of contents"));
     // The sidebar item is highlighted; on phones the "More" tab.

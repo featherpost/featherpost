@@ -74,6 +74,12 @@
 <div class="field">
 <label for="option-{{ option.key }}">{{ option.label }}</label>
 {%- if option.kind == "color" %}
+{#- Quick picks beside the colour field (JavaScript only): they set its value. #}
+<div class="theme-swatches" data-swatches="option-{{ option.key }}" hidden>
+{%- for hex, name in [["#15171c", "black"], ["#2448a8", "blue"], ["#c2410c", "orange"], ["#1d6b4a", "green"]] %}
+<button class="theme-swatch swatch-{{ name }}" type="button" data-color="{{ hex }}" aria-pressed="false" aria-label="{{ t('themes.swatch_' ~ name) }}" title="{{ t('themes.swatch_' ~ name) }}"></button>
+{%- endfor %}
+</div>
 <input id="option-{{ option.key }}" class="theme-color" type="color" name="{{ option.key }}" value="{{ option.value }}"{% if option.error %} aria-invalid="true"{% endif %}>
 {%- elif option.kind == "select" %}
 <select id="option-{{ option.key }}" name="{{ option.key }}"{% if option.error %} aria-invalid="true"{% endif %}>

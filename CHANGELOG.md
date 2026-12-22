@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows [Kee
 There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 ships together as 0.4.0.
 
 ### Added
+- Dashboard: a "Notifications" card beside "Recent posts" with the three newest notices and a link to all of them.
+- Post list: a tag filter ("Any tag") and an "HTML posts" tab for those who may upload HTML posts. The tabs and pages keep the tag; search does not filter by tag.
+- Notifications say where each one went: "Sent by email, Telegram", "Telegram failed", "Sending by email" or "In the admin only".
+- Storage › Recompress large originals: the summary shows how many images, what they take now, about how much after, and what is freed; every storage tool with ticks has "Select all (n)" and "Largest first · listed at 15:42".
+- Theme options: a colour option has quick picks (black, blue, orange, green) beside the colour field.
 - Dashboard: an "Import file" button beside "New post", and a "Clean up" link to Storage in the disk banner (for those who manage storage).
 - Statistics: each of the most read posts shows its publish date; a post's statistics page has "View post" and "Edit post" buttons.
 - Notifications: an "Alert channels" button to Settings › Alerts, for administrators.

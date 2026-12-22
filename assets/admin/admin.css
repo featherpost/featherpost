@@ -2186,6 +2186,23 @@ button.button { cursor: pointer; font-family: inherit; }
   font-size: 14px;
 }
 .theme-check input { width: 18px; height: 18px; margin: 0; }
+.theme-swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.theme-swatches[hidden] { display: none; }
+.theme-swatch {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid var(--surface, #ffffff);
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--border);
+  cursor: pointer;
+}
+.theme-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--text); }
+.theme-swatch:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.swatch-black { background: #15171c; }
+.swatch-blue { background: #2448a8; }
+.swatch-orange { background: #c2410c; }
+.swatch-green { background: #1d6b4a; }
 .field input.theme-color {
   width: 72px;
   padding: 4px;

@@ -8,6 +8,7 @@ import { initSelectAll, initStorage } from "./storage.js";
 import { initBackup, initBackupProgress } from "./backup.js";
 import { initShare } from "./share.js";
 import { initSiteReset } from "./site_reset.js";
+import { initThemeSwatches } from "./theme_swatches.js";
 
 (function () {
   var lang = document.documentElement.lang || undefined;
@@ -185,6 +186,7 @@ import { initSiteReset } from "./site_reset.js";
 initBlogFonts(document);
 initStorage(document);
 initSelectAll(document);
+initThemeSwatches(document);
 initBackup(document);
 initBackupProgress(document);
 initShare(document, navigator);

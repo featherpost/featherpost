@@ -896,6 +896,10 @@
 
 # Themes
 "themes.upload" = "Tải theme .zip lên"
+"themes.swatch_black" = "Đen"
+"themes.swatch_blue" = "Xanh"
+"themes.swatch_orange" = "Cam"
+"themes.swatch_green" = "Lục"
 "themes.upload_hint" = "Tệp theme .zip tối đa 20 MB. Theme được kiểm tra trước khi cài; blog không đổi gì cho tới khi bạn kích hoạt."
 "themes.builtin_name" = "Mặc định"
 "themes.builtin" = "Có sẵn"

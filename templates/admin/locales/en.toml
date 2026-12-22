@@ -896,6 +896,10 @@
 
 # Themes
 "themes.upload" = "Upload theme .zip"
+"themes.swatch_black" = "Black"
+"themes.swatch_blue" = "Blue"
+"themes.swatch_orange" = "Orange"
+"themes.swatch_green" = "Green"
 "themes.upload_hint" = "A theme .zip of at most 20 MB. It is checked before it is installed; nothing changes on the blog until you activate it."
 "themes.builtin_name" = "Default"
 "themes.builtin" = "Built-in"
