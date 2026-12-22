@@ -64,6 +64,8 @@ async fn the_log_says_what_happened_and_links_to_it() {
     let (status, body) = page(&app, &cookie, "/admin/audit").await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Audit log"), "{body}");
+    // Rows are in the blog's time zone, which the header names.
+    assert!(body.contains(r#"<span role="columnheader">Time (UTC)</span>"#));
     // The day heading ("Today · …") is covered by the unit test with a
     // fixed clock: here the rows could straddle midnight.
     assert!(body.contains(r#"<h2 class="audit-day-label""#), "{body}");

@@ -204,6 +204,20 @@ async fn draft_then_published() {
         assert!(!page(&app, "", "/").await.contains(MENU_ITEM));
         let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
         assert_eq!(post.status, "draft");
+
+        // The log says it was the About page, not "a post".
+        let actions: Vec<String> = sqlx::query_scalar(
+            "SELECT action FROM audit_log WHERE target = ? \
+             AND action LIKE '%publish%' ORDER BY id",
+        )
+        .bind(format!("post:{id}"))
+        .fetch_all(&app.db.read)
+        .await
+        .unwrap();
+        assert_eq!(actions, ["about.published", "about.unpublished"]);
+        let log = page(&app, &cookie, "/admin/audit?kind=about").await;
+        assert!(log.contains("Published the About page"), "{log}");
+        assert!(log.contains("Took the About page off the blog"), "{log}");
     }
 }
 

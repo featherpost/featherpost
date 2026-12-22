@@ -22,22 +22,22 @@
 <h2>{{ t("site_reset.cleared") }}</h2>
 <ul>
 <li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_info") }}</strong> <span class="muted">{{ t("site_reset.c_info_detail") }}</span></span></li>
-<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_theme") }}</strong> <span class="muted">{% if themes %}{{ t("site_reset.c_theme_detail", n=themes) }}{% else %}{{ t("site_reset.c_theme_detail_none") }}{% endif %}</span></span></li>
+<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_theme") }}</strong> <span class="muted">{% if themes %}{{ t("site_reset.c_theme_detail_one" if themes == 1 else "site_reset.c_theme_detail", n=themes) }}{% else %}{{ t("site_reset.c_theme_detail_none") }}{% endif %}</span></span></li>
 <li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_images") }}</strong> <span class="muted">{{ t("site_reset.c_images_detail") }}</span></span></li>
 <li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_alerts") }}</strong> <span class="muted">{{ t("site_reset.c_alerts_detail") }}</span></span></li>
 <li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_views") }}</strong> <span class="muted">{% if views_since %}{{ t("site_reset.c_views_detail", date=views_since) }}{% else %}{{ t("site_reset.c_views_none") }}{% endif %}</span></span></li>
-<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_notifications", n=notifications) }}</strong></span></li>
-<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_audit", n=audit_rows) }}</strong> <span class="muted">{{ t("site_reset.c_audit_detail") }}</span></span></li>
+<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_notifications_one" if notifications == 1 else "site_reset.c_notifications", n=notifications) }}</strong></span></li>
+<li>{{ icon("trash", 16) }}<span><strong>{{ t("site_reset.c_audit_one" if audit_rows == 1 else "site_reset.c_audit", n=audit_rows) }}</strong> <span class="muted">{{ t("site_reset.c_audit_detail") }}</span></span></li>
 </ul>
 </div>
 <div class="reset-list">
 <h2>{{ t("site_reset.kept") }}</h2>
 <ul>
-<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_posts", n=posts) }}</strong> <span class="muted">{{ t("site_reset.k_posts_detail") }}</span></span></li>
-<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_media", n=media) }}</strong> <span class="muted">{{ t("site_reset.k_media_detail") }}</span></span></li>
+<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_posts_one" if posts == 1 else "site_reset.k_posts", n=posts) }}</strong> <span class="muted">{{ t("site_reset.k_posts_detail") }}</span></span></li>
+<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_media_one" if media == 1 else "site_reset.k_media", n=media) }}</strong> <span class="muted">{{ t("site_reset.k_media_detail") }}</span></span></li>
 <li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_about") }}</strong> <span class="muted">{{ t("site_reset.k_about_detail") }}</span></span></li>
 <li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_site") }}</strong></span></li>
-<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_members", n=members) }}</strong> <span class="muted">{{ t("site_reset.k_members_detail") }}</span></span></li>
+<li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_members_one" if members == 1 else "site_reset.k_members", n=members) }}</strong> <span class="muted">{{ t("site_reset.k_members_detail") }}</span></span></li>
 <li>{{ icon("check", 16) }}<span><strong>{{ t("site_reset.k_backup") }}</strong> <span class="muted">{{ t("site_reset.k_backup_detail") }}</span></span></li>
 </ul>
 </div>

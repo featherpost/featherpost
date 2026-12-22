@@ -10,12 +10,12 @@
   data-alerts="import-alerts"
   data-queue="import-queue"
   data-keep="{{ keep }}"
-  data-accepted="{{ accepted }}"
+  data-accepted="{{ accepted if can.html else accepted_md }}"
   data-images="{{ images }}"
   data-max-bytes="{{ max_bytes }}"
   data-max-image="{{ max_image }}"
   data-max-files="{{ max_files }}"
-  data-msg-type="{{ t('error.import_type') }}"
+  data-msg-type="{{ t('error.import_type' if can.html else 'error.import_type_md') }}"
 {%- if about %}
   data-msg-pdf="{{ t('error.import_about_pdf') }}"
 {%- endif %}
@@ -47,14 +47,14 @@
 <p class="muted">{{ t("import.drop_note") }}</p>
 <div class="import-picks">
 <label class="button button-primary">{{ icon("folder") }}{{ t("import.choose_folder") }}<input class="visually-hidden" type="file" data-pick="folder" webkitdirectory multiple></label>
-<label class="button">{{ icon("file") }}{{ t("import.choose_files") }}<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files }}"></label>
+<label class="button">{{ icon("file") }}{{ t("import.choose_files" if can.html else "import.choose_files_md") }}<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files if can.html else accept_files_md }}"></label>
 </div>
 </div>
 <div class="import-mobile">
 <label class="import-choice">
 <span class="import-choice-icon">{{ icon("file", 22) }}</span>
-<span class="import-choice-text">{{ t("import.mobile_files") }}</span>
-<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files }}">
+<span class="import-choice-text">{{ t("import.mobile_files" if can.html else "import.mobile_files_md") }}</span>
+<input class="visually-hidden" type="file" data-pick="files" multiple accept="{{ accept_files if can.html else accept_files_md }}">
 </label>
 <label class="import-choice">
 <span class="import-choice-icon">{{ icon("folder", 22) }}</span>
@@ -68,8 +68,8 @@
 {%- if error %}<p class="alert" role="alert">{{ error }}{% if disk_full and can.storage %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
 </div>
 <div class="import-plain">
-<label class="field-label" for="import-file">{{ t("import.file_label") }}</label>
-<input id="import-file" type="file" name="file" accept="{{ accept }}" required>
+<label class="field-label" for="import-file">{{ t("import.file_label" if can.html else "import.file_label_md") }}</label>
+<input id="import-file" type="file" name="file" accept="{{ accept if can.html else accept_md }}" required>
 <button class="button button-primary" type="submit">{{ icon("upload") }}{{ t("settings.upload") }}</button>
 </div>
 </form>

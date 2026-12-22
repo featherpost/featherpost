@@ -133,10 +133,18 @@ pub(super) fn sentence(locale: Locale, action: &str, detail: &Json, row: &AuditR
                 .get("themes")
                 .and_then(Json::as_array)
                 .map_or(0, Vec::len);
+            // "1 theme", "2 themes": the count with its own word.
+            let counted = |what: &str, count: u64| {
+                let one = if count == 1 { "_one" } else { "" };
+                text(locale, &format!("audit.count.{what}{one}")).replace("{n}", &count.to_string())
+            };
             t("site_reset")
-                .replace("{themes}", &themes.to_string())
-                .replace("{notifications}", &n("notifications").to_string())
-                .replace("{audit}", &n("audit_rows").to_string())
+                .replace("{themes}", &counted("themes", themes as u64))
+                .replace(
+                    "{notifications}",
+                    &counted("notifications", n("notifications")),
+                )
+                .replace("{audit}", &counted("audit", n("audit_rows")))
         }
         "user.google_unlinked" if detail.get("by_admin") == Some(&Json::Bool(true)) => {
             t("user_google_unlinked_admin")

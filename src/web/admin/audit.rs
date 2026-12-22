@@ -139,6 +139,9 @@ async fn show(
         extra: context! {
             tab_active => "more",
             days => days,
+            // Times here are in the blog's time zone (rows are grouped by
+            // its days), unlike the rest of the admin: say which.
+            timezone => site.timezone_name,
             kinds => kinds,
             people => people,
             filtered => !kind.is_empty() || who != Who::Anyone,

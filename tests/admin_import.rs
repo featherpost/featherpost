@@ -812,6 +812,16 @@ async fn author_import_skips_html_entries() {
     let cookie = signed_in_as(&app, "author").await;
     let refused = "Authors cannot import HTML posts yet";
 
+    // Step 1 offers an author Markdown only, before anything is sent.
+    let body = page(&app, &cookie, "/admin/import").await.2;
+    assert!(body.contains("Choose .md &#x2f; .zip files"), "{body}");
+    assert!(body.contains("Choose .md files (several, with images)"));
+    assert!(body.contains("HTML posts are uploaded by editors and administrators."));
+    assert!(body.contains(r#"data-accepted="md markdown zip""#));
+    assert!(body.contains(r#"accept=".md,.markdown,.zip""#));
+    assert!(body.contains("A .md or .zip file"), "{body}");
+    assert!(!body.contains(".html"), "{body}");
+
     // A single HTML file: refused on step 1.
     let page_html = b"<html><head><title>Map</title></head><body><p>Hi</p></body></html>";
     let reply = upload_to(&app, &cookie, "/admin/import", "map.html", page_html).await;

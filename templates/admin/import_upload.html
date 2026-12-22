@@ -48,7 +48,7 @@
 <section class="card import-accepts" aria-labelledby="import-accepts-heading">
 <h2 id="import-accepts-heading">{{ t("html.accepts_title") }}</h2>
 <p>{{ t("import.accepts_markdown") }}</p>
-<p>{{ t("import.accepts_html") }}</p>
+<p>{{ t("import.accepts_html") if can.html else t("import.accepts_html_role") }}</p>
 <p class="muted">{{ t("import.about_accepts_not" if about else "import.accepts_not") }}</p>
 </section>
 <section class="card import-limits" aria-labelledby="import-limits-heading">

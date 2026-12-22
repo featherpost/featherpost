@@ -29,14 +29,26 @@ pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
     ensure_slug(&mut tx, &post).await?;
     // A draft with a date was published before (then unpublished): it keeps
     // its original date. Others are published now.
+    let action = about_action(&post, "post.published");
     let published_at = match (&post.status[..], post.published_at) {
         ("draft", Some(earlier)) => earlier,
         _ => db::timestamp(jiff::Timestamp::now()),
     };
     repo::posts::set_status(&mut *tx, id, "published", Some(&published_at)).await?;
-    audit(&mut tx, Some(actor.id), "post.published", id, json!({})).await?;
+    audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
+}
+
+/// The audit action for `post`: `action` (`post.published`,
+/// `post.unpublished`), or its `about.` twin when `post` is the About page,
+/// so the log says which it was and its About filter finds it.
+fn about_action(post: &Post, action: &'static str) -> &'static str {
+    match (post.placement.as_str(), action) {
+        ("about", "post.published") => "about.published",
+        ("about", "post.unpublished") => "about.unpublished",
+        _ => action,
+    }
 }
 
 /// Publish at `at`, which must be after `now`. Also moves a scheduled post.
@@ -86,7 +98,7 @@ async fn back_to_draft(
     actor: &User,
     id: i64,
     from: &str,
-    action: &str,
+    action: &'static str,
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
@@ -101,6 +113,7 @@ async fn back_to_draft(
         None
     };
     repo::posts::set_status(&mut *tx, id, "draft", keep).await?;
+    let action = about_action(&post, action);
     audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
