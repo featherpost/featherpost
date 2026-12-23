@@ -491,3 +491,15 @@ fn normalizes_hosts() {
     assert_eq!(normalize_host("[::1]:3000"), "::1");
     assert_eq!(normalize_host("localhost"), "localhost");
 }
+
+#[test]
+fn trusted_proxies_are_read_and_checked() {
+    assert_eq!(cfg(&[]).unwrap().trusted_proxies, TrustedProxies::Private);
+    let t = cfg(&[("TRUSTED_PROXIES", "10.0.0.2, 100.64.0.0/10")])
+        .unwrap()
+        .trusted_proxies;
+    assert!(t.trusts("10.0.0.2".parse().unwrap()));
+    assert!(!t.trusts("10.0.0.3".parse().unwrap()));
+    let err = cfg(&[("TRUSTED_PROXIES", "proxy.lan")]).unwrap_err();
+    assert!(format!("{err:#}").contains("invalid TRUSTED_PROXIES"), "{err:#}");
+}

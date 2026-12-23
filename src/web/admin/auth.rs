@@ -153,7 +153,10 @@ async fn sign_in(
     CsrfForm(form): CsrfForm<LoginForm>,
 ) -> Result<Response, AppError> {
     let next = safe_next(Some(&form.next));
-    let keys = login_keys(client_ip(state.cfg.mode, peer, &headers), &form.username);
+    let keys = login_keys(
+        client_ip(state.cfg.mode, &state.cfg.trusted_proxies, peer, &headers),
+        &form.username,
+    );
 
     // Counted as a failure up front: parallel requests cannot all get through.
     if let Err(remaining) = state.limiter.attempt(&keys, Instant::now()) {

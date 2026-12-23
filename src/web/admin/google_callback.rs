@@ -84,7 +84,12 @@ pub(super) async fn callback(
     let cb = Callback {
         state: &state,
         headers: &headers,
-        keys: [ip_key(client_ip(state.cfg.mode, peer, &headers))],
+        keys: [ip_key(client_ip(
+            state.cfg.mode,
+            &state.cfg.trusted_proxies,
+            peer,
+            &headers,
+        ))],
     };
     if state.limiter.check(&cb.keys, Instant::now()).is_err() {
         return locked_page(&state, &headers).await;

@@ -217,7 +217,12 @@ pub(super) fn limiter_key(
     peer: Option<std::net::SocketAddr>,
     headers: &HeaderMap,
 ) -> [String; 1] {
-    [ip_key(client_ip(state.cfg.mode, peer, headers))]
+    [ip_key(client_ip(
+        state.cfg.mode,
+        &state.cfg.trusted_proxies,
+        peer,
+        headers,
+    ))]
 }
 
 /// The page of a link for a GET: the form, the dead page or the lock.

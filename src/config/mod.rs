@@ -4,6 +4,7 @@ mod backup;
 mod dirs;
 mod env;
 mod heartbeat;
+mod proxies;
 mod sites;
 mod smtp;
 #[cfg(test)]
@@ -14,6 +15,7 @@ pub use env::{
     Config, DEFAULT_MEDIA_DECODE_BUDGET_MIB, FILE_SECRETS, MEDIA_DECODE_BUDGET_MIB_RANGE,
 };
 pub use heartbeat::HeartbeatConfig;
+pub use proxies::TrustedProxies;
 pub use sites::{DeployMode, Site, normalize_host};
 pub use smtp::{SmtpSecurity, SmtpUrl};
 
