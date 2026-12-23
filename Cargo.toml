@@ -54,7 +54,7 @@ path = "src/main.rs"
 
 [dependencies]
 fp-theme = { workspace = true, features = ["builtin"] }
-ammonia = "4.2.6"
+ammonia = "4.2.7"
 anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = { workspace = true, features = ["multipart"] }
