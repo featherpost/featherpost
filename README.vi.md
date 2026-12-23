@@ -87,7 +87,7 @@ docker compose logs featherpost | grep setup   # link /admin/setup?token=… dù
 
 Caddy tự lấy chứng chỉ HTTPS. Nếu đã có Nginx, Traefik hoặc Cloudflare Tunnel, dùng `deploy/docker-compose.no-proxy.yml` và đọc phần cấu hình proxy ở đầu file (header chuyển tiếp, và body tới 110 MB: Nginx mặc định chỉ nhận 1 MB).
 
-Reverse proxy chạy ở một máy khác? Thêm IP private của app vào `ports` trong `docker-compose.no-proxy.yml` (chú thích trong file nói cách làm và cách chỉ cho máy proxy vào port đó), hoặc với `fpostctl` thì trả lời câu hỏi lúc `init` hay chạy `fpostctl config publish 10.0.0.5:3000`.
+Reverse proxy chạy ở một máy khác? Thêm IP private của app vào `ports` trong `docker-compose.no-proxy.yml` (chú thích trong file nói cách làm và cách chỉ cho máy proxy vào port đó), hoặc với `fpostctl` thì trả lời câu hỏi lúc `init` hay chạy `fpostctl config publish 10.0.0.5:3000`. Sau đó đặt `TRUSTED_PROXIES` là IP của proxy: nếu không, mọi máy trong mạng private đó gọi thẳng được app và tự đặt địa chỉ client mà phần khóa đăng nhập dựa vào. Chặn port cho riêng máy proxy, và mã hóa chặng này (ví dụ WireGuard) nếu mạng private không chỉ của riêng bạn: mật khẩu và cookie phiên đi qua bằng HTTP thường.
 
 ### Triển khai bằng fpostctl
 

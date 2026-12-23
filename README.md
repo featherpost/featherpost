@@ -85,7 +85,7 @@ docker compose logs featherpost | grep setup   # the one-time /admin/setup?token
 
 Caddy obtains HTTPS certificates automatically. Already running Nginx, Traefik or a Cloudflare Tunnel? Use `deploy/docker-compose.no-proxy.yml`, and read the proxy settings at its top (forwarded headers, and bodies up to 110 MB: Nginx accepts 1 MB by default).
 
-A reverse proxy on another server? Add the app's private address under `ports` in `docker-compose.no-proxy.yml` (its comments say how, and how to keep the port closed to everyone but the proxy), or with `fpostctl`, answer `init`'s question or run `fpostctl config publish 10.0.0.5:3000`.
+A reverse proxy on another server? Add the app's private address under `ports` in `docker-compose.no-proxy.yml` (its comments say how, and how to keep the port closed to everyone but the proxy), or with `fpostctl`, answer `init`'s question or run `fpostctl config publish 10.0.0.5:3000`. Then set `TRUSTED_PROXIES` to the proxy's address: otherwise any host on that private network can reach the app and set the client address that sign-in rate limiting uses. Firewall the port to the proxy alone, and encrypt the hop (WireGuard, for example) unless the private network is yours alone: passwords and session cookies cross it in plain HTTP.
 
 ### Deploy with fpostctl
 
@@ -110,6 +110,7 @@ fpostctl --host me@blog.example.com status   # the same from your own machine, o
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
 | `WORKER_THREADS` | `2` | Async worker threads |
+| `TRUSTED_PROXIES` | none | The reverse proxy's address or range (`10.0.0.2`, `10.0.0.0/24`, several separated by commas), as the app sees it. Only these peers (and loopback) may set the client address with `X-Forwarded-For`, which sign-in rate limiting uses. Unset: any private address may, which suits the bundled Caddy and a proxy on the same server; set it when the proxy is on another server |
 | `METRICS_ADDR` | none | Serve `/metrics` (Prometheus text) on this address only, for example `127.0.0.1:9100`; off when unset. Never on the blog's hosts and without a session, so keep it off the internet |
 | `HEARTBEAT_URL` | none | Ping URL of an outside check such as Healthchecks.io: the server says it is alive every few minutes, and the check alerts you when the pings stop. See [operations](docs/operations.md#1-watching-the-blog) |
 | `HEARTBEAT_INTERVAL_MINUTES` | `5` | Minutes between pings (1 to 60) |

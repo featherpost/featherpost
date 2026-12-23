@@ -8,6 +8,7 @@ use anyhow::{Context, bail};
 use super::Secret;
 use super::backup::{BackupConfig, GoogleClient, parse_backup, parse_google};
 use super::heartbeat::{HeartbeatConfig, parse_heartbeat};
+use super::proxies::TrustedProxies;
 use super::sites::{DeployMode, normalize_host};
 use super::smtp::SmtpUrl;
 
@@ -53,6 +54,8 @@ pub struct Config {
     /// The heartbeat (`HEARTBEAT_URL`, `HEARTBEAT_INTERVAL_MINUTES`); off
     /// when unset.
     pub heartbeat: Option<HeartbeatConfig>,
+    /// The peers whose `X-Forwarded-For` gives the client address (`TRUSTED_PROXIES`).
+    pub trusted_proxies: TrustedProxies,
 }
 
 /// The secrets that may also be read from a file named by `<NAME>_FILE`.
@@ -164,6 +167,7 @@ impl Config {
         let google = parse_google(&non_empty)?;
         let backup = parse_backup(&get, &non_empty)?;
         let heartbeat = parse_heartbeat(&non_empty)?;
+        let trusted_proxies = TrustedProxies::parse(non_empty("TRUSTED_PROXIES").as_deref())?;
 
         let cfg = Self {
             mode,
@@ -183,6 +187,7 @@ impl Config {
             google,
             backup,
             heartbeat,
+            trusted_proxies,
         };
         cfg.validate()?;
         Ok(cfg)
