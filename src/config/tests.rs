@@ -501,5 +501,8 @@ fn trusted_proxies_are_read_and_checked() {
     assert!(t.trusts("10.0.0.2".parse().unwrap()));
     assert!(!t.trusts("10.0.0.3".parse().unwrap()));
     let err = cfg(&[("TRUSTED_PROXIES", "proxy.lan")]).unwrap_err();
-    assert!(format!("{err:#}").contains("invalid TRUSTED_PROXIES"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("invalid TRUSTED_PROXIES"),
+        "{err:#}"
+    );
 }
