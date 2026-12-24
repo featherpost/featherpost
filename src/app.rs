@@ -30,6 +30,7 @@ use crate::services::notifications::{NotifyParts, NotifySource};
 use crate::services::remote::drive_connect::DriveEndpoints;
 use crate::services::senders::{RealSenders, Senders};
 use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageSource};
+use crate::services::theme_store::ThemeStore;
 use crate::services::themes::{self, ThemeParts};
 use crate::services::views::Views;
 use crate::web;
@@ -93,6 +94,8 @@ pub struct AppState {
     pub drive_endpoints: Arc<DriveEndpoints>,
     /// Google sign-in endpoints (injectable for tests).
     pub google_endpoints: Arc<GoogleEndpoints>,
+    /// The theme store; tests name a local server.
+    pub theme_store: Arc<ThemeStore>,
 }
 
 impl AppState {
@@ -132,6 +135,7 @@ impl AppState {
             backup_manual: Arc::new(AtomicBool::new(false)),
             drive_endpoints: Arc::new(DriveEndpoints::google()),
             google_endpoints: Arc::new(GoogleEndpoints::google()),
+            theme_store: Arc::new(ThemeStore::featherpost()),
         })
     }
 }

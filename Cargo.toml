@@ -70,6 +70,8 @@ imagesize = { version = "0.15.0", default-features = false, features = ["png", "
 jiff.workspace = true
 minijinja.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
+# Verifies the theme store's Ed25519 signature (already built for TLS).
+ring = "0.17.14"
 rpassword = "7.5.5"
 rustix = { version = "1", default-features = false, features = ["fs", "std"] }
 serde.workspace = true

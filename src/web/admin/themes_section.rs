@@ -130,6 +130,7 @@ pub(super) async fn section(
         },
         served_base => safe_url(&format!("/admin/themes/{}", served.key())),
         max_bytes => THEME_ZIP_MAX,
+        store => state.cfg.theme_store,
     })
 }
 

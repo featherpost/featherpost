@@ -16,6 +16,8 @@ const CONTENT_KEYS: &[&str] = &[
     "site_timezone",
     "site_cover_position",
     "active_theme",
+    // Rises only when somebody opens the store after a new publish.
+    "theme_store_sequence",
     "font_",
     "alert_email_",
     "alert_telegram_",

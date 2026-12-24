@@ -39,6 +39,7 @@ pub mod slugs;
 pub mod staging;
 pub mod storage;
 pub mod tags;
+pub mod theme_store;
 pub mod themes;
 pub mod updates;
 pub mod user_identities;

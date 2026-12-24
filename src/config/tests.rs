@@ -506,3 +506,11 @@ fn trusted_proxies_are_read_and_checked() {
         "{err:#}"
     );
 }
+
+#[test]
+fn theme_store_is_on_unless_off() {
+    assert!(cfg(&[]).unwrap().theme_store);
+    assert!(cfg(&[("THEME_STORE", "on")]).unwrap().theme_store);
+    assert!(!cfg(&[("THEME_STORE", "off")]).unwrap().theme_store);
+    assert!(cfg(&[("THEME_STORE", "no")]).is_err());
+}

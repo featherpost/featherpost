@@ -40,6 +40,8 @@ src/
 │                      themes/ (takes `ThemeParts`, not `AppState`; keys.rs theme keys and version order; install.rs install through
 │                      `fp_theme::check::check_zip`, delete; listing.rs installed themes, screenshots; load.rs activate, preview, startup load;
 │                      options.rs saved options, catalog keys for the library's error codes; export.rs an installed theme as a zip),
+│                      theme_store/ (mod.rs the store on GitHub Pages: requests, one-hour cache, pictures, install through `themes`;
+│                      index.rs the signature and checks of the index),
 │                      audit (the audit log page: one page of rows by group and actor, the actors; `AuditView`),
 │                      views (page views: the counter in memory, its writes, the numbers for the admin with the 30 days before and per post; an author sees their own posts only),
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
@@ -121,7 +123,7 @@ src/
     └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page) + blog_info.rs (name, description, language, time zone) + blog_about.rs (the About page: its routes, status, PDF) + about_text.rs (that page's own words in the editor) + blog_logo.rs (logo, icon and cover) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), audit.rs (the Audit log item: filters, paging, days) + audit_text.rs (the sentence and the link of each row), stats.rs (the Statistics page and each post's numbers) + views_chart.rs (their line chart as SVG, hover by CSS), dashboard.rs, more.rs, assets.rs,
                        posts.rs (routes, list, preview) + post_editor.rs (editor handlers), post_form.rs (editor form, status actions), post_editor_page.rs (editor page, CSP),
                        post_revisions.rs, post_trash.rs, post_html.rs (HTML post upload, page, versions, rollback),
-                       themes.rs (upload, activate, preview, delete, options, screenshot) + themes_section.rs (Blog › Theme: cards, options form, summary),
+                       themes.rs (upload, activate, preview, delete, options, screenshot) + theme_store.rs (Blog › Theme › Theme store) + themes_section.rs (Blog › Theme: cards, options form, summary),
                        import.rs (the import's routes and handlers: upload, report with entry change and added images, cancel) + import_confirm.rs (step 3, the confirm) + import_pages.rs (step 1, the step 2 report, the import's 404),
                        media.rs (images library: upload, alt text, delete with confirmation) + media_library.rs (the page: grid, filters, search, details, cover pick),
                        users.rs (Members: list, person sheet, role, lock, unlock, sign out) + user_links.rs (invite, renew, revoke, reset link, send by email),

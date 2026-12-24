@@ -63,7 +63,12 @@ async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp
     let database = db::open(&cfg.database_path, &cfg.data_dir.join("backups"))
         .await
         .unwrap();
-    let state = AppState::start(cfg, database.clone()).await.unwrap();
+    let mut state = AppState::start(cfg, database.clone()).await.unwrap();
+    // No test reaches the real theme store; tests/theme_store.rs serves one.
+    state.theme_store = std::sync::Arc::new(services::theme_store::ThemeStore::at(
+        "http://127.0.0.1:9/",
+        Vec::new(),
+    ));
     // A healthy disk (10 % used), so the upload gate and the disk alerts
     // never depend on the machine running the tests; tests that need
     // another level set their own reading.

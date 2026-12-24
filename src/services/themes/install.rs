@@ -81,8 +81,29 @@ pub async fn install(
     zip: &[u8],
     permit: SemaphorePermit<'static>,
 ) -> Result<InstalledTheme, ServiceError> {
+    install_zip(parts, actor, Bytes::copy_from_slice(zip), None, permit).await
+}
+
+/// [`install`] for a zip of the theme store, which must hold the `wanted`
+/// (name, version). The audit entry says where it came from.
+pub(crate) async fn install_from_store(
+    parts: &ThemeParts<'_>,
+    actor: &User,
+    zip: Bytes,
+    wanted: (&str, &str),
+    permit: SemaphorePermit<'static>,
+) -> Result<InstalledTheme, ServiceError> {
+    install_zip(parts, actor, zip, Some(wanted), permit).await
+}
+
+async fn install_zip(
+    parts: &ThemeParts<'_>,
+    actor: &User,
+    zip: Bytes,
+    store: Option<(&str, &str)>,
+    permit: SemaphorePermit<'static>,
+) -> Result<InstalledTheme, ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let zip = Bytes::copy_from_slice(zip);
     let (checked, permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
         // Unpacking (up to 50 MiB in memory) and the sample renders take
@@ -95,6 +116,9 @@ pub async fn install(
     let checked = checked?.map_err(zip_refused)?;
     let warnings = fp_theme::report::upload_warnings(&checked);
     let (name, version) = (checked.theme.name(), checked.theme.version());
+    if store.is_some_and(|wanted| wanted != (name, version)) {
+        return Err(refused("error.store_mismatch", None));
+    }
     if repo::themes::find(&parts.db.read, name, version)
         .await?
         .is_some()
@@ -111,7 +135,7 @@ pub async fn install(
             .await
             .map_err(internal)?;
     let staged = staged?;
-    let result = commit_install(parts, actor, &staged).await;
+    let result = commit_install(parts, actor, &staged, store.is_some()).await;
     if result.is_err() {
         staging::remove_dir(&staged.tmp);
     }
@@ -123,6 +147,7 @@ async fn commit_install(
     parts: &ThemeParts<'_>,
     actor: &User,
     staged: &Staged,
+    from_store: bool,
 ) -> Result<InstalledTheme, ServiceError> {
     let (name, version) = (staged.name.as_str(), staged.version.as_str());
     let key = format!("{name}@{version}");
@@ -161,6 +186,7 @@ async fn commit_install(
                 "size": staged.size_bytes,
                 "files": staged.file_count,
                 "sha256": staged.sha256,
+                "source": if from_store { "store" } else { "upload" },
             }),
         )
         .await?;
