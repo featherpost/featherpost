@@ -1,11 +1,8 @@
-# The admin editor bundle: only when web/ changes.
+# The admin editor bundle. ci.yml calls it when web/ changes.
 name: Web
 
 on:
-  pull_request:
-    paths:
-      - "web/**"
-      - ".github/workflows/web.yml"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
