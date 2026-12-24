@@ -74,6 +74,11 @@ static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
             "select-arrow-dark.svg",
             include_bytes!("../../assets/admin/select-arrow-dark.svg"),
         ),
+        // The tab icon: the logo, ink on a light browser theme, white on a dark one.
+        (
+            "favicon.svg",
+            include_bytes!("../../assets/admin/favicon.svg"),
+        ),
     ] {
         assets.push(Asset::new(name, "image/svg+xml", Cow::Borrowed(bytes)));
     }
@@ -453,6 +458,26 @@ mod tests {
             assert!(css.contains(&url), "{url}");
         }
         assert!(!css.contains("data:image"));
+    }
+
+    #[test]
+    fn favicon_is_the_logo_for_light_and_dark_tabs() {
+        let icon = asset("favicon.svg").unwrap();
+        assert_eq!(icon.content_type, "image/svg+xml");
+        let svg = std::str::from_utf8(&icon.bytes).unwrap();
+        let macros = include_str!("../../templates/admin/macros.html");
+        let path = svg
+            .split(" d=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(
+            macros.contains(path),
+            "the favicon path differs from the logo macro"
+        );
+        assert!(svg.contains("#15171c") && svg.contains("prefers-color-scheme:dark"));
     }
 
     #[test]

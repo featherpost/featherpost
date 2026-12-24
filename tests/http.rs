@@ -131,6 +131,27 @@ async fn admin_assets_are_served_immutable() {
 }
 
 #[tokio::test]
+async fn admin_pages_have_the_logo_as_tab_icon() {
+    let app = app_with(&[]).await;
+    let (status, headers, body) = get(&app, "localhost", "/admin/assets/favicon.svg").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "image/svg+xml");
+    assert!(body.contains("<svg"));
+    let link = r#"<link rel="icon" type="image/svg+xml" href="/admin/assets/favicon.svg?v="#;
+    // The sign-in page (auth layout) and a signed-in page (shared layout).
+    let (_, _, body) = get(&app, "localhost", "/admin/login").await;
+    assert!(body.contains(link), "{body}");
+    let (_, _, body) = get_signed_in(&app, "localhost", "/admin/more", &[]).await;
+    assert!(body.contains(link), "{body}");
+    // The logo and name lead to the dashboard, in the sidebar and the phone top bar.
+    assert_eq!(
+        body.matches(r#"<a class="brand-link" href="/admin">"#)
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn admin_scripts_are_served() {
     let app = app_with(&[]).await;
     for (name, content_type) in [
