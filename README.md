@@ -11,7 +11,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.4.0-rc.8 (alpha).** A release candidate for v0.4; there is no separate v0.3.0 release, its work ships in v0.4. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It also adds several accounts with three roles (administrator, editor, author), invite links bound to an email and accepted with that Google account, and Google sign-in; an About page with a downloadable PDF, an audit log, page views counted by the server, and a reset to defaults that keeps posts and images. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.4.0-rc.9 (alpha).** A release candidate for v0.4; there is no separate v0.3.0 release, its work ships in v0.4. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes, a theme store and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It also adds several accounts with three roles (administrator, editor, author), invite links bound to an email and accepted with that Google account, and Google sign-in; an About page with a downloadable PDF, an audit log, page views counted by the server, and a reset to defaults that keeps posts and images. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -28,7 +28,7 @@ Goals: small memory footprint, no external database, safe defaults, no telemetry
 ## Quick start (local, for trying it out)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.8
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.9
 # open http://localhost:3000 and http://localhost:3000/admin
 ```
 
@@ -86,7 +86,7 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 mkdir featherpost && cd featherpost
 # copy deploy/docker-compose.yml, deploy/Caddyfile.split (or .single) and deploy/.env.example here
 cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, SESSION_SECRET, ACME_EMAIL, DATA_PATH
-                                            # and FEATHERPOST_VERSION=0.4.0-rc.8 (0.4 exists only once v0.4.0 is out)
+                                            # and FEATHERPOST_VERSION=0.4.0-rc.9 (0.4 exists only once v0.4.0 is out)
                                             # single mode: also CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
@@ -161,7 +161,7 @@ In Docker: `docker compose exec featherpost fpost create-admin --username you`, 
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
-`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.8 theme check /theme`.
+`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.9 theme check /theme`.
 
 ## Google sign-in and Drive
 
@@ -239,7 +239,7 @@ Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` 
 
 For a full disk, a damaged database, alerts that stopped, a host or secret change and monitoring, see [operations](docs/operations.md).
 
-Pin a version in `.env` (`FEATHERPOST_VERSION=0.4`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. Until v0.4.0 is out, use the full tag of a release candidate (`0.4.0-rc.8`). `0.4` follows the bug-fix releases `0.4.x`; a new minor version (`0.5`) can change the database.
+Pin a version in `.env` (`FEATHERPOST_VERSION=0.4`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. Until v0.4.0 is out, use the full tag of a release candidate (`0.4.0-rc.9`). `0.4` follows the bug-fix releases `0.4.x`; a new minor version (`0.5`) can change the database.
 
 **Upgrade.**
 
