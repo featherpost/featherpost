@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use super::blog_about;
 use super::blog_fonts::{fonts_context, save_fonts};
-use super::blog_info::{SiteValues, save_site, site_context};
+use super::blog_info::{SiteValues, save_site, site_context, timezone_groups};
 use super::blog_logo::{
     ImageError, image_ctx, remove_cover, remove_icon, remove_logo, save_cover_position,
     upload_cover, upload_icon, upload_logo,
@@ -331,6 +331,12 @@ pub(super) async fn render(
 
     let body = match section {
         Section::Info | Section::Logo => {
+            let site_values = site_context(&site, messages.site_values);
+            // Only the Info section draws the time zone list (about 400 zones).
+            let timezones = matches!(section, Section::Info).then(|| {
+                let zone = site_values.get_attr("timezone").ok();
+                timezone_groups(locale, zone.as_ref().and_then(Value::as_str).unwrap_or(""))
+            });
             let image_error = messages.image_error.map(|e| {
                 context! {
                     kind => e.kind.as_str(),
@@ -343,7 +349,8 @@ pub(super) async fn render(
             context! {
                 saved => messages.saved,
                 site_error => messages.site_error,
-                site => site_context(&site, messages.site_values),
+                timezones => timezones,
+                site => site_values,
                 site_logo => logo.as_ref().map(image_ctx),
                 site_icon => icon.as_ref().map(image_ctx),
                 site_cover => cover.as_ref().map(image_ctx),
