@@ -19,11 +19,10 @@ flowchart LR
         end
         subgraph data["volume: /srv/featherpost/data"]
             dbf[("featherpost.db<br/>SQLite WAL")]
-            files["media/ pages/ themes/ tmp/"]
+            files["media/ pages/ themes/ tmp/ backups/ secrets/"]
         end
-        litestream["container: litestream (planned)"]
     end
-    s3[("S3-compatible storage (planned)")]
+    backup[("Google Drive or S3-compatible bucket (optional)")]
     smtp["SMTP server"]
     tg["Telegram Bot API"]
     google["Google OIDC (optional)"]
@@ -40,8 +39,7 @@ flowchart LR
     app -.-> tg
     app -.-> google
     app -. "POST HEARTBEAT_URL" .-> monitor
-    litestream -.-> dbf
-    litestream -.-> s3
+    app -. "backup job" .-> backup
     vps -. "docker compose pull" .-> ghcr
 ```
 
@@ -89,8 +87,8 @@ Nothing is compiled on the server ([decision 4](../decisions.md)).
 ```mermaid
 flowchart LR
     dev([Developer]) -- "push, PR" --> gh["GitHub repository"]
-    gh --> ci["CI workflow<br/>fmt, clippy, test, deny, docker smoke"]
-    gh -- "tag vX.Y.Z" --> rel["release-image workflow<br/>amd64 + arm64 native runners"]
+    gh --> ci["CI workflow<br/>fmt, clippy, test, theme check, deny"]
+    gh -- "tag vX.Y.Z" --> rel["release-image workflow<br/>CI checks, smoke test, amd64 + arm64 native runners"]
     rel --> ghcr[("GHCR image")]
     ghcr -- "docker compose pull" --> vps["Self-hosted servers"]
 ```

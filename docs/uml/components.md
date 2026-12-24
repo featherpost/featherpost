@@ -15,19 +15,19 @@ flowchart TB
         db["db.rs<br/>SQLite pools"]
     end
     subgraph http["HTTP layer"]
-        web["web/<br/>public, admin, health"]
-        api["web/api/v1/ (planned)"]
+        web["web/<br/>public, admin, pages, health, metrics"]
+        api["web/api/v1/<br/>posts, media"]
     end
-    jobs["jobs/<br/>scheduler, maintenance (impl.); storage monitor (planned)"]
+    jobs["jobs/<br/>scheduler, maintenance, media_variants, storage, notify,<br/>backup, cleanup, update_check, views, heartbeat"]
+    page_cache["page_cache.rs<br/>rendered public pages"]
     subgraph domain["Domain layer"]
-        services["services/<br/>incl. media, import (impl.)"]
+        services["services/<br/>posts, media, import, themes, accounts,<br/>backup, storage, notifications, …"]
     end
     repo["repo/<br/>SQL per aggregate"]
     subgraph blocks["Building blocks"]
-        render["render/<br/>i18n, admin templates"]
-        storage["storage/ (planned)"]
-        security["security/ (planned)"]
-        notify["notify/ (planned)"]
+        render["render/<br/>documents, Markdown, i18n, admin templates, fonts"]
+        security["security/<br/>passwords, tokens, permissions, rate limit"]
+        notify["notify/ (planned: webhooks)"]
     end
 
     main --> app
@@ -35,16 +35,21 @@ flowchart TB
     main --> db
     main --> jobs
     app --> web
-    app -.-> api
+    app --> api
     web --> services
-    api -.-> services
+    api --> services
     web --> render
-    web -.-> security
+    web --> security
+    web --> page_cache
+    web --> config
     jobs --> services
+    jobs --> db
+    jobs --> page_cache
     services --> repo
-    services -.-> render
-    services -.-> storage
-    services -.-> security
+    services --> render
+    services --> security
+    services --> db
+    services --> config
     services -.-> notify
     repo --> db
 ```
@@ -59,14 +64,15 @@ flowchart LR
     router --> dispatch{"dispatch by Host<br/>config::classify"}
     dispatch -->|Site::Public| public["web::public::routes"]
     dispatch -->|Site::Admin| admin["web::admin::routes"]
-    dispatch -->|Site::Combined| both["public + admin"]
+    dispatch -->|Site::Pages| pages["web::pages::routes"]
+    dispatch -->|Site::Combined| both["public + admin, pages under /p"]
     dispatch -->|Site::Unknown| e421["421 Misdirected Request"]
-    admin -.-> apiv1["web::api::v1::routes (planned)"]
-    both -.-> apiv1
-    public --> pubmods["home, posts, tags, search, feeds, assets (impl.)"]
-    public --> media["web::media<br/>GET /media/{aa}/{file} (impl.)"]
+    admin --> apiv1["web::api::routes<br/>/api/v1"]
+    both --> apiv1
+    public --> pubmods["home, posts, about, tags, search, feeds, assets"]
+    public --> media["web::media<br/>GET /media/{aa}/{file}"]
     admin --> media
-    admin --> admmods["posts, themes, settings, import, images library (impl.); storage (planned)"]
+    admin --> admmods["posts, import, images library, blog and themes, stats,<br/>storage, backup, members, audit, notifications, settings"]
 ```
 
 ## 3. Rendering pipeline (impl.)

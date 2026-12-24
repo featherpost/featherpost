@@ -21,7 +21,7 @@
 - Do not hold a database transaction across unrelated `.await`s.
 
 **Security**
-- Escape all text placed in HTML (templates auto-escape; manual HTML uses `web::escape`).
+- Escape all text placed in HTML (templates auto-escape; manual HTML uses `render::xml::escape_text` and `escape_attr`).
 - Never log secrets, tokens, passwords, cookies or full request bodies.
 - Validate input at the edge; enforce permissions in services.
 - Full rules, threat model and review checklist: [security.md](security.md).
@@ -48,6 +48,9 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `assets/admin/` | static admin files (CSS, fonts with their licence), embedded in the binary and served under `/admin/assets/` |
 | `themes/<name>/` | built-in themes, laid out exactly like an uploaded theme zip: `theme.toml`, `templates/`, `assets/` |
 | `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed; `build.rs` embeds the result, or a stub that says the bundle is missing |
+| `assets/fonts/`, `assets/pages/` | the blog's font catalog (with licences and checksums) and the scripts added to served HTML posts, embedded in the binary |
+| `examples/` | developer programs: the upgrade fixture, benchmark data and pictures |
+| `scripts/` | shell scripts: fetch the fonts, Docker smoke test, memory check |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |
 | `docs/` | engineering documentation |
 
@@ -59,11 +62,11 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 |--------|------|---------|
 | `main.rs`, `lib.rs`, `app.rs`, `config/`, `db.rs`, `error.rs` | entry point, wiring, shared state, configuration | everything |
 | `cli/` (binary only: declared by `main.rs`, not by `lib.rs`) | the larger `fpost` subcommands (`serve`, `restore`, `create-admin`) and the log setup | the whole library as `featherpost::…`, like `main.rs`; never `main.rs` itself |
-| `web/` | HTTP: routes, handlers, extractors, middleware | `services`, `render`, `security`, and `app`, `config`, `error` |
-| `jobs/` | background tasks | `services` |
-| `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `storage`, `render`, `security`, `notify`, and `db` (the `Db` handle), `config` |
+| `web/` | HTTP: routes, handlers, extractors, middleware | `services`, `render`, `security`, and `app`, `config`, `error`, `page_cache` |
+| `jobs/` | background tasks | `services`, and `db`, `page_cache` |
+| `services/` (the importer included: `services::import`) | business rules, transactions, permission checks, audit | `repo`, `render`, `security`, and `db` (the `Db` handle), `config` |
 | `repo/` | SQL, one file per aggregate | `db` |
-| `render/`, `storage/`, `security/`, `notify/` | self-contained building blocks (HTML rendering, files, crypto, email/webhooks) | external crates only |
+| `render/`, `security/` | self-contained building blocks (HTML rendering, crypto and permissions); `notify/` (webhooks) is planned | external crates and, for `render`, `fp-theme` |
 | `fp-theme` (crate) | the theme core: themes, rendering and samples, safe zip reading, the upload check, CSPs, folder walk, pack, check report; below `render` | nothing of the server. Its dependencies are on an allowlist (`crates/fp-theme/tests/deps.rs`): `bytes`, `jiff`, `minijinja`, `serde`, `serde_json`, `sha2`, `thiserror`, `toml`, `tracing`, `unicode-normalization`, `zip`; dev: `tempfile`. `tracing` is a logging facade with no runtime; never axum, tower, http, sqlx, tokio, ammonia, clap or anyhow |
 
 Rules:
@@ -72,7 +75,7 @@ Rules:
 - **Only `web/` knows about HTTP.** axum types (`StatusCode`, extractors, `Response`) stay in `web/`; services take and return plain Rust types and typed errors.
 - **Only `repo/` contains SQL.**
 - **Same domain, same file name in every layer**, as a plural noun matching the table name: `web/admin/posts.rs` → `services/posts/` → `repo/posts.rs` (a file or, once split, a directory of the same name; a file two levels down cannot become a directory, so `repo/posts.rs` splits into siblings named after it, `post_lists.rs` and `post_search.rs`, which it re-exports so every query stays `repo::posts::…`). A service that spans several tables under one name keeps it (`services/accounts/` covers members, invites and reset links over `users` and `account_links`); its repo files stay one per table.
-- **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`web::escape`) or give it a named module (`slug.rs`).
+- **No grab-bag modules** (`utils.rs`, `helpers.rs`, `common.rs`, `misc.rs`). Put a helper in the module that owns the concept (`render::xml::escape_text`) or give it a named module (`slug.rs`).
 
 ### 2.3 Files and directories
 
@@ -85,7 +88,7 @@ Rules:
 
 ```
 web/
-├── mod.rs          shared HTML helpers, re-exports
+├── mod.rs          module list
 ├── health.rs       GET /healthz
 ├── cookies.rs      session and CSRF cookie names and attributes per deploy mode
 ├── extract.rs      custom extractors (CurrentUser, CsrfToken, CsrfForm, PeerAddr)
@@ -96,7 +99,7 @@ web/
 │                   dashboard.rs, more.rs, assets.rs, posts.rs (+ post_editor.rs, post_html.rs, …),
 │                   media.rs (+ media_library.rs), themes.rs (+ themes_section.rs), storage.rs, …
 └── api/            mod.rs (merges every served version, shared layers)
-    ├── v1/         mod.rs (routes, error type), posts.rs, media.rs, notifications.rs, …
+    ├── v1/         mod.rs (routes, error type), posts.rs, media.rs
     └── v2/         only when a breaking change is needed
 ```
 
@@ -145,7 +148,7 @@ Example: tags.
 
 ## 4. Frontend (admin JavaScript, templates)
 
-- Admin pages are server-rendered; htmx for small interactions; TipTap for the editor. No SPA framework.
+- Admin pages are server-rendered, with small plain JavaScript modules for interactions; TipTap for the editor. No SPA framework.
 - Sources in `web/src/`, bundled with esbuild in CI/Docker; the runtime image has no Node.
 - Build the bundle before `cargo build` when you work on the editor: `npm --prefix web ci && npm --prefix web run build` (Node 24). `cargo build` and `cargo test` work without Node: `build.rs` then embeds a stub and prints a `cargo:warning`. JavaScript checks: `npm --prefix web run licenses` and `npm --prefix web test`.
 - Only MIT/permissively licensed packages; no TipTap Pro packages. The bundle is part of the server (`AGPL-3.0-only`).

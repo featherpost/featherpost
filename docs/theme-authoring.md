@@ -197,8 +197,8 @@ first error. It lists every warning. For example, for a theme made with
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       70.3 KiB (limit 20 MiB)
+  files     18, 124.4 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       81.5 KiB (limit 20 MiB)
   samples   14 pages x 2 option sets x 2 languages x 2 brandings = 112 renders
 OK: the admin will accept this theme
 ```
@@ -206,8 +206,8 @@ OK: the admin will accept this theme
 ```
 Checking my-theme (folder)
   theme     my-theme 0.1.0, contract 1, 4 options
-  files     18, 90.8 KiB unpacked (limits: 500 files, 50 MiB)
-  zip       70.3 KiB (limit 20 MiB)
+  files     18, 124.4 KiB unpacked (limits: 500 files, 50 MiB)
+  zip       81.5 KiB (limit 20 MiB)
 error: templates/post.html:16: undefined value: `post.titel` is undefined
    16 | {% block title %}{{ post.titel }} · {{ site.title }}{% endblock %}
   in sample "post with outline, tags and neighbours" (en)
@@ -253,8 +253,8 @@ entry, whose `code` is one of `theme_too_large`, `zip_not_zip`,
     "files": 17,
     "limits": { "files": 500, "ratio": 100, "unpacked_bytes": 52428800, "zip_bytes": 20971520 },
     "sample_renders": 112,
-    "unpacked_bytes": 39055,
-    "zip_bytes": 17879
+    "unpacked_bytes": 73409,
+    "zip_bytes": 29370
   },
   "theme": { "contract": "1", "name": "my-theme", "options": 4, "version": "0.1.0" },
   "warnings": [
@@ -307,8 +307,6 @@ jobs:
           repository: featherpost/featherpost
           ref: main          # or a commit SHA
           path: featherpost
-          # While the repository is private: a token with read access to it.
-          token: ${{ secrets.FEATHERPOST_READ_TOKEN }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
@@ -322,11 +320,7 @@ jobs:
 - `ref: main` follows the newest kit. Once `fp-theme-kit-vX.Y.Z` tags are
   published, pin one instead (`ref: fp-theme-kit-v0.1.0`), so a new kit
   never changes your CI without you choosing it.
-- The default `GITHUB_TOKEN` can read only the theme's own repository. While
-  the Featherpost repository is private, store a token that can read it (a
-  fine-grained personal access token with read access to its contents) as a
-  secret of the theme repository, here `FEATHERPOST_READ_TOKEN`, and pass it
-  as `token`. For a public repository, leave the `token` line out.
+- The Featherpost repository is public, so the checkout needs no token.
 
 ## 6. The same check in Featherpost
 
@@ -334,7 +328,7 @@ The server runs the same check, with the same code and output:
 
 ```bash
 fpost theme check my-theme [--json] [--strict]
-docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme   # image 0.2 or later
+docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.8 theme check /theme   # image 0.2 or later
 ```
 
 `theme check` is in the image from v0.2; images built before this change do not have it.
@@ -347,7 +341,7 @@ theme zip before uploading it.
 
 ```bash
 fpost-theme pack my-theme
-# Wrote my-theme-0.1.0.zip (70.3 KiB, sha256 3574fd98…)
+# Wrote my-theme-0.1.0.zip (81.5 KiB, sha256 81f58992…)
 ```
 
 `fpost-theme pack` checks the folder, then writes the zip it checked as
@@ -372,7 +366,7 @@ exit code is 1.
 
 ## 8. Upload, preview, activate, roll back
 
-In the admin, open **Themes** and choose **Upload theme .zip**. The upload
+In the admin, open **Blog › Theme** and choose **Upload theme .zip**. The upload
 runs the same checks as `fpost-theme check`. If the theme is refused, the page says
 why, naming the file and line. Installing changes nothing on the blog yet.
 
@@ -397,7 +391,7 @@ again is refused with "my-theme 0.1.0 is already installed. Raise the
 version in theme.toml to upload a new one." (`error.theme_exists`). For
 each change you want to upload:
 
-1. raise `version` in `theme.toml` (`MAJOR.MINOR.PATCH`, digits only);
+1. raise `version` in `theme.toml` (`MAJOR.MINOR.PATCH`, digits only, no leading zeros);
 2. `fpost-theme pack my-theme` writes the new `my-theme-0.1.1.zip`;
 3. upload it, preview it and activate it. The old version stays installed
    for a roll back.

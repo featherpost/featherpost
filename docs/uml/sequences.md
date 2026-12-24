@@ -1,6 +1,6 @@
 # Sequence diagrams
 
-One diagram per important flow. Participants use module names from the code. Sections marked (impl.) are implemented; the others are the agreed design.
+One diagram per important flow. Participants use module names from the code. All of these flows are implemented.
 
 ## 1. Request dispatch by host (impl.)
 
@@ -81,12 +81,12 @@ sequenceDiagram
     participant S as services (user_identities, accounts)
     participant I as repo::user_identities
     P->>W: POST /admin/auth/google (signin) or /admin/invite/{token}/google (invite) or /admin/settings/account/google/link (link)
-    W->>W: create state, nonce, PKCE verifier; signed Lax cookie (10 min)
+    W->>W: create state, nonce, PKCE verifier, signed Lax cookie (10 min)
     W-->>P: 303 to Google with state, nonce, code_challenge
     P->>G: sign in, consent
     G-->>P: 303 /admin/auth/google/callback?code&state
     P->>W: GET callback
-    W->>W: rate limit per IP; compare state with the cookie, delete it
+    W->>W: rate limit per IP, compare state with the cookie, delete it
     W->>G: exchange code + code_verifier (TLS)
     G-->>W: ID token
     W->>W: check iss, aud, exp, nonce, sub, email_verified (signature not checked)
@@ -364,8 +364,8 @@ sequenceDiagram
     AW->>AW: sign token (30 min)
     AW-->>A: 303 https://blog.example.com/preview/theme/token
     A->>PW: GET /preview/theme/token
-    PW->>TS: load_preview(name@ver)
     PW->>PW: check the MAC and expiry
+    PW->>TS: load_preview(name@ver)
     PW-->>A: cookie fp_theme_preview (public host), 303 /
     A->>PW: GET / (preview cookie)
     PW->>RT: render with previewed theme, no cache
@@ -429,12 +429,14 @@ sequenceDiagram
         S->>D: delete expired and idle sessions
         J->>J: staging::sweep_temp: .tmp-* folders over 1 h old in pages/, themes/, media/, tmp/
         J->>J: import::sweep: import sessions over 24 h old in tmp/
+        J->>D: delete notices, dead account links and backup runs over 90 days old
         J->>D: wal_checkpoint(TRUNCATE)
         opt last run of this step 24 h ago or more
+            J->>D: delete old audit rows (sign-in failures 90 days, the rest six months) and referrers over 400 days
             J->>D: PRAGMA optimize
         end
         opt last run of this step 7 days ago or more
-            J->>D: PRAGMA integrity_check (read pool)
+            J->>D: PRAGMA integrity_check (read pool), a critical notice when it fails
         end
         Note over J,D: A failing step is logged and counted, the others still run.
     end
@@ -506,5 +508,5 @@ sequenceDiagram
             W-->>R: 200, ETag, CSP
         end
     end
-    Note over R,PC: Any admin or API write that does not fail with a 4xx (5xx included), setup, the scheduler and a new year in the site time zone clear the whole cache. Draft creation, autosave, preview links, logout and password, session and preference changes do not. In local mode only configured and loopback hosts are stored. 404s, /search and previews are never stored.
+    Note over R,PC: Any admin or API write that does not fail with a 4xx (5xx included), setup, the scheduler and a new year in the site time zone clear the whole cache. Writes that change nothing the blog shows do not (the list is web::middleware::keeps_page_cache). In local mode only configured and loopback hosts are stored. 404s, /search and previews are never stored.
 ```

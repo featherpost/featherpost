@@ -51,7 +51,7 @@ fpost-theme check .             # the admin's own checks; exit 0 means it would 
 fpost-theme pack .              # writes my-theme-0.1.0.zip
 ```
 
-Then upload the zip in the admin under Themes, preview it and activate it.
+Then upload the zip in the admin under Blog › Theme, preview it and activate it.
 
 ## Read more
 

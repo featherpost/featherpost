@@ -1,6 +1,6 @@
 # Use case diagrams
 
-Requirements IDs (R1–R8) refer to [system design §2](../system-design.md#2-requirements). Everything here is planned unless marked (impl.).
+Requirements IDs (R1–R8) refer to [system design §2](../system-design.md#2-requirements). Everything here is implemented unless marked (planned).
 
 ## 1. Actors
 
@@ -8,11 +8,11 @@ Requirements IDs (R1–R8) refer to [system design §2](../system-design.md#2-re
 |-------|-----|-------|
 | Reader | anonymous visitor of the public blog | v0.1 |
 | Administrator | owner of the blog; full access | v0.1 |
-| Editor | additional account: edits, publishes and purges anybody's posts, uploads HTML posts, manages images and tags (impl.) | v0.4 |
-| Author | additional account: writes, publishes and trashes their own posts, imports Markdown, uploads images (impl.) | v0.4 |
+| Editor | additional account: edits, publishes and purges anybody's posts, uploads HTML posts, manages images | v0.4 |
+| Author | additional account: writes, publishes and trashes their own posts, imports Markdown, uploads images | v0.4 |
 | Operator | person who installs and upgrades the server (often the administrator) | v0.1 |
 | Scheduler | the app's own background jobs, acting on time | v0.1 |
-| Google | OIDC identity provider | v0.4 (impl.; sign-in, invites, linking) |
+| Google | OIDC identity provider | v0.4 (sign-in, invites, linking) |
 | Alert channels | SMTP server, Telegram | v0.1 |
 
 ## 2. Reader (public site)
@@ -41,8 +41,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     admin((Administrator))
-    editor((Editor<br/>impl.))
-    author((Author<br/>impl.))
+    editor((Editor))
+    author((Author))
     scheduler((Scheduler))
     subgraph content["Featherpost: admin, content"]
         write([Write a rich-text post])
@@ -52,6 +52,7 @@ flowchart LR
         media([Manage media])
         trash([Restore or purge from trash])
         revisions([Restore a revision])
+        stats([See page views])
     end
     admin --> write
     admin --> importf
@@ -59,22 +60,25 @@ flowchart LR
     admin --> media
     admin --> trash
     admin --> revisions
+    admin --> stats
     editor --> write
     editor --> importf
     editor --> publish
     editor --> media
     editor --> trash
     editor --> revisions
+    editor --> stats
     author --> write
     author --> importf
     author --> publish
     author --> media
+    author --> stats
     scheduler --> publish
     write -. includes .-> autosave
     importf -. creates a draft for .-> write
 ```
 
-An editor acts on everybody's posts and images and may upload HTML posts; an author acts on their own posts only (Markdown imports, no HTML posts), uses every image of the library but deletes only their own, and may restore their trashed posts but not purge them. Permissions: [security §4.4](../security.md#44-authorization).
+An editor acts on everybody's posts and images and may upload HTML posts; an author acts on their own posts only (Markdown imports, no HTML posts), uses every image of the library but deletes only their own, and may restore their trashed posts but not purge them; the page views an author sees are those of their own posts. Permissions: [security §4.4](../security.md#44-authorization).
 
 ## 4. Administrator: site and operations
 
@@ -90,18 +94,18 @@ flowchart LR
         setup([First-run setup])
         theme([Install, preview and activate a theme])
         settings([Change settings])
-        reset([Reset to defaults, keeping posts and images<br/>impl.])
-        about([Manage the About page and its PDF<br/>impl.])
+        reset([Reset to defaults, keeping posts and images])
+        about([Manage the About page and its PDF])
         importf([Import .md / .html / folder / zip])
         storage([Watch storage and clean up])
         notify([Receive notifications])
         audit([Read the audit log])
-        users([Manage members: invite, role, lock, reset link<br/>impl.])
-        join([Join through an invite link<br/>with the invited Google account<br/>impl.])
-        link([Link or unlink a Google account<br/>impl.])
-        account([Manage own account<br/>impl.])
+        users([Manage members: invite, role, lock, reset link])
+        join([Join through an invite link<br/>with the invited Google account])
+        link([Link or unlink a Google account])
+        account([Manage own account])
     end
-    member((Editor / Author<br/>impl.))
+    member((Editor / Author))
     member --> join
     member --> signin
     member --> account
@@ -136,8 +140,8 @@ flowchart LR
     subgraph ops["Featherpost: operations"]
         install([Install with Docker Compose])
         upgrade([Upgrade to a new version])
-        migrate([Run migrations<br/>impl.])
-        health([Check health<br/>impl.])
+        migrate([Run migrations])
+        health([Check health])
         backup([Configure off-site backup])
         restore([Restore from backup])
     end

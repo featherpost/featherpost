@@ -2,7 +2,7 @@
 
 ## 1. Entity-relationship (database)
 
-The planned schema from [database.md §5](../database.md#5-planned-schema). Only key columns are shown; database.md is the source of truth for the full column list.
+The schema from [database.md §5](../database.md#5-table-overview): content first, then the operations tables. Only key columns are shown; database.md is the source of truth for the full column list.
 
 ```mermaid
 erDiagram
@@ -31,12 +31,15 @@ erDiagram
         text color_mode "light, dark, system"
         text password_changed_at
         text disabled_at
+        text last_login_at
     }
     user_identities {
         int id PK
         int user_id FK
         text provider
         text subject "OIDC sub"
+        text email "a label only"
+        text last_login_at
     }
     sessions {
         text id PK "SHA-256 of the cookie value"
@@ -51,7 +54,7 @@ erDiagram
         text status "draft, scheduled, published"
         text published_at
         int author_id FK
-        int cover_media_id FK "v0.3"
+        int cover_media_id FK
         int current_revision_id FK
         int current_html_version_id FK "HTML posts"
         text deleted_at
@@ -67,6 +70,7 @@ erDiagram
         int pdf_size
         text pdf_uploaded_at
         text pdf_checked_at "stale when content is newer"
+        text pdf_label "download button text"
     }
     post_revisions {
         int id PK
@@ -81,8 +85,9 @@ erDiagram
         int id PK
         int post_id FK
         int version
-        text dir_path
         text entry_file
+        int file_count
+        int size_bytes
     }
     media {
         int id PK
@@ -94,7 +99,8 @@ erDiagram
         int height
         text original_name
         int uploaded_by FK
-        text deleted_at "v0.3"
+        text variants "JSON, NULL = not processed"
+        int clean "metadata removed"
     }
     tags {
         int id PK
@@ -132,9 +138,85 @@ erDiagram
     }
 ```
 
-`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page replaced by one of the other kind (always in the trash). `about_page` has one row with the page's upload and PDF details.
+`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page that was replaced or deleted (always in the trash). `about_page` has one row with the page's upload and PDF details.
 
-Tables without relationships: `settings` (key/value), `fonts`, `notifications`, `posts_fts` (FTS5 index over posts).
+### Operations tables
+
+Accounts' links, themes, notices, storage tools and backups.
+
+```mermaid
+erDiagram
+    users |o--o{ account_links : "resets, or joined by"
+    users |o--o{ account_links : issues
+    users |o--o{ themes : installs
+    users |o--o{ notifications : "is told (NULL = administrators)"
+    users |o--o{ cleanup_runs : starts
+    users |o--o{ backup_runs : starts
+    notifications ||--o{ notification_deliveries : "is sent as"
+    backup_objects ||--o{ backup_manifest_packs : "manifest needs pack"
+    backup_objects ||--o{ backup_files : "pack holds"
+
+    account_links {
+        int id PK
+        text kind "invite, reset"
+        text token_hash UK "SHA-256"
+        int user_id FK
+        text email "invite only"
+        text role "invite only"
+        int created_by FK
+        text expires_at
+        text used_at
+        text revoked_at
+    }
+    themes {
+        int id PK
+        text name "unique with version"
+        text version
+        text sha256 "of the zip"
+        int installed_by FK
+    }
+    notifications {
+        int id PK
+        text kind
+        text severity "info, warning, critical"
+        int user_id FK
+        text read_at
+    }
+    notification_deliveries {
+        int id PK
+        int notification_id FK
+        text channel "email, telegram"
+        text status "pending, sent, failed"
+        int attempts
+    }
+    cleanup_runs {
+        int id PK
+        text tool
+        text status "running, done, failed, interrupted"
+        int started_by FK
+    }
+    backup_runs {
+        int id PK
+        text kind "scheduled, manual, restore_check, export"
+        text status "running, success, skipped, failed, interrupted"
+        int started_by FK
+    }
+    backup_objects {
+        int id PK
+        text kind "snapshot, manifest, pack"
+        text name "unique with destination"
+    }
+    backup_manifest_packs {
+        int manifest_id PK
+        int pack_id PK
+    }
+    backup_files {
+        text path PK
+        int pack_id FK
+    }
+```
+
+Tables without relationships: `settings` (key/value), `site_images` (logo, icon and cover, the bytes in the row), `site_views` and `referrer_views` (drawn above), `content_version` (one counter that triggers bump on content writes, so a scheduled backup can skip) and `posts_fts` (FTS5 index over posts). The blog's fonts are embedded in the binary, not in a table.
 
 ## 2. Core types (impl.)
 
@@ -164,6 +246,7 @@ classDiagram
         <<enumeration>>
         Public
         Admin
+        Pages
         Combined
         Unknown
     }
@@ -234,9 +317,9 @@ classDiagram
     Revision ..> Rendered : body rendered by render/doc/
 ```
 
-## 3. Domain types (planned)
+## 3. Domain types (conceptual)
 
-How the service layer will model content. Names follow the tables; field lists are indicative. `Post`, `Revision` and `Tag` exist since M3 (see §2), with status as a string rather than an enum; the rest is planned.
+How the parts of the content relate. Names follow the tables; field lists are indicative. In the code `kind` and `status` are strings that the database checks, not enums, and `Role` is `security::permissions::Role`.
 
 ```mermaid
 classDiagram
@@ -272,7 +355,6 @@ classDiagram
     class HtmlPageVersion {
         +i64 id
         +u32 version
-        +PathBuf dir_path
         +String entry_file
     }
     class Media {

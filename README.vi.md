@@ -1,4 +1,11 @@
-# Featherpost 🪶
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="Logo Featherpost: ngòi bút khắc chữ f" width="96" height="96">
+  </picture>
+</p>
+
+<h1 align="center">Featherpost</h1>
 
 **Blog tự host, siêu nhẹ.** Chỉ cần 1 container và SQLite; có trang quản trị, đổi theme ngay trong admin, và đăng được bài HTML tĩnh như một kiểu bài chính thức.
 
@@ -21,9 +28,11 @@ Mục tiêu: tốn ít bộ nhớ, không cần database riêng, mặc định a
 ## Chạy thử nhanh (trên máy cá nhân)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.8
 # mở http://localhost:3000 và http://localhost:3000/admin
 ```
+
+Trước khi có v0.4.0 chính thức, chỉ có các bản phát hành thử, mỗi bản dùng tag đầy đủ của nó; tag `0.4` và `latest` sẽ có cùng bản chính thức.
 
 Hoặc chạy từ mã nguồn (Rust 1.100+):
 
@@ -77,6 +86,7 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 mkdir featherpost && cd featherpost
 # chép deploy/docker-compose.yml, deploy/Caddyfile.split (hoặc .single) và deploy/.env.example vào đây
 cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, SESSION_SECRET, ACME_EMAIL, DATA_PATH
+                                       # và FEATHERPOST_VERSION=0.4.0-rc.8 (tag 0.4 chỉ có khi v0.4.0 phát hành)
                                        # chế độ single: thêm CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
@@ -123,7 +133,7 @@ Trong Docker: `docker compose exec featherpost fpost create-admin --username you
 
 Trước khi áp dụng migration cho một database đã có, Featherpost lưu một bản sao vào `$DATA_DIR/backups/`.
 
-`fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4 theme check /theme`.
+`fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.8 theme check /theme`.
 
 ## Đăng nhập Google và Drive
 
@@ -145,7 +155,7 @@ Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đ�
 
 File `.zip` phải đọc được bởi uid 65532 (`sudo chown 65532:65532 <file>`); xoá nó khỏi thư mục dữ liệu khi blog đã chạy lại, vì bản không mã hoá chứa hash mật khẩu.
 
-**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`. Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu (mỗi lần nâng cấp một bản, giữ 3 bản mới nhất; ổ đĩa không đủ chỗ cho bản sao thì việc nâng cấp dừng lại); image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
+**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`; trước khi có v0.4.0 chính thức, dùng tag đầy đủ của bản phát hành thử (`0.4.0-rc.8`). Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu (mỗi lần nâng cấp một bản, giữ 3 bản mới nhất; ổ đĩa không đủ chỗ cho bản sao thì việc nâng cấp dừng lại); image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
 
 Cách tạo client Google (dùng chung cho đăng nhập và Drive): xem [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 
