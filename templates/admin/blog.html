@@ -38,12 +38,20 @@
 </div>
 <div class="field">
 <label for="site-timezone">{{ t("settings.site_timezone") }}</label>
-<input id="site-timezone" name="timezone" type="text" value="{{ site.timezone }}" list="site-timezones" required autocomplete="off" spellcheck="false">
-<datalist id="site-timezones">
-{%- for zone in ["UTC", "Asia/Ho_Chi_Minh", "Asia/Bangkok", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York", "America/Los_Angeles", "Australia/Sydney"] %}
-<option value="{{ zone }}"></option>
+<select id="site-timezone" name="timezone" required data-tz-select>
+{%- for group in timezones %}
+{%- if group.label %}
+<optgroup label="{{ group.label }}">
+{%- endif %}
+{%- for zone in group.zones %}
+<option value="{{ zone.name }}"{% if zone.name == site.timezone %} selected{% endif %}>{{ zone.label }}</option>
 {%- endfor %}
-</datalist>
+{%- if group.label %}
+</optgroup>
+{%- endif %}
+{%- endfor %}
+</select>
+<p class="hint" data-tz-suggest hidden>{{ t("settings.tz_browser") }} <span data-tz-suggest-name></span>. <button class="link-button" type="button" data-tz-use>{{ t("settings.tz_use_browser") }}</button></p>
 </div>
 </div>
 <div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>

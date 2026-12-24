@@ -98,6 +98,50 @@ import { initThemeSwatches } from "./theme_swatches.js";
   });
 })();
 
+// Blog › Info: while the blog is still on UTC, offer the device's own time
+// zone. Nothing changes until the button is pressed and the form saved.
+(function () {
+  var select = document.querySelector("select[data-tz-select]");
+  var hint = document.querySelector("[data-tz-suggest]");
+  if (!select || !hint || select.value !== "UTC") return;
+  var zone = "";
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch (e) {
+    return;
+  }
+  // Browsers may name the zone by an older alias (Chrome: "Asia/Saigon" for
+  // "Asia/Ho_Chi_Minh"), so compare each option's name as the browser
+  // resolves it too.
+  function resolved(name) {
+    try {
+      return new Intl.DateTimeFormat("en", { timeZone: name }).resolvedOptions().timeZone;
+    } catch (e) {
+      return "";
+    }
+  }
+  var match = null;
+  if (zone && zone !== "UTC") {
+    match = Array.prototype.find.call(select.options, function (o) {
+      return o.value === zone;
+    }) || Array.prototype.find.call(select.options, function (o) {
+      return o.value !== "UTC" && resolved(o.value) === zone;
+    });
+  }
+  if (!match) return;
+  var name = hint.querySelector("[data-tz-suggest-name]");
+  if (name) name.textContent = match.value;
+  hint.hidden = false;
+  var use = hint.querySelector("[data-tz-use]");
+  if (use) {
+    use.addEventListener("click", function () {
+      select.value = match.value;
+      hint.hidden = true;
+      select.focus();
+    });
+  }
+})();
+
 // The colour mode radios (Settings › Appearance) show their choice at once;
 // Save keeps it for the account. Leaving without saving keeps the old mode.
 (function () {

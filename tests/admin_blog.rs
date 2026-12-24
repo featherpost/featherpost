@@ -211,6 +211,43 @@ async fn saving_lands_on_the_section() {
 }
 
 #[tokio::test]
+async fn time_zone_is_chosen_from_a_list() {
+    let app = app_with(&[]).await;
+    let cookie = signed_in(&app).await;
+    let (_, body) = page(&app, &cookie, "/admin/blog/info").await;
+    assert!(
+        body.contains(r#"<select id="site-timezone" name="timezone""#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<option value="UTC" selected>UTC"#),
+        "{body}"
+    );
+    assert!(body.contains(r#"<optgroup label="Asia">"#));
+    assert!(
+        body.contains(r#"<option value="Asia&#x2f;Ho_Chi_Minh">Ho Chi Minh (UTC+07)</option>"#)
+    );
+    assert!(body.contains("data-tz-suggest hidden"));
+
+    let (status, _, body) = post_form(
+        &app,
+        HOST,
+        "/admin/settings/site",
+        &cookie,
+        &format!("_csrf={CSRF}&title=Blog&description=&language=en&timezone=Asia%2FHo_Chi_Minh"),
+        Some("http://localhost"),
+    )
+    .await;
+    assert_eq!(status, 303, "{body}");
+    let (_, body) = page(&app, &cookie, "/admin/blog/info").await;
+    assert!(
+        body.contains(r#"<option value="Asia&#x2f;Ho_Chi_Minh" selected>"#),
+        "{body}"
+    );
+    assert!(body.contains(r#"<option value="UTC">UTC"#));
+}
+
+#[tokio::test]
 async fn menu_names_blog_instead_of_themes() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
