@@ -30,7 +30,10 @@ use crate::services::{ServiceError, access, http_client, staging};
 const STORE_URL: &str = "https://featherpost.github.io/themes/store/v1/";
 /// The Ed25519 public keys an index may be signed with. Normally one; a
 /// planned change of key lists the old and the new until blogs have updated.
-const STORE_KEYS: &[[u8; 32]] = &[];
+const STORE_KEYS: &[[u8; 32]] = &[[
+    0xf3, 0x39, 0xdb, 0x8b, 0x9d, 0xf6, 0x34, 0x4c, 0xf8, 0xe4, 0x1d, 0x7e, 0x4b, 0x77, 0x4d, 0xf9,
+    0x99, 0xcd, 0xc0, 0xbe, 0x4f, 0x3e, 0x8e, 0xda, 0xda, 0x45, 0x51, 0x32, 0xfa, 0xf2, 0xd7, 0x05,
+]];
 
 /// The index behind its signature, in one file: two files could come from
 /// two publishes while GitHub's caches change over.
