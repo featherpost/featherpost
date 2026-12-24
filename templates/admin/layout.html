@@ -31,6 +31,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{% endblock %} · Featherpost</title>
+<link rel="icon" type="image/svg+xml" href="{{ asset_url('favicon.svg') }}">
 <link rel="stylesheet" href="{{ asset_url('admin.css') }}">
 <script src="{{ asset_url('admin.js') }}" defer></script>
 {%- block head %}{% endblock %}
@@ -38,7 +39,7 @@
 <body{% block body_class %}{% endblock %}>
 <div class="shell">
 <nav class="sidebar" aria-label="{{ t('admin.label') }}">
-<div class="brand">{{ logo(26) }}<strong>Featherpost</strong>{{ bell(unread_count, bell_current) }}</div>
+<div class="brand"><a class="brand-link" href="/admin">{{ logo(26) }}<strong>Featherpost</strong></a>{{ bell(unread_count, bell_current) }}</div>
 {%- for key, href, shown in sidebar if shown %}
 <a href="{{ href|safe }}"{% if key == active %} aria-current="page"{% endif %} class="nav-item">{{ icon(key) }}<span>{{ t("nav." ~ key) }}</span>{% if key == "storage" and storage_nav is defined and storage_nav %}<span class="nav-level level-{{ storage_nav.level }}">{{ storage_nav.percent }}%</span>{% endif %}</a>
 {%- endfor %}
@@ -46,7 +47,7 @@
 <a class="account" href="{{ '/admin/settings/account'|safe }}"><span class="avatar">{{ user.initial }}</span><span class="account-text"><strong>{{ user.display_name }}</strong><span class="account-handle" title="@{{ user.username }}">@{{ user.username }}{% if user.role != "admin" %} · {{ t("role." ~ user.role) }}{% endif %}</span></span></a>
 {%- endif %}
 </nav>
-<header class="topbar">{{ logo(24) }}<strong>Featherpost</strong>{{ bell(unread_count, bell_current) }}</header>
+<header class="topbar"><a class="brand-link" href="/admin">{{ logo(24) }}<strong>Featherpost</strong></a>{{ bell(unread_count, bell_current) }}</header>
 <main class="main">
 {% block content %}{% endblock %}
 </main>
