@@ -50,7 +50,7 @@ Each top-level directory has one job. Do not add a new top-level directory witho
 | `web/` | admin JavaScript sources in `web/src/`; esbuild writes to `web/dist/`, which is not committed; `build.rs` embeds the result, or a stub that says the bundle is missing |
 | `assets/fonts/`, `assets/pages/` | the blog's font catalog (with licences and checksums) and the scripts added to served HTML posts, embedded in the binary |
 | `examples/` | developer programs: the upgrade fixture, benchmark data and pictures |
-| `scripts/` | shell scripts: fetch the fonts, Docker smoke test, memory check |
+| `scripts/` | shell scripts: fetch the fonts, Docker smoke test, memory check, which checks a PR needs |
 | `deploy/` | Compose files, Caddyfiles, `.env.example` |
 | `docs/` | engineering documentation |
 
@@ -202,11 +202,13 @@ Every change reaches `main` through a pull request; nobody pushes to `main` dire
 - **Title** = a Conventional Commit line (`feat(admin): add tag management`). PRs are squash-merged and the title becomes the commit summary on `main`.
 - **Description** follows the PR template: what and why, the linked issue, how it was tested, and the checklists.
 - **Draft** while work is in progress; **ready** when it is done.
-- **Merge condition**: the checks that ran are green. A review is not required for now; the author may merge their own PR. To save Actions minutes the checks run only where they matter, and not again on `main` after the merge:
-  - **CI** (fmt, clippy, tests, cargo-deny): every PR except docs-only and editor-only changes (`web/schema.json` and `web/src/editor.css` still count: Rust code embeds or checks them); weekly on `main`.
+- **Merge condition**: "CI result" is green; `main` requires it. A review is not required for now; the author may merge their own PR. The CI workflow starts on every PR, looks at what changed (`scripts/ci-changes.sh`) and runs the checks only where they matter, and not again on `main` after the merge:
+  - **Rust checks** (fmt, clippy, tests, cargo-deny): every PR except docs-only and editor-only changes (`web/schema.json` and `web/src/editor.css` still count: Rust code embeds or checks them); weekly on `main`.
   - **Web** (editor bundle, JS licences and tests): PRs that touch `web/`.
+  - **CI result** passes when none of the above failed or was cancelled; a skipped one is fine.
   - **Docker** (image build and smoke test): only on a release tag, before anything is published, or by hand (Actions › Docker › Run workflow). Not on PRs or `main`.
   - Dependabot opens one grouped PR per ecosystem each month.
+- **Enforced on GitHub** by the "Protect main" ruleset: changes only through a PR, "CI result" green, review threads resolved, squash only, no force-push or deletion. "Protect release tags" keeps a pushed `v*` tag from being moved or deleted.
 - **Merge method**: **squash only**. The squashed commit keeps the `Signed-off-by` line.
 
 ## 7. Versioning and releases

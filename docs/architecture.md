@@ -140,7 +140,7 @@ assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded i
 assets/pages/          resize.js, added to every served page of an HTML post, and print.js, for the print version of the About page; embedded in the binary
 tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
 examples/              developer programs: the upgrade fixture, benchmark data and pictures
-scripts/               fetch-fonts.sh, smoke-modes.sh (Docker smoke test), bench-variants.sh (memory check)
+scripts/               fetch-fonts.sh, smoke-modes.sh (Docker smoke test), bench-variants.sh (memory check), ci-changes.sh (which checks a PR needs)
 deploy/                Compose files, Caddyfiles, .env.example
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)

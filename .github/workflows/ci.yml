@@ -1,4 +1,7 @@
-# Rust checks for every pull request that can change the server. A merge to
+# The checks of a pull request. It starts on every one, so "CI result" always
+# reports and can be required on main; the heavy jobs run only when the change
+# needs them (scripts/ci-changes.sh): the Rust checks for everything except
+# docs and the editor sources, the editor bundle (web.yml) for web/. A merge to
 # main is not checked again: the PR's run tested the code merged with main,
 # and a release tag runs every check on its commit. The weekly run checks
 # main, keeps the build cache warm (PRs restore from main's cache) and picks
@@ -6,22 +9,8 @@
 # the same code.
 name: CI
 
-# Everything except docs and the editor sources (a later line wins).
 on:
   pull_request:
-    paths:
-      - "**"
-      - "!docs/**"
-      - "!**/*.md"
-      - "crates/fp-theme-kit/starter/**" # its README.md is embedded in fpost-theme
-      - "!LICENSE-*"
-      - "!web/**"
-      - "web/schema.json" # embedded by src/render/doc.rs, which checks it
-      - "web/src/editor.css" # a Rust test checks its font list
-      - "!.github/dependabot.yml"
-      - "!.github/workflows/web.yml"
-      - "!.github/workflows/docker.yml"
-      - "!.github/workflows/release-image.yml"
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -44,8 +33,33 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.paths.outputs.rust }}
+      web: ${{ steps.paths.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # On a pull request HEAD merges it into main: HEAD^1 is main.
+          fetch-depth: 2
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            git -c core.quotePath=false diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+            sh scripts/ci-changes.sh < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+          else
+            # Weekly, by hand, or a release: every Rust check.
+            printf 'rust=true\nweb=false\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   check:
     name: fmt · clippy · test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -68,9 +82,33 @@ jobs:
 
   deny:
     name: licenses · advisories
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           arguments: --workspace --all-features
+
+  web:
+    name: web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    uses: ./.github/workflows/web.yml
+
+  # The one check main requires. A skipped job is fine; a failed or cancelled
+  # one is not.
+  result:
+    name: CI result
+    needs: [changes, check, deny, web]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success | skipped) ;; *) exit 1 ;; esac
+          done

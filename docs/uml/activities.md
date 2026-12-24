@@ -15,7 +15,7 @@ flowchart TD
     green -- no --> code
     green -- yes --> docs[Update docs, UML diagrams, CHANGELOG]
     docs --> pr[Open PR: Conventional Commit title,<br/>template and checklists]
-    pr --> ci[CI: fmt, clippy, tests, cargo-deny<br/>#40;Web workflow when web/ changes#41;]
+    pr --> ci[CI: fmt, clippy, tests, cargo-deny, editor bundle<br/>#40;only those the change needs#41;]
     ci --> cigreen{CI green?}
     cigreen -- no --> code
     cigreen -- yes --> merge[Squash merge]
