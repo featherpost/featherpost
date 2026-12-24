@@ -1,4 +1,11 @@
-# Featherpost 🪶
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="Featherpost logo: a pen nib with the letter f cut out" width="96" height="96">
+  </picture>
+</p>
+
+<h1 align="center">Featherpost</h1>
 
 **A lightweight, self-hosted blog engine.** One container, SQLite, an admin panel, switchable themes, and first-class static HTML posts.
 
@@ -21,9 +28,11 @@ Goals: small memory footprint, no external database, safe defaults, no telemetry
 ## Quick start (local, for trying it out)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.8
 # open http://localhost:3000 and http://localhost:3000/admin
 ```
+
+Until v0.4.0 is out, only release candidates are published, each under its full tag; the tags `0.4` and `latest` come with the final release.
 
 Or from source (Rust 1.100+):
 
@@ -77,6 +86,7 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 mkdir featherpost && cd featherpost
 # copy deploy/docker-compose.yml, deploy/Caddyfile.split (or .single) and deploy/.env.example here
 cp .env.example .env && $EDITOR .env        # set DEPLOY_MODE, hosts, SESSION_SECRET, ACME_EMAIL, DATA_PATH
+                                            # and FEATHERPOST_VERSION=0.4.0-rc.8 (0.4 exists only once v0.4.0 is out)
                                             # single mode: also CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
@@ -150,7 +160,7 @@ In Docker: `docker compose exec featherpost fpost create-admin --username you`, 
 
 Before applying migrations to an existing database, Featherpost writes a backup to `$DATA_DIR/backups/`.
 
-`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4 theme check /theme`.
+`fpost theme check` needs no configuration or database, so it also runs from the image (from v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.8 theme check /theme`.
 
 ## Google sign-in and Drive
 
@@ -228,8 +238,7 @@ Without Docker: `fpost restore --file ./featherpost-<stamp>.zip`. Add `--check` 
 
 For a full disk, a damaged database, alerts that stopped, a host or secret change and monitoring, see [operations](docs/operations.md).
 
-
-Pin a version in `.env` (`FEATHERPOST_VERSION=0.4`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. `0.4` follows the bug-fix releases `0.4.x`; a new minor version (`0.5`) can change the database.
+Pin a version in `.env` (`FEATHERPOST_VERSION=0.4`, as in `.env.example`) rather than `latest`, so the blog only changes when you decide. Until v0.4.0 is out, use the full tag of a release candidate (`0.4.0-rc.8`). `0.4` follows the bug-fix releases `0.4.x`; a new minor version (`0.5`) can change the database.
 
 **Upgrade.**
 

@@ -58,7 +58,7 @@ The media job decodes one image at a time under a 40 MP cap and a budget of pixe
 
 **Method.** `sh scripts/bench-variants.sh --image featherpost:bench [--case CASE]` after `docker build -t featherpost:bench .`. The script writes the test picture with `cargo run --release --example bench_image` (the 40 MP ones are 7744 x 5164, 39.99 MP: a JPEG of 10.7 MiB and a lossy WebP of 8.3 MiB, both a gradient with a fine texture; RGBA PNGs are smooth gradients), starts the image with `--memory 256m --memory-swap 256m` on an empty named volume, creates the administrator with `fpost create-admin`, signs in, uploads the JPEG with `POST /api/v1/media`, and polls `GET /api/v1/media` until the item's `thumb_url` is the 640 px variant (all three variants written). It then reads `VmHWM` (peak resident set) of the `fpost` process from `/proc` through a sidecar container in its PID namespace, the container cgroup's `memory.peak`, and the highest `docker stats` sample, and fails if the container was killed for memory or the peak reaches 256 MiB. Cases: `jpeg` (the default); `webp`; `png-rgba`, a 40 MP 8-bit RGBA PNG, which must get no variants; `jpeg-portrait`, the 40 MP JPEG with Exif orientation 6 (shown portrait, as phones store a portrait photo); `jpeg-portrait-stored`, a 40 MP JPEG stored 5164 x 7744; `jpeg-916`, a 40 MP 9:16 JPEG stored 4743 x 8433 (10.8 MiB); `png-rgba-max`, the largest 3:2 RGBA PNG the default 180 MiB budget admits (7287 x 4858, 35.4 MP; 7188 x 4792 under the 176 MiB of build F, 6792 x 4528 under the 160 MiB of build E); `concurrent`, the 40 MP JPEG (or `--file`) and a 2800 x 2400 PNG of random pixels (19.2 MiB, near the 20 MiB upload limit) sent at once, so the second upload is read, checked and cleaned while the worker decodes the first (the script checks that the first was still being processed when the second was stored).
 
-**Runs (2026-12-11).** `dev`: Apple M1, Docker 29.5.2 in a Colima VM (aarch64, 2 CPUs, 2 GiB), so a `linux/arm64` image built from this repository. Nine runs each, peak RSS (VmHWM) in MiB:
+**Runs (2026-12-11).** `dev`: Docker in a Linux VM (aarch64, 2 CPUs, 2 GiB), so a `linux/arm64` image built from this repository. Nine runs each, peak RSS (VmHWM) in MiB:
 
 | Build | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | Worst |
 |-------|--:|--:|--:|--:|--:|--:|--:|--:|--:|------:|
@@ -145,7 +145,7 @@ The growth, about +1.99 MB (+10.6 %), is mostly rustls, ring and the webpki root
 
 A first look at the request path, not the design target: the app ran natively (no Docker, no Caddy, no TLS) and the load generator ran on the same machine, so the req/s figures are an upper bound for this laptop and say nothing about `vps-1c4g`.
 
-- **Machine:** Apple M1, 8 cores, 16 GB, macOS; release build of 0.3.0-rc.1 at commit 682e191 (`cargo build --release`).
+- **Machine:** `dev`, an arm64 laptop with 8 cores and 16 GB; release build of 0.3.0-rc.1 at commit 682e191 (`cargo build --release`).
 - **Data:** `cargo run --release --example bench_seed -- <DATA_DIR>`: 1,000 published posts of 3 to 60 paragraphs (about 200 to 3,600 words, a heading every five paragraphs), 1 to 3 of 50 tags each; no images or HTML posts. The database is 50 MB.
 - **Server:** `DATA_DIR=<DATA_DIR> DEPLOY_MODE=local BIND_ADDR=127.0.0.1:3990 RUST_LOG=warn fpost serve`.
 - **Startup:** from spawning `fpost serve` to the first `200` from `/healthz`, polled every 5 ms: 659, 30 and 30 ms (the first on a cold file cache).

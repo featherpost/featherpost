@@ -211,9 +211,9 @@ theme_check() {
 
 echo "== theme check =="
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-# Inside the repo, not the system temp dir: Docker on macOS (Colima, Docker
-# Desktop) shares only the home folder with its VM, so a bind mount of
-# /var/folders/... would show the container an empty folder.
+# Inside the repo, not the system temp dir: Docker on macOS runs in a VM that
+# may share only the home folder, so a bind mount of /var/folders/... would
+# show the container an empty folder.
 mkdir -p "$ROOT/target"
 THEME_TMP=$(mktemp -d "$ROOT/target/smoke-theme.XXXXXX")
 cp -R "$ROOT/crates/fp-theme-kit/starter" "$THEME_TMP/starter"

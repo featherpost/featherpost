@@ -19,6 +19,7 @@ A release candidate is tagged `v<version>-rc.<n>`, for example `v0.2.0-rc.1`, an
 - Step 4 sets `version` to the candidate, for example `0.2.0-rc.1`.
 - The release-image workflow publishes only `ghcr.io/featherpost/featherpost:<version>-rc.<n>`; it does not move `latest` or the `<major>.<minor>` tag.
 - Step 7 creates the GitHub release as a pre-release.
+- The READMEs name the candidate's full tag (status line, Quick start, `FEATHERPOST_VERSION`, `theme check`), because `<major>.<minor>` has no image before the first final release of a series: move them to each new candidate, and back to `<major>.<minor>` in the final release.
 
 ## fpostctl
 

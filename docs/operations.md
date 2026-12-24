@@ -51,8 +51,9 @@ error a visitor reports with the id can be found with
 
 ## 2. The disk is full
 
-Symptoms: uploads answer `507` (`disk_full`), the dashboard shows the disk
-level in red, `/healthz` answers `503` with `"reason":"disk"`, backups fail.
+Symptoms: uploads are refused with a "disk almost full" message (the
+editor's image upload answers `507`, `disk_full`), the dashboard shows the
+disk level in red, `/healthz` answers `503` with `"reason":"disk"`, backups fail.
 
 1. See what takes the room: Storage (Lưu trữ) in the admin shows the parts
    (images, HTML posts, trash, revisions, database, other). On the server:
@@ -72,8 +73,9 @@ level in red, `/healthz` answers `503` with `"reason":"disk"`, backups fail.
      container logs if their rotation was changed.
 3. Free room from inside the admin (Storage › cleanup tools): empty the
    trash, remove old revisions, delete unused images, orphan files, then
-   compact the database (`VACUUM`, which needs free space about the size of
-   the database, so run it last).
+   compact the database (`VACUUM`, which needs free space of at least the
+   size of the database, so run it last; the tool refuses a database over
+   1 GB).
 4. **Never** delete `featherpost.db`, `featherpost.db-wal`,
    `featherpost.db-shm`, `media/`, `pages/` (HTML posts, and the About
    page's PDF in `pages/cv/`), `themes/` or `secrets/` by hand. `tmp/` holds

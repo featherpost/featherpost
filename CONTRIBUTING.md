@@ -4,13 +4,15 @@ Thanks for your interest! Issues and pull requests are welcome, in English or Vi
 
 ## Development setup
 
-Requirements: Rust 1.100 (pinned in `rust-toolchain.toml`; rustup installs it automatically). Docker is optional (only needed to test the image).
+Requirements: Rust 1.100 (pinned in `rust-toolchain.toml`; rustup installs it automatically), and Node 24 for the editor bundle in `web/` (without it the server builds and runs, but the editor does not load). Docker is optional (only needed to test the image).
 
 ```bash
+npm --prefix web ci && npm --prefix web run build   # the editor bundle
 cargo run                    # starts on http://localhost:3000 (DEPLOY_MODE=local, data in ./data)
 cargo fmt --all
 # the full chain, every crate of the workspace (unit + HTTP integration tests):
 cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked
+npm --prefix web run licenses && npm --prefix web test
 docker build -t featherpost:dev .
 ```
 

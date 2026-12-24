@@ -53,7 +53,8 @@ lists every warning.
 - `--json` prints one JSON object (`"format": 1`) instead of the text
   report.
 - `--strict` treats warnings (no screenshot, no licence, no readme, a
-  missing string, a zip near the size limit) as errors.
+  missing string, a template without `</head>`, a zip near the size limit)
+  as errors.
 
 The output is byte for byte the output of `fpost theme check`.
 

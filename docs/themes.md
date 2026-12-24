@@ -42,7 +42,7 @@ each type; `fpost-theme new` copies it (§11).
 
 ```toml
 name = "default"          # 1-40 lowercase letters, digits, '-'; used in asset URLs
-version = "1.0.0"         # MAJOR.MINOR.PATCH, digits only
+version = "1.0.0"         # MAJOR.MINOR.PATCH, digits only, no leading zeros
 featherpost = "1"         # theme contract version
 license = "AGPL-3.0-only"
 ```
@@ -295,7 +295,8 @@ not define the `.font-*` classes: the server's stylesheet loads after yours and
 already does both. A theme can still ship its own font files for a font outside
 the catalog. If `base.html` has no `</head>`, the server cannot add the
 stylesheet, the owner's choices do nothing, and `fpost-theme check` (also
-`fpost theme check`) warns with `no_head_end`; the upload report does not. Post bodies mark an author's font choice
+`fpost theme check`) warns with `no_head_end`, and the admin shows the same warning after the
+upload. Post bodies mark an author's font choice
 with one of these classes (`font-inter`, `font-source-serif-4`, ...).
 
 ## 8. Previews
@@ -345,12 +346,12 @@ A theme is a `.zip` of the layout in §1.
   be both a file and a folder (`assets/x.css` and `assets/x.css/y.png`).
 - **No scripts:** a `.js` file anywhere is refused. So is a template with
   `<script` (any case) or an event-handler attribute: `on`, ASCII letters,
-  optional spaces and `=`, right after whitespace or a quote inside a tag
+  optional spaces and `=`, right after whitespace, a quote or `/` inside a tag
   (`onclick=`, `ONLOAD =`). This is a source check to keep themes honest; the
   public `script-src 'none'` policy is what actually stops scripts.
 - **Name and version:** the name is 1-40 lowercase letters, digits or `-`;
   `default` is reserved for the built-in theme. The version is
-  `MAJOR.MINOR.PATCH`, digits only.
+  `MAJOR.MINOR.PATCH`, digits only, no leading zeros.
 - **Versions are immutable:** uploading a `(name, version)` that is installed
   is refused (`error.theme_exists`); raise the version in `theme.toml`.
 - **Downloading:** "Download .zip" on each theme in Blog › Theme gives the
@@ -395,7 +396,7 @@ built-in theme has no row.
 If the active theme cannot be loaded at startup (files missing or no longer
 passing the checks), the error is logged (theme, file, reason) and the
 built-in theme is served. The `active_theme` setting is kept, so fixing the
-files and restarting brings the theme back, and the Themes page shows a
+files and restarting brings the theme back, and Blog › Theme shows a
 warning meanwhile. If a page fails to render with an uploaded theme at run
 time (it passed the sample render but a real page breaks), that request is
 rendered with the built-in theme and its default options instead, and the
@@ -451,10 +452,11 @@ uses sample data only and writes nothing.
 check <dir|zip> [--json] [--strict]`** run the upload's checks (§10) and
 print the same report, as text (`path:line: message`) or JSON. The check
 stops at the first error, as the upload does; warnings (no screenshot, no
-licence, no readme, a missing string, a zip near the size limit) are
+licence, no readme, a missing string, a template without `</head>`, a zip
+near the size limit) are
 listed in full. `--strict` turns warnings into a refusal. The server's
 command also runs from the Docker image (from v0.2)
-(`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.2 theme check /theme`).
+(`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.8 theme check /theme`).
 
 **`fpost-theme pack <dir> [--out P] [--force]`** checks the folder and writes the
 zip it checked as `<name>-<version>.zip`: deterministic (same files, same

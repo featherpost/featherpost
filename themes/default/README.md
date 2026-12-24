@@ -10,8 +10,9 @@ The admin's Theme page downloads this theme as `default-copy-<version>.zip`.
 The name `default` is kept for the built-in theme, so the copy is already
 renamed and can be uploaded as it is.
 
-1. Change `name` in `theme.toml` if you keep more than one copy, and set
-   `license` and `LICENSE` to the licence you publish under.
+1. Change `name` in `theme.toml` if you keep more than one copy. The theme is
+   licensed AGPL-3.0-only and a copy you change stays under it, so keep
+   `license` and `LICENSE`.
 2. Edit the templates and `assets/style.css`. `fpost-theme dev <folder>`
    previews every sample page and reloads on change; `fpost-theme check`
    runs the admin's upload checks.

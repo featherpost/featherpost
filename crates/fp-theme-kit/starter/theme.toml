@@ -1,12 +1,12 @@
 # The manifest: the four fields below are required (docs/themes.md §2).
-# `fpost-theme new` sets your name and version 0.1.0. Change `license` (and the
-# LICENSE file) to the licence you want to publish your theme under.
+# `fpost-theme new` sets your name and version 0.1.0. Keep `license` and the
+# LICENSE file: a theme made from this one stays under the AGPL.
 name = "starter"         # 1-40 lowercase letters, digits or '-'; "default" is taken
 version = "1.0.0"        # MAJOR.MINOR.PATCH; raise it before each upload
 featherpost = "1"        # the theme contract this theme follows
 license = "AGPL-3.0-only"
 
-# Options: settings the site owner changes in the admin (Themes › Options).
+# Options: settings the site owner changes in the admin (Blog › Theme › Options).
 # Templates read them as `options.<key>`. There is one of each type here;
 # delete the ones you do not need, and the templates' uses with them.
 

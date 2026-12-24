@@ -22,7 +22,8 @@ src/
 │                      create_admin.rs, logging.rs (text or JSON logs, the ureq cap)
 ├── lib.rs             module exports (integration tests use the library)
 ├── config/            mod.rs (re-exports, redacted Secret), env.rs (Config from the environment, checks), sites.rs (DeployMode, host classification (Site), origins),
-│                      dirs.rs (data folder layout), backup.rs (S3, passphrase, Google client), smtp.rs (SMTP_URL)
+│                      dirs.rs (data folder layout), backup.rs (S3, passphrase, Google client), smtp.rs (SMTP_URL), heartbeat.rs (HEARTBEAT_URL and interval),
+│                      proxies.rs (TRUSTED_PROXIES)
 ├── db.rs              SQLite pools (1 writer, N readers), pragmas, migrations, pre-migration backup, timestamp format
 ├── app.rs             AppState; host-aware router; security headers; request tracing
 ├── healthcheck.rs     tiny HTTP client for `fpost healthcheck` (image has no curl)
@@ -32,7 +33,7 @@ src/
 ├── services/          business rules and transactions; ServiceError; settings, auth (setup, sign-in, sessions), users (account changes),
 │                      access (the acting user's role: `can`, `require`, `require_post` own-or-any, `require_admin`; refusals are `NotFound`),
 │                      accounts/ (Members: links.rs: link kinds, reset links 1 h, link email, 90-day link purge; invites.rs: invite links 48 h,
-│                      accept with a password or Google; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
+│                      accepted with the invited Google account, then a first-time setup with a password; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
 │                      posts/ (edit.rs drafts and revisions, fields.rs revision and field checks, preview.rs, lifecycle.rs, listing.rs admin
 │                      list and paging, public.rs public read side, checks.rs permissions and audit, about.rs uploaded content of the About page
 │                      and the swap between its kinds), tags, slugs, search (FTS5 query building),
@@ -44,9 +45,10 @@ src/
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
 │                      rollback, display mode, edit.rs details, about.rs an upload as the About page; takes `HtmlParts`),
 │                      about/ (the About page and its PDF, takes `AboutParts`: overview.rs what Blog › About shows, blank.rs start the page with an empty
-│                      draft, pdf.rs the one file `pages/cv/<sha256>.pdf`: checks, rename into place, row and audit in one transaction, old file removed after),
+│                      draft, pdf.rs the one file `pages/cv/<sha256>.pdf`: checks, rename into place, row and audit in one transaction, old file removed after, delete.rs "Delete page"),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
-│                      health (the checks of `/healthz`: database, disk write), heartbeat (pings the outside monitor of `HEARTBEAT_URL`),
+│                      health (the checks of `/healthz`: database, disk write), heartbeat (pings the outside monitor of `HEARTBEAT_URL`), metrics (the numbers behind `/metrics`),
+│                      site_reset ("Reset to defaults": the confirmation word, the wait for a running backup, the wipe),
 │                      images (shared magic-byte sniffing and dimensions), site_images (logo, icon and cover, and the cover position),
 │                      media/ (check.rs image checks; store.rs content-addressed store with metadata removal and the row; refs.rs post references;
 │                      files.rs purge cleanup under the write lock; jobs.rs the media job's view of the table),
@@ -68,7 +70,7 @@ src/
 │                      messages; listing.rs the page and read state; delivery.rs sending with retries), alerts (Settings › Alerts), senders (SMTP and Telegram),
 │                      storage/ (disk.rs disk level; snapshot.rs the stored snapshot; measure.rs what the blog's files take; alert.rs the disk alert
 │                      rule and the upload gate), updates (the optional release check), fonts, dashboard,
-│                      backup/ (mod.rs: shared keys and parts, re-exports; error, settings (Settings › Backup), destinations, due,
+│                      backup/ (mod.rs: shared keys and parts, re-exports; settings (Settings › Backup), destinations, due,
 │                      history, status; run (the turn and the run row) with run_steps (chain, skip test, snapshot, packs, upload) and run_finish
 │                      (manifest, success bookkeeping, retention), work (the turn, working folder, sealing, packs and disk room every run shares),
 │                      schedule, pack, crypt, manifest, retention, check; restore with restore_fetch, restore_data (data folder
@@ -91,12 +93,15 @@ src/
 │   ├── media_url.rs   the exact `/media/<aa>/<sha256>.<ext>` URL form and its `-<w>.webp` variants (pure); only originals are content URLs
 │   ├── sanitize.rs    second pass with ammonia
 │   ├── admin.rs       admin minijinja environment, t() and asset_url(), embedded assets
+│   ├── slug.rs        slugs from titles
 │   └── xml.rs         escaping XML writer for the feed and sitemap
 │                      (the theme engine, public dates and the safe zip reader moved to the `fp-theme` library in M10)
 ├── jobs/              scheduler, maintenance, media_variants, storage, notify, update_check, views, cleanup, backup, heartbeat: see §7
 └── web/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
+    ├── metrics.rs     GET /metrics on its own listener (`METRICS_ADDR`), the response counter
+    ├── site_images.rs GET /site-image/{kind}-{hash}.{ext}: the logo, icon and cover
     ├── public/        home, posts, about (the About page and its PDF download), about_print (its print version), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
@@ -124,7 +129,7 @@ src/
                        google.rs (Google sign-in and invite acceptance: starting a flow) + google_callback.rs (the callback for every purpose), notifications.rs,
                        storage.rs (Lưu trữ: usage, backup history, run progress) + storage_tools.rs (a cleanup tool's preview and confirm),
                        backup.rs (run now, progress, Drive connect) + backup_status.rs (Settings › Backup, Storage card, dashboard tile) + backup_history.rs (Storage › Backup history),
-                       export.rs, errors.rs
+                       site_reset.rs (Settings › System › Reset to defaults), export.rs, errors.rs
 (planned)
 └── notify/            webhooks (Discord, Slack); email and Telegram are in services/senders
 migrations/            numbered SQL migrations, embedded at compile time
@@ -134,6 +139,9 @@ templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
 assets/pages/          resize.js, added to every served page of an HTML post, and print.js, for the print version of the About page; embedded in the binary
 tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
+examples/              developer programs: the upgrade fixture, benchmark data and pictures
+scripts/               fetch-fonts.sh, smoke-modes.sh (Docker smoke test), bench-variants.sh (memory check)
+deploy/                Compose files, Caddyfiles, .env.example
 build.rs               embeds web/dist (or a stub plus a cargo:warning when the bundle is missing)
 web/                   admin JavaScript: TipTap editor and autosave, the import screens (fflate zipping, upload queue) in web/src/, tests in web/test/, esbuild writes web/dist/ (not committed; Node 24 only to build it)
 crates/
@@ -142,7 +150,7 @@ crates/
 │   │                  load.rs: themes from entries or a folder, with error.rs, manifest.rs, layout.rs (allowed files, no scripts) and assets.rs (hashed
 │   │                  assets, stylesheet URLs); builtin.rs: the embedded default theme; options.rs; samples.rs: sample pages and their render,
 │   │                  sample_data.rs: the sample site, pre-rendered "every block type" body), dates.rs (public dates, RFC 2822 and 3339),
-│   │                  archive.rs (safe zip reading), check.rs (`check_zip`, the upload limits), csp.rs (public, asset and sandbox policies), folder.rs (walk, skip list,
+│   │                  archive.rs (safe zip reading), head.rs (finds `</head>` for the font links), check.rs (`check_zip`, the upload limits), csp.rs (public, asset and sandbox policies), folder.rs (walk, skip list,
 │   │                  fingerprint), pack.rs (deterministic zip), report/ (check of a folder or zip: input.rs, verdict.rs, output.rs for text and JSON)
 │   └── tests/         dependency allowlist, folder, pack, report goldens (shared by both binaries' CLI tests), fixtures/minimal
 └── fp-theme-kit/      package `fp-theme-kit`, binary `fpost-theme` (0.1.0): new, dev, check, pack
@@ -193,7 +201,9 @@ request ─► Router
 
 The pages router (`web::pages`) is one router used in both places: the whole `PAGES_HOST` in `split` mode, everything below `/p` in `single` and `local` mode. Nested as a service, it sits outside the public layers (page cache, theme preview cookie, public CSP) and adds its own isolation headers to every response it gives, `404`s included.
 
-Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). A write clears unless it failed with a 4xx; draft creation, autosave, preview links, logout and the password, session and preference forms keep the cache; the scheduler also clears it when the year changes in the site time zone. In `local` mode only configured and loopback hosts get cache entries, so arbitrary `Host` headers cannot fill it. If the cache layer cannot read a rendered body it answers the public 500 with `no-store` and the public CSP. Previews, `/search`, 404s and assets are outside the cache.
+With `METRICS_ADDR` set, a second listener serves only `GET /metrics` (`web::metrics`); it never answers on the blog's hosts.
+
+Public pages, tags and feeds go through the page cache (a hit skips the database and the template; a clear layer on admin and API writes, first-run setup and the scheduler empties it). A write clears unless it failed with a 4xx; writes that change nothing the blog shows keep the cache (the list is `web::middleware::keeps_page_cache`: draft creation, autosave, previews, sign-out, account, alert, system and backup settings, members, theme and image uploads, an import before its confirm); the scheduler also clears it when the year changes in the site time zone. In `local` mode only configured and loopback hosts get cache entries, so arbitrary `Host` headers cannot fill it. If the cache layer cannot read a rendered body it answers the public 500 with `no-store` and the public CSP. Previews, `/search`, 404s and assets are outside the cache.
 
 A post page that shows an HTML post carries its own CSP (frame source and listener hash), which the page cache stores with the page so a cache hit sends the same policy.
 
@@ -209,6 +219,7 @@ pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: Db,                                 // read pool (4, read-only) + write pool (1)
     pub pages: Arc<PageCache>,                  // rendered public pages (and their CSP), 32 MiB, cleared as a whole
+    pub views: Arc<Views>,                      // page views not written yet
     // admin and sign-in
     pub admin: Arc<AdminTemplates>,             // embedded admin templates
     pub limiter: Arc<RateLimiter>,              // sign-in failures per IP and per username, in memory
@@ -281,5 +292,5 @@ What needs a person is never only logged: a failed weekly database check raises 
 
 - Multi-stage Dockerfile: cargo-chef dependency cache → release build → distroless `cc-debian12:nonroot` (≈30–40 MB image).
 - Toolchain pinned in `rust-toolchain.toml` (Rust 1.100); keep `Cargo.toml` `rust-version` and the Dockerfile tag in sync.
-- The image builds and ships only the server (`-p featherpost`); `fpost theme check` works in it. The theme kit is installed with `cargo install --locked --path crates/fp-theme-kit` (prebuilt binaries in v0.3).
-- CI: fmt, clippy (`-D warnings`, the whole workspace, then the library and kit alone, without `builtin`), tests of the workspace, both binaries' `check --strict` on the starter theme, cargo-deny (`--workspace`), Docker smoke test (deployment modes, then `theme check` of the starter and of a copy with a script). Release: multi-arch image on native runners → GHCR.
+- The image builds and ships only the server (`-p featherpost`); `fpost theme check` works in it. The theme kit is installed with `cargo install --locked --path crates/fp-theme-kit` (prebuilt binaries are planned).
+- CI: fmt, clippy (`-D warnings`, the whole workspace, then the library and kit alone, without `builtin`), tests of the workspace, both binaries' `check --strict` on the starter theme, cargo-deny (`--workspace`). The Docker smoke test (deployment modes, `theme check` of the starter and of a copy with a script) runs in the release workflow on each architecture before the push, or by hand (`docker.yml`). Release: tag checked against `Cargo.toml`, CI, multi-arch image on native runners → GHCR, signed with cosign, with an SBOM and provenance.
