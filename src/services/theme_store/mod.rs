@@ -28,8 +28,8 @@ use crate::services::{ServiceError, access, http_client, staging};
 
 /// Where the project publishes the store (featherpost/themes, `store.yml`).
 const STORE_URL: &str = "https://featherpost.github.io/themes/store/v1/";
-/// The Ed25519 public keys an index may be signed with: the one in use, and
-/// a spare whose private half is kept offline for the day the first leaks.
+/// The Ed25519 public keys an index may be signed with. Normally one; a
+/// planned change of key lists the old and the new until blogs have updated.
 const STORE_KEYS: &[[u8; 32]] = &[];
 
 /// The index behind its signature, in one file: two files could come from
@@ -329,10 +329,11 @@ mod tests {
     }
 
     #[test]
-    fn the_store_is_https_and_its_keys_differ() {
+    fn the_store_is_https_and_has_a_key() {
         assert!(super::STORE_URL.starts_with("https://") && super::STORE_URL.ends_with('/'));
-        let keys = super::STORE_KEYS;
-        assert_eq!(keys.len(), 2, "the key in use and the spare");
-        assert_ne!(keys[0], keys[1]);
+        assert!(
+            !super::STORE_KEYS.is_empty(),
+            "no key: every index is refused"
+        );
     }
 }

@@ -208,12 +208,12 @@ mod tests {
     #[test]
     fn only_a_known_key_over_these_very_bytes_counts() {
         let (first, first_public) = pair(1);
-        let (spare, spare_public) = pair(2);
+        let (next, next_public) = pair(2);
         let (stranger, _) = pair(3);
-        let keys = [first_public, spare_public];
+        let keys = [first_public, next_public];
         let bytes = serde_json::to_vec(&sample()).unwrap();
         assert!(Index::open(&signed(&first, &bytes), &keys).is_ok());
-        assert!(Index::open(&signed(&spare, &bytes), &keys).is_ok());
+        assert!(Index::open(&signed(&next, &bytes), &keys).is_ok());
 
         let refused = |file: &[u8], keys: &[[u8; 32]]| {
             Index::open(file, keys) == Err(StoreError::Untrusted("the signature does not match"))
