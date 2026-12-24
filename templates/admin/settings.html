@@ -24,10 +24,10 @@
 </div>
 <div class="field">
 <label for="username_current_password">{{ t("settings.current_password") }}</label>
-<input id="username_current_password" name="current_password" type="password" autocomplete="current-password" required>
+<input id="username_current_password" name="current_password" type="password" autocomplete="current-password" required data-save-ignore>
 </div>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_username") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.change_username") }}</button></div>
 </form>
 </details>
 <details class="disclosure"{% if password_error %} open{% endif %}>
@@ -50,7 +50,7 @@
 <input id="password_confirm" name="password_confirm" type="password" autocomplete="new-password" required minlength="12">
 </div>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.change_password") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.change_password") }}</button></div>
 </form>
 </details>
 <div class="google-row">
@@ -131,7 +131,7 @@
 </div>
 </div>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 <dl class="info-rows section-split">
 <div class="info-row"><dt>{{ t("settings.alerts_thresholds") }}</dt><dd>{{ t("settings.alerts_thresholds_value") }}</dd></div>
@@ -223,7 +223,7 @@
 <span class="hint">{{ t("settings.backup_check_hint") }}</span>
 </div>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 <div class="section-split backup-run backup-wide">
 <div class="section-buttons">
@@ -258,7 +258,7 @@
 <label class="check-row"><input type="checkbox" name="update_check" value="on"{% if system.update_check %} checked{% endif %} aria-describedby="update-check-hint"><span>{{ t("settings.system_update_check") }}</span></label>
 <span class="hint" id="update-check-hint">{{ t("settings.system_update_hint") }}</span>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 <dl class="info-rows system-rows section-split">
 <div class="info-row"><dt>{{ t("settings.system_version") }}<span class="system-note">
@@ -306,7 +306,7 @@
 </div>
 </div>
 <span class="hint">{{ t("settings.color_hint") }}</span>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 </section>
 {%- endif %}

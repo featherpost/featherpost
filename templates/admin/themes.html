@@ -101,7 +101,7 @@
 {%- endfor %}
 {#- Save comes first so that Enter in a field saves; CSS puts Preview first. #}
 <div class="theme-options-actions">
-<button class="button button-primary" type="submit">{{ icon("save", 16) }}{{ t("themes.save_options") }}</button>
+<button class="button button-primary" type="submit" data-save-changes>{{ icon("save", 16) }}{{ t("themes.save_options") }}</button>
 <button class="button" type="submit" formaction="{{ served_base }}/preview" formtarget="_blank" title="{{ t('themes.preview_hint') }}">{{ icon("eye", 16) }}{{ t("themes.preview") }}</button>
 </div>
 <p class="hint">{{ t("themes.options_hint") }}</p>

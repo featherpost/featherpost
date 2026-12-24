@@ -61,7 +61,7 @@
 <option value="{{ r.code }}"{% if r.code == p.role %} selected{% endif %}>{{ t(r.name_key) }}</option>
 {%- endfor %}
 </select>
-<button class="button button-small" type="submit">{{ t("members.save_role") }}</button>
+<button class="button button-small" type="submit" data-save-changes>{{ t("members.save_role") }}</button>
 </form>
 {%- else %}
 <span class="member-role"><strong>{{ t(p.role_key) }}</strong>{% if p.is_last_admin %}<span class="hint">{{ t("members.only_admin") }}</span>{% endif %}</span>

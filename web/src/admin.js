@@ -6,6 +6,7 @@ import { initBlogFonts } from "./blog_fonts.js";
 import { carriesFiles, droppedImages, showsDropAnswer, uploadForm } from "./media_drop.js";
 import { initSelectAll, initStorage } from "./storage.js";
 import { initBackup, initBackupProgress } from "./backup.js";
+import { initSaveChanges } from "./save_changes.js";
 import { initShare } from "./share.js";
 import { initSiteReset } from "./site_reset.js";
 import { initThemeSwatches } from "./theme_swatches.js";
@@ -136,6 +137,7 @@ import { initThemeSwatches } from "./theme_swatches.js";
   if (use) {
     use.addEventListener("click", function () {
       select.value = match.value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
       hint.hidden = true;
       select.focus();
     });
@@ -235,3 +237,4 @@ initBackup(document);
 initBackupProgress(document);
 initShare(document, navigator);
 initSiteReset(document);
+initSaveChanges(document, window);

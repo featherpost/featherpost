@@ -96,7 +96,7 @@
 {%- endif %}
 {%- if person.can_change and not confirm_lock and not confirm_role and not confirm_unlink %}
 <div class="dialog-actions">
-<button class="button button-primary" type="submit" form="person-role">{{ t("members.save_role") }}</button>
+<button class="button button-primary" type="submit" form="person-role" data-save-changes>{{ t("members.save_role") }}</button>
 </div>
 {%- endif %}
 </section>
