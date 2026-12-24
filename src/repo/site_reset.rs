@@ -39,6 +39,8 @@ pub const KEEP_KEYS: &[&str] = &[
     "storage_snapshot",
     "alert_disk_external",
     "update_latest",
+    // A reset must not let an older store index back in.
+    "theme_store_sequence",
 ];
 
 /// Settings kept by prefix: backup state and configuration, the disk alert

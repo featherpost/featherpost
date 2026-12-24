@@ -56,6 +56,8 @@ pub struct Config {
     pub heartbeat: Option<HeartbeatConfig>,
     /// The peers whose `X-Forwarded-For` gives the client address (`TRUSTED_PROXIES`).
     pub trusted_proxies: TrustedProxies,
+    /// The theme store in the admin (`THEME_STORE`, on unless `off`).
+    pub theme_store: bool,
 }
 
 /// The secrets that may also be read from a file named by `<NAME>_FILE`.
@@ -168,6 +170,11 @@ impl Config {
         let backup = parse_backup(&get, &non_empty)?;
         let heartbeat = parse_heartbeat(&non_empty)?;
         let trusted_proxies = TrustedProxies::parse(non_empty("TRUSTED_PROXIES").as_deref())?;
+        let theme_store = match non_empty("THEME_STORE").as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => anyhow::bail!("invalid THEME_STORE {other:?}: use on or off"),
+        };
 
         let cfg = Self {
             mode,
@@ -188,6 +195,7 @@ impl Config {
             backup,
             heartbeat,
             trusted_proxies,
+            theme_store,
         };
         cfg.validate()?;
         Ok(cfg)

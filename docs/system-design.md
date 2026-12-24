@@ -21,7 +21,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 
 **Phase 1 scope (until v0.3).** Content comes only from the admin editor, uploaded Markdown and uploaded HTML. Other formats (PDF, DOC/DOCX, spreadsheets, video files) are rejected with a clear message. Video is embed-only (YouTube, Vimeo). Attachments are planned after v1.
 
-**Phase 1 product choices.** One administrator in v0.1; from v0.4 several accounts with three roles, administrator, editor and author, who join through invite links bound to an email and accepted with that Google account, and can sign in with Google (impl.; [decisions](decisions.md) 94 to 104). Importers, the theme store and password invites confirmed by an emailed code come after v0.4. Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Fixed upload limits: image 20 MiB, zip 100 MiB, 2,000 files per zip of an HTML post.
+**Phase 1 product choices.** One administrator in v0.1; from v0.4 several accounts with three roles, administrator, editor and author, who join through invite links bound to an email and accepted with that Google account, and can sign in with Google (impl.; [decisions](decisions.md) 94 to 104). Importers, community themes in the theme store and password invites confirmed by an emailed code come after v0.4. Admin UI in English and Vietnamese from v0.1. No comments. Search with SQLite FTS5. Fixed upload limits: image 20 MiB, zip 100 MiB, 2,000 files per zip of an HTML post.
 
 ### Non-functional targets
 
@@ -86,7 +86,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 
 - Three levels: theme options (form generated from `theme.toml`), skins (CSS over a parent theme), full themes (minijinja templates, CSS, fonts; no JavaScript, [decision 41](decisions.md)).
 - Upload pipeline: validate the manifest → compile templates → render every page type with fixture data → install inactive → preview → activate. Versions install side by side; rollback re-activates an older version. A page that fails to render falls back to the built-in theme and raises a `theme.render_failed` notice for administrators.
-- **Theme store** (planned, after v0.4): a Git registry (`featherpost/themes`) publishes a signed `index.json` to GitHub Pages; each entry pins a release zip by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
+- **Theme store** (impl.; the project's own themes, community themes later): a Git registry (`featherpost/themes`) publishes a signed index, `index.signed`, to GitHub Pages with the zips and pictures it names by SHA-256. Installing from the admin runs the same validation as a manual upload. No server is required.
 
 ## 8. Storage, backup and alerts
 

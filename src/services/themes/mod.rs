@@ -27,6 +27,7 @@ use crate::repo;
 use crate::services::{ClearPages, ServiceError};
 
 pub use export::{BUILTIN_COPY_NAME, ThemeZip, export};
+pub(crate) use install::install_from_store;
 pub use install::{delete, install};
 pub use keys::{compare_versions, is_key};
 pub use listing::{InstalledTheme, check_previewable, has_screenshot, list, screenshot};

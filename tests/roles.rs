@@ -240,6 +240,13 @@ const TABLE: &[Row] = &[
     row("POST", "/admin/themes/{key}/preview", "/admin/themes/paper@1.0.0/preview", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/themes/{key}/activate", "/admin/themes/paper@1.0.0/activate", Form(""), [SEE, GONE, GONE, SEE]),
     row("POST", "/admin/themes/{key}/delete", "/admin/themes/default/delete", Form(""), [INVALID, GONE, GONE, SEE]),
+    // The store cannot be reached in tests: the page says so.
+    row("GET", "/admin/themes/store", "/admin/themes/store", Nothing, [OK, GONE, GONE, SEE]),
+    row("GET", "/admin/themes/store/refresh", "/admin/themes/store/refresh", Nothing, [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/themes/store/refresh", "/admin/themes/store/refresh", Form(""), [OK, GONE, GONE, SEE]),
+    row("GET", "/admin/themes/store/{name}/install", "/admin/themes/store/bep/install", Nothing, [SEE, GONE, GONE, SEE]),
+    row("POST", "/admin/themes/store/{name}/install", "/admin/themes/store/bep/install", Form(""), [INVALID, GONE, GONE, SEE]),
+    row("GET", "/admin/themes/store/{name}/screenshot.png", "/admin/themes/store/bep/screenshot.png", Nothing, [GONE, GONE, GONE, SEE]),
     // Storage, backups, export and the admin settings sections.
     row("GET", "/admin/storage", "/admin/storage", Nothing, [OK, GONE, GONE, SEE]),
     row("GET", "/admin/storage/run", "/admin/storage/run", Nothing, [OK, GONE, GONE, SEE]),

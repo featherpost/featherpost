@@ -184,7 +184,7 @@ Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`
 - **v0.1**: trình cài đặt lần đầu, đăng nhập, soạn bài dạng rich text, blog công khai với theme mặc định, cả ba chế độ triển khai, admin tiếng Anh và tiếng Việt
 - **v0.2**: tải theme lên và xem trước, bài HTML tĩnh, nhập Markdown/HTML (file, thư mục hoặc zip, kèm báo cáo và ảnh), bộ công cụ làm theme
 - **v0.4** (gồm phần việc của v0.3; không có bản v0.3.0 riêng): ảnh và font, cảnh báo dung lượng, sao lưu (Google Drive, S3), tải bản export toàn bộ và `fpost restore --file` (khôi phục ngay trong admin sẽ có sau), nhiều tài khoản với ba vai trò và link mời, đăng nhập bằng Google, trang Giới thiệu có bản PDF tải về, tải theme dưới dạng zip, trang nhật ký thao tác cho quản trị viên, và lượt xem trang (máy chủ tự đếm, xem theo ngày cho cả blog và từng bài)
-- **Sau này**: nhập từ WordPress, Ghost, Hugo, kho theme cộng đồng, và lời mời bằng mật khẩu xác nhận qua mã gửi email
+- **Sau này**: nhập từ WordPress, Ghost, Hugo, theme của cộng đồng trong kho theme, và lời mời bằng mật khẩu xác nhận qua mã gửi email
 
 ## Đóng góp & giấy phép
 

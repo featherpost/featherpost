@@ -61,6 +61,7 @@ mod site_reset;
 mod stats;
 mod storage;
 mod storage_tools;
+mod theme_store;
 mod themes;
 mod themes_section;
 mod user_links;
@@ -93,6 +94,11 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(gate(blog::routes(), Perm::BlogManage))
         .merge(gate(blog_about::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))
+        .merge(if state.cfg.theme_store {
+            gate(theme_store::routes(), Perm::BlogManage)
+        } else {
+            Router::new()
+        })
         .merge(gate(storage::routes(), Perm::StorageManage))
         .merge(gate(users::routes(), Perm::UserManage))
         .merge(gate(audit::routes(), Perm::AuditView));

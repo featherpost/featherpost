@@ -372,6 +372,14 @@ A theme is a `.zip` of the layout in §1.
   packing it in memory and checking that zip, so a theme they pass is a
   theme the upload accepts, and they print the same report (§11).
 
+### The theme store
+
+Blog › Theme › Theme store (`/admin/themes/store`) lists the themes published
+by [featherpost/themes](https://github.com/featherpost/themes). "Install"
+downloads the newest version whose `contract` this server supports, compares
+it with the signed index and installs it through the checks above, inactive.
+`THEME_STORE=off` removes the page.
+
 ### Installed themes
 
 An accepted theme is unpacked to `DATA_DIR/themes/<name>/<version>/` and

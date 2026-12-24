@@ -2,11 +2,16 @@
 {% from "macros.html" import icon %}
 <div class="page-head theme-head">
 <h2 class="section-title">{{ t("blog.section_theme") }}</h2>
+<div class="theme-sources">
+{%- if store %}
+<a class="button" href="/admin/themes/store">{{ icon("download", 18) }}{{ t("store.title") }}</a>
+{%- endif %}
 <form class="theme-upload" method="post" action="/admin/themes/upload" enctype="multipart/form-data">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <label class="button button-primary">{{ icon("upload", 18) }}{{ t("themes.upload") }}<input class="visually-hidden" type="file" name="file" accept=".zip,application/zip" required data-auto-submit data-alerts="theme-upload-alerts" data-max-bytes="{{ max_bytes }}" data-too-large="{{ t('error.theme_too_large') }}" aria-describedby="theme-upload-hint"></label>
 <button class="button" type="submit">{{ t("settings.upload") }}</button>
 </form>
+</div>
 </div>
 <p class="hint theme-upload-hint" id="theme-upload-hint">{{ t("themes.upload_hint") }}</p>
 {#- Filled by admin.js when the picked file is too large to send. #}

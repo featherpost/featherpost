@@ -844,6 +844,7 @@ dependencies = [
  "minijinja",
  "percent-encoding",
  "pulldown-cmark",
+ "ring",
  "rpassword",
  "rustix",
  "rustls",

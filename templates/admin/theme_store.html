@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("store.title") }}{% endblock %}
+{% block content %}
+<div class="store-page">
+<a class="back-link" href="/admin/blog/theme">{{ icon("back", 16) }}{{ t("blog.section_theme") }}</a>
+<div class="page-head">
+<h1>{{ t("store.title") }}</h1>
+<form class="actions" method="post" action="/admin/themes/store/refresh">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ icon("restore", 18) }}{{ t("store.refresh") }}</button>
+</form>
+</div>
+<p class="hint">{{ t("store.intro") }}</p>
+{%- if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+{%- if stale %}<p class="alert" role="alert">{{ t(stale) }} {{ t("store.stale") }}</p>{% endif %}
+{%- if themes %}
+<div class="store-grid">
+{%- for theme in themes %}
+<article class="theme-card{% if theme.state == 'active' %} is-active{% endif %}" data-store-theme="{{ theme.name }}" aria-labelledby="store-{{ theme.name }}">
+<div class="theme-thumb store-thumb">{% if theme.screenshot %}<img src="{{ theme.screenshot }}" alt="" width="1280" height="800" loading="lazy">{% else %}<span class="theme-thumb-name" aria-hidden="true">{{ theme.title }}</span>{% endif %}</div>
+<div class="theme-body">
+<div class="theme-title"><h2 id="store-{{ theme.name }}">{{ theme.title }}</h2>{% if theme.version %}<span class="muted">{{ theme.version }}</span>{% endif %}</div>
+<p class="store-text">{{ theme.description }}</p>
+{%- if theme.license %}<p class="muted store-text">{{ t("store.license", license=theme.license) }}</p>{% endif %}
+{%- if theme.yanked %}<p class="field-error store-text" role="note">{{ t("store.yanked", versions=theme.yanked) }}</p>{% endif %}
+<div class="store-action">
+{%- if theme.state in ["install", "update"] %}
+<form method="post" action="{{ theme.install }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button button-primary" type="submit" aria-describedby="store-{{ theme.name }}">{{ icon("download", 16) }}{% if theme.state == "update" %}{{ t("store.update", version=theme.version) }}{% else %}{{ t("store.install") }}{% endif %}</button>
+</form>
+{%- elif theme.state == "active" %}
+<span class="chip chip-published">{{ t("themes.state_active") }}</span>
+{%- elif theme.state == "installed" %}
+<span class="chip">{{ t("themes.state_installed") }}</span>
+<a href="/admin/blog/theme">{{ t("store.open_installed") }}</a>
+{%- else %}
+<span class="chip">{{ t("store.state_" ~ theme.state) }}</span>
+{%- endif %}
+</div>
+</div>
+</article>
+{%- endfor %}
+</div>
+{%- elif listed %}
+<div class="empty"><p>{{ t("store.empty") }}</p></div>
+{%- endif %}
+</div>
+{% endblock %}
