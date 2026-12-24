@@ -185,6 +185,7 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - A second `fpost serve` on the same data folder refuses to start instead of running beside the first.
 
 ### Security
+- `ammonia` 4.2.7 (RUSTSEC-2026-0716: with the `math` and `set` tags and `href` on `set` allowed, a `javascript:` link got through). Featherpost allows neither tag, so it was not affected; the update keeps `cargo deny` passing.
 - Password hashing no longer grows the memory by about 19 MiB per failed sign-in: argon2 runs on two threads of its own, each reusing one memory block, instead of allocating it per attempt (the C allocator kept each freed copy; a few dozen wrong passwords pushed a 256 MiB container out of memory, which also cleared the in-memory sign-in locks).
 - `DEPLOY_MODE=local` ignores `X-Forwarded-For` and counts the connection's address: there is no proxy of ours in front, and behind Docker's port mapping every client comes from a private address, so the header let anyone pick a new address per attempt and slip past the per-address lock (the per-account lock still held). `single` and `split` still read the header from a proxy on a private or loopback address.
 - A full sign-in rate limiter drops address keys and unlocked keys first, so failures from many addresses (an IPv6 range) can no longer push out the lock on the account they target.
