@@ -112,7 +112,7 @@
 <textarea id="media-alt" name="alt" rows="2" maxlength="300"{% if details.alt_error %} aria-invalid="true" aria-describedby="media-alt-error"{% endif %}>{{ details.alt }}</textarea>
 {%- if details.alt_error %}<span class="field-error" id="media-alt-error" role="alert">{{ t(details.alt_error) }}</span>{% endif %}
 </div>
-<button class="button" type="submit">{{ t("media.save_alt") }}</button>
+<button class="button" type="submit" data-save-changes>{{ t("media.save_alt") }}</button>
 </form>
 <div class="media-used">
 <strong>{{ t("media.used_in") }}</strong>

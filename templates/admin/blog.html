@@ -54,7 +54,7 @@
 <p class="hint" data-tz-suggest hidden>{{ t("settings.tz_browser") }} <span data-tz-suggest-name></span>. <button class="link-button" type="button" data-tz-use>{{ t("settings.tz_use_browser") }}</button></p>
 </div>
 </div>
-<div class="section-actions"><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 </section>
 {%- elif current == "about" %}
@@ -199,7 +199,7 @@
 </div>
 </div>
 </div>
-<div class="section-actions fonts-actions"><a class="button" href="/admin/blog/fonts">{{ t("fonts.cancel") }}</a><button class="button button-primary" type="submit">{{ t("settings.save") }}</button></div>
+<div class="section-actions fonts-actions"><a class="button" href="/admin/blog/fonts">{{ t("fonts.cancel") }}</a><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
 </form>
 </section>
 {%- endif %}

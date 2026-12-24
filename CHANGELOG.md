@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 ships together as 0.4.0.
 
 ### Added
+- Admin: the save buttons of settings forms (Settings, Blog info, Fonts, theme options, the About page's button text, member roles, an image's alt text) stay off until something in their form changes, and go off again when the change is undone. Without JavaScript they always work.
 - Blog › Theme › Theme store: the themes the project publishes, each with a picture, installed with one button. An installed theme stays inactive until you preview and activate it, and the store says when a newer version is out or an installed one was withdrawn. The list is signed and every file is checked against it before use. The server asks GitHub Pages only when somebody opens the store; `THEME_STORE=off` removes it.
 - Admin: a tab icon, the logo (ink on a light browser theme, white on a dark one), on every admin page and the sign-in page. The logo and name at the top of the sidebar and of the phone top bar lead to the dashboard.
 - Blog › Blog info: the time zone is picked from a list of every IANA zone (from the time zone data built into the server), grouped by region, each with its city and its offset now, instead of typed by name. While the blog is still on UTC, a hint offers the device's own time zone; nothing changes until it is chosen and saved. A zone saved earlier under an older name (such as `US/Pacific`) stays at the top of the list.

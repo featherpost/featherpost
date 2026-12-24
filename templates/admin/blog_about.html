@@ -128,12 +128,12 @@
 {%- endif %}
 {%- if pdf %}
 {#- The download button's text: the owner's, else the theme's own. #}
-<form class="about-label about-divided" method="post" action="/admin/blog/about/pdf/label#cv-pdf">
+<form class="about-label about-divided" method="post" action="/admin/blog/about/pdf/label#cv-pdf"{% if pdf_error %} data-unsaved{% endif %}>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <label class="field-label" for="pdf-label">{{ t("about.label_title") }}</label>
 <div class="about-label-row">
 <input id="pdf-label" name="label" type="text" maxlength="{{ label_max }}" value="{{ label_value or '' }}" placeholder="{{ t('about.button_pdf') }}" autocomplete="off" aria-describedby="pdf-label-hint">
-<button class="button" type="submit">{{ t("about.label_save") }}</button>
+<button class="button" type="submit" data-save-changes>{{ t("about.label_save") }}</button>
 </div>
 <span class="hint" id="pdf-label-hint">{{ t("about.label_hint") }}</span>
 </form>
