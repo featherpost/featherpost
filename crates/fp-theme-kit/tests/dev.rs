@@ -418,6 +418,39 @@ async fn settings_change_the_pages_and_survive_a_reload() {
     assert!(kit_page.body.contains("vi"));
 }
 
+/// The theme's light/dark button works as on the blog, and the kit page can
+/// take the choice back.
+#[tokio::test]
+async fn the_light_dark_button_changes_the_pages() {
+    let kit = kit();
+    let index = kit.dir.join("templates/index.html");
+    let source = fs::read_to_string(&index).unwrap();
+    fs::write(
+        &index,
+        source.replace(
+            "<h1>",
+            "<h1 class=\"is-{{ color_scheme.current or 'unset' }}\">",
+        ),
+    )
+    .unwrap();
+    assert!(get(&kit.app, "/").await.body.contains("is-unset"));
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/color-scheme")
+        .header(header::HOST, "127.0.0.1:4000")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("back=%2Ftags&scheme=dark"))
+        .unwrap();
+    let response = kit.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/tags");
+    assert!(get(&kit.app, "/").await.body.contains("is-dark"));
+
+    get(&kit.app, "/_kit/set?scheme=auto").await;
+    assert!(get(&kit.app, "/").await.body.contains("is-unset"));
+}
+
 #[tokio::test]
 async fn invalid_settings_get_a_400_naming_the_field() {
     let kit = kit();
@@ -426,6 +459,7 @@ async fn invalid_settings_get_a_400_naming_the_field() {
         ("/_kit/set?opt.nope=1", "nope"),
         ("/_kit/set?lang=fr", "lang"),
         ("/_kit/set?branding=sometimes", "branding"),
+        ("/_kit/set?scheme=blue", "scheme"),
     ] {
         let got = get(&kit.app, uri).await;
         assert_eq!(got.status, StatusCode::BAD_REQUEST, "{uri}");

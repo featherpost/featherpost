@@ -1,11 +1,12 @@
 //! The kit page at `/_kit`: the preview's settings (site language,
-//! branding, theme options), kept in memory only, and the form that
-//! changes them.
+//! branding, the reader's light/dark choice, theme options), kept in memory
+//! only, and the form that changes them.
 
-use axum::extract::{Query, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use fp_theme::{MAX_TEXT_CHARS, OptionKind, SiteLanguage, Theme};
+use fp_theme::color_scheme::read_choice;
+use fp_theme::{ColorScheme, MAX_TEXT_CHARS, OptionKind, SiteLanguage, Theme};
 
 use super::pages;
 use super::reload::{Loading, report_problem};
@@ -22,18 +23,24 @@ pub struct Settings {
     pub language: SiteLanguage,
     /// Whether the sample site has a logo, an icon and a cover.
     pub branding: bool,
+    /// The page a reader chose with the theme's button; none before that.
+    pub scheme: Option<ColorScheme>,
     /// Option values; resolved against the theme before each render.
     pub options: serde_json::Value,
 }
 
 impl Settings {
-    /// `en, branding on, options: flag=true`.
+    /// `en, branding on, dark, options: flag=true`.
     pub(super) fn describe(&self, theme: Option<&Theme>) -> String {
         let mut text = format!(
             "{}, branding {}",
             self.language.code(),
             if self.branding { "on" } else { "off" }
         );
+        if let Some(scheme) = self.scheme {
+            text.push_str(", ");
+            text.push_str(scheme.code());
+        }
         if let Some(theme) = theme
             && !theme.options().is_empty()
         {
@@ -90,6 +97,23 @@ pub(super) async fn kit_set(
     }
 }
 
+/// `POST /color-scheme`: the theme's light/dark button. The blog keeps the
+/// choice in a cookie; here it is a setting like the others.
+pub(super) async fn choose_scheme(
+    State(shared): State<Shared>,
+    Form(fields): Form<Vec<(String, String)>>,
+) -> Response {
+    let (scheme, back) = read_choice(&fields);
+    if scheme.is_some() {
+        shared.dev.lock().await.settings.scheme = scheme;
+    }
+    (
+        StatusCode::SEE_OTHER,
+        [(header::LOCATION, back.to_string())],
+    )
+        .into_response()
+}
+
 /// `true`/`on`/`1` or `false`/`off`/`0`.
 fn parse_bool(value: &str) -> Option<bool> {
     match value {
@@ -106,7 +130,7 @@ fn value_text(value: &serde_json::Value) -> String {
     }
 }
 
-/// The settings after the form `fields`: `lang`, `branding` and
+/// The settings after the form `fields`: `lang`, `branding`, `scheme` and
 /// `opt.<key>`. Options not in the form keep their value. Option values
 /// are checked by [`Theme::validate_options`], the admin's own check.
 fn apply(
@@ -125,6 +149,14 @@ fn apply(
             "branding" => {
                 next.branding = parse_bool(value)
                     .ok_or_else(|| format!("branding: expects on or off, not {value:?}"))?;
+            }
+            "scheme" => {
+                next.scheme = match value.as_str() {
+                    "auto" => None,
+                    code => Some(ColorScheme::from_code(code).ok_or_else(|| {
+                        format!("scheme: expects auto, light or dark, not {value:?}")
+                    })?),
+                };
             }
             _ => {
                 if let Some(key) = name.strip_prefix("opt.") {

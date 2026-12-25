@@ -5,6 +5,8 @@
 "nav.search" = "Tìm kiếm"
 "nav.feed" = "RSS"
 "nav.menu" = "Menu chính"
+"scheme.dark" = "Chuyển sang nền tối"
+"scheme.light" = "Chuyển sang nền sáng"
 "search.placeholder" = "Tìm bài viết"
 "home.lead" = "Bài nổi bật"
 "home.latest" = "Bài mới"

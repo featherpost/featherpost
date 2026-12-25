@@ -123,7 +123,8 @@ Security Policy, so a style or font that the blog would block is blocked
 here too. Theme assets are served from memory at their hashed addresses, as
 the blog serves them.
 
-**Settings.** The `/_kit` form sets the site language (`en` or `vi`),
+**Settings.** The `/_kit` form sets the site language (`en` or `vi`), the
+reader's light or dark choice (the theme's own button sets it too),
 whether the site has a logo, an icon and a cover (placeholders), and a value for each
 of the theme's options. A bad value gets an error naming the option, using
 the admin's own validation. Settings live in memory only. They survive

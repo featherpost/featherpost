@@ -10,11 +10,54 @@
   --line: #e8e4dc;
   --chip: #f0ece4;
   --code-bg: #eceef1;
+  /* Boxes on the page (search, file links) and text on ink or the accent. */
+  --surface: #fff;
+  --on-strong: #fff;
+  --mark: #f3e7b8;
+  --note: #5d6270;
+  --note-bg: #eceef1;
+  --tip: #1f7a4d;
+  --tip-bg: #e8f3ec;
+  --warning: #a86a00;
+  --warning-bg: #fbf1df;
+  --danger: #b42318;
+  --danger-bg: #fbe9e7;
   --width: 1080px;
   --article: 700px;
   --ui: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --serif: Literata, Georgia, "Times New Roman", serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+/* The dark page, only for a reader who asked for it with the button. The
+   accent was picked for a light page (the default is the dark page's own
+   colour), so it is mixed with the light text; on <body>, because a variable
+   cannot be made from itself. */
+html.dark {
+  color-scheme: dark;
+  --paper: #16181d;
+  --ink: #ece9e2;
+  --muted: #b7bac3;
+  --meta: #a0a5b0;
+  --line: #343740;
+  --chip: #282b33;
+  --code-bg: #24272e;
+  --surface: #1e2027;
+  --on-strong: #16181d;
+  --mark: #4d400f;
+  --note: #a0a5b0;
+  --note-bg: #24272e;
+  --tip: #5fbf8d;
+  --tip-bg: #1b2c24;
+  --warning: #dba03c;
+  --warning-bg: #2f2718;
+  --danger: #f08a7e;
+  --danger-bg: #351f1d;
+  --accent-on-dark: color-mix(in srgb, var(--accent) 35%, #ece9e2);
+}
+
+html.dark body {
+  --accent: var(--accent-on-dark);
 }
 
 *,
@@ -119,6 +162,13 @@ a:hover {
   height: 32px;
 }
 
+/* A logo drawn in ink would vanish on the dark page. */
+html.dark .site-logo {
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: #fbfaf7;
+}
+
 .site-nav {
   display: flex;
   gap: 4px;
@@ -132,6 +182,7 @@ a:hover {
   padding: 0 14px;
   border-radius: 999px;
   text-decoration: none;
+  white-space: nowrap;
   color: var(--muted);
 }
 
@@ -149,6 +200,8 @@ a:hover {
 .search-form {
   position: relative;
   display: flex;
+  flex: 0 1 220px;
+  min-width: 120px;
   align-items: center;
 }
 
@@ -160,12 +213,12 @@ a:hover {
 }
 
 .search-form input {
-  width: 220px;
+  width: 100%;
   height: 40px;
   padding: 0 16px 0 40px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: #fff;
+  background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-size: 14px;
@@ -193,7 +246,14 @@ a:hover {
   cursor: pointer;
 }
 
-.icon-button:hover {
+button.icon-button {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.icon-button:hover,
+button.icon-button:hover {
   background: var(--chip);
   color: var(--ink);
 }
@@ -260,7 +320,7 @@ a:hover {
 mark {
   padding: 0 2px;
   border-radius: 3px;
-  background: #f3e7b8;
+  background: var(--mark);
   color: inherit;
 }
 
@@ -556,7 +616,7 @@ main.wrap {
   padding: 12px 16px;
   border-radius: 8px;
   background: var(--ink);
-  color: #fff;
+  color: var(--on-strong);
   font-weight: 500;
 }
 
@@ -771,6 +831,16 @@ main.wrap {
   color: inherit;
 }
 
+/* Colours the writer picked were picked on the light page: a highlight keeps
+   dark text, a text colour keeps its hue and turns light. */
+html.dark .prose mark[style] {
+  color: #15171c;
+}
+
+html.dark .prose span[style*="color:"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
 .prose .embed {
   position: relative;
   aspect-ratio: 16 / 9;
@@ -800,23 +870,23 @@ main.wrap {
 }
 
 .prose .callout-note {
-  border-left-color: #5d6270;
-  background: #eceef1;
+  border-left-color: var(--note);
+  background: var(--note-bg);
 }
 
 .prose .callout-tip {
-  border-left-color: #1f7a4d;
-  background: #e8f3ec;
+  border-left-color: var(--tip);
+  background: var(--tip-bg);
 }
 
 .prose .callout-warning {
-  border-left-color: #a86a00;
-  background: #fbf1df;
+  border-left-color: var(--warning);
+  background: var(--warning-bg);
 }
 
 .prose .callout-danger {
-  border-left-color: #b42318;
-  background: #fbe9e7;
+  border-left-color: var(--danger);
+  background: var(--danger-bg);
 }
 
 .align-center {
@@ -847,7 +917,7 @@ main.wrap {
   padding: 16px 20px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--surface);
   text-decoration: none;
 }
 
@@ -961,7 +1031,7 @@ main.wrap {
   padding: 0 20px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-strong);
   font-weight: 500;
   text-decoration: none;
 }
@@ -1002,6 +1072,38 @@ main.wrap {
   display: block;
 }
 
+/* The mark is drawn in ink. */
+html.dark .powered img {
+  filter: invert(1);
+}
+
+/* ---- Tablets ---- */
+
+/* A logo, a long name, the menu, the search box and the light/dark button
+   share one line. */
+@media (min-width: 720px) and (max-width: 899px) {
+  .header-inner {
+    gap: 8px;
+  }
+
+  .site-logo {
+    max-width: 110px;
+    object-fit: contain;
+  }
+
+  .site-nav a {
+    padding: 0 10px;
+  }
+
+  .search-form {
+    min-width: 72px;
+  }
+
+  .search-form input {
+    padding-right: 8px;
+  }
+}
+
 /* ---- Mobile ---- */
 
 @media (max-width: 719px) {
@@ -1040,6 +1142,11 @@ main.wrap {
   .search-link {
     display: inline-flex;
     order: 2;
+  }
+
+  .scheme-form {
+    order: 3;
+    margin-left: -12px;
     margin-right: -10px;
   }
 
@@ -1063,7 +1170,7 @@ main.wrap {
     padding: 0 16px 0 44px;
     border: 1px solid var(--line);
     border-radius: 999px;
-    background: #fff;
+    background: var(--surface);
     color: var(--ink);
     font: inherit;
     font-size: 16px;
@@ -1081,11 +1188,13 @@ main.wrap {
   .site-nav {
     order: 1;
     flex: 1;
-    margin-left: -14px;
+    gap: 0;
+    margin-left: -10px;
   }
 
   .site-nav a {
     min-height: 36px;
+    padding: 0 10px;
     font-size: 14px;
   }
 
@@ -1197,7 +1306,7 @@ main.wrap {
     width: 100%;
     border: 1px solid var(--line);
     border-radius: 999px;
-    background: #fff;
+    background: var(--surface);
   }
 
   .paging {

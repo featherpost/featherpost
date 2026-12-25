@@ -4,6 +4,7 @@
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use minijinja::context;
 
 use super::{Request, headers};
 use crate::app::AppState;
@@ -28,7 +29,13 @@ pub(super) async fn finish(
 async fn not_found(state: &AppState, headers: &HeaderMap, path: &str) -> Response {
     let render = async {
         let req = Request::load(state, headers).await?;
-        req.render(state, "404.html", req.ctx(path)).await
+        let ctx = context! {
+            // Every 404 is the same page, so a draft cannot be told from a
+            // missing page: the light/dark button leads home, not back here.
+            color_scheme => req.color_scheme("/"),
+            ..req.ctx(path)
+        };
+        req.render(state, "404.html", ctx).await
     };
     match render.await {
         Ok(html) => headers::uncached(StatusCode::NOT_FOUND, html),

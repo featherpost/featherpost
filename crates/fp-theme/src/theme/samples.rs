@@ -14,6 +14,7 @@ use minijinja::{Value, context};
 use super::error::{ThemeLoadError, jinja_error};
 use super::sample_data::vars;
 use super::{Theme, options};
+use crate::color_scheme::{ColorScheme, color_scheme_value};
 use crate::dates::SiteLanguage;
 
 /// The origin of the sample HTML post's frame when themes are checked.
@@ -166,11 +167,13 @@ impl Sample {
     /// The full render context: the variables every template receives,
     /// then the sample's own. `branding` gives the site a logo, an icon
     /// and a cover;
-    /// `options` is the resolved `options` map.
+    /// `options` is the resolved `options` map, `scheme` the reader's choice
+    /// of a light or dark page.
     pub(super) fn ctx(
         &self,
         language: SiteLanguage,
         branding: bool,
+        scheme: Option<ColorScheme>,
         options: &serde_json::Value,
     ) -> Value {
         let logo = branding
@@ -186,6 +189,11 @@ impl Sample {
                 share_url => "https://blog.example.com/site/cover-9c0d1e2f.jpg",
             }
         });
+        // Like the server: the 404 leads home.
+        let back = match self.page.id {
+            "not-found" => "/",
+            _ => self.page.path,
+        };
         let base = context! {
             site => context! {
                 title => "Sổ tay <Featherpost>",
@@ -212,6 +220,12 @@ impl Sample {
             theme_name => self.theme_name.as_str(),
             year => 2026,
             options => Value::from(Serde(options)),
+            // Previews send no form, so they have no button.
+            color_scheme => color_scheme_value(
+                scheme,
+                Value::from_safe_string(back.to_string()),
+                !matches!(self.page.id, "post-preview" | "about-preview"),
+            ),
         };
         context! { ..self.vars.clone(), ..base }
     }
@@ -235,6 +249,15 @@ pub(super) fn samples(theme_name: &str, frame_base: &str) -> Vec<Sample> {
         .iter()
         .map(|&(page, section)| sample(page, section, theme_name, frame_base))
         .collect()
+}
+
+/// The reader's choice in one of the check's renders (see
+/// [`Theme::check_samples`]).
+fn check_scheme(language: SiteLanguage, branding: bool) -> Option<ColorScheme> {
+    branding.then_some(match language {
+        SiteLanguage::En => ColorScheme::Dark,
+        SiteLanguage::Vi => ColorScheme::Light,
+    })
 }
 
 /// `<label>, <lang>[, options: <changed>]`: which sample render failed.
@@ -266,7 +289,8 @@ impl Theme {
     }
 
     /// Render the sample page `id` in `language`, with or without a site
-    /// logo, icon and cover, with the resolved `options`; HTML post frames point at
+    /// logo, icon and cover, for a reader who chose `scheme`, with the
+    /// resolved `options`; HTML post frames point at
     /// `frame_base` ([`CHECK_FRAME_BASE`] for the check). A failure names
     /// the template, the line and the sample (`<label>, <lang>`).
     pub fn render_sample(
@@ -274,6 +298,7 @@ impl Theme {
         id: &str,
         language: SiteLanguage,
         branding: bool,
+        scheme: Option<ColorScheme>,
         options: &serde_json::Value,
         frame_base: &str,
     ) -> Result<String, ThemeLoadError> {
@@ -284,7 +309,7 @@ impl Theme {
         let sample = sample(page, section, &self.name, frame_base);
         self.env
             .get_template(page.template)
-            .and_then(|t| t.render(sample.ctx(language, branding, options)))
+            .and_then(|t| t.render(sample.ctx(language, branding, scheme, options)))
             .map_err(|err| {
                 let mut err = jinja_error(&err, &format!("templates/{}", page.template));
                 err.sample = Some(sample_name(&page, language, ""));
@@ -302,9 +327,14 @@ impl Theme {
             if found.contains(&page.template) {
                 continue;
             }
-            let Ok(html) =
-                self.render_sample(page.id, SiteLanguage::En, false, &options, CHECK_FRAME_BASE)
-            else {
+            let Ok(html) = self.render_sample(
+                page.id,
+                SiteLanguage::En,
+                false,
+                None,
+                &options,
+                CHECK_FRAME_BASE,
+            ) else {
                 continue;
             };
             if crate::head::find_head_end(&html).is_none() {
@@ -316,6 +346,9 @@ impl Theme {
 
     /// Render every sample page in both site languages, with and without a
     /// site logo, icon and cover, with every set of [`Theme::sample_option_sets`].
+    /// The branded renders are those of a reader who chose a dark (English)
+    /// or light (Vietnamese) page, so every choice is rendered without more
+    /// renders.
     /// The first failure names the template at fault, the line and the
     /// sample.
     pub fn check_samples(&self) -> Result<(), ThemeLoadError> {
@@ -324,11 +357,19 @@ impl Theme {
             for (changed, values) in &sets {
                 for language in [SiteLanguage::En, SiteLanguage::Vi] {
                     for branding in [false, true] {
-                        self.render_sample(page.id, language, branding, values, CHECK_FRAME_BASE)
-                            .map_err(|mut err| {
-                                err.sample = Some(sample_name(&page, language, changed));
-                                err
-                            })?;
+                        let scheme = check_scheme(language, branding);
+                        self.render_sample(
+                            page.id,
+                            language,
+                            branding,
+                            scheme,
+                            values,
+                            CHECK_FRAME_BASE,
+                        )
+                        .map_err(|mut err| {
+                            err.sample = Some(sample_name(&page, language, changed));
+                            err
+                        })?;
                     }
                 }
             }
@@ -387,7 +428,7 @@ mod tests {
         theme
             .render(
                 sample.page.template,
-                sample.ctx(SiteLanguage::En, false, options),
+                sample.ctx(SiteLanguage::En, false, None, options),
             )
             .unwrap()
     }
@@ -504,6 +545,7 @@ mod tests {
             "theme_name",
             "year",
             "options",
+            "color_scheme",
         ];
         let per_template: &[(&str, &[&str])] = &[
             ("index.html", &["posts", "lead", "page", "tags"]),
@@ -543,7 +585,7 @@ mod tests {
                 .chain(extra.iter())
                 .map(|s| s.to_string())
                 .collect();
-            let ctx = sample.ctx(SiteLanguage::En, true, &defaults());
+            let ctx = sample.ctx(SiteLanguage::En, true, None, &defaults());
             assert_eq!(keys(&ctx), expected, "{}", sample.page.label);
             assert_eq!(
                 keys(&ctx.get_attr("options").unwrap()),
@@ -575,12 +617,16 @@ mod tests {
                 set(&["url", "width", "height", "position", "share_url"])
             );
             let plain = sample
-                .ctx(SiteLanguage::Vi, false, &defaults())
+                .ctx(SiteLanguage::Vi, false, None, &defaults())
                 .get_attr("site")
                 .unwrap();
             assert!(plain.get_attr("logo").unwrap().is_none());
             assert!(plain.get_attr("icon").unwrap().is_none());
             assert!(plain.get_attr("cover").unwrap().is_none());
+            assert_eq!(
+                keys(&ctx.get_attr("color_scheme").unwrap()),
+                set(&["current", "action", "back"])
+            );
             assert_eq!(
                 keys(&ctx.get_attr("nav").unwrap()),
                 set(&["home", "posts", "tags", "about", "search", "feed"])
@@ -754,7 +800,7 @@ mod tests {
         let has = |template: &str, test: &dyn Fn(&Value) -> bool| {
             all.iter()
                 .filter(|s| s.page.template == template)
-                .any(|s| test(&s.ctx(SiteLanguage::En, false, &defaults())))
+                .any(|s| test(&s.ctx(SiteLanguage::En, false, None, &defaults())))
         };
         let attr = |v: &Value, name: &str| v.get_attr(name).unwrap();
         assert!(has("search.html", &|c| attr(c, "query").as_str() == Some("")));
@@ -904,7 +950,7 @@ mod tests {
         let theme = Theme::load_builtin().unwrap();
         let render = |id: &str, language| {
             theme
-                .render_sample(id, language, false, &defaults(), CHECK_FRAME_BASE)
+                .render_sample(id, language, false, None, &defaults(), CHECK_FRAME_BASE)
                 .unwrap()
         };
         let text = render("about", SiteLanguage::En);
@@ -943,6 +989,51 @@ mod tests {
         assert!(text.contains(">About</a>"), "{text}");
     }
 
+    /// The check reaches both choices and the reader who made none.
+    #[test]
+    fn every_choice_of_a_light_or_dark_page_is_checked() {
+        for current in ["\"dark\"", "\"light\"", "none"] {
+            let theme = theme_with(
+                "templates/404.html",
+                &format!("{{% if color_scheme.current == {current} %}}{{{{ nope }}}}{{% endif %}}"),
+            );
+            let err = theme.check_samples().unwrap_err();
+            assert_eq!(err.path.as_deref(), Some("templates/404.html"), "{current}");
+        }
+    }
+
+    #[test]
+    fn the_builtin_button_offers_the_other_page() {
+        let theme = Theme::load_builtin().unwrap();
+        let render = |id: &str, scheme| {
+            theme
+                .render_sample(
+                    id,
+                    SiteLanguage::En,
+                    false,
+                    scheme,
+                    &defaults(),
+                    CHECK_FRAME_BASE,
+                )
+                .unwrap()
+        };
+        let form = "action=\"/color-scheme\" method=\"post\"";
+        let back = "<input type=\"hidden\" name=\"back\" value=\"/tags\">";
+        for scheme in [None, Some(ColorScheme::Light)] {
+            let html = render("tags", scheme);
+            assert!(html.contains("<html lang=\"en\">"), "{html}");
+            assert!(html.contains(form) && html.contains(back), "{html}");
+            assert!(html.contains("name=\"scheme\" value=\"dark\""), "{html}");
+        }
+        let dark = render("tags", Some(ColorScheme::Dark));
+        assert!(dark.contains("<html lang=\"en\" class=\"dark\">"), "{dark}");
+        assert!(dark.contains("name=\"scheme\" value=\"light\""), "{dark}");
+        // A preview's policy sends no form, but it shows the reader's choice.
+        let preview = render("post-preview", Some(ColorScheme::Dark));
+        assert!(preview.contains("class=\"dark\""), "{preview}");
+        assert!(!preview.contains("name=\"scheme\""), "{preview}");
+    }
+
     #[test]
     fn samples_carry_the_default_font_choice() {
         let theme = theme_with(
@@ -954,6 +1045,7 @@ mod tests {
                 "not-found",
                 SiteLanguage::En,
                 false,
+                None,
                 &theme.resolve_options(&serde_json::Value::Null),
                 CHECK_FRAME_BASE,
             )
@@ -974,13 +1066,19 @@ mod tests {
                             .env
                             .get_template(sample.page.template)
                             .unwrap()
-                            .render(sample.ctx(language, branding, &options))
+                            .render(sample.ctx(
+                                language,
+                                branding,
+                                check_scheme(language, branding),
+                                &options,
+                            ))
                             .unwrap();
                         let via = theme
                             .render_sample(
                                 sample.page.id,
                                 language,
                                 branding,
+                                check_scheme(language, branding),
                                 &options,
                                 CHECK_FRAME_BASE,
                             )
@@ -995,6 +1093,7 @@ mod tests {
                 "nope",
                 SiteLanguage::En,
                 false,
+                None,
                 &defaults(),
                 CHECK_FRAME_BASE,
             )
@@ -1010,6 +1109,7 @@ mod tests {
                 "tags",
                 SiteLanguage::Vi,
                 true,
+                None,
                 &defaults(),
                 CHECK_FRAME_BASE,
             )
@@ -1023,7 +1123,14 @@ mod tests {
         let theme = Theme::load_builtin().unwrap();
         let render = |base: &str| {
             theme
-                .render_sample("post-html", SiteLanguage::En, false, &defaults(), base)
+                .render_sample(
+                    "post-html",
+                    SiteLanguage::En,
+                    false,
+                    None,
+                    &defaults(),
+                    base,
+                )
                 .unwrap()
         };
         let kit = render("/_kit/pages");
@@ -1040,7 +1147,7 @@ mod tests {
         assert_eq!(CHECK_FRAME_BASE, "https://pages.example.com");
         // List items of HTML posts point at the frame base too.
         let home = samples("default", "/_kit/pages").remove(0);
-        let ctx = home.ctx(SiteLanguage::En, false, &defaults());
+        let ctx = home.ctx(SiteLanguage::En, false, None, &defaults());
         let urls: Vec<String> = ctx
             .get_attr("posts")
             .unwrap()
@@ -1067,6 +1174,7 @@ mod tests {
                 "post-all-blocks",
                 SiteLanguage::En,
                 false,
+                None,
                 &defaults(),
                 CHECK_FRAME_BASE,
             )
@@ -1091,6 +1199,7 @@ mod tests {
                     "post-all-blocks",
                     language,
                     true,
+                    None,
                     &defaults(),
                     CHECK_FRAME_BASE,
                 )

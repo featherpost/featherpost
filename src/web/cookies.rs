@@ -1,4 +1,5 @@
-//! Session and CSRF cookies, and the theme preview cookie. `split` and
+//! Session and CSRF cookies, the theme preview cookie and the reader's
+//! light/dark choice. `split` and
 //! `single` mode use `__Host-` cookies for the session and CSRF (HTTPS,
 //! bound to the exact host); `local` mode runs on plain HTTP and cannot use
 //! `Secure` cookies. The theme preview cookie keeps one name in every mode,
@@ -8,6 +9,7 @@
 use axum::http::{HeaderMap, HeaderValue, header};
 
 use crate::config::DeployMode;
+use fp_theme::color_scheme::ColorScheme;
 
 /// Cookie names for one deployment mode.
 pub(crate) struct CookieNames {
@@ -82,6 +84,22 @@ pub(crate) fn theme_preview_cookie(mode: DeployMode, token: &str, max_age: i64) 
 
 pub(crate) fn clear_theme_preview_cookie(mode: DeployMode) -> HeaderValue {
     build(mode, THEME_PREVIEW, "", "SameSite=Lax; Max-Age=0")
+}
+
+/// The cookie holding a reader's choice of a light or dark page: the word
+/// `light` or `dark`, nothing about the reader. Readable by nobody but the
+/// public pages, which render by it.
+pub(crate) const COLOR_SCHEME: &str = "fp_color_scheme";
+/// A year, counted from the last press of the button.
+const COLOR_SCHEME_MAX_AGE: u32 = 365 * 24 * 60 * 60;
+
+pub(crate) fn color_scheme_cookie(mode: DeployMode, scheme: ColorScheme) -> HeaderValue {
+    build(
+        mode,
+        COLOR_SCHEME,
+        scheme.code(),
+        &format!("SameSite=Lax; Max-Age={COLOR_SCHEME_MAX_AGE}"),
+    )
 }
 
 /// The cookie holding the signed state of a Google Drive connect, from
@@ -254,6 +272,15 @@ mod tests {
                 .to_str()
                 .unwrap()
                 .contains("Path=/admin/invite/; HttpOnly; SameSite=Lax; Max-Age=0")
+        );
+    }
+
+    #[test]
+    fn color_scheme_cookie_flags() {
+        let c = color_scheme_cookie(DeployMode::Split, ColorScheme::Dark);
+        assert_eq!(
+            c.to_str().unwrap(),
+            "fp_color_scheme=dark; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000"
         );
     }
 

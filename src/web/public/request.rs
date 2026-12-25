@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, header};
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
-use super::{about, render, theme_preview, url};
+use super::{about, color_scheme, render, theme_preview, url};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::error::AppError;
@@ -16,6 +16,7 @@ use crate::services;
 use crate::services::settings::Site;
 use crate::services::site_images::Branding;
 use fp_theme::Theme;
+use fp_theme::color_scheme::{ColorScheme, color_scheme_value};
 
 /// The menu section a path belongs to, for marking the current menu item:
 /// `posts` (the post list, its pages and single posts), `tags`, `search`,
@@ -70,6 +71,8 @@ pub(super) struct Request {
     options: serde_json::Value,
     /// Whether the About page is live: the menu and the sitemap list it.
     pub(super) about_published: bool,
+    /// The reader's choice of a light or dark page.
+    scheme: Option<ColorScheme>,
 }
 
 impl Request {
@@ -90,12 +93,13 @@ impl Request {
             theme,
             options,
             about_published,
+            scheme: color_scheme::chosen(headers),
         })
     }
 
     /// The context every theme template receives (`site`, `nav`, `section`,
-    /// `canonical`, `theme_name`, `year`, `options`) for the page at `path`;
-    /// page handlers add their own variables to it.
+    /// `canonical`, `theme_name`, `year`, `options`, `color_scheme`) for the
+    /// page at `path`; page handlers add their own variables to it.
     pub(super) fn ctx(&self, path: &str) -> Value {
         let Self {
             site,
@@ -148,7 +152,16 @@ impl Request {
             theme_name => self.theme.name(),
             year => year,
             options => Value::from(Serde(self.theme.resolve_options(&self.options))),
+            color_scheme => self.color_scheme(path),
         }
+    }
+
+    /// `color_scheme` of the contract for the page at `path`, where the
+    /// button brings the reader back to. A preview's policy sends no form,
+    /// so it has no button.
+    pub(super) fn color_scheme(&self, path: &str) -> Value {
+        let can_choose = !path.starts_with("/preview/");
+        color_scheme_value(self.scheme, url(path.to_string()), can_choose)
     }
 
     /// Render `template` with this request's theme (see [`render`]).

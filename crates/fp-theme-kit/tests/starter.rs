@@ -150,7 +150,14 @@ fn the_wide_width_changes_the_page() {
     let render = |saved: serde_json::Value| {
         let options = theme.resolve_options(&saved);
         theme
-            .render_sample("home", SiteLanguage::En, true, &options, CHECK_FRAME_BASE)
+            .render_sample(
+                "home",
+                SiteLanguage::En,
+                true,
+                None,
+                &options,
+                CHECK_FRAME_BASE,
+            )
             .unwrap()
     };
     let narrow = render(serde_json::Value::Null);
@@ -171,7 +178,7 @@ fn the_about_page_shows_both_buttons() {
     let options = theme.resolve_options(&serde_json::Value::Null);
     let render = |id: &str, language| {
         theme
-            .render_sample(id, language, true, &options, CHECK_FRAME_BASE)
+            .render_sample(id, language, true, None, &options, CHECK_FRAME_BASE)
             .unwrap()
     };
     let text = render("about", SiteLanguage::En);

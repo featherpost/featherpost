@@ -69,6 +69,9 @@ fn marks(text: &str, query: &str) -> Vec<Value> {
 
 /// The path of results page `number` for `query`.
 fn page_path(query: &str, number: u32) -> String {
+    if query.is_empty() && number == 1 {
+        return "/search".to_string();
+    }
     let mut pairs = vec![("q", query.to_string())];
     if number > 1 {
         pairs.push(("page", number.to_string()));
@@ -118,6 +121,8 @@ async fn render(
             .collect::<Vec<_>>(),
         page => context! { number => number, total_pages => total_pages, newer_url => newer_url, older_url => older_url },
         total => listed.total,
+        // Back to these results, not to the empty search page.
+        color_scheme => req.color_scheme(&page_path(&query, number)),
         ..req.ctx("/search")
     };
     let html = req.render(state, "search.html", ctx).await?;

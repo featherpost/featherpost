@@ -13,6 +13,8 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 ### Added
 
+- `fpost-theme dev` answers a theme's light/dark button (`POST
+  /color-scheme`), and the kit page has the choice as a setting.
 - The starter theme has `about.html` (the About page with its download or
   print button) and the About menu item.
 - `fpost-theme dev` shows the About page at `/about` (text),

@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use fp_theme::{OptionKind, SiteLanguage, Theme};
+use fp_theme::{ColorScheme, OptionKind, SiteLanguage, Theme};
 
 use super::Settings;
 
@@ -218,6 +218,17 @@ pub fn kit_page(
         "<label for=\"branding\">Site logo, icon and cover</label>\n<select id=\"branding\" name=\"branding\">{}{}</select>",
         option_tag("on", "on", settings.branding),
         option_tag("off", "off", !settings.branding),
+    );
+    let _ = writeln!(
+        body,
+        "<label for=\"scheme\">Light or dark, as chosen by the reader</label>\n<select id=\"scheme\" name=\"scheme\">{}{}{}</select>",
+        option_tag("auto", "not chosen", settings.scheme.is_none()),
+        option_tag(
+            "light",
+            "light",
+            settings.scheme == Some(ColorScheme::Light)
+        ),
+        option_tag("dark", "dark", settings.scheme == Some(ColorScheme::Dark)),
     );
     if let Ok(theme) = theme {
         let values = theme.resolve_options(&settings.options);

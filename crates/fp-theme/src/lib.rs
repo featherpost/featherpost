@@ -20,6 +20,7 @@
 
 pub mod archive;
 pub mod check;
+pub mod color_scheme;
 pub mod csp;
 pub mod dates;
 pub mod folder;
@@ -28,6 +29,7 @@ pub mod pack;
 pub mod report;
 mod theme;
 
+pub use color_scheme::ColorScheme;
 pub use dates::SiteLanguage;
 #[cfg(feature = "builtin")]
 pub use theme::builtin_entries;

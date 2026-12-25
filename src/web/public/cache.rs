@@ -5,10 +5,11 @@ use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 
-use super::{base_url, headers, theme_preview};
+use super::{base_url, color_scheme, headers, theme_preview};
 use crate::app::AppState;
 use crate::config::{Config, DeployMode};
 use crate::page_cache::CachedPage;
+use fp_theme::color_scheme::ColorScheme;
 
 /// Serve a GET from the page cache, or render it and keep the result when
 /// it is a `200` built by [`headers::document`]. None of these routes reads
@@ -29,7 +30,8 @@ pub(super) async fn page_cache(
         .headers()
         .get(header::HOST)
         .and_then(|v| v.to_str().ok());
-    let key = cache_key(&state.cfg, host, path);
+    let scheme = color_scheme::chosen(req.headers());
+    let key = cache_key(&state.cfg, host, path, scheme);
     if let Some(page) = state.pages.get(&key) {
         return headers::cached(req.headers(), &page);
     }
@@ -96,11 +98,16 @@ fn cacheable_host(cfg: &Config, host: Option<&str>) -> bool {
 }
 
 /// `"{host}:{path}"`, with the host as [`base_url`] uses it: a Host header
-/// it rejects maps to the same key as its fallback.
-fn cache_key(cfg: &Config, host: Option<&str>, path: &str) -> String {
+/// it rejects maps to the same key as its fallback. A page rendered for a
+/// reader's choice of light or dark adds `#light` or `#dark`, which no path
+/// can hold.
+fn cache_key(cfg: &Config, host: Option<&str>, path: &str, scheme: Option<ColorScheme>) -> String {
     let base = base_url(cfg, host);
     let host = base.split_once("://").map_or(base.as_str(), |(_, h)| h);
-    format!("{host}:{path}")
+    match scheme {
+        Some(scheme) => format!("{host}:{path}#{}", scheme.code()),
+        None => format!("{host}:{path}"),
+    }
 }
 
 #[cfg(test)]
@@ -119,19 +126,26 @@ mod tests {
     fn cache_key_uses_the_base_url_host() {
         let local = config(&[]);
         assert_eq!(
-            cache_key(&local, Some("Blog.Local:8080"), "/"),
+            cache_key(&local, Some("Blog.Local:8080"), "/", None),
             "blog.local:8080:/"
         );
-        assert_eq!(cache_key(&local, Some("a b"), "/tags"), "localhost:/tags");
-        assert_eq!(cache_key(&local, None, "/tags"), "localhost:/tags");
+        assert_eq!(
+            cache_key(&local, Some("a b"), "/tags", None),
+            "localhost:/tags"
+        );
+        assert_eq!(cache_key(&local, None, "/tags", None), "localhost:/tags");
         let single = config(&[
             ("DEPLOY_MODE", "single"),
             ("PUBLIC_HOST", "blog.example.com"),
             ("SESSION_SECRET", &"ab".repeat(32)),
         ]);
         assert_eq!(
-            cache_key(&single, Some("other.test"), "/feed.xml"),
+            cache_key(&single, Some("other.test"), "/feed.xml", None),
             "blog.example.com:/feed.xml"
+        );
+        assert_eq!(
+            cache_key(&single, None, "/tags", Some(ColorScheme::Dark)),
+            "blog.example.com:/tags#dark"
         );
     }
 
