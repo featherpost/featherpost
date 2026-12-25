@@ -500,7 +500,7 @@ licence, no readme, a missing string, a template without `</head>`, a zip
 near the size limit) are
 listed in full. `--strict` turns warnings into a refusal. The server's
 command also runs from the Docker image (from v0.2)
-(`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.10 theme check /theme`).
+(`docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.11 theme check /theme`).
 
 **`fpost-theme pack <dir> [--out P] [--force]`** checks the folder and writes the
 zip it checked as `<name>-<version>.zip`: deterministic (same files, same
