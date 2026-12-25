@@ -329,7 +329,7 @@ The server runs the same check, with the same code and output:
 
 ```bash
 fpost theme check my-theme [--json] [--strict]
-docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.10 theme check /theme   # image 0.2 or later
+docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.11 theme check /theme   # image 0.2 or later
 ```
 
 `theme check` is in the image from v0.2; images built before this change do not have it.
