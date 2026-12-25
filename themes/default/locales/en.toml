@@ -5,6 +5,8 @@
 "nav.search" = "Search"
 "nav.feed" = "RSS"
 "nav.menu" = "Main menu"
+"scheme.dark" = "Switch to dark"
+"scheme.light" = "Switch to light"
 "search.placeholder" = "Search posts"
 "home.lead" = "Featured"
 "home.latest" = "Latest posts"

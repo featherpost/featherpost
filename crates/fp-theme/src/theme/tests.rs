@@ -39,6 +39,7 @@ fn base(language: &str) -> Value {
         theme_name => "default",
         year => 2026,
         options => context! { accent => "#15171c", show_toc => true },
+        color_scheme => context! { current => Value::from(()), action => "/color-scheme", back => "/" },
     }
 }
 

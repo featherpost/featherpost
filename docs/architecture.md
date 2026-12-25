@@ -104,7 +104,7 @@ src/
     ├── health.rs      GET /healthz
     ├── metrics.rs     GET /metrics on its own listener (`METRICS_ADDR`), the response counter
     ├── site_images.rs GET /site-image/{kind}-{hash}.{ext}: the logo, icon and cover
-    ├── public/        home, posts, about (the About page and its PDF download), about_print (its print version), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page and its PDF download), about_print (its print version), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr

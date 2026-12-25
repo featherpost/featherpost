@@ -81,6 +81,7 @@ pub(super) async fn theme_page(State(shared): State<Shared>, method: Method, uri
         id,
         settings.language,
         settings.branding,
+        settings.scheme,
         &options,
         FRAME_BASE,
     ) {

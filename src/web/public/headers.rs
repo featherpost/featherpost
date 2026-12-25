@@ -155,6 +155,11 @@ fn revalidated(
     };
     let headers = res.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if content_type.starts_with("text/html") {
+        // The light/dark choice is a cookie: a browser must not take the copy
+        // it kept from before the choice, not even for its Back button.
+        headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    }
     if let Ok(value) = HeaderValue::from_str(tag) {
         headers.insert(header::ETAG, value);
     }

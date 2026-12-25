@@ -140,6 +140,7 @@ Every template receives:
 | `theme_name` | The theme's `name`. |
 | `year` | The current year in the site time zone (for the footer). |
 | `options` | The theme's options (§2): `{ key: value }` for every option the theme declares, with the saved value or the default. |
+| `color_scheme` | The reader's choice between a light and a dark page: `{ current, action, back }` (see "Light and dark" below). `current` is `light`, `dark` or none (no choice yet). `action` is the address the button's form posts to, none on previews (their policy sends no form): show the button only when it is set. `back` is the path of the current page (`/` on the 404 page). |
 
 Optional values (marked `?`) are always present and are `none` when absent,
 so test them with `{% if x %}`.
@@ -170,6 +171,41 @@ Shared shapes:
 - `PostLink { title, slug, url }`
 - `Heading { level, id, text }` (`level` is 2 or 3; `id` matches the heading's `id` in `body_html`)
 - `Page { number, total_pages, newer_url?, older_url? }`
+
+**Light and dark.** A theme with both pages lets the reader pick one with a
+button, without a script: a form that posts `scheme` (`light` or `dark`) and
+`back` to `color_scheme.action`. The server keeps the choice in a cookie of
+that browser for a year and returns to `back`, where `color_scheme.current` now holds it.
+The theme applies it; the server adds nothing to the page, so a theme that
+does not read the variable looks the same whatever the cookie says.
+
+```html
+<html lang="{{ site.language }}"{% if color_scheme.current %} class="{{ color_scheme.current }}"{% endif %}>
+…
+{% if color_scheme.action %}<form action="{{ color_scheme.action }}" method="post">
+<input type="hidden" name="back" value="{{ color_scheme.back }}">
+{% if color_scheme.current != "dark" %}<button class="to-dark" name="scheme" value="dark">{{ t('scheme.dark') }}</button>{% endif %}
+{% if color_scheme.current != "light" %}<button class="to-light" name="scheme" value="light">{{ t('scheme.light') }}</button>{% endif %}
+</form>{% endif %}
+```
+
+Without a choice the server does not know what the device prefers, so a theme
+that follows the device prints both buttons and hides one in CSS:
+
+```css
+:root { color-scheme: light dark; }          /* colours use light-dark() */
+:root.light { color-scheme: light; }
+:root.dark { color-scheme: dark; }
+:root:not(.dark) .to-light { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not(.light, .dark) .to-light { display: inline-flex; }
+  :root:not(.light, .dark) .to-dark { display: none; }
+}
+```
+
+The built-in theme is light until the reader presses the button, so it prints
+one. Servers before this variable (v0.4.0-rc.10 and older) stop at an undefined name: a
+theme that must also run there tests `color_scheme is defined` first.
 
 Per template:
 

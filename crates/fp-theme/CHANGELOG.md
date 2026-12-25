@@ -7,6 +7,15 @@ published; versions follow semver for the code that depends on it.
 
 ### Added
 
+- Contract v1 gains `color_scheme { current, action, back }`: the reader's
+  choice of a light or dark page, and the address and return path of the form
+  that makes it (no `action` on previews). `ColorScheme` and the
+  `color_scheme` module hold what the server and the kit share.
+  `Theme::render_sample` takes the choice; the branded renders of
+  `Theme::check_samples` use dark (English) and light (Vietnamese).
+- The built-in theme has the button, a dark page and the strings
+  `scheme.dark` and `scheme.light`.
+
 - `about.button.label` (the owner's text for the download button, or none)
   and `about.print { url }` (with a PDF, the second button, to the print
   version; none without one). The sample `about` sets both, its label with

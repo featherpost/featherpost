@@ -4,6 +4,7 @@ mod about;
 mod about_print;
 mod assets;
 mod cache;
+mod color_scheme;
 mod contract;
 mod feeds;
 pub(crate) mod headers;
@@ -33,7 +34,8 @@ use theme_render::render;
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
 /// the query), assets (already in memory), the About page's PDF and print
-/// version (rarely opened) and 404s do not. A theme preview cookie switches
+/// version (rarely opened) and 404s do not. The page cache keeps a copy for
+/// each choice of a light or dark page ([`color_scheme`]). A theme preview cookie switches
 /// the theme for its browser ([`theme_preview`]).
 pub fn routes(state: &AppState) -> Router<AppState> {
     let cached = Router::new()
@@ -48,6 +50,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(cached)
         .merge(search::routes())
+        .merge(color_scheme::routes())
         .merge(about::download_routes())
         .merge(about_print::routes())
         .merge(assets::routes())

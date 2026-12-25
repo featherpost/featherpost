@@ -14,11 +14,12 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use fp_theme::SiteLanguage;
+use fp_theme::color_scheme::COLOR_SCHEME_PATH;
 use tokio::sync::Mutex;
 
-use super::kit::{Settings, kit, kit_set};
+use super::kit::{Settings, choose_scheme, kit, kit_set};
 use super::reload::{Fingerprint, Loading, load, report_problem, take_fingerprint};
 use super::serve::{asset, frame, media_image, site_image, theme_page};
 
@@ -109,6 +110,7 @@ pub fn router(opts: DevOptions) -> (Router, Banner) {
             settings: Settings {
                 language: opts.language,
                 branding: true,
+                scheme: None,
                 options,
             },
         })),
@@ -120,6 +122,7 @@ pub fn router(opts: DevOptions) -> (Router, Banner) {
         .route("/assets/{theme}/{hash}/{*path}", get(asset))
         .route("/site/{file}", get(site_image))
         .route("/media/{*path}", get(media_image))
+        .route(COLOR_SCHEME_PATH, post(choose_scheme))
         .route("/_kit", get(kit))
         .route("/_kit/set", get(kit_set))
         .route("/_kit/pages/{*path}", get(frame))
