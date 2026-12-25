@@ -11,7 +11,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.4.0-rc.9 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu kèm PDF tải về, nhật ký thao tác, thống kê lượt xem do máy chủ đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.4.0-rc.10 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu kèm PDF tải về, nhật ký thao tác, thống kê lượt xem do máy chủ đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -28,7 +28,7 @@ Mục tiêu: tốn ít bộ nhớ, không cần database riêng, mặc định a
 ## Chạy thử nhanh (trên máy cá nhân)
 
 ```bash
-docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.9
+docker run --rm -p 3000:3000 -v featherpost-data:/data ghcr.io/featherpost/featherpost:0.4.0-rc.10
 # mở http://localhost:3000 và http://localhost:3000/admin
 ```
 
@@ -86,7 +86,7 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 mkdir featherpost && cd featherpost
 # chép deploy/docker-compose.yml, deploy/Caddyfile.split (hoặc .single) và deploy/.env.example vào đây
 cp .env.example .env && nano .env      # điền DEPLOY_MODE, domain, SESSION_SECRET, ACME_EMAIL, DATA_PATH
-                                       # và FEATHERPOST_VERSION=0.4.0-rc.9 (tag 0.4 chỉ có khi v0.4.0 phát hành)
+                                       # và FEATHERPOST_VERSION=0.4.0-rc.10 (tag 0.4 chỉ có khi v0.4.0 phát hành)
                                        # chế độ single: thêm CADDYFILE=./Caddyfile.single
 sudo mkdir -p /srv/featherpost/data && sudo chown -R 65532:65532 /srv/featherpost/data
 docker compose up -d
@@ -133,7 +133,7 @@ Trong Docker: `docker compose exec featherpost fpost create-admin --username you
 
 Trước khi áp dụng migration cho một database đã có, Featherpost lưu một bản sao vào `$DATA_DIR/backups/`.
 
-`fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.9 theme check /theme`.
+`fpost theme check` không cần cấu hình hay database nên chạy được cả từ image (từ v0.2): `docker run --rm -v "$PWD/my-theme:/theme:ro" ghcr.io/featherpost/featherpost:0.4.0-rc.10 theme check /theme`.
 
 ## Đăng nhập Google và Drive
 
@@ -155,7 +155,7 @@ Sao lưu tự động lên Google Drive hoặc S3 được đặt trong Cài đ�
 
 File `.zip` phải đọc được bởi uid 65532 (`sudo chown 65532:65532 <file>`); xoá nó khỏi thư mục dữ liệu khi blog đã chạy lại, vì bản không mã hoá chứa hash mật khẩu.
 
-**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`; trước khi có v0.4.0 chính thức, dùng tag đầy đủ của bản phát hành thử (`0.4.0-rc.9`). Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu (mỗi lần nâng cấp một bản, giữ 3 bản mới nhất; ổ đĩa không đủ chỗ cho bản sao thì việc nâng cấp dừng lại); image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
+**Nâng cấp và quay về bản cũ.** Ghim phiên bản trong `.env` (`FEATHERPOST_VERSION=0.4`) thay vì `latest`; trước khi có v0.4.0 chính thức, dùng tag đầy đủ của bản phát hành thử (`0.4.0-rc.10`). Trước khi nâng cấp, đọc [CHANGELOG](CHANGELOG.md) và ghi lại phiên bản đang chạy (`/healthz` cho biết). Đổi `FEATHERPOST_VERSION`, rồi `docker compose pull featherpost && docker compose up -d`. Khi bản mới đổi database, nó lưu bản cũ thành `backups/pre-migrate-<từ>-to-<đến>-<thời điểm>.db` trong thư mục dữ liệu (mỗi lần nâng cấp một bản, giữ 3 bản mới nhất; ổ đĩa không đủ chỗ cho bản sao thì việc nâng cấp dừng lại); image cũ không mở được database đã bị bản mới đổi. Muốn quay về: dừng blog (`docker compose stop featherpost`), dời `featherpost.db`, `featherpost.db-wal`, `featherpost.db-shm` sang một thư mục khác, chép bản `pre-migrate-*` mới nhất thành `featherpost.db`, `chown 65532:65532`, đặt lại `FEATHERPOST_VERSION` cũ rồi `docker compose up -d`. Các thay đổi sau khi nâng cấp sẽ mất. Chi tiết: [Upgrade and roll back](README.md#upgrade-and-roll-back).
 
 Cách tạo client Google (dùng chung cho đăng nhập và Drive): xem [Đăng nhập Google và Drive](#đăng-nhập-google-và-drive). Chi tiết (tiếng Anh): [Backups](README.md#backups), [Download a full copy](README.md#download-a-full-copy), [Move the blog to another server](README.md#move-the-blog-to-another-server).
 
