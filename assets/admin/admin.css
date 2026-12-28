@@ -3095,7 +3095,7 @@ button.media-tile:focus-visible { border-color: var(--accent); }
   .media-note { display: none; }
 }
 @media (max-width: 599px) {
-  body.has-sheet { overflow: hidden; }
+  body.has-media-sheet { overflow: hidden; }
 }
 
 /* Blog > Fonts: controls on the left, the preview on the right. */

@@ -757,11 +757,14 @@ async fn upload_refusals_are_not_hidden_behind_the_phone_sheet() {
     // The details show (wide screens) but not as an open sheet.
     assert!(body.contains("class=\"media-panel\""), "{body}");
     assert!(!body.contains("is-open"), "{body}");
-    assert!(!body.contains("has-sheet"), "{body}");
+    assert!(!body.contains("has-media-sheet"), "{body}");
     assert!(!body.contains("media-backdrop"), "{body}");
     // Opened from the grid, it is a sheet again.
     let (_, body) = page(&app, &cookie, "?id=1").await;
     assert!(body.contains("media-panel is-open"), "{body}");
+    // Its own class: `has-sheet` stops the page's scrolling at every width,
+    // and on wide screens the details are part of the page.
+    assert!(body.contains(r#"<body class="has-media-sheet">"#), "{body}");
 }
 
 /// Fix the disk reading at 96 % used (blocked).

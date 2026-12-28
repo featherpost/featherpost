@@ -16,24 +16,24 @@
 <p class="notice storage-banner level-{{ storage.level }}" role="status"><span>{{ t(storage.banner, percent=storage.percent, free=storage.free) }}</span>{% if can.storage %} <a class="storage-banner-link" href="/admin/storage">{{ t("dashboard.storage_clean") }}</a>{% endif %}</p>
 {%- endif %}
 <div class="stats">
-<div class="stat">
+<a class="stat stat-link" href="/admin/posts?status=published">
 <span class="stat-label">{{ t("dashboard.published") }}</span>
 <span class="stat-value">{{ published }}</span>
 {%- if published_this_month %}
 <span class="stat-note">{{ t("dashboard.published_month", n=published_this_month) }}</span>
 {%- endif %}
-</div>
-<div class="stat">
+</a>
+<a class="stat stat-link" href="/admin/posts?status=draft">
 <span class="stat-label">{{ t("dashboard.drafts") }}</span>
 <span class="stat-value">{{ drafts }}</span>
-</div>
-<div class="stat">
+</a>
+<a class="stat stat-link" href="/admin/posts?status=scheduled">
 <span class="stat-label">{{ t("dashboard.scheduled") }}</span>
 <span class="stat-value">{{ scheduled }}</span>
 {%- if next_scheduled_at %}
 <span class="stat-note">{{ t("dashboard.scheduled_next") }} <time datetime="{{ next_scheduled_at }}" data-format="datetime">{{ next_scheduled_text }}</time></span>
 {%- endif %}
-</div>
+</a>
 <a class="stat stat-link" href="/admin/posts?status=trash">
 <span class="stat-label">{{ t("dashboard.trash") }}</span>
 <span class="stat-value">{{ trash }}</span>
