@@ -122,6 +122,9 @@ There is no 0.3.0 release: the work of v0.3 (tagged `v0.3.0-rc.1`) and of v0.4 s
 - `scripts/fetch-fonts.sh` checks every font against `assets/fonts/SHA256SUMS` and stops on a missing face.
 
 ### Fixed
+- Images: with an image's details open, the page could not be scrolled on wide screens, so the lower images and the details' buttons could be out of reach.
+- Dashboard: the Published, Drafts and Scheduled cards open their tab of the post list, as the Trash card does.
+- Audit log: the time zone is named under the title instead of in the narrow time column's header, where a long name did not fit.
 - Post list: a tag or author filter that matches nothing says "No post matches these filters." with "Clear filters", instead of "No posts yet" and "Write a post".
 - Storage tools: the confirm button looks off when nothing is ticked; the black accent swatch has a visible edge on the dark admin.
 - English counts of one in Storage and notifications: "Recompress 1 image", "Delete 1 file", "1 revision", "Cleanup finished: 1 item" (they said "1 images", "1 items").

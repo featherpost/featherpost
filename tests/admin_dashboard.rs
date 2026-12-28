@@ -67,7 +67,11 @@ async fn dashboard_shows_counts_and_recent() {
         4
     );
     assert_eq!(stat_values(&body), ["2", "1", "1", "1", "0"]);
-    assert!(body.contains("href=\"/admin/posts?status=trash\""));
+    // Each count opens its tab of the post list.
+    for status in ["published", "draft", "scheduled", "trash"] {
+        let link = format!("<a class=\"stat stat-link\" href=\"/admin/posts?status={status}\">");
+        assert!(body.contains(&link), "missing {link}");
+    }
     assert!(body.contains("data-format=\"datetime\""));
     for id in [drafted, scheduled] {
         assert!(body.contains(&format!("href=\"/admin/posts/{id}/edit\"")));

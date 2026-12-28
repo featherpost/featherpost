@@ -1,8 +1,10 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
 {% block title %}{{ t("nav.media") }}{% endblock %}
-{#- On phones the details open as a sheet, except over upload refusals. #}
-{% block body_class %}{% if details and not errors %} class="has-sheet"{% endif %}{% endblock %}
+{#- On phones the details open as a sheet, except over upload refusals. Not
+    `has-sheet`: that stops the page scrolling at every width, and on wide
+    screens the details are part of the page. #}
+{% block body_class %}{% if details and not errors %} class="has-media-sheet"{% endif %}{% endblock %}
 {% block content %}
 <div class="page-head media-head">
 <h1>{{ t("nav.media") }} <span class="muted media-total">{{ t(count_key, n=count) }} · {{ total_size }}</span><span class="muted media-total-short">{{ count }}</span></h1>
