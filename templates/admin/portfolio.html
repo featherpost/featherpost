@@ -8,13 +8,6 @@
     zone) then the PDF, which waits for the page. With one: its status and
     content, its links with the blog, then the PDF. `?delete` draws the
     confirmation over the screen. -#}
-{#- Shown only: the domain is set on the server (PORTFOLIO_HOST). -#}
-{% macro domain_card() %}
-<section class="card section portfolio-domain" id="domain" aria-labelledby="domain-heading">
-<h2 id="domain-heading">{{ t("portfolio.domain") }}</h2>
-{% if own_host %}<strong>{{ own_host }}</strong>{% else %}<span class="muted">{{ t("portfolio.domain_none") }}</span>{% endif %}
-</section>
-{%- endmacro %}
 {% block content %}
 <div class="page-head portfolio-head">
 <a class="storage-back history-back" href="/admin/more" aria-label="{{ t('nav.more') }}">{{ icon("back", 22) }}</a>
@@ -29,7 +22,7 @@
 <div class="about-head">
 <div class="section-head">
 <h2 id="portfolio-heading">{{ t("portfolio.page") }} <span class="chip chip-{{ 'published' if page.published else 'draft' }}">{{ t(page.status_key) }}</span></h2>
-<span class="muted" id="portfolio-where">{% if page.published and own_host %}{{ own_host }} · {% endif %}{{ t(page.where_key, host=own_host or "") }}</span>
+<span class="muted" id="portfolio-where">{% if page.published and address %}{{ address }} · {% endif %}{{ t(page.where_key, host=address or "") }}</span>
 </div>
 <div class="about-actions">
 {%- if page.published and page.public_url %}
@@ -46,7 +39,7 @@
 <input type="hidden" name="page" value="{{ page.id }}">
 <button class="button" type="submit">{{ t("portfolio.unpublish") }}</button>
 </form>
-{%- elif not own_host %}
+{%- elif not address %}
 <button class="button button-primary" type="button" disabled aria-describedby="portfolio-where">{{ t("about.publish") }}</button>
 {%- else %}
 <form method="post" action="/admin/portfolio/publish">
@@ -85,7 +78,6 @@
 {%- endif %}
 </section>
 {%- if page %}
-{{ domain_card() }}
 {#- What the drawing of the bar shows follows the switches (admin.css). #}
 <section class="card section about-card" id="links" aria-labelledby="links-heading">
 <div class="section-head"><h2 id="links-heading">{{ t("portfolio.links_title") }}</h2><span class="muted">{{ t("portfolio.links_desc") }}</span></div>
@@ -186,7 +178,6 @@
 </section>
 {%- endif %}
 {%- if not page %}
-{{ domain_card() }}
 {%- endif %}
 </div>
 {#- Asked by "Delete page" (`?delete`); without JavaScript too. #}
@@ -201,8 +192,8 @@
 <input type="hidden" name="pdf" value="{{ pdf.sha256 if pdf else '' }}">
 <ul class="about-delete-list">
 <li>{{ t("about.delete_trash") }}</li>
-{%- if own_host and page.published %}
-<li>{{ t("portfolio.delete_gone" if in_menu else "portfolio.delete_gone_no_menu", host=own_host) }}</li>
+{%- if address and page.published %}
+<li>{{ t("portfolio.delete_gone" if in_menu else "portfolio.delete_gone_no_menu", host=address) }}</li>
 {%- endif %}
 {%- if pdf %}
 <li>{{ t("portfolio.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("portfolio.delete_pdf_after") }}</li>

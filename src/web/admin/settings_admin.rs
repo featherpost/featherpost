@@ -233,14 +233,24 @@ pub(super) async fn system_context(
             context! { label => super::text(locale, label), value => value }
         })
     };
+    // Always there: without an address the portfolio cannot be published.
+    let portfolio = || {
+        let address = cfg.portfolio_address();
+        context! {
+            label => super::text(locale, "settings.system_portfolio"),
+            value => address.unwrap_or_else(|| super::text(locale, "settings.system_none").to_string()),
+        }
+    };
     match cfg.mode {
         DeployMode::Split => {
             hosts.extend(host("settings.system_blog", &cfg.public_host));
             hosts.extend(host("settings.system_admin", &cfg.admin_host));
             hosts.extend(host("settings.system_pages", &cfg.pages_host));
+            hosts.push(portfolio());
         }
         DeployMode::Single => {
             hosts.extend(host("settings.system_blog", &cfg.public_host));
+            hosts.push(portfolio());
         }
         DeployMode::Local => {}
     }

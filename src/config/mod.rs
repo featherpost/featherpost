@@ -16,7 +16,7 @@ pub use env::{
 };
 pub use heartbeat::HeartbeatConfig;
 pub use proxies::TrustedProxies;
-pub use sites::{DeployMode, Site, normalize_host};
+pub use sites::{DeployMode, PORTFOLIO_PATH, Site, normalize_host};
 pub use smtp::{SmtpSecurity, SmtpUrl};
 
 /// A secret value whose `Debug` output never shows it.

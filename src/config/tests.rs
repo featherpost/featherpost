@@ -547,6 +547,48 @@ fn the_portfolio_has_its_own_host() {
     assert_eq!(local.portfolio_host, None);
 }
 
+/// Its own domain first, else the blog's `/portfolio`, except in split mode.
+#[test]
+fn where_readers_open_the_portfolio() {
+    for (mode, host, on_blog, url, address) in [
+        ("split", "", false, None, None),
+        (
+            "split",
+            "me.example.com",
+            false,
+            Some("https://me.example.com/"),
+            Some("me.example.com"),
+        ),
+        (
+            "single",
+            "",
+            true,
+            Some("/portfolio"),
+            Some("blog.example.com/portfolio"),
+        ),
+        (
+            "single",
+            "me.example.com",
+            false,
+            Some("https://me.example.com/"),
+            Some("me.example.com"),
+        ),
+        ("local", "", true, Some("/portfolio"), Some("/portfolio")),
+        (
+            "local",
+            "me.example.com",
+            true,
+            Some("/portfolio"),
+            Some("/portfolio"),
+        ),
+    ] {
+        let c = with_portfolio(mode, host).unwrap();
+        assert_eq!(c.portfolio_on_blog(), on_blog, "{mode} {host}");
+        assert_eq!(c.portfolio_url().as_deref(), url, "{mode} {host}");
+        assert_eq!(c.portfolio_address().as_deref(), address, "{mode} {host}");
+    }
+}
+
 #[test]
 fn a_bad_portfolio_host_stops_the_start() {
     for bad in [

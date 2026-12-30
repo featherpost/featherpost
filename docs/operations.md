@@ -157,15 +157,16 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
 
 ### A domain for the portfolio
 
-The portfolio is served only on a domain of its own (`split` and `single`
-mode); without one it cannot be published. The domain can be set before or
-after the page is made:
+In `single` mode the portfolio is the blog's `/portfolio` and needs nothing
+here; a domain of its own is optional, and `/portfolio` then redirects to it.
+In `split` mode it is served only on a domain of its own and cannot be
+published without one. The domain can be set before or after the page is made:
 
 1. Create the DNS record for the name, pointing to the server that has the
    reverse proxy.
 2. `fpostctl config portfolio me.example.com`, or by hand: set
    `PORTFOLIO_HOST=me.example.com` in `.env`, then `docker compose up -d`.
-   The admin shows the name under Portfolio › Domain.
+   The admin shows the name in Settings › System.
 3. Publish the page in the admin and open the address. The bundled Caddy gets
    the certificate for the name when it starts with it; until the DNS record
    is there it tries again by itself.
@@ -185,8 +186,9 @@ me.example.com {
 ```
 
 To take the domain away: `fpostctl config portfolio --none`, or remove the
-line and run `docker compose up -d`. The page, its PDF and its menu item are
-gone for readers at once; nothing stored changes, and a page that was
+line and run `docker compose up -d`. In `single` mode the page is at
+`/portfolio` of the blog again. In `split` mode the page, its PDF and its menu
+item are gone for readers at once. Nothing stored changes, and a page that was
 published is back when a domain is set again.
 
 If the page does not open: on the server,

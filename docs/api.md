@@ -10,7 +10,7 @@ Featherpost is primarily server-rendered HTML. This document lists every route, 
 | `single` | `PUBLIC_HOST` | `PUBLIC_HOST/admin…` | `PUBLIC_HOST/p/…` (impl.), served by the app with the CSP sandbox |
 | `local` | any host | any host `/admin…` | `/p/…` (impl.), as in `single` |
 
-In `split` and `single` mode `PORTFOLIO_HOST` is one more host, the only one that serves the portfolio. It serves only these, and a plain `404` for everything else:
+The portfolio is a page of the blog in `single` and `local` mode (`/portfolio`, [§4](#4-public-routes)) and has a host of its own in `split` mode, `PORTFOLIO_HOST`. `single` mode can have that host too: the page is then there, and its addresses on the blog lead to it. The host serves only these, and a plain `404` for everything else:
 
 | Path on the portfolio's domain | Description |
 |------|-------------|
@@ -19,7 +19,7 @@ In `split` and `single` mode `PORTFOLIO_HOST` is one more host, the only one tha
 | `/site-image/…` | The blog's icon, beside the link to the blog |
 | `/p/{post_id}/…` (`single` only) | The page's own files; those of other posts are a `404`. In `split` mode they come from `PAGES_HOST` |
 
-Without `PORTFOLIO_HOST` no host serves the page, published or not, and the files of its post are a `404` (signed previews still work).
+In `split` mode without `PORTFOLIO_HOST` no host serves the page, published or not, and the files of its post are a `404` (signed previews still work).
 
 Requests to other hosts get `421 Misdirected Request`. `/healthz` answers on every host (on the pages host too, as plain JSON without the pages isolation policy).
 
@@ -57,7 +57,9 @@ Checks that the database answers and that the data disk takes a write (a 2-byte 
 | GET | `/tags/{slug}`, `/tags/{slug}/page/{n}` (impl.) | Published posts with a tag; `/tags/{slug}/page/1` is a `301` to `/tags/{slug}`; a tag with no published post is a 404 |
 | GET | `/search?q=&page=` (impl.) | Full-text search over published posts; an empty query shows the form only; the first `q` wins when repeated, bytes that are not UTF-8 are replaced, and a `page` that is not a number is a themed 404; `Cache-Control: no-store`, never cached in memory |
 | GET | `/feed.xml` (impl.) | RSS 2.0, the 20 newest published posts, dates in RFC 2822 UTC |
-| GET | `/sitemap.xml` (impl.) | Home, tags, the About page while it is published, and published posts, `lastmod` in RFC 3339 UTC |
+| GET | `/portfolio` (impl.) | The portfolio while it is published, as described for its own domain in [§1](#1-hosts), its files under `/p/`. With `PORTFOLIO_HOST` in `single` mode: `307` to the domain, `no-store`. The themed 404 while it is not published, and always in `split` mode |
+| GET | `/portfolio/cv.pdf` (impl.) | Its PDF, with the headers of `/cv.pdf` in [§1](#1-hosts), or the `307` to that address when the page has its own domain; the themed 404 when readers cannot download it |
+| GET | `/sitemap.xml` (impl.) | Home, tags, the About page while it is published, the portfolio while it is a page of the blog and in its menu, and published posts, `lastmod` in RFC 3339 UTC |
 | GET | `/robots.txt` (impl.) | Allows everything except `/search` and `/preview/`, and points to the sitemap |
 | GET | `/assets/{theme}/{hash8}/{path}` (impl.) | Theme assets (docs/themes.md §7): `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff` and a policy that blocks scripts; served from the active, the preview or the built-in theme; a wrong hash or unknown file is a 404 |
 | GET | `/site-image/{kind}-{hash16}.{ext}` (impl.) | The blog's logo, page icon or cover (`kind` is `logo`, `icon` or `cover`, `hash16` the first 16 hex characters of the SHA-256 of the bytes); also on the admin host. `Cache-Control: public, max-age=31536000, immutable`, `X-Content-Type-Options: nosniff`; an old or unknown name is a plain 404 |
@@ -129,8 +131,8 @@ The navigation, the phone More page and Settings list only what the account may 
 | `/admin/blog/about/publish`, `/admin/blog/about/unpublish` (impl.) | POST | Publishes or takes down the page; `303` to `/admin/blog/about?saved=published\|unpublished`, without `saved` when the page already was in that state. Publishing without a title is `422` with the section and the reason. `404` while there is no page |
 | `/admin/blog/about/preview` (impl.) | POST | `303` to a signed preview link of the page (as for a post, `/admin/posts/{id}/preview`); `404` while there is no page |
 | `/admin/blog/about/delete` (impl.) | POST | `_csrf`, `page` (the ID of the post the section showed as the page). Moves the page to the trash as a draft (restoring it makes an ordinary post), clears the page cache and audits `about.deleted`; `303` to `/admin/blog/about?saved=deleted`, also when there is no page any more. When another page took its place, or `page` is missing, nothing changes: `303` to `?saved=delete_changed`. A GET is `303` to the section |
-| `/admin/portfolio` (impl.) | GET | The portfolio, for those with `BlogManage` (else `404`), like every address below it: without a page the import's drop zone; then its status and content, its domain (`PORTFOLIO_HOST`, shown only), the two links with the blog, the PDF and "Delete page". `?delete` draws the confirmation over the screen. `?saved=replaced\|cancelled\|published\|unpublished\|deleted\|changed\|links\|pdf\|pdf_removed\|pdf_confirmed\|pdf_changed\|pdf_label` shows a notice, in its card where it has one. The content is uploaded with `/admin/import?target=portfolio` |
-| `/admin/portfolio/publish`, `/admin/portfolio/unpublish`, `/admin/portfolio/preview` (impl.) | POST | As for the About page; back to `/admin/portfolio`. Publish and unpublish also take `page` (the post the screen showed): another page in its place changes nothing, `303` to `?saved=changed`. Publishing without `PORTFOLIO_HOST` is a `422` with the reason (`error.portfolio_no_host`), here and on `/admin/posts/{id}/html` |
+| `/admin/portfolio` (impl.) | GET | The portfolio, for those with `BlogManage` (else `404`), like every address below it: without a page the import's drop zone; then its status and content, the address readers open it at, the two links with the blog, the PDF and "Delete page". `?delete` draws the confirmation over the screen. `?saved=replaced\|cancelled\|published\|unpublished\|deleted\|changed\|links\|pdf\|pdf_removed\|pdf_confirmed\|pdf_changed\|pdf_label` shows a notice, in its card where it has one. The content is uploaded with `/admin/import?target=portfolio` |
+| `/admin/portfolio/publish`, `/admin/portfolio/unpublish`, `/admin/portfolio/preview` (impl.) | POST | As for the About page; back to `/admin/portfolio`. Publish and unpublish also take `page` (the post the screen showed): another page in its place changes nothing, `303` to `?saved=changed`. In `split` mode publishing without `PORTFOLIO_HOST` is a `422` with the reason (`error.portfolio_no_host`), here and on `/admin/posts/{id}/html` |
 | `/admin/portfolio/delete` (impl.) | POST | `_csrf`, `page` (the ID of the post the screen showed as the page). Moves the page to the trash as a draft (restoring it makes an ordinary HTML post), removes the PDF for good and audits `portfolio.deleted`; `303` to `?saved=deleted`. When another page took its place, or the PDF is not the one named in `pdf` (its hash, empty for none), nothing changes: `303` to `?saved=changed` |
 | `/admin/portfolio/links` (impl.) | POST | `_csrf`, `page`, and `to_blog`, `in_menu` for each switch that is on. Audits `portfolio.links_changed`; `303` to `?saved=links#links`, or `?saved=changed` as above |
 | `/admin/portfolio/pdf` (impl.) | POST | `multipart/form-data`: `_csrf`, then `file`. Stores or replaces the PDF ([security.md](security.md) §4.7); body limit 11 MiB (past 10 MiB the rest is read and dropped, then the `422`). `303` to `/admin/portfolio?saved=pdf#cv-pdf`; `422` with the screen and the reason in the PDF card (not a PDF, over 10 MB, nothing sent, disk almost full), the stored PDF kept |
@@ -338,7 +340,7 @@ theme is the job of the theme kit, a separate binary (`fpost-theme new`, `dev`,
 |----------|---------|-------------|
 | `DEPLOY_MODE` | `local` | `split`, `single`, `local` |
 | `PUBLIC_HOST`, `ADMIN_HOST`, `PAGES_HOST` | none | required in `split`; `PUBLIC_HOST` required in `single` |
-| `PORTFOLIO_HOST` | none | the portfolio's own domain: a plain host name with a dot, no scheme, port, path or IP address, different from the other hosts of the mode, else the server does not start. Ignored in `local` |
+| `PORTFOLIO_HOST` | none | the portfolio's own domain, needed to publish it in `split` mode, optional in `single` (else it is the blog's `/portfolio`): a plain host name with a dot, no scheme, port, path or IP address, different from the other hosts of the mode, else the server does not start. Ignored in `local` |
 | `BIND_ADDR` | `0.0.0.0:3000` | listen address |
 | `DATA_DIR` | `./data` (`/data` in Docker) | data root |
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite file |
