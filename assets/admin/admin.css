@@ -935,10 +935,9 @@ button.button { cursor: pointer; font-family: inherit; }
 .portfolio-cards { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
 .portfolio-cards > .notice { margin: 0; }
 .portfolio-head { justify-content: flex-start; }
-.host-steps { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
-.host-steps ol { margin: 0; padding-left: 20px; }
-.host-steps p { margin: 0; color: var(--muted); }
-.host-steps li { overflow-wrap: anywhere; }
+.portfolio-domain { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.portfolio-domain h2 { margin: 0; }
+.portfolio-domain strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .portfolio-links { display: flex; flex-direction: column; margin: 0; }
 .portfolio-links .section-actions { margin-top: 16px; }
 .switch-row {

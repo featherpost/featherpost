@@ -376,7 +376,6 @@ mod tests {
             "/admin/portfolio/unpublish",
             "/admin/portfolio/delete",
             "/admin/portfolio/links",
-            "/admin/portfolio/host",
             "/admin/portfolio/pdf",
             "/admin/portfolio/pdf/remove",
             "/admin/portfolio/pdf/confirm",

@@ -8,6 +8,13 @@
     zone) then the PDF, which waits for the page. With one: its status and
     content, its links with the blog, then the PDF. `?delete` draws the
     confirmation over the screen. -#}
+{#- Shown only: the domain is set on the server (PORTFOLIO_HOST). -#}
+{% macro domain_card() %}
+<section class="card section portfolio-domain" id="domain" aria-labelledby="domain-heading">
+<h2 id="domain-heading">{{ t("portfolio.domain") }}</h2>
+{% if own_host %}<strong>{{ own_host }}</strong>{% else %}<span class="muted">{{ t("portfolio.domain_none") }}</span>{% endif %}
+</section>
+{%- endmacro %}
 {% block content %}
 <div class="page-head portfolio-head">
 <a class="storage-back history-back" href="/admin/more" aria-label="{{ t('nav.more') }}">{{ icon("back", 22) }}</a>
@@ -22,20 +29,25 @@
 <div class="about-head">
 <div class="section-head">
 <h2 id="portfolio-heading">{{ t("portfolio.page") }} <span class="chip chip-{{ 'published' if page.published else 'draft' }}">{{ t(page.status_key) }}</span></h2>
-<span class="muted">{% if page.published %}{{ page.address }} · {% endif %}{{ t(page.where_key) }}</span>
+<span class="muted" id="portfolio-where">{% if page.published and own_host %}{{ own_host }} · {% endif %}{{ t(page.where_key, host=own_host or "") }}</span>
 </div>
 <div class="about-actions">
-{%- if page.published %}
+{%- if page.published and page.public_url %}
 <a class="button" href="{{ page.public_url }}" target="_blank" rel="noopener">{{ t("about.view") }}</a>
-<form method="post" action="/admin/portfolio/unpublish">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<button class="button" type="submit">{{ t("about.unpublish") }}</button>
-</form>
 {%- else %}
 <form method="post" action="/admin/portfolio/preview" target="_blank">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button" type="submit">{{ t("editor.preview") }}</button>
 </form>
+{%- endif %}
+{%- if page.published %}
+<form method="post" action="/admin/portfolio/unpublish">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ t("portfolio.unpublish") }}</button>
+</form>
+{%- elif not own_host %}
+<button class="button button-primary" type="button" disabled aria-describedby="portfolio-where">{{ t("about.publish") }}</button>
+{%- else %}
 <form method="post" action="/admin/portfolio/publish">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <button class="button button-primary" type="submit">{{ t("about.publish") }}</button>
@@ -71,35 +83,7 @@
 {%- endif %}
 </section>
 {%- if page %}
-{%- if can_have_host %}
-<section class="card section about-card" id="address" aria-labelledby="address-heading">
-<div class="section-head"><h2 id="address-heading">{{ t("portfolio.host_title") }}</h2><span class="muted">{{ t("portfolio.host_desc") }}</span></div>
-{%- if host_error %}
-<p class="alert" role="alert" id="host-error">{{ host_error }}</p>
-{%- elif host_saved %}
-<p class="notice" role="status">{{ t(host_saved) }}</p>
-{%- endif %}
-<form class="about-label" method="post" action="/admin/portfolio/host#address"{% if host_error %} data-unsaved{% endif %}>
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<label class="field-label" for="portfolio-host">{{ t("portfolio.host_label") }}</label>
-<div class="about-label-row">
-<input id="portfolio-host" name="host" type="text" inputmode="url" maxlength="300" value="{{ host_value or '' }}" placeholder="me.example.com" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="host-hint"{% if host_error %} aria-invalid="true"{% endif %}>
-<button class="button" type="submit" data-save-changes>{{ t("portfolio.host_save") }}</button>
-</div>
-<span class="hint" id="host-hint">{{ t("portfolio.host_hint", address=blog_address) }}</span>
-</form>
-{%- if own_host %}
-<div class="about-divided host-steps">
-<strong>{{ t("portfolio.host_steps") }}</strong>
-<ol>
-<li>{{ t("portfolio.host_dns", host=own_host) }}</li>
-<li>{{ t("portfolio.host_proxy", host=own_host) }}</li>
-</ol>
-<p>{{ t("portfolio.host_redirect", address=blog_address) }}</p>
-</div>
-{%- endif %}
-</section>
-{%- endif %}
+{{ domain_card() }}
 {#- What the drawing of the bar shows follows the switches (admin.css). #}
 <section class="card section about-card" id="links" aria-labelledby="links-heading">
 <div class="section-head"><h2 id="links-heading">{{ t("portfolio.links_title") }}</h2><span class="muted">{{ t("portfolio.links_desc") }}</span></div>
@@ -110,7 +94,7 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="page" value="{{ page.id }}">
 <label class="switch-row"><span class="switch-text"><strong>{{ t("portfolio.link_to_blog") }}</strong> <span class="muted">{{ t("portfolio.link_to_blog_hint") }}</span></span><input type="checkbox" role="switch" name="to_blog" value="on"{% if to_blog %} checked{% endif %}></label>
-<label class="switch-row"><span class="switch-text"><strong>{{ t("portfolio.link_in_menu") }}</strong> <span class="muted">{{ t("portfolio.link_in_menu_hint_host" if own_host else "portfolio.link_in_menu_hint") }}{% if own_theme %} {{ t("portfolio.link_in_menu_theme") }}{% endif %}</span></span><input type="checkbox" role="switch" name="in_menu" value="on"{% if in_menu %} checked{% endif %}></label>
+<label class="switch-row"><span class="switch-text"><strong>{{ t("portfolio.link_in_menu") }}</strong> <span class="muted">{{ t("portfolio.link_in_menu_hint") }}{% if own_theme %} {{ t("portfolio.link_in_menu_theme") }}{% endif %}</span></span><input type="checkbox" role="switch" name="in_menu" value="on"{% if in_menu %} checked{% endif %}></label>
 <div class="about-divided bar-preview">
 <span class="muted">{{ t("portfolio.bar_label") }}</span>
 <div class="bar-window" data-pdf="{{ 'true' if has_pdf else 'false' }}">
@@ -199,6 +183,9 @@
 <span class="muted about-limit" id="cv-pdf-limit">{{ t("portfolio.pdf_limit") }}</span>
 </section>
 {%- endif %}
+{%- if not page %}
+{{ domain_card() }}
+{%- endif %}
 </div>
 {#- Asked by "Delete page" (`?delete`); without JavaScript too. #}
 {%- if ask_delete %}
@@ -211,7 +198,9 @@
 <input type="hidden" name="page" value="{{ page.id }}">
 <ul class="about-delete-list">
 <li>{{ t("about.delete_trash") }}</li>
-<li>{{ t("portfolio.delete_gone") }}</li>
+{%- if own_host %}
+<li>{{ t("portfolio.delete_gone", host=own_host) }}</li>
+{%- endif %}
 {%- if pdf %}
 <li>{{ t("portfolio.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("portfolio.delete_pdf_after") }}</li>
 {%- endif %}

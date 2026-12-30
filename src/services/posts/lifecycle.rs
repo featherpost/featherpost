@@ -19,10 +19,27 @@ use super::Post;
 use super::checks::{PUBLISH, audit, check, editable_post, refuse_special};
 use super::fields::derive_slug;
 
-/// Publish now. Needs a title; derives a slug if there is none.
+/// Publish now. Needs a title; derives a slug if there is none. The
+/// portfolio is refused: `portfolio::publish` checks its domain first.
 pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    publish_post(db, actor, id, false).await
+}
+
+/// [`publish`] for the portfolio, and only for it.
+pub(in crate::services) async fn publish_portfolio(
+    db: &Db,
+    actor: &User,
+    id: i64,
+) -> Result<(), ServiceError> {
+    publish_post(db, actor, id, true).await
+}
+
+async fn publish_post(db: &Db, actor: &User, id: i64, portfolio: bool) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
+    if (post.special() == Some(repo::posts::Special::Portfolio)) != portfolio {
+        return Err(ServiceError::Conflict("portfolio_page"));
+    }
     if !matches!(post.status.as_str(), "draft" | "scheduled") {
         return Err(ServiceError::Conflict("wrong_status"));
     }

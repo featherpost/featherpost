@@ -45,7 +45,7 @@ async fn page(app: &TestApp, cookie: &str, path: &str) -> String {
 
 #[tokio::test]
 async fn first_a_draft_then_versions_of_it() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     let step_one = page(&app, &cookie, STEP_ONE).await;
     assert!(step_one.contains("Content of the portfolio"), "{step_one}");
@@ -88,7 +88,7 @@ async fn first_a_draft_then_versions_of_it() {
         second.current_html_version_id,
         first.current_html_version_id
     );
-    let (_, _, public) = get(&app, HOST, "/portfolio").await;
+    let (_, _, public) = get(&app, PORTFOLIO_HOST, "/").await;
     assert!(
         public.contains(&format!("/p/{}/v2/index.html", first.id)),
         "{public}"
@@ -107,7 +107,7 @@ async fn first_a_draft_then_versions_of_it() {
 
 #[tokio::test]
 async fn only_html_is_taken() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     let md_zip = zip_of(&[("me.md".into(), b"# Me".to_vec())]);
     for (name, bytes, text) in [
@@ -129,7 +129,7 @@ async fn only_html_is_taken() {
 
 #[tokio::test]
 async fn cancel_returns_and_an_editor_finds_nothing() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     let report = location(&upload(&app, &cookie, "me.html", FIRST).await).to_string();
     // Step 1 for a post lists it with what it is for.
@@ -153,7 +153,7 @@ async fn cancel_returns_and_an_editor_finds_nothing() {
 /// Two first uploads confirmed at once: one page, with both as versions.
 #[tokio::test]
 async fn two_first_uploads_at_once_make_one_page() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     let a = location(&upload(&app, &cookie, "a.html", FIRST).await).to_string();
     let b = location(&upload(&app, &cookie, "b.html", SECOND).await).to_string();
@@ -176,7 +176,7 @@ async fn two_first_uploads_at_once_make_one_page() {
 /// What a special page refuses, with the portfolio's own words.
 #[tokio::test]
 async fn post_actions_are_refused() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     let owner = admin(&app).await;
@@ -235,7 +235,7 @@ async fn post_actions_are_refused() {
 /// An editor cannot reach the page through the routes of posts.
 #[tokio::test]
 async fn an_editor_cannot_open_or_publish_it() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, false).await;
     for role in ["editor", "author"] {
         let cookie = signed_in_as(&app, role).await;
@@ -270,7 +270,7 @@ async fn html_twin(app: &TestApp, old: i64) -> i64 {
 /// ordinary draft; the published one stays.
 #[tokio::test]
 async fn an_old_one_restored_beside_a_new_one_is_a_post() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let old = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let form = format!("_csrf={CSRF}&page={old}");
@@ -289,7 +289,7 @@ async fn an_old_one_restored_beside_a_new_one_is_a_post() {
         .unwrap()
         .unwrap();
     assert_eq!((page.id, page.status.as_str()), (new, "published"));
-    assert_eq!(get(&app, HOST, "/portfolio").await.0, StatusCode::OK);
+    assert_eq!(get(&app, PORTFOLIO_HOST, "/").await.0, StatusCode::OK);
 }
 
 #[test]

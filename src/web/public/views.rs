@@ -137,6 +137,7 @@ fn is_own_host(cfg: &Config, request_host: Option<&str>, host: &str) -> bool {
         cfg.public_host.as_deref(),
         cfg.admin_host.as_deref(),
         cfg.pages_host.as_deref(),
+        cfg.portfolio_host.as_deref(),
     ]
     .into_iter()
     .flatten()

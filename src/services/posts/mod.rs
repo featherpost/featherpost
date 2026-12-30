@@ -23,6 +23,7 @@ pub use edit::{
 };
 pub(crate) use edit::{Imported, create_imported, create_in};
 pub(crate) use fields::{Meta, check_meta, derive_slug, write_meta};
+pub(in crate::services) use lifecycle::publish_portfolio;
 pub use lifecycle::{
     publish, publish_due, purge, purge_as, restore, schedule, trash, unpublish, unschedule,
 };

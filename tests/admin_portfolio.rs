@@ -20,12 +20,17 @@ use tower::ServiceExt;
 const HOST: &str = "localhost";
 const SCREEN: &str = "/admin/portfolio";
 const PDF: &[u8] = b"%PDF-1.4\nthe cv";
-const MENU_ITEM: &str = r#"<a href="/portfolio">"#;
+const MENU_ITEM: &str = r#"<a href="https://me.example.com/">"#;
 
 async fn page(app: &TestApp, cookie: &str, path: &str) -> String {
     let (status, _, body) = get_with(app, HOST, path, &[("cookie", cookie.as_bytes())]).await;
     assert_eq!(status, StatusCode::OK, "{path}: {body}");
     body
+}
+
+/// The portfolio on its own domain.
+async fn own_page(app: &TestApp, path: &str) -> Reply {
+    get(app, PORTFOLIO_HOST, path).await
 }
 
 /// POST one of the section's forms (only the CSRF field).
@@ -159,7 +164,7 @@ impl http_body::Body for Watched {
 
 #[tokio::test]
 async fn editor_gets_404_before_the_body() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, false).await;
     let routes: Vec<_> = routes::registered_routes()
         .into_iter()
@@ -203,7 +208,7 @@ async fn editor_gets_404_before_the_body() {
 
 #[tokio::test]
 async fn pdf_upload_replace_remove_confirm() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let card = async || {
@@ -224,12 +229,12 @@ async fn pdf_upload_replace_remove_confirm() {
     assert!(html.contains("minh-an.pdf") && html.contains("15 B"));
     assert!(html.contains("Replace PDF") && html.contains("/pdf/remove"));
     assert!(!html.contains("/pdf/confirm"));
-    assert_eq!(get(&app, HOST, "/portfolio/cv.pdf").await.0, StatusCode::OK);
+    assert_eq!(own_page(&app, "/cv.pdf").await.0, StatusCode::OK);
 
     // Replaced under another name: the new file is the one served.
     upload_pdf(&app, &cookie, "new.pdf", b"%PDF-1.7 new").await;
     assert_eq!(stored(&app).await.unwrap().name, "new.pdf");
-    assert_eq!(get(&app, HOST, "/portfolio/cv.pdf").await.2, "%PDF-1.7 new");
+    assert_eq!(own_page(&app, "/cv.pdf").await.2, "%PDF-1.7 new");
 
     make_stale(&app).await;
     let html = card().await;
@@ -266,7 +271,7 @@ async fn pdf_upload_replace_remove_confirm() {
 
 #[tokio::test]
 async fn refused_pdf_shows_in_its_card() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     upload_pdf(&app, &cookie, "cv.pdf", PDF).await;
@@ -312,7 +317,7 @@ async fn refused_pdf_shows_in_its_card() {
 
 #[tokio::test]
 async fn pdf_needs_the_token() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     let path = format!("{SCREEN}/pdf");
@@ -328,7 +333,7 @@ async fn pdf_needs_the_token() {
 /// fields, nothing changes and the card says why.
 #[tokio::test]
 async fn pdf_forms_from_an_old_tab_change_nothing() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     let changed = "/admin/portfolio?saved=pdf_changed#cv-pdf";
@@ -413,7 +418,7 @@ async fn pdf_forms_from_an_old_tab_change_nothing() {
 /// when empty, audited, and gone with the page.
 #[tokio::test]
 async fn the_download_button_text() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, SCREEN).await;
@@ -438,8 +443,9 @@ async fn the_download_button_text() {
     // In the drawing of the bar, and on the page.
     assert!(section(&body, "links").contains(r#"<span class="bar-get">Download portfolio</span>"#));
     assert!(
-        page(&app, "", "/portfolio")
+        own_page(&app, "/")
             .await
+            .2
             .contains("<span>Download portfolio</span>")
     );
     let (action, detail): (String, String) =
@@ -474,8 +480,9 @@ async fn the_download_button_text() {
     send_label(&app, &cookie, "   ").await;
     assert_eq!(stored(&app).await.unwrap().label, None);
     assert!(
-        page(&app, "", "/portfolio")
+        own_page(&app, "/")
             .await
+            .2
             .contains("<span>Download CV (PDF)</span>")
     );
 
@@ -501,7 +508,7 @@ async fn the_download_button_text() {
 
 #[tokio::test]
 async fn actions_need_a_page() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     for action in ["publish", "unpublish", "preview"] {
         let reply = submit(&app, &cookie, action).await;
@@ -513,7 +520,7 @@ async fn actions_need_a_page() {
 /// changes nothing. With no page at all there is nothing to do.
 #[tokio::test]
 async fn delete_from_an_old_tab_changes_nothing() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     let changed = "/admin/portfolio?saved=changed";
@@ -572,7 +579,7 @@ async fn placement(app: &TestApp, id: i64) -> (String, String, Option<String>) {
 
 #[tokio::test]
 async fn empty_screen() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, SCREEN).await;
     // Its own item of the menu, after Blog; on phones under More.
@@ -626,7 +633,7 @@ async fn empty_screen() {
 /// can be removed.
 #[tokio::test]
 async fn a_moved_pdf_shows_without_a_page() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let cookie = signed_in(&app).await;
     upload_pdf(&app, &cookie, "old-cv.pdf", PDF).await;
     sqlx::query("UPDATE portfolio_page SET pdf_from_about = 1")
@@ -644,13 +651,13 @@ async fn a_moved_pdf_shows_without_a_page() {
 
 #[tokio::test]
 async fn draft_then_published() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, false).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, SCREEN).await;
     let card = section(&body, "portfolio");
     assert!(
-        card.contains(">Draft<") && card.contains("Only you can see it."),
+        card.contains(">Draft<") && card.contains("Publish it so others can open me.example.com."),
         "{card}"
     );
     assert!(card.contains(&format!(r#"href="/admin/posts/{id}/html""#)));
@@ -665,26 +672,26 @@ async fn draft_then_published() {
     let reply = submit(&app, &cookie, "publish").await;
     assert_eq!(location(&reply), "/admin/portfolio?saved=published");
     assert!(page(&app, "", "/").await.contains(MENU_ITEM));
-    page(&app, "", "/portfolio").await;
+    assert_eq!(own_page(&app, "/").await.0, StatusCode::OK);
     // Twice (another tab): the screen shows the page as it is.
     assert_eq!(location(&submit(&app, &cookie, "publish").await), SCREEN);
     let body = page(&app, &cookie, SCREEN).await;
     let card = section(&body, "portfolio");
-    assert!(card.contains("localhost&#x2f;portfolio"), "{card}");
+    assert!(card.contains("me.example.com · "), "{card}");
     assert!(card.contains("shown in the blog&#x27;s menu"), "{card}");
 
     let reply = submit(&app, &cookie, "unpublish").await;
     assert_eq!(location(&reply), "/admin/portfolio?saved=unpublished");
-    assert_eq!(get(&app, HOST, "/portfolio").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(own_page(&app, "/").await.0, StatusCode::NOT_FOUND);
     let log = page(&app, &cookie, "/admin/audit?kind=portfolio").await;
     assert!(log.contains("Published the portfolio"), "{log}");
-    assert!(log.contains("Took the portfolio off the blog"), "{log}");
+    assert!(log.contains("Unpublished the portfolio"), "{log}");
 }
 
 /// Each switch alone; then a form from a tab that showed another page.
 #[tokio::test]
 async fn the_two_links() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let save = async |page: i64, fields: &str| {
@@ -693,7 +700,7 @@ async fn the_two_links() {
     };
     let states = async || {
         let blog = page(&app, "", "/").await.contains(MENU_ITEM);
-        let home = page(&app, "", "/portfolio").await.contains("fp-home\"");
+        let home = own_page(&app, "/").await.2.contains("fp-home\"");
         (home, blog)
     };
     assert_eq!(states().await, (true, true));
@@ -733,7 +740,7 @@ async fn the_two_links() {
 /// its PDF for good. Restored, it is an ordinary post.
 #[tokio::test]
 async fn delete_the_page_and_its_pdf() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     upload_pdf(&app, &cookie, "minh-an.pdf", PDF).await;
@@ -747,6 +754,7 @@ async fn delete_the_page_and_its_pdf() {
     assert!(ask.contains(r#"<body class="has-sheet">"#), "{ask}");
     let dialog = &ask[ask.find(r#"id="portfolio-delete""#).unwrap()..];
     assert!(dialog.contains("Delete the portfolio?"), "{dialog}");
+    assert!(dialog.contains("me.example.com stops opening"), "{dialog}");
     assert!(dialog.contains("<strong>minh-an.pdf</strong>"), "{dialog}");
 
     let form = hidden_fields(&ask, "delete");
@@ -759,7 +767,7 @@ async fn delete_the_page_and_its_pdf() {
     );
     assert!(deleted_at.is_some());
     assert!(stored(&app).await.is_none() && !file.exists());
-    assert_eq!(get(&app, HOST, "/portfolio").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(own_page(&app, "/").await.0, StatusCode::NOT_FOUND);
     assert!(!page(&app, "", "/").await.contains(MENU_ITEM));
     let body = page(&app, &cookie, "/admin/portfolio?saved=deleted").await;
     assert!(body.contains(r#"<p class="notice notice-ok" role="status">Portfolio deleted."#));
@@ -778,7 +786,7 @@ async fn delete_the_page_and_its_pdf() {
 /// The page's own page in the admin: its details and versions.
 #[tokio::test]
 async fn the_html_page_belongs_to_portfolio() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, &format!("/admin/posts/{id}/html")).await;
@@ -792,7 +800,7 @@ async fn the_html_page_belongs_to_portfolio() {
         "{body}"
     );
     assert!(
-        body.contains(r#"href="&#x2f;portfolio" target="_blank""#),
+        body.contains(r#"href="https:&#x2f;&#x2f;me.example.com&#x2f;" target="_blank""#),
         "{body}"
     );
     for gone in [
@@ -809,7 +817,7 @@ async fn the_html_page_belongs_to_portfolio() {
 /// With an uploaded theme the menu item depends on the theme: said there.
 #[tokio::test]
 async fn the_menu_switch_names_the_theme_condition() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
     let note = "only if the theme supports it";
@@ -827,76 +835,96 @@ async fn the_menu_switch_names_the_theme_condition() {
     assert!(page(&app, &cookie, SCREEN).await.contains(note));
 }
 
-/// The address card: a refused domain stays typed, a saved one shows what
-/// to do next and is the page's address everywhere.
+/// The domain is only shown: one line, nothing to fill in or save.
 #[tokio::test]
-async fn the_own_domain() {
-    let app = split_app().await;
-    let id = portfolio_post(&app, true).await;
-    let cookie = signed_in(&app).await;
-    let admin_host = "admin.example.com";
-    let send = async |host: &str| {
-        let body = format!("_csrf={CSRF}&host={}", urlencode(host));
-        let path = "/admin/portfolio/host";
-        post_form_from(&app, admin_host, path, &cookie, &body, &[], None).await
-    };
-    let show = async |path: &str| {
-        let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
-        get_with(&app, admin_host, path, headers).await.2
-    };
-    for (typed, text) in [
-        ("not a domain", "This is not a domain."),
-        ("blog.example.com", "already use this domain"),
-        ("Admin.Example.com", "already use this domain"),
-    ] {
-        let reply = send(typed).await;
-        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{typed}");
-        let card = section(&reply.2, "address");
-        assert!(card.contains(text), "{card}");
-        assert!(card.contains(&format!(r#"value="{typed}""#)), "{card}");
+async fn the_domain_is_only_shown() {
+    let app = portfolio_app().await;
+    for with_page in [false, true] {
+        if with_page {
+            portfolio_post(&app, true).await;
+        }
+        let cookie = signed_in(&app).await;
+        let body = page(&app, &cookie, SCREEN).await;
+        let card = section(&body, "domain");
+        assert!(card.contains("<strong>me.example.com</strong>"), "{card}");
+        assert!(
+            !card.contains("<form") && !card.contains("<input"),
+            "{card}"
+        );
     }
-    assert!(!section(&show(SCREEN).await, "address").contains("host-steps"));
-
-    let reply = send("https://Me.Example.com/").await;
-    assert_eq!(location(&reply), "/admin/portfolio?saved=host#address");
-    let body = show("/admin/portfolio?saved=host").await;
-    let card = section(&body, "address");
-    assert!(card.contains("Address saved."), "{card}");
-    assert!(card.contains(r#"value="me.example.com""#), "{card}");
-    assert!(
-        card.contains("point me.example.com to this server"),
-        "{card}"
-    );
-    assert!(
-        section(&body, "portfolio").contains(r#"href="https://me.example.com/""#),
-        "{body}"
-    );
-    let body = show(&format!("/admin/posts/{id}/html")).await;
-    assert!(
-        body.contains("https:&#x2f;&#x2f;me.example.com")
-            || body.contains("https://me.example.com/")
-    );
-    let log = show("/admin/audit?kind=portfolio").await;
-    assert!(
-        log.contains("Gave the portfolio the domain me.example.com"),
-        "{log}"
-    );
-    location(&send("").await);
-    assert!(section(&show(SCREEN).await, "address").contains(r#"value="""#));
+    let cookie = signed_in(&app).await;
+    let body = page(&app, &cookie, SCREEN).await;
+    let card = section(&body, "portfolio");
+    assert!(card.contains(r#"href="https://me.example.com/""#), "{card}");
 }
 
-/// In local mode one address answers for every host: no domain to set.
+/// Without a domain a draft can be made and previewed, not published: not
+/// here, not on the page's own screen, not by a hand-made request.
 #[tokio::test]
-async fn no_own_domain_in_local_mode() {
+async fn without_a_domain_it_cannot_be_published() {
+    for app in [app_with(&[]).await, split_app().await] {
+        let host = if app.mode == featherpost::config::DeployMode::Split {
+            "admin.example.com"
+        } else {
+            HOST
+        };
+        let id = portfolio_post(&app, false).await;
+        let cookie = signed_in(&app).await;
+        let show = async |path: &str| {
+            let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
+            get_with(&app, host, path, headers).await.2
+        };
+        let send = async |path: &str, fields: &str| {
+            let body = format!("_csrf={CSRF}{fields}");
+            post_form_from(&app, host, path, &cookie, &body, &[], None).await
+        };
+        let body = show(SCREEN).await;
+        assert!(section(&body, "domain").contains(">None<"), "{body}");
+        let card = section(&body, "portfolio");
+        assert!(card.contains("It needs a domain before it can be published."));
+        assert!(
+            card.contains(r#"type="button" disabled aria-describedby="portfolio-where""#),
+            "{card}"
+        );
+        assert!(!card.contains("/admin/portfolio/publish"), "{card}");
+        let html_page = format!("/admin/posts/{id}/html");
+        let body = show(&html_page).await;
+        assert!(
+            body.contains(r#"value="publish" disabled aria-describedby="publish-no-host""#),
+            "{body}"
+        );
+
+        let reply = send("/admin/portfolio/preview", "").await;
+        assert!(location(&reply).contains("/preview/"));
+        let reply = send("/admin/portfolio/publish", "").await;
+        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+        assert!(
+            section(&reply.2, "portfolio")
+                .contains("The portfolio needs a domain before it can be published."),
+            "{}",
+            reply.2
+        );
+        let fields = "&action=publish&title=Me&summary=&slug=&tags=&display_mode=full";
+        send(&html_page, fields).await;
+        assert_eq!(placement(&app, id).await.1, "draft");
+    }
+}
+
+/// Published, then the domain is taken away: said plainly, no link that
+/// leads nowhere, and it can still be unpublished.
+#[tokio::test]
+async fn published_and_then_without_a_domain() {
     let app = app_with(&[]).await;
-    portfolio_post(&app, true).await;
+    let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
-    assert!(
-        !page(&app, &cookie, SCREEN)
-            .await
-            .contains(r#"id="address""#)
-    );
-    let form = format!("_csrf={CSRF}&host=me.example.com");
-    let reply = send_form(&app, &cookie, "host", &form).await;
-    assert_eq!(reply.0, StatusCode::NOT_FOUND);
+    let body = page(&app, &cookie, SCREEN).await;
+    let card = section(&body, "portfolio");
+    assert!(card.contains(">Published<"), "{card}");
+    assert!(card.contains("There is no domain, so nobody can open it."));
+    assert!(!card.contains("https://"), "{card}");
+    assert!(card.contains("/admin/portfolio/preview"), "{card}");
+    let ask = page(&app, &cookie, "/admin/portfolio?delete").await;
+    assert!(!ask.contains("stops opening"));
+    location(&submit(&app, &cookie, "unpublish").await);
+    assert_eq!(placement(&app, id).await.1, "draft");
 }

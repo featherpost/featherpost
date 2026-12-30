@@ -96,7 +96,7 @@ flowchart LR
         settings([Change settings])
         reset([Reset to defaults, keeping posts and images])
         about([Manage the About page])
-        portfolio([Manage the portfolio, its PDF and its domain])
+        portfolio([Manage the portfolio and its PDF])
         importf([Import .md / .html / folder / zip])
         storage([Watch storage and clean up])
         notify([Receive notifications])

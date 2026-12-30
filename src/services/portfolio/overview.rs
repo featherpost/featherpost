@@ -34,8 +34,6 @@ pub struct Overview {
     pub content: Option<Content>,
     /// `None` while there is no PDF.
     pub pdf: Option<Pdf>,
-    /// The page's own domain as saved.
-    pub host: Option<String>,
     pub links: Links,
     /// The content's stored change stamp, as the PDF forms send it back.
     pub content_changed_at: Option<String>,
@@ -85,7 +83,6 @@ pub async fn overview(parts: &PortfolioParts<'_>, actor: &User) -> Result<Overvi
     };
     let pdf = pdf::from_row(&parts.pages_dir, &row).await;
     Ok(Overview {
-        host: row.host.clone(),
         content,
         pdf,
         links: Links {

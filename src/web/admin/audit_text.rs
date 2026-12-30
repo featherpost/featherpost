@@ -105,10 +105,6 @@ pub(super) fn sentence(locale: Locale, action: &str, detail: &Json, row: &AuditR
                 None => t("about_pdf_label_reset"),
             }
         }
-        "portfolio.host" => match detail.get("host").and_then(Json::as_str) {
-            Some(host) => t("portfolio_host").replace("{host}", host),
-            None => t("portfolio_host_removed"),
-        },
         "media.upload" if detail.get("existing") == Some(&Json::Bool(true)) => {
             t("media_upload_existing")
         }

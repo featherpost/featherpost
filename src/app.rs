@@ -14,12 +14,13 @@ use tower::ServiceExt;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::config::{Config, DeployMode, Site, normalize_host};
+use crate::config::{Config, DeployMode, Site};
 use crate::db::Db;
 use crate::page_cache::{PAGE_CACHE_BYTES, PageCache};
 use crate::render::admin::AdminTemplates;
 use crate::security::preview;
 use crate::security::rate_limit::RateLimiter;
+use crate::services::ClearPages;
 use crate::services::backup::export::OwnedBackupParts;
 use crate::services::backup::{self, BackupParts};
 use crate::services::cleanup::{self, CleanupParts, CleanupSource};
@@ -32,7 +33,6 @@ use crate::services::storage::{self, DiskUsage, Snapshot, StorageParts, StorageS
 use crate::services::theme_store::ThemeStore;
 use crate::services::themes::{self, ThemeParts};
 use crate::services::views::Views;
-use crate::services::{self, ClearPages};
 use crate::web;
 use fp_theme::Theme;
 
@@ -450,7 +450,6 @@ struct Sites {
     pages: Router,
     /// The portfolio's own domain.
     portfolio: Router,
-    db: Db,
 }
 
 /// Build the full application router.
@@ -463,7 +462,7 @@ struct Sites {
 ///   HTML post files under `/p/`;
 /// - stored images (`/media/…`) answer on the public, admin and one host,
 ///   never on the pages host;
-/// - the portfolio's own domain, set in the admin, serves the portfolio
+/// - the portfolio's own domain (`PORTFOLIO_HOST`) serves the portfolio
 ///   only;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
@@ -505,13 +504,11 @@ pub fn router(state: AppState) -> Router {
         admin,
         combined,
         pages,
-        portfolio: web::public::portfolio::own_host_routes(&state),
-        db: state.db.clone(),
+        portfolio: web::public::portfolio::routes(&state),
     };
 
     Router::new()
         .route("/healthz", get(web::health::healthz))
-        .route("/tls-check", get(web::tls_check::tls_check))
         .with_state(state)
         .fallback(dispatch)
         .with_state(sites)
@@ -602,8 +599,7 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
         Site::Admin => sites.admin,
         Site::Combined => sites.combined,
         Site::Pages => sites.pages,
-        // Only a host the configuration does not name costs this lookup.
-        Site::Unknown if is_portfolio_host(&sites, host.as_deref()).await => sites.portfolio,
+        Site::Portfolio => sites.portfolio,
         Site::Unknown => {
             return (
                 StatusCode::MISDIRECTED_REQUEST,
@@ -615,17 +611,6 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
     match target.oneshot(req).await {
         Ok(res) => res,
         Err(never) => match never {},
-    }
-}
-
-/// Whether `host` is the portfolio's own domain.
-async fn is_portfolio_host(sites: &Sites, host: Option<&str>) -> bool {
-    match services::portfolio::own_host(&sites.cfg, &sites.db).await {
-        Ok(own) => own.is_some() && own == host.map(normalize_host),
-        Err(err) => {
-            tracing::error!(%err, "cannot read the portfolio's domain");
-            false
-        }
     }
 }
 

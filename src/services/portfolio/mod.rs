@@ -4,7 +4,6 @@
 //! `NotFound`. The rest is what readers and signed previews get.
 
 mod delete;
-mod host;
 mod links;
 mod overview;
 mod pdf;
@@ -12,12 +11,14 @@ mod pdf;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::config::Config;
 use crate::db::Db;
 use crate::repo;
-use crate::services::{ClearPages, ServiceError};
+use crate::security::permissions::Perm;
+use crate::services::users::User;
+use crate::services::{ClearPages, ServiceError, access, posts};
 
 pub use delete::delete_page;
-pub use host::{own_host, published_id, set_host};
 pub use links::{Links, in_menu, link_to_blog, set_links};
 pub use overview::{Content, Overview, overview};
 pub use pdf::{
@@ -54,7 +55,20 @@ impl PortfolioParts<'_> {
     }
 }
 
-/// Whether readers can open the page now.
-pub async fn is_published(db: &Db) -> Result<bool, ServiceError> {
-    Ok(repo::portfolio::is_published(&db.read).await?)
+/// Publish the page, the post `id`. Readers can open it only on its own
+/// domain, so without `PORTFOLIO_HOST` it is refused.
+pub async fn publish(cfg: &Config, db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
+    access::require(actor, Perm::BlogManage)?;
+    if cfg.portfolio_host.is_none() {
+        return Err(ServiceError::InvalidInput("error.portfolio_no_host"));
+    }
+    posts::publish_portfolio(db, actor, id).await
+}
+
+/// The post that is the published page, if any.
+pub async fn published_id(db: &Db) -> Result<Option<i64>, ServiceError> {
+    if !repo::portfolio::is_published(&db.read).await? {
+        return Ok(None);
+    }
+    Ok(repo::portfolio::find_post(&db.read).await?.map(|p| p.id))
 }

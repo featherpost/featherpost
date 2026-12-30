@@ -214,7 +214,11 @@ async fn every_response_has_its_headers() {
 /// with this one word added; errors about it have the usual one.
 #[tokio::test]
 async fn only_the_portfolio_opens_ordinary_tabs() {
-    for blog in blogs().await {
+    let [_, mut single, mut split] = blogs().await;
+    single.app = portfolio_app().await;
+    single.pages = HOST;
+    split.app = split_portfolio_app().await;
+    for blog in [single, split] {
         let id = portfolio_post(&blog.app, true).await;
         store_files(&blog.app, id);
         let widened = blog.csp.replace(
@@ -222,6 +226,11 @@ async fn only_the_portfolio_opens_ordinary_tabs() {
             "allow-forms allow-popups-to-escape-sandbox;",
         );
         assert_ne!(widened, blog.csp);
+        // On a host of their own the page's domain may frame them too.
+        let widened = match blog.base {
+            "" => format!("{widened} https://{PORTFOLIO_HOST}"),
+            _ => widened,
+        };
         let preview = pages::preview_page_url(&blog.app.state, id, 1, "index.html");
         let preview = preview[preview.find("/t/").unwrap()..].to_string();
         for path in [

@@ -14,8 +14,8 @@ published; versions follow semver for the code that depends on it.
 
 ### Added
 
-- Contract v1 gains optional `nav.portfolio`: the portfolio's address, a path
-  or a whole URL on its own domain. The built-in theme has the menu item and
+- Contract v1 gains optional `nav.portfolio`: the portfolio's address, a
+  whole URL on its own domain. The built-in theme has the menu item and
   the string `nav.portfolio`.
 
 - Contract v1 gains `color_scheme { current, action, back }`: the reader's

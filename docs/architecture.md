@@ -105,9 +105,8 @@ src/
     ├── mod.rs         module list
     ├── health.rs      GET /healthz
     ├── metrics.rs     GET /metrics on its own listener (`METRICS_ADDR`), the response counter
-    ├── tls_check.rs   GET /tls-check: whether a proxy may get a certificate for a name
     ├── site_images.rs GET /site-image/{kind}-{hash}.{ext}: the logo, icon and cover
-    ├── public/        home, posts, about (the About page), portfolio (the portfolio and its PDF, on the blog and on its own domain), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page), portfolio (the portfolio and its PDF, a router of its own for `PORTFOLIO_HOST`), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
@@ -195,18 +194,19 @@ Rules:
 
 ```
 request ─► Router
-            ├─ /healthz, /tls-check           (any host)
+            ├─ /healthz                       (any host)
             └─ fallback: dispatch(Host)
                  ├─ Site::Public   → public router        (split, PUBLIC_HOST)
                  ├─ Site::Admin    → admin router          (split, ADMIN_HOST; "/" → /admin)
                  ├─ Site::Pages    → pages router          (split, PAGES_HOST; nothing else is routed there)
                  ├─ Site::Combined → public + admin router (single / local), pages router nested at /p
-                 └─ Site::Unknown  → portfolio router if the host is the portfolio's own domain, else 421 Misdirected Request
+                 ├─ Site::Portfolio → portfolio router     (split / single, PORTFOLIO_HOST; nothing else is routed there)
+                 └─ Site::Unknown  → 421 Misdirected Request
 ```
 
 The pages router (`web::pages`) is one router used in both places: the whole `PAGES_HOST` in `split` mode, everything below `/p` in `single` and `local` mode. Nested as a service, it sits outside the public layers (page cache, theme preview cookie, public CSP) and adds its own isolation headers to every response it gives, `404`s included.
 
-The portfolio's own domain is data, not configuration: `services::portfolio::own_host` reads it from the database, only for hosts the configuration does not name, so a change in the admin works at once and costs the blog's own hosts nothing. A configured host always wins over a stored one, and `local` mode has none.
+The portfolio's own domain is configuration (`PORTFOLIO_HOST`), like the other hosts: `Config` checks it at start and `classify` names it. Without it nobody can open the page, so `services::portfolio::publish` refuses to publish, and `posts::publish` refuses the portfolio and leaves it to that function. A page that was published before the domain went away stays published in the database and comes back with the domain.
 
 With `METRICS_ADDR` set, a second listener serves only `GET /metrics` (`web::metrics`); it never answers on the blog's hosts.
 

@@ -89,9 +89,12 @@
 <button class="button" type="submit" name="action" value="unschedule">{{ t("editor.unschedule") }}</button>
 {%- else %}
 <button class="button" type="submit" name="action" value="save">{{ t("editor.save_draft") }}</button>
-<button class="button button-primary" type="submit" name="action" value="publish">{{ t(publish_label) }}</button>
+<button class="button button-primary" type="submit" name="action" value="publish"{% if no_host %} disabled aria-describedby="publish-no-host"{% endif %}>{{ t(publish_label) }}</button>
 {%- endif %}
 </div>
+{%- if no_host and status != "published" %}
+<p class="hint" id="publish-no-host">{{ t("error.portfolio_no_host") }}</p>
+{%- endif %}
 {%- if status != "published" and not special %}
 <details class="html-schedule"{% if status == "scheduled" or errors.publish_at %} open{% endif %}>
 <summary>{{ t("html.schedule_toggle") }}</summary>

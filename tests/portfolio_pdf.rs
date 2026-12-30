@@ -232,7 +232,7 @@ async fn pdf_names_are_cleaned() {
 
 #[tokio::test]
 async fn publishing_does_not_make_the_pdf_stale() {
-    let app = app_with(&[]).await;
+    let app = portfolio_app().await;
     let admin = admin(&app).await;
     let id = portfolio_post(&app, false).await;
     put(&app, &admin, "a.pdf", &pdf("s")).await.unwrap();
@@ -240,7 +240,9 @@ async fn publishing_does_not_make_the_pdf_stale() {
 
     // Publishing and unpublishing change no content.
     rewind(&app).await;
-    posts::publish(&app.db, &admin, id).await.unwrap();
+    portfolio::publish(&app.state.cfg, &app.db, &admin, id)
+        .await
+        .unwrap();
     posts::unpublish(&app.db, &admin, id).await.unwrap();
     assert!(!stale(&app, &admin).await);
 }
@@ -542,7 +544,7 @@ async fn a_dropped_request_still_ends_consistent() {
     let admin = admin(&app).await;
     let (old, new) = (pdf("old"), pdf("new"));
     put(&app, &admin, "old.pdf", &old).await.unwrap();
-    app.state.pages.insert("/portfolio".into(), cached());
+    app.state.pages.insert("/".into(), cached());
 
     let parts = app.state.portfolio_parts();
     let dir = tempfile::tempdir().unwrap();
@@ -571,7 +573,7 @@ async fn a_dropped_request_still_ends_consistent() {
     assert_eq!(now.sha256, sha(&new));
     assert!(!now.missing);
     assert_eq!(files(&app), [format!("{}.pdf", sha(&new))]);
-    assert!(app.state.pages.get("/portfolio").is_none());
+    assert!(app.state.pages.get("/").is_none());
 }
 
 #[tokio::test]

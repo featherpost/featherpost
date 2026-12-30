@@ -80,7 +80,6 @@ erDiagram
         text pdf_label "download button text"
         int link_to_blog "switch"
         int in_blog_menu "switch"
-        text host "its own domain, NULL = /portfolio"
     }
     post_revisions {
         int id PK
@@ -148,7 +147,7 @@ erDiagram
     }
 ```
 
-`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page that was replaced or deleted (always in the trash). `about_page` has one row with the page's upload details. `portfolio` and `portfolio_old` are the same for the portfolio, whose row in `portfolio_page` also holds its PDF, its links with the blog and its domain.
+`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page that was replaced or deleted (always in the trash). `about_page` has one row with the page's upload details. `portfolio` and `portfolio_old` are the same for the portfolio, whose row in `portfolio_page` also holds its PDF and its links with the blog; its domain is configuration.
 
 ### Operations tables
 

@@ -1,13 +1,10 @@
-//! `GET /portfolio`: the published portfolio, and `GET /portfolio/cv.pdf`:
-//! its PDF.
+//! The portfolio on its own domain (`PORTFOLIO_HOST`): the published page at
+//! `/` and its PDF at `/cv.pdf`. The blog's hosts do not serve either.
 //!
 //! The uploaded page fills the window under a thin bar built here
 //! (`frame::portfolio_page`); the theme has no part in it. While the page is
 //! a draft both addresses answer like any unknown path, so nothing tells
 //! that a draft exists.
-//!
-//! With a domain of its own the page is that domain's `/` and the PDF its
-//! `/cv.pdf` ([`own_host_routes`]); the addresses on the blog lead there.
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -17,7 +14,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
 use super::posts::page_src;
-use super::{base_url, finish, headers, views};
+use super::{base_url, headers, views};
 use crate::app::AppState;
 use crate::config::DeployMode;
 use crate::error::AppError;
@@ -29,90 +26,29 @@ use crate::web::frame::{self, BlogLink, Download, PortfolioPage};
 use crate::web::middleware::percent_encode;
 use crate::web::pages;
 
-/// The page's address.
-pub(super) const PATH: &str = "/portfolio";
-pub(super) const PDF_PATH: &str = "/portfolio/cv.pdf";
-/// The PDF on the page's own domain.
-const OWN_PDF_PATH: &str = "/cv.pdf";
+/// The PDF's address on the page's domain.
+const PDF_PATH: &str = "/cv.pdf";
 
 /// Nothing in the file may run or load, even in a viewer that ignores
 /// `attachment`.
 const PDF_CSP: &str = "default-src 'none'; sandbox";
 
-/// The page, for the page cache.
-pub(super) fn routes() -> Router<AppState> {
-    Router::new().route(PATH, get(show))
-}
-
-/// The PDF, streamed from disk: kept outside the page cache.
-pub(super) fn download_routes() -> Router<AppState> {
-    Router::new().route(PDF_PATH, get(download))
-}
-
-async fn show(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
-    let result = render(&state, &req_headers).await;
-    finish(&state, &req_headers, PATH, result).await
-}
-
-async fn render(state: &AppState, req_headers: &HeaderMap) -> Result<Response, AppError> {
-    if let Some(host) = own_host(state).await? {
-        services::portfolio::published_id(&state.db)
-            .await?
-            .ok_or(AppError::NotFound)?;
-        return Ok(moved(&format!("https://{host}/")));
-    }
-    live(state, req_headers, None).await
-}
-
-/// The page's own domain, if it has one.
-async fn own_host(state: &AppState) -> Result<Option<String>, AppError> {
-    Ok(services::portfolio::own_host(&state.cfg, &state.db).await?)
-}
-
-/// A redirect that is never stored: the domain can change at any time.
-pub(super) fn moved(to: &str) -> Response {
+/// A redirect that is never stored: the domain can change.
+fn moved(to: &str) -> Response {
     let mut res = Redirect::temporary(to).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     res
 }
 
-/// Where the menu leads.
-pub(super) async fn menu_url(state: &AppState) -> Result<String, AppError> {
-    Ok(match own_host(state).await? {
-        Some(host) => format!("https://{host}/"),
-        None => PATH.to_string(),
-    })
-}
-
-/// Where the PDF is.
-pub(super) async fn pdf_url(state: &AppState) -> Result<String, AppError> {
-    Ok(match own_host(state).await? {
-        Some(host) => format!("https://{host}{OWN_PDF_PATH}"),
-        None => PDF_PATH.to_string(),
-    })
-}
-
-/// The published page, on the blog or on its `own` domain.
-async fn live(
-    state: &AppState,
-    req_headers: &HeaderMap,
-    own: Option<&str>,
-) -> Result<Response, AppError> {
+/// The published page.
+async fn live(state: &AppState, req_headers: &HeaderMap) -> Result<Response, AppError> {
     let post = services::posts::published_portfolio(&state.db)
         .await?
         .ok_or(AppError::NotFound)?;
     let view = post.html.as_ref().ok_or_else(not_html)?;
-    let html = page(
-        state,
-        req_headers,
-        &post.title,
-        &post.summary,
-        view,
-        own,
-        false,
-    )
-    .await?;
+    let (title, summary) = (&post.title, &post.summary);
+    let html = page(state, req_headers, title, summary, view, false).await?;
     let csp = headers::html_post_csp(&state.cfg, false);
     let res = headers::page_with_csp(req_headers, html, csp);
     Ok(headers::counted(res, Some(post.id)))
@@ -126,18 +62,8 @@ pub(super) async fn render_preview(
     post: &PreviewPost,
 ) -> Result<String, AppError> {
     let view = post.html.as_ref().ok_or_else(not_html)?;
-    let own = own_host(state).await?;
     let (title, summary) = (&post.title, &post.summary);
-    page(
-        state,
-        req_headers,
-        title,
-        summary,
-        view,
-        own.as_deref(),
-        true,
-    )
-    .await
+    page(state, req_headers, title, summary, view, true).await
 }
 
 /// The import writes only HTML posts as the portfolio.
@@ -151,7 +77,6 @@ async fn page(
     title: &str,
     summary: &str,
     view: &HtmlView,
-    own: Option<&str>,
     preview: bool,
 ) -> Result<String, AppError> {
     let site = services::settings::site(&state.db).await?;
@@ -162,11 +87,13 @@ async fn page(
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
     let base = base_url(&state.cfg, host);
-    let (url, home, pdf_path) = match own {
-        Some(own) => (format!("https://{own}/"), format!("{base}/"), OWN_PDF_PATH),
-        None => (format!("{base}{PATH}"), "/".to_string(), PDF_PATH),
-    };
+    let home = format!("{base}/");
+    // Without a domain there is only the preview, which has no address of
+    // its own to name.
+    let url = state.cfg.portfolio_origin().unwrap_or(base);
+    let url = format!("{url}/");
     let mut src = page_src(state, view, preview);
+    let own = state.cfg.portfolio_host.as_deref();
     if let Some(own) = own.filter(|_| state.cfg.mode == DeployMode::Split) {
         // Browsers keep the file with its policy, which names the domain
         // that may frame it: another domain, another address.
@@ -191,43 +118,30 @@ async fn page(
                 .label
                 .as_deref()
                 .unwrap_or(services::portfolio::default_label(site.language)),
-            url: (!preview).then_some(pdf_path),
+            url: (!preview).then_some(PDF_PATH),
         }),
     }))
 }
 
-async fn download(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
-    let result = pdf_here_or_moved(&state, &req_headers).await;
-    finish(&state, &req_headers, PDF_PATH, result).await
-}
-
-async fn pdf_here_or_moved(
-    state: &AppState,
-    req_headers: &HeaderMap,
-) -> Result<Response, AppError> {
-    if own_host(state).await?.is_none() {
-        return send_pdf(state, req_headers).await;
-    }
-    pdf_moved(state).await
-}
-
-/// The redirect to the PDF while readers can download it, else `NotFound`.
+/// The redirect from the PDF's address of before the portfolio had it, while
+/// readers can download it, else `NotFound`.
 pub(super) async fn pdf_moved(state: &AppState) -> Result<Response, AppError> {
+    let origin = state.cfg.portfolio_origin().ok_or(AppError::NotFound)?;
     services::portfolio::published_pdf(&state.portfolio_parts())
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(moved(&pdf_url(state).await?))
+    Ok(moved(&format!("{origin}{PDF_PATH}")))
 }
 
 /// The page's own domain: the page, its PDF, the blog's icon and, unless
 /// the pages have a host of their own, the page's files below `/p`. Every
 /// other path is a plain `404` that does not name the blog. The page is not
 /// kept in the page cache (its keys name the blog's host).
-pub(crate) fn own_host_routes(state: &AppState) -> Router {
+pub(crate) fn routes(state: &AppState) -> Router {
     let router = Router::new()
-        .route("/", get(own_page))
+        .route("/", get(show))
         .route_layer(from_fn_with_state(state.clone(), views::count))
-        .route(OWN_PDF_PATH, get(own_pdf))
+        .route(PDF_PATH, get(download))
         .merge(crate::web::site_images::routes())
         .fallback(|| async { headers::plain_not_found() })
         .with_state(state.clone());
@@ -240,15 +154,11 @@ pub(crate) fn own_host_routes(state: &AppState) -> Router {
     router.nest_service(pages::base_path(state.cfg.mode), files)
 }
 
-async fn own_page(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
-    let result = async {
-        let own = own_host(&state).await?.ok_or(AppError::NotFound)?;
-        live(&state, &req_headers, Some(&own)).await
-    };
-    plain(result.await)
+async fn show(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    plain(live(&state, &req_headers).await)
 }
 
-async fn own_pdf(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+async fn download(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
     plain(send_pdf(&state, &req_headers).await)
 }
 

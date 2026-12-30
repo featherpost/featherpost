@@ -133,38 +133,33 @@ fn isolation_csp(cfg: &Config) -> HeaderValue {
 
 /// The policy of the portfolio's files: [`isolation_csp`] with
 /// [`PLAIN_POPUPS`] added to the sandbox and, in `split` mode, the page's
-/// `own` domain to those that may frame them. (Otherwise that domain serves
+/// own domain to those that may frame them. (Otherwise that domain serves
 /// the files itself.)
-fn portfolio_csp(cfg: &Config, own: Option<&str>) -> HeaderValue {
+fn portfolio_csp(cfg: &Config) -> HeaderValue {
+    let own = cfg
+        .portfolio_origin()
+        .filter(|_| cfg.mode == DeployMode::Split);
     let normal = isolation_csp(cfg);
     normal
         .to_str()
         .ok()
         .map(|policy| policy.replacen(SANDBOX, &format!("{SANDBOX} {PLAIN_POPUPS}"), 1))
-        .map(
-            |policy| match own.filter(|_| cfg.mode == DeployMode::Split) {
-                Some(own) => format!("{policy} https://{own}"),
-                None => policy,
-            },
-        )
+        .map(|policy| match own {
+            Some(own) => format!("{policy} {own}"),
+            None => policy,
+        })
         .and_then(|policy| HeaderValue::from_str(&policy).ok())
         // Not reached (the policy is plain ASCII).
         .unwrap_or(normal)
 }
 
 /// `res`, a file of the post that is `special`, with the policy it gets.
-async fn with_policy(
-    state: &AppState,
-    special: Option<Special>,
-    mut res: Response,
-) -> Result<Response, ServiceError> {
+fn with_policy(cfg: &Config, special: Option<Special>, mut res: Response) -> Response {
     if special == Some(Special::Portfolio) && res.status().is_success() {
-        let own = services::portfolio::own_host(&state.cfg, &state.db).await?;
-        let policy = portfolio_csp(&state.cfg, own.as_deref());
         res.headers_mut()
-            .insert(header::CONTENT_SECURITY_POLICY, policy);
+            .insert(header::CONTENT_SECURITY_POLICY, portfolio_csp(cfg));
     }
-    Ok(res)
+    res
 }
 
 /// The pages routes, rooted at `/`, with the isolation headers on every
@@ -270,10 +265,12 @@ async fn public(state: &AppState, post_id: &str, version: &str, path: &str) -> R
         Ok(None) => return not_found(),
         Err(err) => return AppError::from(err).into_response(),
     };
+    if found.special == Some(Special::Portfolio) && state.cfg.portfolio_host.is_none() {
+        // Without its domain readers cannot open the page.
+        return not_found();
+    }
     let res = serve(state, &found.version, path, PUBLISHED).await;
-    with_policy(state, found.special, res)
-        .await
-        .unwrap_or_else(|err| AppError::from(err).into_response())
+    with_policy(&state.cfg, found.special, res)
 }
 
 async fn preview_entry(
@@ -320,7 +317,7 @@ async fn previewed(state: &AppState, token: &str, path: &str) -> Result<Response
         .await?
         .ok_or(ServiceError::NotFound)?;
     let res = serve(state, &found, path, "no-store").await;
-    with_policy(state, special, res).await
+    Ok(with_policy(&state.cfg, special, res))
 }
 
 /// A positive number written without sign or leading zero.
@@ -373,7 +370,7 @@ mod tests {
                 let policy = policy.to_str().unwrap().replace(';', " ;");
                 policy.split(' ').map(str::to_string).collect()
             };
-            let mut portfolio = words(portfolio_csp(&cfg, None));
+            let mut portfolio = words(portfolio_csp(&cfg));
             let added = portfolio.iter().position(|word| word == PLAIN_POPUPS);
             portfolio.remove(added.unwrap());
             assert_eq!(portfolio, words(isolation_csp(&cfg)));

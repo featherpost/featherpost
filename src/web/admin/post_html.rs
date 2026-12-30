@@ -400,10 +400,11 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
     let special = post.special();
     let own_text = |key| text_key(special.is_some(), key);
     let public_url = match (&post.slug, post.status.as_str()) {
-        (_, "published") if special.is_some() => Some(match special {
-            Some(Special::Portfolio) => super::portfolio::public_address(ctx.state).await?,
-            _ => format!("{}/about", public_base(ctx.state)),
-        }),
+        (_, "published") if special == Some(Special::Portfolio) => {
+            let origin = ctx.state.cfg.portfolio_origin();
+            origin.map(|origin| format!("{origin}/"))
+        }
+        (_, "published") if special.is_some() => Some(format!("{}/about", public_base(ctx.state))),
         (Some(slug), "published") if !trashed => {
             Some(format!("{}/posts/{slug}", public_base(ctx.state)))
         }
@@ -456,6 +457,8 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
             published_at => (post.status == "published").then_some(post.published_at.as_deref()).flatten(),
             trashed => trashed,
             public_url => public_url,
+            // The portfolio is published only onto its own domain.
+            no_host => special == Some(Special::Portfolio) && ctx.state.cfg.portfolio_host.is_none(),
             versions => versions,
             current_version => current.map(|v| v.version),
             skipped => current.map(|v| v.skipped.clone()).unwrap_or_default(),

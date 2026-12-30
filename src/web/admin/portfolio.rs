@@ -1,6 +1,7 @@
 //! `/admin/portfolio`: the portfolio, its PDF (upload, replace, remove, say
-//! it is still right), its own domain and its two links with the blog. Uploading the page's
-//! content is the import's (`import.rs`, `target=portfolio`).
+//! it is still right) and its two links with the blog. Its domain is only
+//! shown: it comes from `PORTFOLIO_HOST`. Uploading the page's content is
+//! the import's (`import.rs`, `target=portfolio`).
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -10,14 +11,13 @@ use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
-use super::blog_about::{DeleteForm, Empty, address, date_of, page_status};
+use super::blog_about::{DeleteForm, Empty, date_of, page_status};
 use super::import_pages::{PORTFOLIO_URL, drop_context};
-use super::posts::{preview_link, public_base, status_key};
+use super::posts::{preview_link, status_key};
 use super::settings::size_label;
 use super::themes::message;
 use super::{Page, render_page};
 use crate::app::AppState;
-use crate::config::DeployMode;
 use crate::error::AppError;
 use crate::services::import::Target;
 use crate::services::portfolio::{self, Content, Links, PDF_MAX, Pdf, PdfShown};
@@ -38,8 +38,6 @@ const UPLOAD_LIMIT: usize = CvUpload::MAX_BYTES + 1024 * 1024;
 const PDF_CARD: &str = "#cv-pdf";
 /// The same for the links card.
 const LINKS_CARD: &str = "#links";
-/// The same for the address card.
-const HOST_CARD: &str = "#address";
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -49,7 +47,6 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/admin/portfolio/preview", post(preview))
         .route("/admin/portfolio/delete", get(to_screen).post(delete))
         .route("/admin/portfolio/links", get(to_screen).post(set_links))
-        .route("/admin/portfolio/host", get(to_screen).post(set_host))
         .route(
             "/admin/portfolio/pdf",
             get(to_screen)
@@ -105,24 +102,6 @@ impl From<ShownForm> for PdfShown {
     }
 }
 
-/// The address form.
-#[derive(Deserialize)]
-struct HostForm {
-    #[serde(default)]
-    host: String,
-}
-
-/// Where readers find the portfolio: its own domain, or `/portfolio` of the
-/// blog.
-pub(super) async fn public_address(state: &AppState) -> Result<String, AppError> {
-    Ok(portfolio::own_host(&state.cfg, &state.db)
-        .await?
-        .map_or_else(
-            || format!("{}/portfolio", public_base(state)),
-            |host| format!("https://{host}/"),
-        ))
-}
-
 /// Notices and errors of the screen.
 #[derive(Default)]
 struct Messages {
@@ -132,10 +111,6 @@ struct Messages {
     pdf_saved: Option<&'static str>,
     /// Catalog key of the notice about the links, shown in their card.
     links_saved: Option<&'static str>,
-    /// Catalog key of the notice about the address, shown in its card.
-    host_saved: Option<&'static str>,
-    /// A refused domain, ready to show, and what was typed.
-    host_error: Option<(String, String)>,
     /// Why the page was not published, ready to show.
     page_error: Option<String>,
     /// A refused PDF, ready to show.
@@ -161,7 +136,6 @@ impl Messages {
             Some("deleted") => (&mut messages.saved, "portfolio.saved_deleted"),
             Some("changed") => (&mut messages.saved, "portfolio.changed"),
             Some("links") => (&mut messages.links_saved, "portfolio.saved_links"),
-            Some("host") => (&mut messages.host_saved, "portfolio.saved_host"),
             Some("pdf") => (&mut messages.pdf_saved, "portfolio.saved_pdf"),
             Some("pdf_removed") => (&mut messages.pdf_saved, "portfolio.saved_pdf_removed"),
             Some("pdf_confirmed") => (&mut messages.pdf_saved, "portfolio.saved_pdf_confirmed"),
@@ -213,7 +187,7 @@ async fn publish(
     CsrfForm(_): CsrfForm<Empty>,
 ) -> Result<Response, AppError> {
     let id = page_id(&state, &current).await?;
-    match posts::publish(&state.db, &current.user, id).await {
+    match portfolio::publish(&state.cfg, &state.db, &current.user, id).await {
         Ok(()) => Ok(back("?saved=published")),
         // Published or replaced in the meantime: the screen shows the
         // page as it is now.
@@ -283,29 +257,6 @@ async fn set_links(
     match portfolio::set_links(&parts, &current.user, form.page, links).await {
         Ok(()) => Ok(back(&format!("?saved=links{LINKS_CARD}"))),
         Err(ServiceError::Conflict("portfolio_changed")) => Ok(back("?saved=changed")),
-        Err(err) => Err(err.into()),
-    }
-}
-
-/// Save the page's own domain; a refused one stays in the field.
-async fn set_host(
-    State(state): State<AppState>,
-    Extension(current): Extension<CurrentUser>,
-    csrf: CsrfToken,
-    headers: HeaderMap,
-    CsrfForm(form): CsrfForm<HostForm>,
-) -> Result<Response, AppError> {
-    let parts = state.portfolio_parts();
-    match portfolio::set_host(&parts, &state.cfg, &current.user, &form.host).await {
-        Ok(()) => Ok(back(&format!("?saved=host{HOST_CARD}"))),
-        Err(ServiceError::Refused { key, .. }) => {
-            let locale = super::locale_for(&headers, Some(&current));
-            let messages = Messages {
-                host_error: Some((super::text(locale, key), form.host)),
-                ..Messages::default()
-            };
-            refused(&state, &headers, &current, &csrf, messages).await
-        }
         Err(err) => Err(err.into()),
     }
 }
@@ -424,19 +375,11 @@ async fn render(
 ) -> Result<Response, AppError> {
     let overview = portfolio::overview(&state.portfolio_parts(), &current.user).await?;
     let site = services::settings::site(&state.db).await?;
-    let own = portfolio::own_host(&state.cfg, &state.db).await?;
-    let content = match &overview.content {
-        Some(content) => {
-            let url = public_address(state).await?;
-            let shown = match &own {
-                Some(host) => host.clone(),
-                None => address(state, headers, "/portfolio"),
-            };
-            Some(content_context(content, overview.links, shown, url))
-        }
-        None => None,
-    };
-    let (host_error, host_typed) = messages.host_error.unzip();
+    let own = state.cfg.portfolio_host.as_deref();
+    let content = overview
+        .content
+        .as_ref()
+        .map(|content| content_context(content, overview.links, own));
     let label = overview.pdf.as_ref().and_then(|pdf| pdf.label.as_deref());
     let page = Page {
         template: "portfolio.html",
@@ -465,13 +408,7 @@ async fn render(
             saved => messages.saved,
             pdf_saved => messages.pdf_saved,
             links_saved => messages.links_saved,
-            // One address answers for every host in local mode: no domains.
-            can_have_host => state.cfg.mode != DeployMode::Local,
-            blog_address => address(state, headers, "/portfolio"),
             own_host => own,
-            host_value => host_typed.or(overview.host),
-            host_saved => messages.host_saved,
-            host_error => host_error,
             page_error => messages.page_error,
             pdf_error => messages.pdf_error,
             pdf_disk_full => messages.pdf_disk_full,
@@ -489,21 +426,22 @@ async fn render(
     Ok(csrf.attach((status, html).into_response()))
 }
 
-fn content_context(content: &Content, links: Links, address: String, url: String) -> Value {
+fn content_context(content: &Content, links: Links, host: Option<&str>) -> Value {
     context! {
         id => content.post_id,
         title => &content.title,
         name => content.source_name.as_ref().unwrap_or(&content.title),
         published => content.published,
         status_key => status_key(page_status(content.published)),
-        address => address,
-        where_key => match (content.published, links.in_menu) {
-            (false, _) => "portfolio.where_draft",
-            (true, true) => "portfolio.where_menu",
-            (true, false) => "portfolio.where_no_menu",
+        where_key => match (content.published, host, links.in_menu) {
+            (false, None, _) => "portfolio.where_draft_no_host",
+            (true, None, _) => "portfolio.where_live_no_host",
+            (false, Some(_), _) => "portfolio.where_draft",
+            (true, Some(_), true) => "portfolio.where_menu",
+            (true, Some(_), false) => "portfolio.where_no_menu",
         },
-        // Built from host names and a fixed path: nothing to escape.
-        public_url => Value::from_safe_string(url),
+        // A checked host name: nothing to escape.
+        public_url => host.map(|host| Value::from_safe_string(format!("https://{host}/"))),
         edit_url => Value::from_safe_string(format!("/admin/posts/{}/html", content.post_id)),
         changed_at => &content.changed_at,
         changed_date => date_of(&content.changed_at),
@@ -541,7 +479,6 @@ mod tests {
             "deleted",
             "changed",
             "links",
-            "host",
             "pdf",
             "pdf_removed",
             "pdf_confirmed",
@@ -553,7 +490,6 @@ mod tests {
                 .saved
                 .or(messages.pdf_saved)
                 .or(messages.links_saved)
-                .or(messages.host_saved)
                 .unwrap();
             for locale in [Locale::En, Locale::Vi] {
                 assert!(translate(locale, key).is_some(), "{key}");

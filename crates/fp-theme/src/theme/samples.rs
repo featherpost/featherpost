@@ -207,7 +207,7 @@ impl Sample {
                 tags => "/tags",
                 // The 404 sample stands for a blog without these pages.
                 about => (self.page.id != "not-found").then_some("/about"),
-                portfolio => (self.page.id != "not-found").then_some("/portfolio"),
+                portfolio => (self.page.id != "not-found").then_some("https://me.example.com/"),
                 search => "/search",
                 feed => "/feed.xml",
             },

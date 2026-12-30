@@ -157,30 +157,43 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
 
 ### A domain for the portfolio
 
-The portfolio can have a domain of its own (`split` and `single` mode). It is
-set in the admin, not in `.env`, and needs no restart:
+The portfolio is served only on a domain of its own (`split` and `single`
+mode); without one it cannot be published. The domain can be set before or
+after the page is made:
 
-1. Create the DNS record for the name, pointing to the server.
-2. Enter it in the admin, Portfolio › Page address, and save. `/portfolio` of
-   the blog leads there from then on; an empty field takes it back.
-3. Open the address. The bundled Caddy gets the certificate on this first
-   request, which can take a few seconds.
+1. Create the DNS record for the name, pointing to the server that has the
+   reverse proxy.
+2. `fpostctl config portfolio me.example.com`, or by hand: set
+   `PORTFOLIO_HOST=me.example.com` in `.env`, then `docker compose up -d`.
+   The admin shows the name under Portfolio › Domain.
+3. Publish the page in the admin and open the address. The bundled Caddy gets
+   the certificate for the name when it starts with it; until the DNS record
+   is there it tries again by itself.
 
-Caddy gets a certificate only for names the server knows: it asks
-`http://featherpost:3000/tls-check?domain=<name>` first (`on_demand_tls` and
-the `https://` block at the end of the Caddyfile). **A Caddyfile from before
-this feature has neither**: replace it with the new `Caddyfile.split` or
-`Caddyfile.single` from the release (your own snippets in `caddy.d/` stay), or
-copy both parts into it, then `docker compose restart caddy`.
+The bundled Caddy needs the `Caddyfile.split` or `Caddyfile.single` and the
+`docker-compose.yml` of this version or later: they pass `PORTFOLIO_HOST` on
+and have a site for it (your own snippets in `caddy.d/` stay).
 
-Behind another reverse proxy, add the name there yourself, with its
-certificate, forwarded to the server like `PUBLIC_HOST` and with the original
-`Host` header.
+Behind another reverse proxy, also one on another server, add the name there
+yourself, with its certificate, forwarded to the app like `PUBLIC_HOST` and
+with the original `Host` header. For Caddy:
 
-If the page does not open: `curl -i 'http://127.0.0.1:3000/tls-check?domain=<name>'`
-on the server (or the same through `https://<public host>/tls-check?domain=<name>`)
-must answer `200`; `404` means the name saved in the admin is another one.
-With `200`, look at the DNS record and `docker compose logs caddy`.
+```
+me.example.com {
+	reverse_proxy <address of the app>:3000
+}
+```
+
+To take the domain away: `fpostctl config portfolio --none`, or remove the
+line and run `docker compose up -d`. The page, its PDF and its menu item are
+gone for readers at once; nothing stored changes, and a page that was
+published is back when a domain is set again.
+
+If the page does not open: on the server,
+`curl -i -H 'Host: me.example.com' http://127.0.0.1:3000/` must answer `200`.
+`421` means the app does not have the name (check `.env`, then
+`docker compose up -d`); `404` means the page is not published. With `200`,
+look at the DNS record and the proxy's log (`docker compose logs caddy`).
 
 ## 6. Changing a secret
 
@@ -249,7 +262,7 @@ admin; recovery is the backup taken first.
 **Kept**
 
 - Posts with their revisions, drafts and the trash; the image library; the
-  About page; the portfolio with its PDF, its links and its domain.
+  About page; the portfolio with its PDF and its links.
 - Blog name, language and time zone.
 - Members, invites, Google sign-in and sessions (nobody is signed out).
 - Backups: the place, the schedule, the Drive or S3 connection and the backups

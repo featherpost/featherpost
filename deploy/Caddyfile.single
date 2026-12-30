@@ -1,10 +1,6 @@
 # DEPLOY_MODE=single: one host. Admin under /admin, static HTML posts under /p/.
 {
 	email {$ACME_EMAIL}
-	# The app says which names may get a certificate (see the end).
-	on_demand_tls {
-		ask http://featherpost:3000/tls-check
-	}
 }
 
 {$PUBLIC_HOST} {
@@ -27,12 +23,9 @@
 	}
 }
 
-# The portfolio's own domain, set in the admin (Portfolio > Page address).
-# Any other name gets no certificate.
-https:// {
-	tls {
-		on_demand
-	}
+# The portfolio's own domain. Without PORTFOLIO_HOST in .env, Compose passes a
+# name that no request has and that asks for no certificate.
+{$PORTFOLIO_HOST:http://portfolio.invalid} {
 	encode zstd gzip
 	header {
 		-Server

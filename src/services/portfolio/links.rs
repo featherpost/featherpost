@@ -14,7 +14,7 @@ use crate::services::{ServiceError, access, detached};
 pub struct Links {
     /// The page shows a link to the blog.
     pub to_blog: bool,
-    /// The blog's menu and sitemap list the page.
+    /// The blog's menu lists the page.
     pub in_menu: bool,
 }
 

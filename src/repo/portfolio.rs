@@ -6,15 +6,6 @@ use sqlx::SqliteExecutor;
 
 use super::posts::PostRow;
 
-/// Set or clear the page's own domain.
-pub async fn set_host(db: impl SqliteExecutor<'_>, host: Option<&str>) -> anyhow::Result<()> {
-    sqlx::query("UPDATE portfolio_page SET host = ? WHERE id = 1")
-        .bind(host)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// The one `portfolio_page` row.
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub struct PortfolioRow {
@@ -43,11 +34,8 @@ pub struct PortfolioRow {
     pub pdf_from_about: bool,
     /// The page shows a link to the blog.
     pub link_to_blog: bool,
-    /// The blog's menu (and sitemap) lists the page.
+    /// The blog's menu lists the page.
     pub in_blog_menu: bool,
-    /// The page's own domain, lowercase ASCII; `None` while it is at
-    /// `/portfolio` of the blog.
-    pub host: Option<String>,
 }
 
 /// The `portfolio_page` row.
@@ -55,7 +43,7 @@ pub async fn get(db: impl SqliteExecutor<'_>) -> anyhow::Result<PortfolioRow> {
     Ok(sqlx::query_as(
         "SELECT content_changed_at, source_name, source_content_id, pdf_sha256, pdf_name, \
          pdf_size, pdf_uploaded_at, pdf_checked_at, pdf_label, pdf_from_about, link_to_blog, \
-         in_blog_menu, host FROM portfolio_page WHERE id = 1",
+         in_blog_menu FROM portfolio_page WHERE id = 1",
     )
     .fetch_one(db)
     .await?)

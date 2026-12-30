@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, header};
 use minijinja::value::Serde;
 use minijinja::{Value, context};
 
-use super::{about, color_scheme, portfolio, render, theme_preview, url};
+use super::{about, color_scheme, render, theme_preview, url};
 use crate::app::AppState;
 use crate::config::Config;
 use crate::error::AppError;
@@ -72,8 +72,7 @@ pub(super) struct Request {
     /// Whether the About page is live: the menu and the sitemap list it.
     pub(super) about_published: bool,
     /// The portfolio's address for the menu, while it is live and the owner
-    /// wants it there. A path on the blog, or on the page's own domain a
-    /// whole address, which the blog's sitemap leaves out.
+    /// wants it there: a whole URL, on the page's own domain.
     pub(super) portfolio_url: Option<String>,
     /// The reader's choice of a light or dark page.
     scheme: Option<ColorScheme>,
@@ -89,10 +88,11 @@ impl Request {
         let theme = theme_preview::current().unwrap_or_else(|| state.theme());
         let options = services::themes::saved_options(&state.db.read, theme.name()).await?;
         let about_published = services::about::is_published(&state.db).await?;
-        let portfolio_url = if services::portfolio::in_menu(&state.db).await? {
-            Some(portfolio::menu_url(state).await?)
-        } else {
-            None
+        let portfolio_url = match state.cfg.portfolio_origin() {
+            Some(origin) if services::portfolio::in_menu(&state.db).await? => {
+                Some(format!("{origin}/"))
+            }
+            _ => None,
         };
         Ok(Self {
             site,

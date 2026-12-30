@@ -42,7 +42,7 @@ pub struct PostRow {
 pub enum Special {
     /// `/about`, placement `about`.
     About,
-    /// `/portfolio`, placement `portfolio`.
+    /// The portfolio on its own domain, placement `portfolio`.
     Portfolio,
 }
 

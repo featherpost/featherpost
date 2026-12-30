@@ -197,9 +197,6 @@ async fn render_sitemap(state: &AppState, req_headers: &HeaderMap) -> Result<Res
     if req.about_published {
         url(format!("{base}{}", super::about::PATH), None);
     }
-    if req.portfolio_url.as_deref() == Some(super::portfolio::PATH) {
-        url(format!("{base}{}", super::portfolio::PATH), None);
-    }
     for tag in &tags {
         url(format!("{base}/tags/{}", tag.slug), None);
     }

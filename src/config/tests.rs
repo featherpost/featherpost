@@ -514,3 +514,63 @@ fn theme_store_is_on_unless_off() {
     assert!(!cfg(&[("THEME_STORE", "off")]).unwrap().theme_store);
     assert!(cfg(&[("THEME_STORE", "no")]).is_err());
 }
+
+/// `mode` with a portfolio domain.
+fn with_portfolio(mode: &str, host: &str) -> anyhow::Result<Config> {
+    cfg(&[
+        ("DEPLOY_MODE", mode),
+        ("PUBLIC_HOST", "blog.example.com"),
+        ("ADMIN_HOST", "admin.example.com"),
+        ("PAGES_HOST", "pages.example.com"),
+        ("PORTFOLIO_HOST", host),
+        ("SESSION_SECRET", SECRET),
+    ])
+}
+
+#[test]
+fn the_portfolio_has_its_own_host() {
+    for mode in ["split", "single"] {
+        let c = with_portfolio(mode, "Me.Example.com").unwrap();
+        assert_eq!(c.portfolio_host.as_deref(), Some("me.example.com"));
+        assert_eq!(
+            c.portfolio_origin().as_deref(),
+            Some("https://me.example.com")
+        );
+        assert_eq!(c.classify(Some("ME.example.com:443")), Site::Portfolio);
+        assert_eq!(c.classify(Some("evil.test")), Site::Unknown);
+        let none = with_portfolio(mode, "").unwrap();
+        assert_eq!(none.portfolio_host, None);
+        assert_eq!(none.classify(Some("me.example.com")), Site::Unknown);
+        assert_eq!(none.classify(None), Site::Unknown);
+    }
+    let local = with_portfolio("local", "me.example.com").unwrap();
+    assert_eq!(local.portfolio_host, None);
+}
+
+#[test]
+fn a_bad_portfolio_host_stops_the_start() {
+    for bad in [
+        "me",
+        "https://me.example.com",
+        "me.example.com/cv",
+        "203.0.113.7",
+        "[::1]",
+        "-me.example.com",
+        "me..example.com",
+        "me example.com",
+        "me.example.com;x",
+        "hồsơ.example.com",
+    ] {
+        let err = with_portfolio("split", bad).unwrap_err().to_string();
+        assert!(err.contains("invalid PORTFOLIO_HOST"), "{bad}: {err}");
+    }
+    let long = format!("{}.example.com", "a".repeat(64));
+    assert!(with_portfolio("split", &long).is_err());
+    for taken in ["blog.example.com", "Admin.example.com", "pages.example.com"] {
+        let err = with_portfolio("split", taken).unwrap_err().to_string();
+        assert!(err.contains("must differ"), "{taken}: {err}");
+    }
+    // Single mode ignores the other two hosts, so they are free there.
+    assert!(with_portfolio("single", "blog.example.com").is_err());
+    assert!(with_portfolio("single", "pages.example.com").is_ok());
+}

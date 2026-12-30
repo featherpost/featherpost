@@ -284,7 +284,7 @@ mod tests {
             language: SiteLanguage::Vi,
             title: "An <b> & \"co\"",
             description: "Kỹ sư \"backend\"",
-            url: "https://b.test/portfolio",
+            url: "https://me.test/",
             src: "/p/1/v1/index.html",
             blog: blog.then_some(BlogLink {
                 name: "Ghi <chép>",
@@ -293,7 +293,7 @@ mod tests {
             }),
             download: label.map(|label| Download {
                 label,
-                url: Some("/portfolio/cv.pdf"),
+                url: Some("/cv.pdf"),
             }),
         })
     }
@@ -302,7 +302,7 @@ mod tests {
     fn the_portfolio_bar_follows_the_blog_link_and_the_pdf() {
         let both = portfolio(true, Some("Tải CV (PDF)"));
         assert!(both.contains("← </span>Ghi &lt;chép&gt;</a>"), "{both}");
-        assert!(both.contains("href=\"/portfolio/cv.pdf\""), "{both}");
+        assert!(both.contains("href=\"/cv.pdf\""), "{both}");
         assert!(both.contains("<span>Tải CV (PDF)</span>"), "{both}");
         let pdf = portfolio(false, Some("Hồ sơ <1>"));
         assert!(

@@ -37,7 +37,6 @@ CREATE TABLE portfolio_page (
     pdf_from_about     INTEGER NOT NULL DEFAULT 0 CHECK (pdf_from_about IN (0, 1)),
     link_to_blog       INTEGER NOT NULL DEFAULT 1 CHECK (link_to_blog IN (0, 1)),
     in_blog_menu       INTEGER NOT NULL DEFAULT 1 CHECK (in_blog_menu IN (0, 1)),
-    host               TEXT,   -- the page's own domain; NULL: /portfolio of the blog
     CHECK (
         (pdf_sha256 IS NULL) = (pdf_name IS NULL)
         AND (pdf_sha256 IS NULL) = (pdf_size IS NULL)

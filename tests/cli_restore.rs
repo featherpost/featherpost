@@ -171,12 +171,12 @@ async fn restore_brings_back_the_portfolio_and_pdf() {
     let (stdout, stderr) = text(&out);
     assert_eq!(out.status.code(), Some(0), "{stdout}\n{stderr}");
 
-    let restored = app_on(data).await;
-    let (status, _, body) = get(&restored, "localhost", "/portfolio").await;
+    let restored = portfolio_app_on(data).await;
+    let (status, _, body) = get(&restored, PORTFOLIO_HOST, "/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(ABOUT_TITLE), "{body}");
-    assert!(body.contains(r#"href="/portfolio/cv.pdf""#), "{body}");
-    let (status, headers, bytes) = get_raw(&restored, "localhost", "/portfolio/cv.pdf").await;
+    assert!(body.contains(r#"href="/cv.pdf""#), "{body}");
+    let (status, headers, bytes) = get_raw(&restored, PORTFOLIO_HOST, "/cv.pdf").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(bytes, CV);
     assert!(

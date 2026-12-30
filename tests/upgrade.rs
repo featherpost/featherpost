@@ -350,5 +350,5 @@ async fn migration_0021_moves_the_pdf_to_the_portfolio() {
     );
     assert_eq!(row.pdf_label.as_deref(), Some("Get it"));
     assert!(row.pdf_from_about && row.link_to_blog && row.in_blog_menu);
-    assert_eq!((row.content_changed_at, row.host), (None, None));
+    assert_eq!(row.content_changed_at, None);
 }

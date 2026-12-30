@@ -11,7 +11,7 @@
 
 [Tiếng Việt](README.vi.md)
 
-> ⚠️ **Status: v0.4.0-rc.12 (alpha).** A release candidate for v0.4; there is no separate v0.3.0 release, its work ships in v0.4. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes, a theme store and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It also adds several accounts with three roles (administrator, editor, author), invite links bound to an email and accepted with that Google account, and Google sign-in; an About page, a portfolio page with a downloadable PDF that can have a domain of its own, an audit log, page views counted by the server, and a reset to defaults that keeps posts and images. It is alpha software: do not use it for important sites yet.
+> ⚠️ **Status: v0.4.0-rc.12 (alpha).** A release candidate for v0.4; there is no separate v0.3.0 release, its work ships in v0.4. On top of v0.1 (editor, admin dashboard, public blog with a default theme in English and Vietnamese, tags, search, RSS, sitemap, scheduled publishing and previews, Docker packaging in three deployment modes) it has uploadable themes, a theme store and a theme kit, static HTML posts, Markdown and HTML import, an images library with WebP sizes and cover images, blog fonts, a storage monitor with cleanup tools and email or Telegram alerts, off-site backups to Google Drive or S3, and a full-copy download that `fpost restore --file` brings back on another server. It also adds several accounts with three roles (administrator, editor, author), invite links bound to an email and accepted with that Google account, and Google sign-in; an About page, a portfolio page with a downloadable PDF on a domain of its own, an audit log, page views counted by the server, and a reset to defaults that keeps posts and images. It is alpha software: do not use it for important sites yet.
 
 ## Why Featherpost?
 
@@ -74,11 +74,11 @@ An uploaded theme shows the page too, but the menu item only when it uses `nav.a
 
 ### Portfolio
 
-**Portfolio**, in the admin's menu, holds one page of its own at `/portfolio`: a CV, a profile, a collection of work. Upload an HTML file, a folder or a `.zip`, as for an HTML post. The page fills the whole window and keeps its own design, outside the blog's theme; to change the look or the words, upload another file. It starts as a draft, and never appears in lists, search, tags or the feed. Only administrators see it in the admin.
+**Portfolio**, in the admin's menu, holds one page on a domain of its own, such as `me.example.com`: a CV, a profile, a collection of work. Upload an HTML file, a folder or a `.zip`, as for an HTML post. The page fills the whole window and keeps its own design, outside the blog's theme; to change the look or the words, upload another file. It starts as a draft, and never appears in lists, search, tags or the feed. Only administrators see it in the admin.
 
+- **Its domain.** The page is published only onto its own domain; without one you can upload and preview it, and the blog has no address for it. Set `PORTFOLIO_HOST` in `.env` (not with `DEPLOY_MODE=local`), or run `fpostctl config portfolio me.example.com`, and point the domain's DNS record at the server. The bundled Caddy gets the certificate by itself; behind another reverse proxy, add the domain to it yourself ([operations](docs/operations.md#a-domain-for-the-portfolio)). The admin shows the domain and does not change it.
 - **PDF.** Add a PDF (at most 10 MB) and a thin bar above the page has a button that downloads it, with your own text ("Download CV (PDF)" if you leave it empty). When the page changes after the PDF was uploaded, the admin reminds you to check the PDF.
-- **Links with the blog.** Two switches: a link from the page to the blog, and the page's item in the blog's menu (off also leaves it out of the sitemap). An uploaded theme shows the item once it uses `nav.portfolio`.
-- **A domain of its own**, such as `me.example.com` (not with `DEPLOY_MODE=local`). Point its DNS record at the server, then enter it under Portfolio › Page address. The page is then at `https://me.example.com/`, and `/portfolio` leads there. The bundled Caddy gets the certificate by itself; behind another reverse proxy, add the domain to it yourself ([operations](docs/operations.md#a-domain-for-the-portfolio)).
+- **Links with the blog.** Two switches: a link from the page to the blog, and the page's item in the blog's menu. An uploaded theme shows the item once it uses `nav.portfolio`.
 
 ## Deploying on a server
 
@@ -124,6 +124,7 @@ fpostctl --host me@blog.example.com status   # the same from your own machine, o
 |----------|---------|-------------|
 | `DEPLOY_MODE` | `local` | `split`, `single` or `local` |
 | `PUBLIC_HOST` / `ADMIN_HOST` / `PAGES_HOST` | none | Hostnames (required in `split`; `PUBLIC_HOST` required in `single`) |
+| `PORTFOLIO_HOST` | none | The portfolio's own domain, different from the others (`split` and `single`; ignored in `local`). Without it the portfolio cannot be published |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Database, media, pages, themes, backups |
 | `DATABASE_PATH` | `$DATA_DIR/featherpost.db` | SQLite database file |
 | `BIND_ADDR` | `0.0.0.0:3000` | Listen address |
@@ -301,7 +302,7 @@ A Cargo workspace: the server is the root package (`src/`, `tests/`, `migrations
 
 - **v0.1**: setup wizard, sign-in, rich-text posts, public blog with the default theme, all three deployment modes, admin in English and Vietnamese
 - **v0.2**: theme upload and preview, static HTML posts, Markdown/HTML import (file, folder or zip, with a report and its images), theme starter kit
-- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in, an About page, a portfolio page with a downloadable PDF that can have a domain of its own, theme download as a zip, an audit log page for administrators, and page views (counted by the server, shown per day for the blog and each post)
+- **v0.4** (the v0.3 work ships here; there is no separate v0.3.0 release): images and fonts, storage alerts, backups (Google Drive, S3), full-copy download and `fpost restore --file` (restoring from the admin comes later), several accounts with three roles and invite links, Google sign-in, an About page, a portfolio page with a downloadable PDF on a domain of its own, theme download as a zip, an audit log page for administrators, and page views (counted by the server, shown per day for the blog and each post)
 - **Later**: importers (WordPress, Ghost, Hugo), community themes in the theme store, and password invites confirmed by an emailed code
 
 ## Contributing
