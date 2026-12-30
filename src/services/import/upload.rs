@@ -160,8 +160,11 @@ fn new_session_blocking(
 /// slot, held by the blocking work. For an `actor` who may not import HTML
 /// a single HTML file, or a zip with no Markdown file, is refused
 /// (`import.html_not_allowed`), and a zip's entry is chosen among its
-/// Markdown files. An upload for the About page (`target`) by anyone who
-/// does not manage the blog is `NotFound`.
+/// Markdown files. An upload for a special page (`target`) by anyone who does
+/// not manage the blog is `NotFound`. The portfolio takes HTML only: a
+/// Markdown file (`error.import_portfolio_md`) or a zip without an HTML
+/// page (`error.import_portfolio_no_entry`) is refused, and a zip's entry is
+/// chosen among its HTML files.
 pub async fn start(
     parts: &ImportParts<'_>,
     actor: &User,
@@ -171,7 +174,7 @@ pub async fn start(
     client_skipped: Vec<String>,
     target: Target,
 ) -> Result<String, ServiceError> {
-    if target == Target::About && !access::can(actor, Perm::BlogManage) {
+    if target.page().is_some() && !access::can(actor, Perm::BlogManage) {
         session.discard().await;
         return Err(ServiceError::NotFound);
     }
@@ -181,9 +184,15 @@ pub async fn start(
     let work_dir = dir.clone();
     let (result, _permit) = tokio::task::spawn_blocking(move || {
         staging::blocking_hook();
-        let started = start_blocking(&work_dir, owner, html_allowed, &upload, client_skipped);
-        let result = started.and_then(|mut meta| {
-            meta.target = target;
+        let started = start_blocking(
+            &work_dir,
+            owner,
+            html_allowed,
+            target,
+            &upload,
+            client_skipped,
+        );
+        let result = started.and_then(|meta| {
             let analysis = analyse::analyse(&work_dir, &meta, &tz, now)?;
             Ok((meta, analysis))
         });
@@ -208,6 +217,7 @@ fn start_blocking(
     dir: &Path,
     owner: i64,
     html_allowed: bool,
+    target: Target,
     upload: &UploadFile,
     client_skipped: Vec<String>,
 ) -> Result<Meta, ServiceError> {
@@ -217,14 +227,19 @@ fn start_blocking(
     }
     let name = base_name(&upload.name).to_string();
     let ext = accepted_ext(&name)?;
-    meta.ext = ext.clone();
-    let target = meta.upload_path(dir);
-    if upload.path != target {
-        std::fs::rename(&upload.path, &target)
-            .with_context(|| format!("cannot move the upload to {}", target.display()))?;
+    let html_only = target == Target::Portfolio;
+    if html_only && matches!(ext.as_str(), "md" | "markdown") {
+        return Err(refused("error.import_portfolio_md"));
     }
-    let size = std::fs::metadata(&target)
-        .with_context(|| format!("cannot read {}", target.display()))?
+    meta.target = target;
+    meta.ext = ext.clone();
+    let stored = meta.upload_path(dir);
+    if upload.path != stored {
+        std::fs::rename(&upload.path, &stored)
+            .with_context(|| format!("cannot move the upload to {}", stored.display()))?;
+    }
+    let size = std::fs::metadata(&stored)
+        .with_context(|| format!("cannot read {}", stored.display()))?
         .len();
     if size > IMPORT_UPLOAD_MAX {
         return Err(refused("error.import_too_large"));
@@ -242,8 +257,8 @@ fn start_blocking(
             let entry = entry::entry_name(&name);
             std::fs::create_dir_all(&files_dir)
                 .with_context(|| format!("cannot create {}", files_dir.display()))?;
-            std::fs::copy(&target, files_dir.join(&entry))
-                .with_context(|| format!("cannot copy {}", target.display()))?;
+            std::fs::copy(&stored, files_dir.join(&entry))
+                .with_context(|| format!("cannot copy {}", stored.display()))?;
             meta.kind = Some(Kind::Markdown);
             meta.candidates = vec![entry.clone()];
             meta.unpacked = Some(session::Unpacked {
@@ -266,8 +281,8 @@ fn start_blocking(
             meta.file_count = 1;
         }
         _ => {
-            let file = std::fs::File::open(&target)
-                .with_context(|| format!("cannot open {}", target.display()))?;
+            let file = std::fs::File::open(&stored)
+                .with_context(|| format!("cannot open {}", stored.display()))?;
             let listing = fp_theme::archive::list_zip(
                 std::io::BufReader::new(file),
                 &html_posts::HTML_ZIP_LIMITS,
@@ -275,7 +290,11 @@ fn start_blocking(
             meta.file_count = listing.len() as u64;
             // A path equal to an earlier one but for case is not unpacked
             // (see `unpack_markdown`), so it is no entry choice either.
-            let listing = entry::without_case_twins(listing);
+            let mut listing = entry::without_case_twins(listing);
+            if html_only {
+                // The other files stay in the bundle; they are no choice.
+                listing.retain(|path| is_html(path));
+            }
             // Someone who may not import HTML gets a Markdown entry or none.
             let choosable: Vec<String> = listing
                 .iter()
@@ -285,6 +304,8 @@ fn start_blocking(
             let (kind, entry, several) = entry::choose_entry(&choosable).ok_or_else(|| {
                 if listing.iter().any(|path| is_html(path)) && !html_allowed {
                     refused("import.html_not_allowed")
+                } else if html_only {
+                    refused("error.import_portfolio_no_entry")
                 } else {
                     refused("error.import_no_entry")
                 }
@@ -294,7 +315,7 @@ fn start_blocking(
             meta.entry = Some(entry);
             meta.auto_several = several;
             if kind == Kind::Markdown {
-                meta.unpacked = Some(entry::unpack_markdown(&target, &files_dir)?);
+                meta.unpacked = Some(entry::unpack_markdown(&stored, &files_dir)?);
             }
         }
     }

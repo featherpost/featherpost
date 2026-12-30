@@ -16,7 +16,7 @@ use crate::services::notifications::{self, Channels, Severity};
 use crate::services::users::User;
 
 use super::Post;
-use super::checks::{PUBLISH, audit, check, editable_post, refuse_about};
+use super::checks::{PUBLISH, audit, check, editable_post, refuse_special};
 use super::fields::derive_slug;
 
 /// Publish now. Needs a title; derives a slug if there is none.
@@ -29,7 +29,7 @@ pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
     ensure_slug(&mut tx, &post).await?;
     // A draft with a date was published before (then unpublished): it keeps
     // its original date. Others are published now.
-    let action = about_action(&post, "post.published");
+    let action = page_action(&post, "post.published");
     let published_at = match (&post.status[..], post.published_at) {
         ("draft", Some(earlier)) => earlier,
         _ => db::timestamp(jiff::Timestamp::now()),
@@ -41,12 +41,14 @@ pub async fn publish(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
 }
 
 /// The audit action for `post`: `action` (`post.published`,
-/// `post.unpublished`), or its `about.` twin when `post` is the About page,
-/// so the log says which it was and its About filter finds it.
-fn about_action(post: &Post, action: &'static str) -> &'static str {
+/// `post.unpublished`), or its twin for the special page `post` is, so the
+/// log says which it was and the page's own filter finds it.
+fn page_action(post: &Post, action: &'static str) -> &'static str {
     match (post.placement.as_str(), action) {
         ("about", "post.published") => "about.published",
         ("about", "post.unpublished") => "about.unpublished",
+        ("portfolio", "post.published") => "portfolio.published",
+        ("portfolio", "post.unpublished") => "portfolio.unpublished",
         _ => action,
     }
 }
@@ -61,7 +63,7 @@ pub async fn schedule(
 ) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, PUBLISH).await?;
-    refuse_about(&post)?;
+    refuse_special(&post)?;
     if !matches!(post.status.as_str(), "draft" | "scheduled") {
         return Err(ServiceError::Conflict("wrong_status"));
     }
@@ -113,7 +115,7 @@ async fn back_to_draft(
         None
     };
     repo::posts::set_status(&mut *tx, id, "draft", keep).await?;
-    let action = about_action(&post, action);
+    let action = page_action(&post, action);
     audit(&mut tx, Some(actor.id), action, id, json!({})).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;
     Ok(())
@@ -123,7 +125,7 @@ async fn back_to_draft(
 pub async fn trash(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, (Perm::PostTrashOwn, Perm::PostTrashAny)).await?;
-    refuse_about(&post)?;
+    refuse_special(&post)?;
     let now = db::timestamp(jiff::Timestamp::now());
     repo::posts::set_deleted(&mut *tx, id, Some(&now)).await?;
     audit(&mut tx, Some(actor.id), "post.trashed", id, json!({})).await?;
@@ -142,9 +144,9 @@ pub async fn restore(db: &Db, actor: &User, id: i64) -> Result<(), ServiceError>
         (Perm::PostRestoreOwn, Perm::PostRestoreAny),
     )
     .await?;
-    if post.placement == "about_old" {
-        // A replaced About page comes back as an ordinary draft.
-        repo::about::set_placement(&mut *tx, id, "post").await?;
+    if post.for_admins_only() {
+        // A former About page or portfolio comes back as an ordinary draft.
+        repo::posts::set_placement(&mut *tx, id, "post").await?;
         repo::posts::set_status(&mut *tx, id, "draft", post.published_at.as_deref()).await?;
     } else if post.status == "scheduled" {
         repo::posts::set_status(&mut *tx, id, "draft", None).await?;
@@ -272,13 +274,13 @@ pub async fn publish_due(db: &Db, now: jiff::Timestamp) -> Result<Vec<i64>, Serv
 }
 
 /// Before publishing or scheduling: a title is required, and a post without
-/// a slug gets one from its title (or `post-{id}`). The About page keeps no
-/// slug.
+/// a slug gets one from its title (or `post-{id}`). A special page
+/// keeps no slug.
 async fn ensure_slug(tx: &mut SqliteConnection, post: &Post) -> Result<(), ServiceError> {
     if post.title.trim().is_empty() {
         return Err(ServiceError::InvalidInput("error.post_title_required"));
     }
-    if post.is_about() || post.slug.is_some() {
+    if post.special().is_some() || post.slug.is_some() {
         return Ok(());
     }
     let slug = match derive_slug(tx, &post.title, post.id).await? {

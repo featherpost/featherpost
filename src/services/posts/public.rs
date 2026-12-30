@@ -8,9 +8,9 @@ use crate::services::ServiceError;
 use crate::services::html_posts::{self, HtmlView};
 use crate::services::search::fts_query;
 
-use super::Tag;
 use super::listing::{MAX_PER_PAGE, Page, PostListItem, paging};
 use super::preview::current_html_version;
+use super::{Post, Tag};
 
 /// A published post, ready for the theme.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -55,9 +55,16 @@ pub async fn published_by_slug(db: &Db, slug: &str) -> Result<Option<PublicPost>
 
 /// The About page while it is published; `None` otherwise.
 pub async fn published_about(db: &Db) -> Result<Option<PublicPost>, ServiceError> {
-    let published = repo::about::find_post(&db.read)
-        .await?
-        .filter(|post| post.status == "published" && post.deleted_at.is_none());
+    published(db, repo::about::find_post(&db.read).await?).await
+}
+
+/// The portfolio while it is published; `None` otherwise.
+pub async fn published_portfolio(db: &Db) -> Result<Option<PublicPost>, ServiceError> {
+    published(db, repo::portfolio::find_post(&db.read).await?).await
+}
+
+async fn published(db: &Db, page: Option<Post>) -> Result<Option<PublicPost>, ServiceError> {
+    let published = page.filter(|post| post.status == "published" && post.deleted_at.is_none());
     match published {
         Some(post) => Ok(Some(public_post(db, post).await?)),
         None => Ok(None),

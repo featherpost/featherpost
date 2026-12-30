@@ -92,10 +92,22 @@ pub(super) fn sentence(locale: Locale, action: &str, detail: &Json, row: &AuditR
         "about.deleted" if detail.get("pdf_removed") == Some(&Json::Bool(true)) => {
             t("about_deleted_pdf")
         }
-        "about.pdf_uploaded" => t("about_pdf_uploaded").replace("{name}", field(detail, "name")),
-        "about.pdf_label" => match detail.get("label").and_then(Json::as_str) {
-            Some(label) => t("about_pdf_label").replace("{label}", label),
-            None => t("about_pdf_label_reset"),
+        "portfolio.deleted" if detail.get("pdf_removed") == Some(&Json::Bool(true)) => {
+            t("portfolio_deleted_pdf")
+        }
+        // The PDF was the About page's before the portfolio had it.
+        "about.pdf_uploaded" | "portfolio.pdf_uploaded" => {
+            t("about_pdf_uploaded").replace("{name}", field(detail, "name"))
+        }
+        "about.pdf_label" | "portfolio.pdf_label" => {
+            match detail.get("label").and_then(Json::as_str) {
+                Some(label) => t("about_pdf_label").replace("{label}", label),
+                None => t("about_pdf_label_reset"),
+            }
+        }
+        "portfolio.host" => match detail.get("host").and_then(Json::as_str) {
+            Some(host) => t("portfolio_host").replace("{host}", host),
+            None => t("portfolio_host_removed"),
         },
         "media.upload" if detail.get("existing") == Some(&Json::Bool(true)) => {
             t("media_upload_existing")
@@ -205,6 +217,7 @@ pub(super) fn target(locale: Locale, row: &AuditRow) -> Option<(String, Option<S
     let section = |key: &str, href: &str| Some((text(locale, key), Some(href.to_string())));
     match target {
         "about_page" => return section("blog.section_about", "/admin/blog/about"),
+        "portfolio_page" => return section("nav.portfolio", "/admin/portfolio"),
         "settings:site" => return section("blog.section_info", "/admin/blog/info"),
         "settings:fonts" => return section("blog.section_fonts", "/admin/blog/fonts"),
         "settings:alerts" => return section("settings.alerts", "/admin/settings/alerts"),
@@ -340,6 +353,13 @@ mod tests {
             "about.deleted",
             "about.pdf_removed",
             "about.pdf_confirmed",
+            "portfolio.created",
+            "portfolio.deleted",
+            "portfolio.links_changed",
+            "portfolio.pdf_removed",
+            "portfolio.pdf_confirmed",
+            "portfolio.published",
+            "portfolio.unpublished",
             "media.alt",
             "media.delete",
             "theme.activate",

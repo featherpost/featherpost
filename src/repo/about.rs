@@ -1,5 +1,5 @@
-//! The About page: the post that holds it and the `about_page` row with
-//! its PDF. Its content stamp is kept by triggers (migration 0018).
+//! The About page: the post that holds it and the `about_page` row. Its
+//! content stamp is kept by triggers (migration 0021).
 
 use sqlx::SqliteExecutor;
 
@@ -15,27 +15,12 @@ pub struct AboutRow {
     pub source_name: Option<String>,
     /// ID of that revision or HTML version; `None` while `source_name` is.
     pub source_content_id: Option<i64>,
-    /// The PDF: all five fields are set or none.
-    /// Hex SHA-256 of the file, which is also its name on disk.
-    pub pdf_sha256: Option<String>,
-    /// The uploaded file's cleaned name.
-    pub pdf_name: Option<String>,
-    /// Size in bytes.
-    pub pdf_size: Option<i64>,
-    /// UTC stamp of the upload.
-    pub pdf_uploaded_at: Option<String>,
-    /// UTC stamp of the upload or of the last "the PDF is still right".
-    pub pdf_checked_at: Option<String>,
-    /// The download button's text set by the owner; `None` for the
-    /// theme's own. Kept apart from the PDF (migration 0019).
-    pub pdf_label: Option<String>,
 }
 
 /// The `about_page` row.
 pub async fn get(db: impl SqliteExecutor<'_>) -> anyhow::Result<AboutRow> {
     Ok(sqlx::query_as(
-        "SELECT content_changed_at, source_name, source_content_id, pdf_sha256, pdf_name, \
-         pdf_size, pdf_uploaded_at, pdf_checked_at, pdf_label FROM about_page WHERE id = 1",
+        "SELECT content_changed_at, source_name, source_content_id FROM about_page WHERE id = 1",
     )
     .fetch_one(db)
     .await?)
@@ -62,21 +47,6 @@ pub async fn is_published(db: impl SqliteExecutor<'_>) -> anyhow::Result<bool> {
     .await?)
 }
 
-/// Set a post's placement (`post`, `about` or `about_old`). Fails when it
-/// would make a second About page.
-pub async fn set_placement(
-    db: impl SqliteExecutor<'_>,
-    id: i64,
-    placement: &str,
-) -> anyhow::Result<()> {
-    sqlx::query("UPDATE posts SET placement = ? WHERE id = ?")
-        .bind(placement)
-        .bind(id)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
 /// Record the file name of the last upload and the revision or version it
 /// created (`None`, `None` forgets them).
 pub async fn set_source(
@@ -92,64 +62,12 @@ pub async fn set_source(
     Ok(())
 }
 
-/// Store the PDF (`sha256`, file `name`, `size`), uploaded and checked now.
-pub async fn set_pdf(
-    db: impl SqliteExecutor<'_>,
-    sha256: &str,
-    name: &str,
-    size: i64,
-) -> anyhow::Result<()> {
-    sqlx::query(
-        "UPDATE about_page SET pdf_sha256 = ?, pdf_name = ?, pdf_size = ?, \
-         pdf_uploaded_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
-         pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 1",
-    )
-    .bind(sha256)
-    .bind(name)
-    .bind(size)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Set the download button's text; `None` for the theme's own.
-pub async fn set_pdf_label(db: impl SqliteExecutor<'_>, label: Option<&str>) -> anyhow::Result<()> {
-    sqlx::query("UPDATE about_page SET pdf_label = ? WHERE id = 1")
-        .bind(label)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
-/// Forget the PDF.
-pub async fn clear_pdf(db: impl SqliteExecutor<'_>) -> anyhow::Result<()> {
-    sqlx::query(
-        "UPDATE about_page SET pdf_sha256 = NULL, pdf_name = NULL, pdf_size = NULL, \
-         pdf_uploaded_at = NULL, pdf_checked_at = NULL WHERE id = 1",
-    )
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// Say the PDF still matches the page, as of now. `false` when there is
-/// no PDF.
-pub async fn confirm_pdf(db: impl SqliteExecutor<'_>) -> anyhow::Result<bool> {
-    let done = sqlx::query(
-        "UPDATE about_page SET pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-         WHERE id = 1 AND pdf_sha256 IS NOT NULL",
-    )
-    .execute(db)
-    .await?;
-    Ok(done.rows_affected() > 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::test_db;
     use crate::repo::posts::tests::author;
-    use crate::repo::posts::{insert, set_current_revision, set_display_mode};
+    use crate::repo::posts::{insert, set_current_revision, set_display_mode, set_placement};
 
     #[tokio::test]
     async fn only_one_about_row() {
@@ -171,7 +89,7 @@ mod tests {
     async fn about_row_starts_empty_and_published_follows_status() {
         let (_dir, db) = test_db().await;
         let row = get(&db.read).await.unwrap();
-        assert!(row.content_changed_at.is_none() && row.pdf_sha256.is_none());
+        assert!(row.content_changed_at.is_none() && row.source_name.is_none());
         let id = insert(&db.write, author(&db).await).await.unwrap();
         set_placement(&db.write, id, "about").await.unwrap();
         assert!(!is_published(&db.read).await.unwrap());
@@ -248,22 +166,6 @@ mod tests {
         };
         let before = seq().await;
         set_source(&db.write, Some("cv.md"), Some(3)).await.unwrap();
-        let after_source = seq().await;
-        assert!(after_source > before);
-        sqlx::query(
-            "UPDATE about_page SET pdf_sha256 = 'a', pdf_name = 'cv.pdf', pdf_size = 1, \
-             pdf_uploaded_at = 'now', pdf_checked_at = 'now'",
-        )
-        .execute(&db.write)
-        .await
-        .unwrap();
-        assert!(seq().await > after_source);
-        // The PDF columns are all set or all NULL.
-        assert!(
-            sqlx::query("UPDATE about_page SET pdf_name = NULL")
-                .execute(&db.write)
-                .await
-                .is_err()
-        );
+        assert!(seq().await > before);
     }
 }

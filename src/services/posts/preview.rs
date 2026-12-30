@@ -9,7 +9,7 @@ use crate::services::users::User;
 
 use super::checks::{EDIT, check};
 use super::public::{parse_outline, reading_minutes};
-use super::{Post, Tag};
+use super::{Post, Special, Tag};
 
 /// What a preview link shows.
 #[derive(Clone, Debug)]
@@ -29,8 +29,8 @@ pub struct PreviewPost {
     /// For an HTML post: its current version, framed by the web layer
     /// (`body_html` is then empty).
     pub html: Option<HtmlView>,
-    /// Whether it is the About page, which has its own template and button.
-    pub about: bool,
+    /// The special page it is, if any: each is shown in its own way.
+    pub special: Option<Special>,
 }
 
 /// The newest text of a post for its preview: the autosave if there is one,
@@ -50,7 +50,7 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
         return Ok(PreviewPost {
             id,
             html: Some(HtmlView::new(&post, &row)),
-            about: post.is_about(),
+            special: post.special(),
             title: post.title,
             summary: post.summary,
             published_at: post.published_at.unwrap_or_else(|| now.to_string()),
@@ -75,7 +75,7 @@ pub async fn preview(db: &Db, id: i64, now: jiff::Timestamp) -> Result<PreviewPo
     let tags = repo::tags::for_post(&db.read, id).await?;
     Ok(PreviewPost {
         id,
-        about: post.is_about(),
+        special: post.special(),
         title: revision.title,
         summary: post.summary,
         published_at: post.published_at.unwrap_or_else(|| now.to_string()),
@@ -116,11 +116,11 @@ pub async fn check_previewable(db: &Db, actor: &User, id: i64) -> Result<(), Ser
 
 /// `Ok` while a signed preview link of the post may be served: it exists
 /// and is not in the trash. The link itself is the permission (signed
-/// after [`check_previewable`]).
-pub async fn check_preview_link(db: &Db, id: i64) -> Result<(), ServiceError> {
+/// after [`check_previewable`]). Returns the special page it is, if any.
+pub async fn check_preview_link(db: &Db, id: i64) -> Result<Option<Special>, ServiceError> {
     repo::posts::find(&db.read, id)
         .await?
         .filter(|post| post.deleted_at.is_none())
-        .map(|_| ())
+        .map(|post| post.special())
         .ok_or(ServiceError::NotFound)
 }

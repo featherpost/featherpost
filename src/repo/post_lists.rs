@@ -117,9 +117,9 @@ where
     E: SqliteExecutor<'c> + Copy,
 {
     let trash = if trashed { "IS NOT NULL" } else { "IS NULL" };
-    // A replaced About page is always trashed, so it only ever matches there.
+    // A former About page or portfolio is always trashed, so it only ever matches there.
     let filter = format!(
-        "WHERE deleted_at {trash} AND (placement = 'post' OR (?3 AND placement = 'about_old')) \
+        "WHERE deleted_at {trash} AND (placement = 'post' OR (?3 AND placement IN ('about_old', 'portfolio_old'))) \
          AND (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR author_id = ?2) \
          AND (?6 IS NULL OR kind = ?6) \
          AND (?7 IS NULL OR id IN (SELECT post_id FROM post_tags WHERE tag_id = ?7))"
@@ -184,7 +184,7 @@ pub async fn status_counts(
              AS next_scheduled_at, \
          COALESCE(SUM(deleted_at IS NOT NULL), 0) AS trash \
          FROM posts WHERE (?2 IS NULL OR author_id = ?2) \
-         AND (placement = 'post' OR (?3 AND placement = 'about_old'))",
+         AND (placement = 'post' OR (?3 AND placement IN ('about_old', 'portfolio_old')))",
     )
     .bind(month_start_utc)
     .bind(author_id)

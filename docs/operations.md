@@ -155,6 +155,33 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
 5. Feeds and search engines follow the redirect; the blog's own links use the
    new name at once.
 
+### A domain for the portfolio
+
+The portfolio can have a domain of its own (`split` and `single` mode). It is
+set in the admin, not in `.env`, and needs no restart:
+
+1. Create the DNS record for the name, pointing to the server.
+2. Enter it in the admin, Portfolio › Page address, and save. `/portfolio` of
+   the blog leads there from then on; an empty field takes it back.
+3. Open the address. The bundled Caddy gets the certificate on this first
+   request, which can take a few seconds.
+
+Caddy gets a certificate only for names the server knows: it asks
+`http://featherpost:3000/tls-check?domain=<name>` first (`on_demand_tls` and
+the `https://` block at the end of the Caddyfile). **A Caddyfile from before
+this feature has neither**: replace it with the new `Caddyfile.split` or
+`Caddyfile.single` from the release (your own snippets in `caddy.d/` stay), or
+copy both parts into it, then `docker compose restart caddy`.
+
+Behind another reverse proxy, add the name there yourself, with its
+certificate, forwarded to the server like `PUBLIC_HOST` and with the original
+`Host` header.
+
+If the page does not open: `curl -i 'http://127.0.0.1:3000/tls-check?domain=<name>'`
+on the server (or the same through `https://<public host>/tls-check?domain=<name>`)
+must answer `200`; `404` means the name saved in the admin is another one.
+With `200`, look at the DNS record and `docker compose logs caddy`.
+
 ## 6. Changing a secret
 
 | Secret | What a change does | How |
@@ -222,7 +249,7 @@ admin; recovery is the backup taken first.
 **Kept**
 
 - Posts with their revisions, drafts and the trash; the image library; the
-  About page and its PDF.
+  About page; the portfolio with its PDF, its links and its domain.
 - Blog name, language and time zone.
 - Members, invites, Google sign-in and sessions (nobody is signed out).
 - Backups: the place, the schedule, the Drive or S3 connection and the backups

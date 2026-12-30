@@ -182,9 +182,9 @@ impl Caller {
     }
 
     /// Whether the session is the caller's and they may (still) use it: one
-    /// for the About page is only for those who manage the blog.
+    /// for a special page is only for those who manage the blog.
     pub(super) fn may_open(self, meta: &Meta) -> bool {
-        meta.owner == self.id && (meta.target == Target::Post || self.manages_blog)
+        meta.owner == self.id && (meta.target.page().is_none() || self.manages_blog)
     }
 }
 

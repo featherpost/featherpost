@@ -454,7 +454,7 @@ async fn public_version_is_only_the_current_version_of_a_published_post() {
         .unwrap()
         .unwrap();
     assert_eq!(v.version.version, 2);
-    assert!(!v.is_about);
+    assert_eq!(v.special, None);
     assert!(
         html_posts::public_version(&e.db, id, 1)
             .await

@@ -249,11 +249,11 @@ async fn the_about_samples_show_when_the_theme_has_the_template() {
     .unwrap();
     let text = get(&kit.app, "/about").await;
     assert_eq!(text.status, StatusCode::OK);
-    assert!(text.body.contains("<!-- about pdf -->"), "{}", text.body);
+    assert!(text.body.contains("<!-- about none -->"), "{}", text.body);
     assert_eq!(text.header(header::CONTENT_SECURITY_POLICY), PUBLIC_CSP);
     let html = get(&kit.app, "/about-html").await;
     assert_eq!(html.status, StatusCode::OK);
-    assert!(html.body.contains("<!-- about print -->"), "{}", html.body);
+    assert!(html.body.contains("<!-- about none -->"), "{}", html.body);
     assert!(html.body.contains("/_kit/pages/7/v2/index.html"));
     assert_eq!(
         html.header(header::CONTENT_SECURITY_POLICY),

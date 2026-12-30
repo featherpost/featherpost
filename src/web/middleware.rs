@@ -234,8 +234,9 @@ fn keeps_page_cache(method: &Method, path: &str) -> bool {
             | "/admin/export"
             // A signed link to the page as it is; nothing is written.
             | "/admin/blog/about/preview"
+            | "/admin/portfolio/preview"
             // Imports start, add files, set the entry and cancel without a
-            // post; the confirm (a draft, or the About page, which may
+            // post; the confirm (a draft, or a special page, which may
             // be live) is not listed.
             | "/admin/import"
             // A new image is not on any page until a post uses it.
@@ -338,6 +339,7 @@ mod tests {
             "/admin/settings/preferences",
             "/admin/posts/7/preview",
             "/admin/blog/about/preview",
+            "/admin/portfolio/preview",
             "/admin/themes/upload",
             "/admin/themes/paper@1.0.0/preview",
             "/admin/users/invite",
@@ -370,9 +372,15 @@ mod tests {
             "/admin/blog/about/write",
             "/admin/blog/about/publish",
             "/admin/blog/about/unpublish",
-            "/admin/blog/about/pdf",
-            "/admin/blog/about/pdf/remove",
-            "/admin/blog/about/pdf/confirm",
+            "/admin/portfolio/publish",
+            "/admin/portfolio/unpublish",
+            "/admin/portfolio/delete",
+            "/admin/portfolio/links",
+            "/admin/portfolio/host",
+            "/admin/portfolio/pdf",
+            "/admin/portfolio/pdf/remove",
+            "/admin/portfolio/pdf/confirm",
+            "/admin/portfolio/pdf/label",
             "/admin/blog/about/preview/x",
             "/admin/blog/logo/preview",
             "/admin/themes/paper@1.0.0/activate",

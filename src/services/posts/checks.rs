@@ -9,7 +9,7 @@ use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::users::User;
 
-use super::Post;
+use super::{Post, Special};
 
 /// Editing a post: own, any.
 pub(super) const EDIT: (Perm, Perm) = (Perm::PostEditOwn, Perm::PostEditAny);
@@ -17,8 +17,8 @@ pub(super) const EDIT: (Perm, Perm) = (Perm::PostEditOwn, Perm::PostEditAny);
 pub(super) const PUBLISH: (Perm, Perm) = (Perm::PostPublishOwn, Perm::PostPublishAny);
 
 /// `NotFound` unless `actor` may see `post`: their own, or anybody's for a
-/// role that edits anybody's posts. The About page and its replaced
-/// versions are for those who manage the blog only.
+/// role that edits anybody's posts. The About page, the portfolio and
+/// former ones are for those who manage the blog only.
 pub(crate) fn check_visible(actor: &User, post: &Post) -> Result<(), ServiceError> {
     if post.for_admins_only() {
         access::require(actor, Perm::BlogManage)?;
@@ -26,13 +26,15 @@ pub(crate) fn check_visible(actor: &User, post: &Post) -> Result<(), ServiceErro
     access::require_post(actor, post.author_id, Perm::PostEditOwn, Perm::PostEditAny)
 }
 
-/// `Conflict("about_page")` for the About page: it cannot be scheduled,
-/// trashed, tagged, given a cover or shown full screen.
-pub(crate) fn refuse_about(post: &Post) -> Result<(), ServiceError> {
-    if post.is_about() {
-        return Err(ServiceError::Conflict("about_page"));
+/// `Conflict("about_page")` for the About page, `Conflict("portfolio_page")`
+/// for the portfolio: neither can be scheduled, trashed, tagged, given a
+/// cover or a display mode.
+pub(crate) fn refuse_special(post: &Post) -> Result<(), ServiceError> {
+    match post.special() {
+        None => Ok(()),
+        Some(Special::About) => Err(ServiceError::Conflict("about_page")),
+        Some(Special::Portfolio) => Err(ServiceError::Conflict("portfolio_page")),
     }
-    Ok(())
 }
 
 /// `actor` may see `post` and act on it: `own` when it is theirs, else

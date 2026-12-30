@@ -51,6 +51,7 @@ pub enum Group {
     /// Themes, logo, icon, cover, fonts and the blog's details.
     Blog,
     About,
+    Portfolio,
     /// Accounts, invites and the `fpost` account commands.
     Users,
     /// Alerts, backups, storage, system and setup.
@@ -72,6 +73,7 @@ impl Group {
             Group::Media => "a.action LIKE 'media.%'".into(),
             Group::Blog => format!("(a.action LIKE 'theme.%' OR a.action IN ({BLOG_SETTINGS}))"),
             Group::About => "a.action LIKE 'about.%'".into(),
+            Group::Portfolio => "a.action LIKE 'portfolio.%'".into(),
             Group::Users => {
                 "(a.action LIKE 'user.%' OR a.action LIKE 'account.%' OR a.action LIKE 'cli.%')"
                     .into()

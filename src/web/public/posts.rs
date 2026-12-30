@@ -9,13 +9,13 @@ use axum::response::Response;
 use axum::routing::get;
 use minijinja::{Value, context};
 
-use super::{Request, about, cover_value, finish, headers, tag_ref, url};
+use super::{Request, about, cover_value, finish, headers, portfolio, tag_ref, url};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::render::doc::Heading;
 use crate::services;
 use crate::services::html_posts::{DisplayMode, HtmlView};
-use crate::services::posts::PostLink;
+use crate::services::posts::{PostLink, Special};
 use crate::web::{frame, pages};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -131,7 +131,7 @@ pub(crate) enum Framed {
     Nothing,
     /// An embedded HTML post: a frame and the height listener.
     WithListener,
-    /// A full-screen HTML post: the bare page, a frame and no script.
+    /// A full-screen HTML post or the portfolio: the bare page, a frame and no script.
     Bare,
 }
 
@@ -139,15 +139,20 @@ pub(crate) enum Framed {
 /// theme's preview banner, no neighbours. Not cached, not run through the
 /// page cache; the caller sets the preview headers. An HTML post frames a
 /// signed preview URL of its current version, embedded or on the bare
-/// full-screen page as its display mode says. The About page is shown as
-/// `/about` shows it.
+/// full-screen page as its display mode says. A special page is shown as
+/// its own address shows it.
 pub(crate) async fn render_preview(
     state: &AppState,
     req_headers: &HeaderMap,
     post: services::posts::PreviewPost,
 ) -> Result<(String, Framed), AppError> {
-    if post.about {
-        return about::render_preview(state, req_headers, post).await;
+    match post.special {
+        Some(Special::About) => return about::render_preview(state, req_headers, post).await,
+        Some(Special::Portfolio) => {
+            let page = portfolio::render_preview(state, req_headers, &post).await?;
+            return Ok((page, Framed::Bare));
+        }
+        None => {}
     }
     let path = format!("/preview/{}", post.id);
     let shown = post

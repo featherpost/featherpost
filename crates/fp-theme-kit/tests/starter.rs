@@ -167,13 +167,8 @@ fn the_wide_width_changes_the_page() {
     assert!(wide.contains("width-wide"));
 }
 
-/// The second button shows only with a PDF.
-fn html_has_print_page(html: &str) -> bool {
-    html.contains("about-print")
-}
-
 #[test]
-fn the_about_page_shows_both_buttons() {
+fn the_about_page_has_no_button_and_the_menu_has_the_portfolio() {
     let theme = starter_theme();
     let options = theme.resolve_options(&serde_json::Value::Null);
     let render = |id: &str, language| {
@@ -182,22 +177,17 @@ fn the_about_page_shows_both_buttons() {
             .unwrap()
     };
     let text = render("about", SiteLanguage::En);
-    // The owner's label of the sample, escaped, and the print version.
-    assert!(text.contains("Tải CV &lt;PDF&gt;</a>"), "{text}");
-    assert!(text.contains("about-print"), "{text}");
-    assert!(text.contains("Print page</a>"), "{text}");
-    assert!(!html_has_print_page(&render(
-        "about-html",
-        SiteLanguage::En
-    )));
     assert!(text.contains("aria-current=\"page\">About</a>"), "{text}");
+    assert!(text.contains(">Portfolio</a>"), "{text}");
     let html = render("about-html", SiteLanguage::Vi);
-    assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
     assert!(html.contains("<h1>Giới thiệu</h1>"), "{html}");
-    // A preview's button has no address.
     let preview = render("about-preview", SiteLanguage::En);
-    assert!(preview.contains("aria-disabled=\"true\""), "{preview}");
-    assert!(!preview.contains("\"none\""), "{preview}");
+    for page in [&text, &html, &preview] {
+        assert!(!page.contains("about-button"), "{page}");
+        assert!(!page.contains("PDF"), "{page}");
+    }
+    let missing = render("not-found", SiteLanguage::En);
+    assert!(!missing.contains(">Portfolio</a>"), "{missing}");
 }
 
 #[test]

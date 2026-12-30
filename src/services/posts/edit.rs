@@ -16,7 +16,7 @@ use crate::services::slugs::valid_slug;
 use crate::services::users::User;
 
 use super::checks::{
-    EDIT, audit, check, check_visible, editable_post, editable_text_post, refuse_about,
+    EDIT, audit, check, check_visible, editable_post, editable_text_post, refuse_special,
 };
 use super::fields::{
     Meta, check_cover, check_meta, fonts_json, new_revision, outline_json, render, save_in,
@@ -330,7 +330,7 @@ pub async fn set_cover(
     let mut tx = db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_post(&mut tx, actor, id, EDIT).await?;
     if cover.is_some() {
-        refuse_about(&post)?;
+        refuse_special(&post)?;
     }
     check_cover(&mut tx, cover).await?;
     write_cover(&mut tx, actor, &post, cover).await?;

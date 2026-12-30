@@ -9,7 +9,8 @@ use axum::routing::any;
 use minijinja::context;
 
 use crate::app::AppState;
-use crate::error::{AboutPageConflict, AppError};
+use crate::error::{AppError, SpecialPageConflict};
+use crate::services::posts::Special;
 use crate::web::middleware::peek_session_user;
 
 use super::{Page, render_page};
@@ -39,8 +40,8 @@ pub(crate) async fn admin_error_pages(
     if !should_rewrite(&res, &path) {
         return res;
     }
-    let about_page = res.extensions().get::<AboutPageConflict>().is_some();
-    match error_page(&state, &headers, res.status(), about_page).await {
+    let special = res.extensions().get::<SpecialPageConflict>().map(|c| c.0);
+    match error_page(&state, &headers, res.status(), special).await {
         Some(mut page) => {
             // Keep what the handler added (cookies), but not the old body's headers.
             for (name, value) in res.headers() {
@@ -64,27 +65,40 @@ fn should_rewrite(res: &Response, path: &str) -> bool {
             .is_some_and(|v| v.starts_with("text/plain"))
 }
 
-/// The error page for `status`, with the About page's own copy for
-/// `about_page`; `None` if it cannot be rendered.
+/// The error page for `status`, with its own copy when a `special` page
+/// refused the change; `None` if it cannot be rendered.
 async fn error_page(
     state: &AppState,
     headers: &HeaderMap,
     status: StatusCode,
-    about_page: bool,
+    special: Option<Special>,
 ) -> Option<Response> {
     // A failed lookup shows the signed-out page rather than hiding the error.
     let user = peek_session_user(state, headers).await.ok().flatten();
     let base = context! { status => status.as_u16(), signed_in => user.is_some() };
-    let extra = if about_page {
-        context! {
-            title_key => "errors.about_page.title",
-            body_key => "errors.about_page.body",
-            back_href => super::import_pages::ABOUT_URL,
-            back_key => "errors.about_page.back",
-            ..base
+    let extra = match special {
+        Some(page) => {
+            let (title_key, body_key, back_key) = match page {
+                Special::About => (
+                    "errors.about_page.title",
+                    "errors.about_page.body",
+                    "errors.about_page.back",
+                ),
+                Special::Portfolio => (
+                    "errors.portfolio_page.title",
+                    "errors.portfolio_page.body",
+                    "errors.portfolio_page.back",
+                ),
+            };
+            context! {
+                title_key => title_key,
+                body_key => body_key,
+                back_href => super::import_pages::special_url(page),
+                back_key => back_key,
+                ..base
+            }
         }
-    } else {
-        base
+        None => base,
     };
     let page = Page {
         template: "error.html",
@@ -202,7 +216,7 @@ mod tests {
             for (lang, expected) in [("en", en), ("vi", vi)] {
                 let mut headers = HeaderMap::new();
                 headers.insert(header::ACCEPT_LANGUAGE, lang.parse().unwrap());
-                let page = error_page(&state, &headers, status, false)
+                let page = error_page(&state, &headers, status, None)
                     .await
                     .expect("renders");
                 assert_eq!(page.status(), status);

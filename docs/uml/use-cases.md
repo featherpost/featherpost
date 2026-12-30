@@ -95,7 +95,8 @@ flowchart LR
         theme([Install, preview and activate a theme])
         settings([Change settings])
         reset([Reset to defaults, keeping posts and images])
-        about([Manage the About page and its PDF])
+        about([Manage the About page])
+        portfolio([Manage the portfolio, its PDF and its domain])
         importf([Import .md / .html / folder / zip])
         storage([Watch storage and clean up])
         notify([Receive notifications])
@@ -122,6 +123,8 @@ flowchart LR
     admin --> reset
     admin --> about
     about -. upload content .-> importf
+    admin --> portfolio
+    portfolio -. upload content .-> importf
     admin --> storage
     admin --> audit
     admin --> users

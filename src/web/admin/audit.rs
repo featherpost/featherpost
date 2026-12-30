@@ -44,6 +44,7 @@ const GROUPS: &[(&str, Group)] = &[
     ("media", Group::Media),
     ("blog", Group::Blog),
     ("about", Group::About),
+    ("portfolio", Group::Portfolio),
     ("users", Group::Users),
     ("settings", Group::Settings),
 ];

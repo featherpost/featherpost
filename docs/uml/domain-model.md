@@ -19,6 +19,7 @@ erDiagram
     media ||--o{ post_media : ""
     media |o--o{ posts : "is cover of"
     posts |o..o| about_page : "holds it (placement about)"
+    posts |o..o| portfolio_page : "holds it (placement portfolio)"
     posts ||--o{ post_views : "is opened"
 
     users {
@@ -58,19 +59,28 @@ erDiagram
         int current_revision_id FK
         int current_html_version_id FK "HTML posts"
         text deleted_at
-        text placement "post, about, about_old"
+        text placement "post, about, about_old, portfolio, portfolio_old"
     }
     about_page {
         int id PK "always 1"
         text content_changed_at "set by triggers"
         text source_name "last upload"
         int source_content_id "its revision or version"
+    }
+    portfolio_page {
+        int id PK "always 1"
+        text content_changed_at "set by triggers"
+        text source_name "last upload"
+        int source_content_id "its version"
         text pdf_sha256 "file pages/cv/sha256.pdf"
         text pdf_name
         int pdf_size
         text pdf_uploaded_at
         text pdf_checked_at "stale when content is newer"
         text pdf_label "download button text"
+        int link_to_blog "switch"
+        int in_blog_menu "switch"
+        text host "its own domain, NULL = /portfolio"
     }
     post_revisions {
         int id PK
@@ -138,7 +148,7 @@ erDiagram
     }
 ```
 
-`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page that was replaced or deleted (always in the trash). `about_page` has one row with the page's upload and PDF details.
+`posts.placement` is `post` for every ordinary post, `about` for the one post that is the About page (a partial unique index allows one) and `about_old` for a page that was replaced or deleted (always in the trash). `about_page` has one row with the page's upload details. `portfolio` and `portfolio_old` are the same for the portfolio, whose row in `portfolio_page` also holds its PDF, its links with the blog and its domain.
 
 ### Operations tables
 

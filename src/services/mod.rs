@@ -28,6 +28,7 @@ pub(crate) mod media_html;
 pub mod metrics;
 pub mod notifications;
 pub mod part_file;
+pub mod portfolio;
 pub mod posts;
 pub mod remote;
 pub mod search;
@@ -46,6 +47,16 @@ pub mod user_identities;
 pub mod users;
 pub mod variants;
 pub mod views;
+
+/// Run `work` to its end on its own task: a client that goes away drops
+/// the caller, not the change.
+pub(crate) async fn detached<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, ServiceError>> + Send + 'static,
+) -> Result<T, ServiceError> {
+    tokio::spawn(work)
+        .await
+        .map_err(|err| ServiceError::Internal(err.into()))?
+}
 
 /// Error returned by every service; handlers map it to a response.
 #[derive(Debug, thiserror::Error)]

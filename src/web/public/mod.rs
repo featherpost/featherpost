@@ -1,7 +1,6 @@
 //! Public blog routes, rendered through the theme (docs/themes.md).
 
 mod about;
-mod about_print;
 mod assets;
 mod cache;
 mod color_scheme;
@@ -10,6 +9,7 @@ mod feeds;
 pub(crate) mod headers;
 mod home;
 mod not_found;
+pub(crate) mod portfolio;
 mod posts;
 mod request;
 mod search;
@@ -33,16 +33,17 @@ use theme_render::render;
 
 /// Every public route. Unknown paths get the theme's 404 page.
 /// Pages, tags and feeds go through the page cache; search (it depends on
-/// the query), assets (already in memory), the About page's PDF and print
-/// version (rarely opened) and 404s do not. The page cache keeps a copy for
-/// each choice of a light or dark page ([`color_scheme`]). A theme preview cookie switches
-/// the theme for its browser ([`theme_preview`]).
+/// the query), assets (already in memory), the portfolio's PDF and 404s
+/// do not. The page cache keeps a copy for each choice of a light or dark
+/// page ([`color_scheme`]). A theme preview cookie switches the theme for
+/// its browser ([`theme_preview`]).
 pub fn routes(state: &AppState) -> Router<AppState> {
     let cached = Router::new()
         .merge(home::routes())
         .merge(posts::routes())
         .merge(tags::routes())
         .merge(about::routes())
+        .merge(portfolio::routes())
         .merge(feeds::routes())
         .route_layer(from_fn_with_state(state.clone(), cache::page_cache))
         // Outside the page cache, so pages served from it count too.
@@ -52,7 +53,7 @@ pub fn routes(state: &AppState) -> Router<AppState> {
         .merge(search::routes())
         .merge(color_scheme::routes())
         .merge(about::download_routes())
-        .merge(about_print::routes())
+        .merge(portfolio::download_routes())
         .merge(assets::routes())
         .merge(crate::web::site_images::routes())
         .merge(crate::web::fonts::routes())

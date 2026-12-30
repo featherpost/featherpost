@@ -233,7 +233,7 @@ sequenceDiagram
 
 An HTML bundle takes the same steps; its confirm calls `html_posts::create_from_path` with the chosen entry and opens `/admin/posts/{id}/html?saved=imported`. Confirm runs in its own task, so a client that disconnects does not stop it; a second confirm of the same session waits for the slot and then returns the same post.
 
-For the About page (`target=about`) only the end differs:
+For the About page (`target=about`) only the end differs (the portfolio, `target=portfolio`, is the same without the other kind):
 
 ```mermaid
 sequenceDiagram
@@ -241,7 +241,7 @@ sequenceDiagram
     actor A as Admin
     participant W as web::admin::import
     participant I as services::import (own task)
-    participant P as posts::about / html_posts::put_about
+    participant P as posts::special / html_posts::put_page
     participant C as Page cache
     A->>W: POST /admin/import/id/confirm
     W->>I: confirm(permit, id)
@@ -260,22 +260,22 @@ sequenceDiagram
 
 Two confirms at once run one after the other; the later one replaces the content of the earlier.
 
-The section Blog › About then publishes the page and keeps its PDF. The disk is checked before the upload is stored, and a refused file leaves the old PDF in place:
+The screen then publishes the page. The portfolio's also keeps its PDF: the disk is checked before the upload is stored, and a refused file leaves the old PDF in place:
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor A as Admin
-    participant W as web::admin::blog_about
+    participant W as web::admin::portfolio
     participant T as DATA_DIR/tmp/upload
-    participant S as services::about
+    participant S as services::portfolio
     participant P as services::posts
     participant C as Page cache
-    A->>W: POST /admin/blog/about/publish
+    A->>W: POST /admin/portfolio/publish
     W->>P: publish(page id)
     W->>C: clear (middleware, every admin write)
-    W-->>A: 303 ?saved=published (/about answers)
-    A->>W: POST /admin/blog/about/pdf (_csrf, file)
+    W-->>A: 303 ?saved=published (/portfolio answers)
+    A->>W: POST /admin/portfolio/pdf (_csrf, file)
     W->>T: stream the file (disk gate, 10 MiB cap)
     W->>S: set_pdf(name, path)
     alt not a PDF, or too large

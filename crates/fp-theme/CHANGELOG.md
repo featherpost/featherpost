@@ -5,7 +5,18 @@ published; versions follow semver for the code that depends on it.
 
 ## [Unreleased]
 
+### Changed
+
+- The About page has no button: `about.button.kind` is always `"none"`, the
+  other fields of `about.button` and `about.print` are none, and the class
+  `fp-about-action` is no longer used. A theme's `about.html` must show no
+  button for `"none"`.
+
 ### Added
+
+- Contract v1 gains optional `nav.portfolio`: the portfolio's address, a path
+  or a whole URL on its own domain. The built-in theme has the menu item and
+  the string `nav.portfolio`.
 
 - Contract v1 gains `color_scheme { current, action, back }`: the reader's
   choice of a light or dark page, and the address and return path of the form
@@ -16,26 +27,15 @@ published; versions follow semver for the code that depends on it.
 - The built-in theme has the button, a dark page and the strings
   `scheme.dark` and `scheme.light`.
 
-- `about.button.label` (the owner's text for the download button, or none)
-  and `about.print { url }` (with a PDF, the second button, to the print
-  version; none without one). The sample `about` sets both, its label with
-  `<` and `>` to show it is escaped. The built-in theme shows the label or
-  `about.download`, now "Download PDF" / "Tải PDF", and the new string
-  `about.print_page`; a theme without `about.html` gets both links in
-  `fp-about-action`.
-
 - Contract v1 gains the About page: the optional template `about.html`
-  (`post`, `preview`, `about.button { kind, url, size_bytes, updated_at }`),
-  optional `nav.about`, `section` `about`, and the class `fp-about-action`
-  on the button the server adds for a theme without the template.
+  (`post`, `preview`, `about`), optional `nav.about` and `section` `about`.
   `Theme::has_template` tells whether a theme has it. Three samples, `about`
-  (text, with a PDF), `about-html` (HTML, print button) and `about-preview`
-  (a preview, whose button has no `url`), are rendered only for themes with
-  the template; a theme without it still passes. The name
+  (text), `about-html` (HTML) and `about-preview` (a preview), are
+  rendered only for themes with the template; a theme without it still passes. The name
   `templates/about.html` now has this meaning, so a theme that already used
   it for a partial must rename that file.
-- The built-in theme has `about.html`, the menu item and the strings
-  `nav.about`, `about.download`, `about.print` and `about.updated`.
+- The built-in theme has `about.html`, the menu item and the string
+  `nav.about`.
 - Contract v1 gains optional `site.cover`
   (`{ url, width, height, position, share_url }`): the blog's cover image,
   for the front page. The samples give it to the site together with the

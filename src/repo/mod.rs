@@ -23,6 +23,7 @@ pub mod media;
 mod media_library;
 mod media_processing;
 pub mod notifications;
+pub mod portfolio;
 mod post_lists;
 mod post_search;
 pub mod posts;

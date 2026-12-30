@@ -1,6 +1,10 @@
 # DEPLOY_MODE=single: one host. Admin under /admin, static HTML posts under /p/.
 {
 	email {$ACME_EMAIL}
+	# The app says which names may get a certificate (see the end).
+	on_demand_tls {
+		ask http://featherpost:3000/tls-check
+	}
 }
 
 {$PUBLIC_HOST} {
@@ -21,4 +25,18 @@
 		}
 		reverse_proxy featherpost:3000
 	}
+}
+
+# The portfolio's own domain, set in the admin (Portfolio > Page address).
+# Any other name gets no certificate.
+https:// {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+	}
+	reverse_proxy featherpost:3000
 }

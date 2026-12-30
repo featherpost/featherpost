@@ -7,13 +7,13 @@ use crate::db;
 use crate::repo;
 use crate::services::ServiceError;
 use crate::services::media;
-use crate::services::posts::about::{Stated, put_text};
+use crate::services::posts::special::{Stated, put_text};
 use crate::services::posts::{self, Imported};
 use crate::services::users::User;
 
-use super::Target;
 use super::confirm::StoredImport;
 use super::session::Meta;
+use super::{Target, refused};
 
 /// Write the converted entry to its target, inside `tx` (not committed).
 /// Returns the post ID and the action the caller audits.
@@ -26,6 +26,8 @@ pub(super) async fn put_content(
     match meta.target {
         Target::Post => Ok((create_post(tx, actor, meta, stored).await?, "post.created")),
         Target::About => put_on_about_page(tx, actor, meta, stored).await,
+        // The upload is refused in step 1; a session cannot get here.
+        Target::Portfolio => Err(refused("error.import_portfolio_md")),
     }
 }
 

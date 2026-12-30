@@ -60,7 +60,7 @@ my-theme/
 │   ├── base.html       the frame every page shares (head, masthead, menu, footer)
 │   ├── index.html      the home page and the next pages of posts
 │   ├── post.html       one post, its preview, and HTML posts
-│   ├── about.html      the About page and its button (optional)
+│   ├── about.html      the About page (optional)
 │   ├── tag.html        the posts with one tag
 │   ├── tags.html       every tag
 │   ├── search.html     the search form and its results
@@ -101,7 +101,7 @@ check renders. Nothing comes from a database, and nothing is written.
 | `/posts/kitchen-sink` | a post with every block the editor makes: style each one |
 | `/posts/trang-html` | an HTML post: the theme's frame around a tall placeholder page |
 | `/preview/42` | a post preview, with the preview banner |
-| `/about`, `/about-html`, `/about-preview` | the About page as text with a PDF, as HTML without one, and as a preview whose button has no address (the 404 page when the theme has no `about.html`) |
+| `/about`, `/about-html`, `/about-preview` | the About page as text, as HTML, and as a preview (the 404 page when the theme has no `about.html`) |
 | `/tags`, `/tags/ha-noi` | every tag; the posts with one tag |
 | `/search?q=ha+noi`, `/search` | search with results; the empty search form |
 | `/media/fe/fe3c….jpg` and `…-640.webp` | the sample cover image and its 640 px variant (any other `/media/` path is a 404) |
@@ -167,9 +167,13 @@ Everything a template may use is in [themes.md](themes.md):
 - `t()`, `asset_url()` and the filters: [§4](themes.md#4-functions-and-filters);
 - the variables of each template: [§5](themes.md#5-context-variables).
   An undefined variable is an error, not an empty string;
-- the About page: a theme made before it shows the page and its button
-  through `post.html`. Add the menu item with `{% if nav.about %}`, and an
-  `about.html` to place the button yourself (the starter theme has both);
+- the About page: a theme made before it shows the page through
+  `post.html`. Add the menu item with `{% if nav.about %}`, and an
+  `about.html` for a page of your own design (the starter theme has both).
+  The page has no download or print button any more: a theme that draws one
+  must skip it when `about.button.kind` is `none`;
+- the portfolio: the server shows it without the theme. Add its menu item
+  with `{% if nav.portfolio %}`; the address may be on another domain;
 - escaping: [§6](themes.md#6-escaping). Only `post.body_html` may be marked
   `|safe`;
 - assets and the allowed file types: [§7](themes.md#7-assets);

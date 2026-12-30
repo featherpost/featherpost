@@ -35,7 +35,7 @@ renamed and can be uploaded as it is.
 | `templates/base.html` | The frame every page shares: head, masthead, menu, footer. |
 | `templates/index.html` | The home page and the next pages of posts. |
 | `templates/post.html` | One post, its preview, and uploaded HTML pages. |
-| `templates/about.html` | The About page, with its download and print buttons. |
+| `templates/about.html` | The About page. |
 | `templates/tag.html`, `templates/tags.html` | The posts with one tag, and every tag. |
 | `templates/search.html` | The search form and its results. |
 | `templates/404.html` | Page not found. |

@@ -11,7 +11,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.4.0-rc.12 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu kèm PDF tải về, nhật ký thao tác, thống kê lượt xem do máy chủ đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.4.0-rc.12 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu, trang portfolio kèm PDF tải về và có thể có domain riêng, nhật ký thao tác, thống kê lượt xem do máy chủ đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -70,7 +70,15 @@ Cũng ở màn hình đó, quản trị viên đổi vai trò, tạo link đặt
 
 Ở **Blog › Giới thiệu**, quản trị viên tạo một trang về tác giả blog tại `/about`. Tải lên một file Markdown, một trang HTML, một thư mục hoặc file `.zip`, hoặc viết trực tiếp trong trình soạn bài; lần tải lên sau thay nội dung cũ, và trang HTML giữ nguyên thiết kế riêng. Trang mới tạo là bản nháp. Khi đã đăng, trang có trên menu của blog, và không bao giờ nằm trong danh sách bài, tìm kiếm, tag hay RSS.
 
-Có thể thêm một file PDF (tối đa 10 MB): CV, portfolio hay bất cứ thứ gì người đọc nên giữ lại. Khi đó trang có hai nút: một nút tải PDF về, với chữ trên nút do bạn đặt (để trống thì là "Tải PDF"), và nút "In trang" mở bản in. Không có PDF thì chỉ có một nút mở bản in, để người đọc in hoặc lưu thành PDF. Khi nội dung trang đổi sau lúc tải PDF lên, admin nhắc bạn kiểm tra lại PDF. "Xóa trang" chuyển trang vào thùng rác và xóa PDF của nó. Theme tải lên cũng hiện trang và các nút này, nhưng chỉ có mục trên menu khi theme dùng `nav.about` ([themes](docs/themes.md#5-context-variables)).
+Theme tải lên cũng hiện trang này, nhưng chỉ có mục trên menu khi theme dùng `nav.about` ([themes](docs/themes.md#5-context-variables)).
+
+### Portfolio
+
+Mục **Portfolio** trên menu quản trị giữ một trang riêng tại `/portfolio`: CV, hồ sơ cá nhân, bộ sưu tập sản phẩm. Tải lên một file HTML, một thư mục hoặc file `.zip`, như với bài HTML. Trang chiếm trọn cửa sổ và giữ nguyên thiết kế riêng, không theo theme của blog; muốn đổi giao diện hay nội dung thì tải file khác lên. Trang mới là bản nháp, và không bao giờ nằm trong danh sách bài, tìm kiếm, tag hay RSS. Trong admin chỉ quản trị viên thấy mục này.
+
+- **PDF.** Thêm một file PDF (tối đa 10 MB) thì thanh mỏng phía trên trang có nút tải file về, với chữ do bạn đặt (để trống thì là "Tải CV (PDF)"). Khi nội dung trang đổi sau lúc tải PDF lên, admin nhắc bạn kiểm tra lại PDF.
+- **Liên kết với blog.** Hai công tắc: link từ trang sang blog, và mục của trang trên menu blog (tắt thì trang cũng không có trong sitemap). Theme tải lên hiện mục này khi có dùng `nav.portfolio`.
+- **Domain riêng**, ví dụ `me.example.com` (không có khi `DEPLOY_MODE=local`). Trỏ bản ghi DNS của domain về server, rồi nhập domain ở Portfolio › Địa chỉ trang. Khi đó trang nằm ở `https://me.example.com/`, còn `/portfolio` tự chuyển sang đó. Caddy đi kèm tự lấy chứng chỉ; nếu dùng reverse proxy khác, bạn tự thêm domain vào proxy đó ([operations](docs/operations.md#a-domain-for-the-portfolio)).
 
 ## Triển khai lên server
 

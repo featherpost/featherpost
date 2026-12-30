@@ -1,14 +1,15 @@
-//! The About page in the editor and on the HTML post page: it is a page,
-//! not a post, and its buttons say what Blog › About says.
+//! The special pages (About, the portfolio) in the editor and on the HTML
+//! post page: they are pages, not posts, and the buttons say what the
+//! screens that manage them say.
 
 use std::collections::BTreeMap;
 
 use crate::render::i18n::{self, Locale};
 
-/// The catalog key to show for `key`: the About page's own text where an
+/// The catalog key to show for `key`: the text for a `special` page where an
 /// ordinary post's would not fit, else `key` itself.
-pub(super) fn text_key(about: bool, key: &'static str) -> &'static str {
-    if !about {
+pub(super) fn text_key(special: bool, key: &'static str) -> &'static str {
+    if !special {
         return key;
     }
     match key {

@@ -134,7 +134,7 @@ Every template receives:
 | Variable | Content |
 |----------|---------|
 | `site` | `{ title, description, language, timezone_name, base_url, fonts, logo, icon, cover }`. `language` is `en` or `vi` (use it for `<html lang>`); `base_url` is absolute, without a trailing slash. `description` may be empty. `logo` is `{ url, width, height }` or none: the blog's own logo from Blog › Logo, icon and cover, any aspect ratio (show it next to the title; the default theme draws it 32 px high). `icon` is `{ url, type }` or none: the blog's own page icon, square, at least 180 px (use it for `<link rel="icon">` and `apple-touch-icon`; with none, use the theme's own icon). The logo is never the icon. `cover` is `{ url, width, height, position, share_url }` or none: the blog's wide cover image, landscape, at least 1200 px wide; show it at the top of the front page (`section == "home"`), cropped to a frame lower than the image with `object-fit: cover`, and keep `position` (`top`, `center` or `bottom`) in view; `share_url` is absolute, for the front page's `og:image`. The default theme draws it full width under the header, 300 px high (180 px on phones). All three URLs are same-origin paths that change when the image changes. `fonts` is `{ heading, body, scale }`: the family names the blog owner chose (none for the theme's own font) and the text size (`small`, `normal` or `large`). The server adds the font stylesheet (and a preload of the body font) before the first `</head>` of every page, after your stylesheet, so keep a real `</head>` in `base.html`; a theme can read `--font-heading`, `--font-body` and `--font-scale` when they are set. |
-| `nav` | `{ home, posts, tags, search, feed, about }`: the paths `/`, `/posts`, `/tags`, `/search`, `/feed.xml`, and `/about` while the About page is published, else none: show the menu item only when it is set (`{% if nav.about %}`). |
+| `nav` | `{ home, posts, tags, search, feed, about, portfolio }`: the paths `/`, `/posts`, `/tags`, `/search`, `/feed.xml`, and two that may be none: `/about` while the About page is published, and the portfolio's address while it is published and its owner wants it in the menu. Show those items only when they are set (`{% if nav.about %}`). `nav.portfolio` is `/portfolio`, or a whole URL (`https://me.example.com/`) when the page has a domain of its own: use it as it is, never glue it to another path. A theme that should also run on a server from before the portfolio checks `{% if nav.portfolio is defined and nav.portfolio %}`. |
 | `section` | The menu section of the current page, for marking the current menu item: `home` (the front page), `posts` (`/posts`, `/page/{n}` and single posts), `tags` (`/tags` and tag pages), `search` or `about` (`/about`); any other page is `home`. The built-in theme sets `aria-current="page"` on the matching link. |
 | `canonical` | Absolute URL of the current page. The built-in theme leaves out `<link rel="canonical">` and `og:url` on the 404 page and on previews (`preview` is true); other themes should do the same. |
 | `theme_name` | The theme's `name`. |
@@ -242,28 +242,20 @@ with the `post.fullscreen` string ("Open full screen") under the frame. Only pag
 HTML post allow that one script, by its hash; a theme cannot add scripts of its own there either.
 The class name `fp-html-frame` (on the frame's `<div>`) is part of contract v1.
 
-The About page (`/about`) shows its buttons for readers. `about.button.kind` is `pdf` (the owner
-uploaded a PDF: `url` is `/about/cv.pdf`, which downloads it, `size_bytes` is its size and
-`updated_at` when it was uploaded) or `print` (`url` is `/about/print`, the page's print version:
-open it in a new tab, with `rel="noopener"`). `size_bytes` and `updated_at` are none for `print`;
-`url` is none in a preview: show the button without an `href`. `label` is the download button's
-text the owner chose (at most 40 characters, the PDF may be a CV, a portfolio or anything else),
-none for `print` or when the owner left it empty: then use your own string. With a PDF,
-`about.print` is the second button, to the print version (`url` as for a `print` button, none in a
-preview); without a PDF it is none. Label the rest with your own strings (the built-in theme:
-`about.download` "Download PDF", `about.print`, `about.print_page` "Print page", `about.updated`,
-and `nav.about` for the menu).
+The About page (`/about`) has no buttons any more: `about.button.kind` is always `none`, and
+`about.button.url`, `label`, `size_bytes`, `updated_at` and `about.print` are none. The fields stay
+in contract v1 for themes made when the page had a download button (`pdf`) or a print button
+(`print`): such a theme must show no button for `none`, and a new theme need not read `about` at all.
+The PDF is now the portfolio's, a page the server shows without the theme.
 When the page is an uploaded HTML page (`post.html` is set) its own heading is inside the frame, so
 the built-in theme uses the `nav.about` string as the `h1` instead of `post.title`; the page is
 always embedded, whatever its display mode. `published_at` and `reading_minutes` are there but an
 About page has no use for them.
 
 A theme without `about.html` still works: the page is rendered with `post.html` (no tags and no
-neighbours) and the server puts the button at the start of `post.body_html`, as
-`<p class="fp-about-action"><a href="…">…</a></p>`, labelled in the site language; with a PDF the
-`<p>` holds two links, the download (with the owner's text, if any) and the print version. The class name
-`fp-about-action` is part of contract v1, so such a theme can style it. The menu item is the
-theme's own: it is missing until `base.html` uses `nav.about`.
+neighbours). The menu item is the theme's own: it is missing until `base.html` uses `nav.about`.
+The class name `fp-about-action`, once on the button the server added for such a theme, is no longer
+used.
 
 Timestamps (`published_at`) are UTC strings: pass them through `date` or
 `iso`, never print them raw.
@@ -348,7 +340,7 @@ Content Security Policy is stricter than the public one: it allows the theme's
 own styles, fonts and images but no scripts ([security](security.md#46-response-headers)).
 A preview of an HTML post frames a signed, short-lived address of its current version (whatever
 its status) and its policy also allows that frame and, when embedded, the height script.
-A preview of the About page uses `about.html` (§5), with a button that leads nowhere.
+A preview of the About page uses `about.html` (§5).
 
 ## 9. Limits (rendering)
 

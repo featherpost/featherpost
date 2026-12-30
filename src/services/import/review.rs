@@ -11,7 +11,8 @@ use crate::security::permissions::Perm;
 use crate::services::access;
 use crate::services::html_posts;
 use crate::services::media;
-use crate::services::posts::about::{Stated, title_after};
+use crate::services::posts::Special;
+use crate::services::posts::special::{Stated, title_after};
 use crate::services::users::User;
 use crate::services::{ServiceError, staging};
 
@@ -20,8 +21,8 @@ use super::lifecycle::load_open;
 use super::session::{Caller, FILES, Meta, State};
 use super::upload::finish_analysis;
 use super::{
-    ADD_EXTENSIONS, AboutChange, ImportParts, Kind, Outcome, Report, ReportState, Target,
-    UploadFile, analyse, blocking, internal, session,
+    ADD_EXTENSIONS, ImportParts, Kind, Outcome, PageChange, Report, ReportState, UploadFile,
+    analyse, blocking, internal, session,
 };
 use super::{entry, images, refused};
 
@@ -42,21 +43,25 @@ pub async fn report(
     })
     .await??;
     if let ReportState::Open(report) = &mut state
-        && report.target == Target::About
+        && let Some(page) = report.target.page()
     {
-        let change = about_change(parts, report).await?;
+        let change = page_change(parts, page, report).await?;
         report.title = Some(change.title.clone());
-        report.about = Some(change);
+        report.change = Some(change);
     }
     Ok(state)
 }
 
-/// What confirming `report` would do to the About page as it is now.
-async fn about_change(
+/// What confirming `report` would do to the special page as it is now.
+async fn page_change(
     parts: &ImportParts<'_>,
+    page: Special,
     report: &Report,
-) -> Result<AboutChange, ServiceError> {
-    let page = repo::about::find_post(&parts.db.read).await?;
+) -> Result<PageChange, ServiceError> {
+    let page = match page {
+        Special::About => repo::about::find_post(&parts.db.read).await?,
+        Special::Portfolio => repo::portfolio::find_post(&parts.db.read).await?,
+    };
     let own_title = report.title.as_deref().unwrap_or_default();
     let stated = Stated {
         title: report.title_stated.then_some(own_title),
@@ -68,7 +73,7 @@ async fn about_change(
         "html" => Kind::Html,
         _ => Kind::Markdown,
     });
-    Ok(AboutChange {
+    Ok(PageChange {
         title,
         published: page.is_some_and(|page| page.status == "published"),
         replaces_kind: page_kind.filter(|kind| *kind != report.kind),

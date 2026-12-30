@@ -4,6 +4,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 
 use crate::services::ServiceError;
+use crate::services::posts::Special;
 
 /// Error returned by handlers. Internal details are logged, never shown.
 #[derive(Debug)]
@@ -12,9 +13,9 @@ pub enum AppError {
     BadRequest,
     /// The change conflicts with the current state (HTTP 409).
     Conflict,
-    /// The post is the About page, which refuses the change (scheduling,
+    /// The post is a special page, which refuses the change (scheduling,
     /// the trash, tags, a cover, full screen): HTTP 409 with its own page.
-    AboutPage,
+    SpecialPage(Special),
     /// The request was understood but refused (HTTP 422), e.g. a theme
     /// that fails its checks; pages show the reason themselves.
     Unprocessable,
@@ -29,7 +30,8 @@ impl From<ServiceError> for AppError {
         match err {
             ServiceError::NotFound | ServiceError::AlreadySetUp => Self::NotFound,
             ServiceError::Internal(err) => Self::Internal(err),
-            ServiceError::Conflict("about_page") => Self::AboutPage,
+            ServiceError::Conflict("about_page") => Self::SpecialPage(Special::About),
+            ServiceError::Conflict("portfolio_page") => Self::SpecialPage(Special::Portfolio),
             ServiceError::Conflict(_) | ServiceError::BackupRunning => Self::Conflict,
             ServiceError::Refused { .. } | ServiceError::DiskFull { .. } => Self::Unprocessable,
             // Handlers show these on their forms; reaching here means a form
@@ -70,14 +72,17 @@ impl From<minijinja::Error> for AppError {
     }
 }
 
-/// Marks the 409 of [`AppError::AboutPage`], so the admin's error page
+/// Marks the 409 of [`AppError::SpecialPage`], so the admin's error page
 /// can say what happened and lead to the page.
 #[derive(Clone, Copy, Debug)]
-pub struct AboutPageConflict;
+pub struct SpecialPageConflict(pub Special);
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let about_page = matches!(self, Self::AboutPage);
+        let special = match self {
+            Self::SpecialPage(page) => Some(page),
+            _ => None,
+        };
         let (status, text) = match self {
             Self::NotFound => (StatusCode::NOT_FOUND, "Not found"),
             Self::BadRequest => (StatusCode::BAD_REQUEST, "Bad request"),
@@ -85,9 +90,13 @@ impl IntoResponse for AppError {
                 StatusCode::CONFLICT,
                 "This changed in the meantime. Reload and try again.",
             ),
-            Self::AboutPage => (
+            Self::SpecialPage(Special::About) => (
                 StatusCode::CONFLICT,
                 "This is now the About page, which cannot do this. Open Blog > About.",
+            ),
+            Self::SpecialPage(Special::Portfolio) => (
+                StatusCode::CONFLICT,
+                "This is now the portfolio, which cannot do this. Open Portfolio.",
             ),
             Self::Unprocessable => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -111,8 +120,8 @@ impl IntoResponse for AppError {
             text,
         )
             .into_response();
-        if about_page {
-            res.extensions_mut().insert(AboutPageConflict);
+        if let Some(page) = special {
+            res.extensions_mut().insert(SpecialPageConflict(page));
         }
         res
     }

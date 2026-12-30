@@ -114,16 +114,11 @@ const PAGES: &[(SamplePage, &str)] = &[
         "search",
     ),
     (
-        page_of("about", "about.html", "About page with a PDF", "/about"),
+        page_of("about", "about.html", "About page", "/about"),
         "about",
     ),
     (
-        page_of(
-            "about-html",
-            "about.html",
-            "HTML About page without a PDF",
-            "/about-html",
-        ),
+        page_of("about-html", "about.html", "HTML About page", "/about-html"),
         "about",
     ),
     (
@@ -210,8 +205,9 @@ impl Sample {
                 home => "/",
                 posts => "/posts",
                 tags => "/tags",
-                // The 404 sample stands for a blog without the page.
+                // The 404 sample stands for a blog without these pages.
                 about => (self.page.id != "not-found").then_some("/about"),
+                portfolio => (self.page.id != "not-found").then_some("/portfolio"),
                 search => "/search",
                 feed => "/feed.xml",
             },
@@ -629,18 +625,28 @@ mod tests {
             );
             assert_eq!(
                 keys(&ctx.get_attr("nav").unwrap()),
-                set(&["home", "posts", "tags", "about", "search", "feed"])
+                set(&[
+                    "home",
+                    "posts",
+                    "tags",
+                    "about",
+                    "portfolio",
+                    "search",
+                    "feed"
+                ])
             );
-            assert_eq!(
-                ctx.get_attr("nav")
-                    .unwrap()
-                    .get_attr("about")
-                    .unwrap()
-                    .is_none(),
-                sample.page.template == "404.html",
-                "{}",
-                sample.page.label
-            );
+            for item in ["about", "portfolio"] {
+                assert_eq!(
+                    ctx.get_attr("nav")
+                        .unwrap()
+                        .get_attr(item)
+                        .unwrap()
+                        .is_none(),
+                    sample.page.template == "404.html",
+                    "{item}: {}",
+                    sample.page.label
+                );
+            }
             if sample.page.template == "about.html" {
                 // Like the server's preview address, which is no menu section.
                 let preview = ctx.get_attr("preview").unwrap().is_true();
@@ -653,15 +659,9 @@ mod tests {
                     keys(&button),
                     set(&["kind", "url", "label", "size_bytes", "updated_at"])
                 );
-                // The second button goes with the PDF, and only with it.
-                let print = about.get_attr("print").unwrap();
-                assert_eq!(
-                    print.is_none(),
-                    button.get_attr("kind").unwrap().as_str() != Some("pdf")
-                );
-                if !print.is_none() {
-                    assert_eq!(keys(&print), set(&["url"]));
-                }
+                assert_eq!(button.get_attr("kind").unwrap().as_str(), Some("none"));
+                assert!(button.get_attr("url").unwrap().is_none());
+                assert!(about.get_attr("print").unwrap().is_none());
             }
 
             if let Ok(page) = ctx.get_attr("page")
@@ -946,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn the_about_samples_show_both_kinds_and_both_buttons() {
+    fn the_about_samples_show_both_kinds_and_no_button() {
         let theme = Theme::load_builtin().unwrap();
         let render = |id: &str, language| {
             theme
@@ -954,39 +954,38 @@ mod tests {
                 .unwrap()
         };
         let text = render("about", SiteLanguage::En);
-        // The owner's label, escaped, and the print version beside it.
-        assert!(text.contains("Tải CV &lt;PDF&gt;</a>"), "{text}");
-        assert!(!text.contains("Download PDF"), "{text}");
-        assert!(
-            text.contains("<a class=\"button about-button about-print\" href=\"&#x2f;about&#x2f;print\" target=\"_blank\" rel=\"noopener\">"),
-            "{text}"
-        );
-        assert!(text.contains("Print page</a>"), "{text}");
-        assert!(text.contains("182 kB · updated December 2, 2026"), "{text}");
         assert!(!text.contains("fp-html-frame"), "{text}");
         let html = render("about-html", SiteLanguage::Vi);
-        assert!(html.contains("In &#x2f; Lưu PDF"), "{html}");
-        assert!(!html.contains("about-print"), "{html}");
-        assert!(
-            html.contains("target=\"_blank\" rel=\"noopener\""),
-            "{html}"
-        );
         assert!(
             html.contains("<div class=\"fp-html-frame\"><iframe"),
             "{html}"
         );
-        // A preview's button leads nowhere: no `href` at all.
         let preview = render("about-preview", SiteLanguage::En);
         assert!(preview.contains("Preview, not published."), "{preview}");
-        assert!(
-            preview.contains("<a class=\"button about-button\" aria-disabled=\"true\">"),
-            "{preview}"
-        );
-        assert!(!preview.contains("\"none\""), "{preview}");
-        // Without the page there is no menu item.
+        for page in [&text, &html, &preview] {
+            assert!(!page.contains("class=\"button"), "{page}");
+            assert!(!page.contains("PDF"), "{page}");
+        }
+        // Without the pages there are no menu items.
         let missing = render("not-found", SiteLanguage::En);
-        assert!(!missing.contains(">About</a>"), "{missing}");
-        assert!(text.contains(">About</a>"), "{text}");
+        for item in [">About</a>", ">Portfolio</a>"] {
+            assert!(!missing.contains(item), "{missing}");
+            assert!(text.contains(item), "{text}");
+        }
+    }
+
+    /// A theme made when the page had a button still renders when it never
+    /// looks at `kind`.
+    #[test]
+    fn a_theme_that_always_prints_the_about_button_still_passes() {
+        let theme = theme_with(
+            "templates/about.html",
+            "{% set button = about.button %}<a{% if not button.url %} aria-disabled=\"true\"\
+             {% else %} href=\"{{ button.url }}\"{% endif %}>\
+             {% if button.kind == \"pdf\" %}{{ button.label }}{% else %}print{% endif %}</a>\
+             {% if about.print %}{{ about.print.url }}{% endif %}",
+        );
+        theme.check_samples().unwrap();
     }
 
     /// The check reaches both choices and the reader who made none.

@@ -12,6 +12,7 @@ use crate::error::AppError;
 use crate::render::i18n::Locale;
 use crate::security::permissions::Perm;
 use crate::services::import::{self, ImportParts, Kind, Report, ReportState, Target};
+use crate::services::posts::Special;
 use crate::services::{ServiceError, access, html_posts, media, settings};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::{Page, locale_for, render_page};
@@ -19,6 +20,34 @@ use crate::web::extract::{CsrfToken, CurrentUser};
 
 /// Blog › About, where an import for the About page starts and ends.
 pub(super) const ABOUT_URL: &str = "/admin/blog/about";
+/// The same for the portfolio.
+pub(super) const PORTFOLIO_URL: &str = "/admin/portfolio";
+
+/// Where the special page `page` is managed.
+pub(super) fn special_url(page: Special) -> &'static str {
+    match page {
+        Special::About => ABOUT_URL,
+        Special::Portfolio => PORTFOLIO_URL,
+    }
+}
+
+/// The catalog key of the name of `page`.
+pub(super) fn special_key(page: Special) -> &'static str {
+    match page {
+        Special::About => "about.page",
+        Special::Portfolio => "nav.portfolio",
+    }
+}
+
+/// The start of the catalog keys and the `target` value of an upload for a
+/// special page; none for a post.
+fn dest(target: Target) -> Option<&'static str> {
+    target.page().map(|page| match page {
+        Special::About => "about",
+        Special::Portfolio => "portfolio",
+    })
+}
+
 /// What the plain file input of step 1 accepts.
 const ACCEPT: &str = ".md,.markdown,.html,.htm,.zip";
 /// What the "Choose files" input accepts (several files, zipped by the
@@ -55,8 +84,7 @@ pub(super) fn report_url(id: &str) -> String {
     format!("/admin/import/{id}")
 }
 
-/// Step 1 for `target`; the one for the About page is `NotFound` for
-/// anyone who does not manage the blog.
+/// Step 1 for `target`; the one for a special page is `NotFound` for anyone who does not manage the blog.
 pub(super) async fn render_upload(
     ctx: &Ctx<'_>,
     status: StatusCode,
@@ -65,7 +93,7 @@ pub(super) async fn render_upload(
     notice: Option<&'static str>,
     disk_full: bool,
 ) -> Result<Response, AppError> {
-    if target == Target::About {
+    if target.page().is_some() {
         access::require(&ctx.current.user, Perm::BlogManage)?;
     }
     let parts = parts(ctx.state).await?;
@@ -77,7 +105,7 @@ pub(super) async fn render_upload(
                 url => report_url(&s.id),
                 cancel_url => format!("{}/cancel", report_url(&s.id)),
                 name => s.name,
-                about => s.target == Target::About,
+                page_key => s.target.page().map(special_key),
                 fallback => fallback_time(&s.created_at),
                 created_at => s.created_at,
             }
@@ -90,15 +118,16 @@ pub(super) async fn render_upload(
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             tab_active => tab(target),
-            about => target == Target::About,
-            about_url => ABOUT_URL,
+            dest => dest(target),
+            back_url => target.page().map(|p| Value::from_safe_string(special_url(p).to_string())),
+            back_key => target.page().map(special_key),
             error => error,
             disk_full => disk_full,
             notice => notice,
             sessions => sessions,
             max_session => import::MAX_OPEN_SESSIONS,
             in_section => false,
-            ..drop_context()
+            ..drop_context(target)
         },
     };
     let html = render_page(ctx.state, ctx.headers, page).await?;
@@ -106,8 +135,11 @@ pub(super) async fn render_upload(
 }
 
 /// The file types and limits of the drop zone (`import_drop.html`), on step
-/// 1 and in Blog › About.
-pub(super) fn drop_context() -> Value {
+/// 1 and where a special page is managed. The portfolio takes HTML only.
+pub(super) fn drop_context(target: Target) -> Value {
+    if target == Target::Portfolio {
+        return html_drop_context();
+    }
     let mut keep: Vec<&str> = import::MARKDOWN_BUNDLE_EXTENSIONS.to_vec();
     keep.extend(
         html_posts::ALLOWED_EXTENSIONS
@@ -142,19 +174,46 @@ pub(super) fn drop_context() -> Value {
     }
 }
 
+/// [`drop_context`] for HTML alone.
+fn html_drop_context() -> Value {
+    const HTML: &str = ".html,.htm,.zip";
+    const HTML_FILES: &str = "html htm zip";
+    context! {
+        accept => HTML,
+        accept_md => HTML,
+        // Several files: the page with what it uses.
+        accept_files => html_posts::ALLOWED_EXTENSIONS
+            .iter()
+            .map(|e| format!(".{e}"))
+            .chain([".zip".to_string()])
+            .collect::<Vec<_>>()
+            .join(","),
+        accept_files_md => HTML,
+        keep => html_posts::ALLOWED_EXTENSIONS.join(" "),
+        accepted => HTML_FILES,
+        accepted_md => HTML_FILES,
+        images => IMAGE_EXTENSIONS,
+        max_bytes => import::IMPORT_UPLOAD_MAX,
+        max_image => media::IMAGE_MAX,
+        max_files => MAX_FILES,
+    }
+}
+
 /// The menu item an import for `target` belongs to.
 fn nav_item(target: Target) -> &'static str {
     match target {
         Target::Post => "posts",
         Target::About => "blog",
+        Target::Portfolio => "portfolio",
     }
 }
 
-/// The phone tab for `target`: Blog has no tab of its own, it is under More.
+/// The phone tab for `target`: the special pages have none of
+/// their own, they are under More.
 fn tab(target: Target) -> &'static str {
     match target {
         Target::Post => "posts",
-        Target::About => "more",
+        Target::About | Target::Portfolio => "more",
     }
 }
 
@@ -188,11 +247,11 @@ pub(super) async fn not_found(ctx: &Ctx<'_>) -> Result<Response, AppError> {
     Ok((StatusCode::NOT_FOUND, html).into_response())
 }
 
-/// What an import made: the editor, the HTML post's page, or the About
-/// page's section.
+/// What an import made: the editor, the HTML post's page, or where
+/// the special page is managed.
 pub(super) fn post_url(created: &import::Created) -> String {
-    if created.target == Target::About {
-        return ABOUT_URL.to_string();
+    if let Some(page) = created.target.page() {
+        return special_url(page).to_string();
     }
     match created.kind {
         Kind::Markdown => format!("/admin/posts/{}/edit", created.post_id),
@@ -276,6 +335,7 @@ async fn render_report(
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             tab_active => tab(report.target),
+            dest => dest(report.target),
             report => Value::from(Serde(report)),
             kind_key => match report.kind {
                 Kind::Markdown => "import.kind_markdown",

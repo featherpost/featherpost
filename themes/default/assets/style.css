@@ -954,42 +954,9 @@ html.dark .prose span[style*="color:"] {
   margin-top: 0;
 }
 
-/* The buttons (download and print, or print alone), with the PDF's size
-   and date beside them. */
-.about-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 0;
-}
-
-.button.about-button {
-  justify-content: center;
-  gap: 8px;
-  border-radius: 8px;
-  font-weight: 600;
-}
-
-.about-button[aria-disabled="true"] {
-  cursor: default;
-}
-
-/* The second button, to the print version: outlined. */
-.button.about-print {
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-}
-
-/* An HTML page uses the full width: the section's name and the button on
-   one line, the page in a bordered frame below. */
+/* An HTML page uses the full width: the section's name, the page in a
+   bordered frame below. */
 .about-html .about-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
   margin-bottom: 20px;
 }
 
@@ -1271,11 +1238,6 @@ html.dark .powered img {
 
   .prose {
     font-size: calc(18px * var(--font-scale, 1));
-  }
-
-  .about-action,
-  .about-button {
-    width: 100%;
   }
 
   .about-title {

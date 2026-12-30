@@ -8,10 +8,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 
 use super::import::Empty;
-use super::import_pages::{ABOUT_URL, Ctx, not_found, parts, post_url, show_report};
+use super::import_pages::{Ctx, not_found, parts, post_url, show_report, special_url};
 use crate::app::AppState;
 use crate::error::AppError;
-use crate::services::import::{self, Kind, Target};
+use crate::services::import::{self, Kind};
 use crate::services::{ServiceError, staging};
 use crate::web::admin::themes::message;
 use crate::web::extract::{CsrfForm, CsrfToken, CurrentUser, PathParams};
@@ -42,8 +42,8 @@ pub(super) async fn confirm(
         Ok(created) => {
             // A Markdown confirm may have stored images.
             state.media_jobs.notify_one();
-            if created.target == Target::About {
-                let url = format!("{ABOUT_URL}?saved=replaced");
+            if let Some(page) = created.target.page() {
+                let url = format!("{}?saved=replaced", special_url(page));
                 return Ok(Redirect::to(&url).into_response());
             }
             let query = match created.kind {

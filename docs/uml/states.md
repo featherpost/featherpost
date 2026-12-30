@@ -34,11 +34,13 @@ stateDiagram-v2
     post --> about : started blank, or first upload (the new row is a draft)
     about --> about : upload of the same kind (new revision or version, status kept)
     about --> about_old : upload of the other kind (old row: draft, in trash; the new row takes its status and date)
-    about --> about_old : Delete page (draft, in trash, the PDF is removed)
+    about --> about_old : Delete page (draft, in trash)
     about_old --> post : restore (ordinary draft)
     about_old --> [*] : purge
     post --> [*] : purge (see Post)
 ```
+
+The portfolio works the same way with `portfolio` and `portfolio_old`. It is always HTML, so an upload is always a new version of the same row; only "Delete page" makes a `portfolio_old`, and removes the PDF.
 
 Rules: public queries show only `published` posts with `deleted_at IS NULL`; a scheduled post that is trashed is not published by the scheduler; nothing reaches the final state automatically.
 
@@ -55,7 +57,7 @@ stateDiagram-v2
     uploading --> open : analysed, report.json written
     open --> open : POST …/entry (change entry, may switch kind)
     open --> open : POST …/files (add missing images, report rebuilt)
-    open --> confirmed : POST …/confirm (draft created, or About page content replaced)
+    open --> confirmed : POST …/confirm (draft created, or the content of the About page or the portfolio replaced)
     confirmed --> confirmed : POST …/confirm again (same post)
     open --> [*] : POST …/cancel, a 4th upload of the user, or 24 h (maintenance)
     confirmed --> [*] : 24 h (maintenance)

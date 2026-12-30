@@ -16,5 +16,6 @@ pub mod preview;
 pub mod public;
 pub(crate) mod site_images;
 pub(crate) mod temp_upload;
+pub mod tls_check;
 pub(crate) mod upload;
 pub(crate) mod upload_file;

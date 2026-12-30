@@ -5,8 +5,8 @@ mod common;
 
 use common::*;
 use featherpost::repo;
-use featherpost::services::about;
 use featherpost::services::backup::run::{RunKind, RunOutcome, run};
+use featherpost::services::portfolio;
 use featherpost::services::remote::test_support::FsRemote;
 
 /// A PDF for the About page changes a file and a row; saying it is still
@@ -45,15 +45,20 @@ async fn a_pdf_change_is_a_change_for_the_backup() {
 
     let file = dir.path().join("upload");
     std::fs::write(&file, b"%PDF-1.4\ncv").unwrap();
-    about::set_pdf(&app.state.about_parts(), &admin, "cv.pdf", &file)
+    portfolio::set_pdf(&app.state.portfolio_parts(), &admin, "cv.pdf", &file)
         .await
         .unwrap();
     assert!(scheduled(12).await, "a PDF was added");
     assert!(!scheduled(18).await, "nothing changed");
 
-    let parts = app.state.about_parts();
-    let shown = about::overview(&parts, &admin).await.unwrap().pdf_shown();
-    about::confirm_pdf(&parts, &admin, &shown).await.unwrap();
+    let parts = app.state.portfolio_parts();
+    let shown = portfolio::overview(&parts, &admin)
+        .await
+        .unwrap()
+        .pdf_shown();
+    portfolio::confirm_pdf(&parts, &admin, &shown)
+        .await
+        .unwrap();
     assert!(scheduled(24).await, "the PDF was confirmed");
 }
 

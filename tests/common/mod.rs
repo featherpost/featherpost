@@ -616,3 +616,12 @@ pub async fn about_post(app: &TestApp, kind: &str, published: bool) -> i64 {
     }
     id
 }
+
+/// Make the portfolio: [`about_post`]'s HTML post, as the portfolio.
+pub async fn portfolio_post(app: &TestApp, published: bool) -> i64 {
+    let id = about_post(app, "html", published).await;
+    featherpost::repo::posts::set_placement(&app.db.write, id, "portfolio")
+        .await
+        .unwrap();
+    id
+}

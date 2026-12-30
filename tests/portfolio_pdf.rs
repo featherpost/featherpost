@@ -1,4 +1,4 @@
-//! The About page's service and its stored PDF.
+//! The portfolio's stored PDF, and what its screen reads.
 
 mod common;
 
@@ -8,12 +8,12 @@ use std::time::{Duration, SystemTime};
 use common::*;
 use featherpost::repo;
 use featherpost::services::ServiceError;
-use featherpost::services::about::{self, PDF_MAX, pdf_path};
 use featherpost::services::cleanup::{self, Tool};
-use featherpost::services::posts::{self, Draft};
+use featherpost::services::portfolio::Links;
+use featherpost::services::portfolio::{self, PDF_MAX, pdf_path};
+use featherpost::services::posts;
 use featherpost::services::users::User;
 
-const DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"changed"}]}]}"#;
 const HOUR: Duration = Duration::from_secs(3600);
 
 async fn admin(app: &TestApp) -> User {
@@ -54,19 +54,19 @@ fn sha(bytes: &[u8]) -> String {
 async fn put(app: &TestApp, actor: &User, name: &str, bytes: &[u8]) -> Result<(), ServiceError> {
     let dir = tempfile::tempdir().unwrap();
     let path = upload(&dir, bytes);
-    about::set_pdf(&app.state.about_parts(), actor, name, &path).await
+    portfolio::set_pdf(&app.state.portfolio_parts(), actor, name, &path).await
 }
 
-async fn stored(app: &TestApp, actor: &User) -> Option<about::Pdf> {
-    about::overview(&app.state.about_parts(), actor)
+async fn stored(app: &TestApp, actor: &User) -> Option<portfolio::Pdf> {
+    portfolio::overview(&app.state.portfolio_parts(), actor)
         .await
         .unwrap()
         .pdf
 }
 
 /// What the admin's tab shows now, as the PDF forms send it back.
-async fn shown(app: &TestApp, actor: &User) -> about::PdfShown {
-    about::overview(&app.state.about_parts(), actor)
+async fn shown(app: &TestApp, actor: &User) -> portfolio::PdfShown {
+    portfolio::overview(&app.state.portfolio_parts(), actor)
         .await
         .unwrap()
         .pdf_shown()
@@ -80,7 +80,7 @@ async fn stale(app: &TestApp, actor: &User) -> bool {
 /// them (stamps have millisecond resolution; no waiting for the clock).
 async fn rewind(app: &TestApp) {
     sqlx::query(
-        "UPDATE about_page SET \
+        "UPDATE portfolio_page SET \
          content_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', content_changed_at, '-1 hour'), \
          pdf_checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', pdf_checked_at, '-1 hour') \
          WHERE id = 1",
@@ -170,12 +170,12 @@ async fn two_uploads_at_once_leave_the_file_the_row_names() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     let (a, b) = (pdf("first"), pdf("second one"));
-    let parts = app.state.about_parts();
+    let parts = app.state.portfolio_parts();
     let dir = tempfile::tempdir().unwrap();
     let (pa, pb) = (upload(&dir, &a), upload(&dir, &b));
     let (ra, rb) = tokio::join!(
-        about::set_pdf(&parts, &admin, "a.pdf", &pa),
-        about::set_pdf(&parts, &admin, "b.pdf", &pb)
+        portfolio::set_pdf(&parts, &admin, "a.pdf", &pa),
+        portfolio::set_pdf(&parts, &admin, "b.pdf", &pb)
     );
     ra.unwrap();
     rb.unwrap();
@@ -189,15 +189,23 @@ async fn removing_deletes_row_and_file() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     put(&app, &admin, "a.pdf", &pdf("x")).await.unwrap();
-    about::remove_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
-        .await
-        .unwrap();
+    portfolio::remove_pdf(
+        &app.state.portfolio_parts(),
+        &admin,
+        &shown(&app, &admin).await,
+    )
+    .await
+    .unwrap();
     assert!(stored(&app, &admin).await.is_none());
     assert!(files(&app).is_empty());
     // Nothing to remove is not an error.
-    about::remove_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
-        .await
-        .unwrap();
+    portfolio::remove_pdf(
+        &app.state.portfolio_parts(),
+        &admin,
+        &shown(&app, &admin).await,
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -223,36 +231,11 @@ async fn pdf_names_are_cleaned() {
 }
 
 #[tokio::test]
-async fn stale_follows_the_content() {
+async fn publishing_does_not_make_the_pdf_stale() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
-    let id = about_post(&app, "text", false).await;
+    let id = portfolio_post(&app, false).await;
     put(&app, &admin, "a.pdf", &pdf("s")).await.unwrap();
-    assert!(!stale(&app, &admin).await);
-
-    // A save.
-    rewind(&app).await;
-    posts::save(
-        &app.db,
-        &admin,
-        id,
-        &Draft {
-            title: ABOUT_TITLE,
-            summary: "",
-            slug: None,
-            content_json: DOC,
-            tags: &[],
-            cover_media_id: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert!(stale(&app, &admin).await);
-
-    rewind(&app).await;
-    about::confirm_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
-        .await
-        .unwrap();
     assert!(!stale(&app, &admin).await);
 
     // Publishing and unpublishing change no content.
@@ -266,7 +249,7 @@ async fn stale_follows_the_content() {
 async fn stale_after_an_html_version_and_a_rollback() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
-    let id = about_post(&app, "html", false).await;
+    let id = portfolio_post(&app, false).await;
     let first = repo::posts::find(&app.db.read, id)
         .await
         .unwrap()
@@ -300,9 +283,13 @@ async fn stale_after_an_html_version_and_a_rollback() {
     assert!(stale(&app, &admin).await);
 
     rewind(&app).await;
-    about::confirm_pdf(&app.state.about_parts(), &admin, &shown(&app, &admin).await)
-        .await
-        .unwrap();
+    portfolio::confirm_pdf(
+        &app.state.portfolio_parts(),
+        &admin,
+        &shown(&app, &admin).await,
+    )
+    .await
+    .unwrap();
     assert!(!stale(&app, &admin).await);
 
     // A rollback points the page at the first version again.
@@ -317,32 +304,49 @@ async fn stale_after_an_html_version_and_a_rollback() {
 async fn editor_is_not_found() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
-    about_post(&app, "text", true).await;
+    let id = portfolio_post(&app, true).await;
     put(&app, &admin, "a.pdf", &pdf("e")).await.unwrap();
     signed_in_as(&app, "editor").await;
     let editor = user(&app, "editor@example.com").await;
-    let parts = app.state.about_parts();
+    let parts = app.state.portfolio_parts();
     let dir = tempfile::tempdir().unwrap();
     let path = upload(&dir, &pdf("z"));
 
     assert!(matches!(
-        about::overview(&parts, &editor).await,
+        portfolio::overview(&parts, &editor).await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::start_blank(&parts, &editor).await,
+        portfolio::set_links(
+            &parts,
+            &editor,
+            id,
+            Links {
+                to_blog: false,
+                in_menu: false
+            }
+        )
+        .await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::set_pdf(&parts, &editor, "x.pdf", &path).await,
+        portfolio::set_pdf_label(&parts, &editor, "x").await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::remove_pdf(&parts, &editor, &about::PdfShown::default()).await,
+        portfolio::delete_page(&parts, &editor, id).await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        about::confirm_pdf(&parts, &editor, &about::PdfShown::default()).await,
+        portfolio::set_pdf(&parts, &editor, "x.pdf", &path).await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        portfolio::remove_pdf(&parts, &editor, &portfolio::PdfShown::default()).await,
+        Err(ServiceError::NotFound)
+    ));
+    assert!(matches!(
+        portfolio::confirm_pdf(&parts, &editor, &portfolio::PdfShown::default()).await,
         Err(ServiceError::NotFound)
     ));
     // Nothing changed.
@@ -350,115 +354,30 @@ async fn editor_is_not_found() {
 }
 
 #[tokio::test]
-async fn overview_names_the_content() {
-    let app = app_with(&[]).await;
-    let admin = admin(&app).await;
-    let parts = app.state.about_parts();
-    let empty = about::overview(&parts, &admin).await.unwrap();
-    assert!(empty.content.is_none() && empty.pdf.is_none());
-
-    let id = about_post(&app, "text", false).await;
-    let content = about::overview(&parts, &admin)
-        .await
-        .unwrap()
-        .content
-        .unwrap();
-    assert_eq!((content.post_id, content.kind.as_str()), (id, "text"));
-    assert_eq!(content.title, ABOUT_TITLE);
-    assert!(!content.published);
-    assert!(content.source_name.is_none() && content.version.is_none());
-
-    // The upload's name stands while the upload's revision is current.
-    let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
-    repo::about::set_source(&app.db.write, Some("cv.md"), post.current_revision_id)
-        .await
-        .unwrap();
-    let content = about::overview(&parts, &admin)
-        .await
-        .unwrap()
-        .content
-        .unwrap();
-    assert_eq!(content.source_name.as_deref(), Some("cv.md"));
-    repo::about::set_source(&app.db.write, Some("cv.md"), Some(999_999))
-        .await
-        .unwrap();
-    let content = about::overview(&parts, &admin)
-        .await
-        .unwrap()
-        .content
-        .unwrap();
-    assert!(content.source_name.is_none());
-}
-
-#[tokio::test]
-async fn overview_of_an_html_page_has_version_and_size() {
-    let app = app_with(&[]).await;
-    let admin = admin(&app).await;
-    about_post(&app, "html", true).await;
-    let content = about::overview(&app.state.about_parts(), &admin)
-        .await
-        .unwrap()
-        .content
-        .unwrap();
-    assert_eq!(content.kind, "html");
-    assert!(content.published);
-    assert_eq!(
-        (content.version, content.size_bytes, content.file_count),
-        (Some(1), Some(10), Some(1))
-    );
-}
-
-#[tokio::test]
 async fn a_pdf_waits_without_a_page_and_a_missing_file_shows() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     put(&app, &admin, "a.pdf", &pdf("w")).await.unwrap();
-    let ov = about::overview(&app.state.about_parts(), &admin)
+    let ov = portfolio::overview(&app.state.portfolio_parts(), &admin)
         .await
         .unwrap();
     assert!(ov.content.is_none() && ov.pdf.is_some());
 
-    let id = about_post(&app, "text", true).await;
-    let parts = app.state.about_parts();
-    let (found, path) = about::published_pdf(&parts).await.unwrap().unwrap();
+    let id = portfolio_post(&app, true).await;
+    let parts = app.state.portfolio_parts();
+    let (found, path) = portfolio::published_pdf(&parts).await.unwrap().unwrap();
     assert_eq!(found.name, "a.pdf");
     assert_eq!(path, pdf_path(&data_dir(&app).join("pages"), &found.sha256));
 
     std::fs::remove_file(&path).unwrap();
-    assert!(about::published_pdf(&parts).await.unwrap().is_none());
+    assert!(portfolio::published_pdf(&parts).await.unwrap().is_none());
     assert!(stored(&app, &admin).await.unwrap().missing);
 
     // A draft page gives no download.
     std::fs::write(&path, pdf("w")).unwrap();
-    assert!(about::published_pdf(&parts).await.unwrap().is_some());
+    assert!(portfolio::published_pdf(&parts).await.unwrap().is_some());
     posts::unpublish(&app.db, &admin, id).await.unwrap();
-    assert!(about::published_pdf(&parts).await.unwrap().is_none());
-}
-
-#[tokio::test]
-async fn start_blank_makes_one_empty_text_draft() {
-    let app = app_with(&[]).await;
-    let admin = admin(&app).await;
-    let parts = app.state.about_parts();
-    let (a, b) = tokio::join!(
-        about::start_blank(&parts, &admin),
-        about::start_blank(&parts, &admin)
-    );
-    let (a, b) = (a.unwrap(), b.unwrap());
-    assert_eq!(a, b);
-    let post = repo::about::find_post(&app.db.read).await.unwrap().unwrap();
-    assert_eq!(post.id, a);
-    assert_eq!(
-        (post.kind.as_str(), post.status.as_str()),
-        ("text", "draft")
-    );
-    assert!(post.slug.is_none() && post.current_revision_id.is_some());
-    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
-        .fetch_one(&app.db.read)
-        .await
-        .unwrap();
-    assert_eq!(n, 1);
-    assert_eq!(about::start_blank(&parts, &admin).await.unwrap(), a);
+    assert!(portfolio::published_pdf(&parts).await.unwrap().is_none());
 }
 
 fn age(path: &Path, ago: Duration) {
@@ -518,25 +437,26 @@ async fn orphans_keep_the_current_cv_and_list_a_stray() {
 async fn audit_rows() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
-    let parts = app.state.about_parts();
+    let parts = app.state.portfolio_parts();
     put(&app, &admin, "a.pdf", &pdf("au")).await.unwrap();
-    about::confirm_pdf(&parts, &admin, &shown(&app, &admin).await)
+    portfolio::confirm_pdf(&parts, &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
-    about::remove_pdf(&parts, &admin, &shown(&app, &admin).await)
+    portfolio::remove_pdf(&parts, &admin, &shown(&app, &admin).await)
         .await
         .unwrap();
-    let actions: Vec<String> =
-        sqlx::query_scalar("SELECT action FROM audit_log WHERE action LIKE 'about.%' ORDER BY id")
-            .fetch_all(&app.db.read)
-            .await
-            .unwrap();
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE action LIKE 'portfolio.%' ORDER BY id",
+    )
+    .fetch_all(&app.db.read)
+    .await
+    .unwrap();
     assert_eq!(
         actions,
         [
-            "about.pdf_uploaded",
-            "about.pdf_confirmed",
-            "about.pdf_removed"
+            "portfolio.pdf_uploaded",
+            "portfolio.pdf_confirmed",
+            "portfolio.pdf_removed"
         ]
     );
 }
@@ -591,12 +511,12 @@ async fn two_uploads_of_the_same_bytes_keep_the_file() {
     let app = app_with(&[]).await;
     let admin = admin(&app).await;
     let bytes = pdf("twin");
-    let parts = app.state.about_parts();
+    let parts = app.state.portfolio_parts();
     let dir = tempfile::tempdir().unwrap();
     let path = upload(&dir, &bytes);
     let (a, b) = tokio::join!(
-        about::set_pdf(&parts, &admin, "a.pdf", &path),
-        about::set_pdf(&parts, &admin, "b.pdf", &path)
+        portfolio::set_pdf(&parts, &admin, "a.pdf", &path),
+        portfolio::set_pdf(&parts, &admin, "b.pdf", &path)
     );
     a.unwrap();
     b.unwrap();
@@ -622,15 +542,15 @@ async fn a_dropped_request_still_ends_consistent() {
     let admin = admin(&app).await;
     let (old, new) = (pdf("old"), pdf("new"));
     put(&app, &admin, "old.pdf", &old).await.unwrap();
-    app.state.pages.insert("/about".into(), cached());
+    app.state.pages.insert("/portfolio".into(), cached());
 
-    let parts = app.state.about_parts();
+    let parts = app.state.portfolio_parts();
     let dir = tempfile::tempdir().unwrap();
     let path = upload(&dir, &new);
     // Polled once, then dropped, as when the client disconnects.
     let early = tokio::time::timeout(
         Duration::ZERO,
-        about::set_pdf(&parts, &admin, "new.pdf", &path),
+        portfolio::set_pdf(&parts, &admin, "new.pdf", &path),
     )
     .await;
     assert!(early.is_err());
@@ -651,5 +571,57 @@ async fn a_dropped_request_still_ends_consistent() {
     assert_eq!(now.sha256, sha(&new));
     assert!(!now.missing);
     assert_eq!(files(&app), [format!("{}.pdf", sha(&new))]);
-    assert!(app.state.pages.get("/about").is_none());
+    assert!(app.state.pages.get("/portfolio").is_none());
+}
+
+#[tokio::test]
+async fn overview_names_the_content() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    let parts = app.state.portfolio_parts();
+    let empty = portfolio::overview(&parts, &admin).await.unwrap();
+    assert!(empty.content.is_none() && empty.pdf.is_none());
+    assert!(empty.links.to_blog && empty.links.in_menu, "on by default");
+
+    let id = portfolio_post(&app, false).await;
+    let read = async || {
+        let overview = portfolio::overview(&parts, &admin).await.unwrap();
+        overview.content.unwrap()
+    };
+    let content = read().await;
+    assert_eq!((content.post_id, content.published), (id, false));
+    assert_eq!(content.title, ABOUT_TITLE);
+    assert_eq!(
+        (content.version, content.size_bytes, content.file_count),
+        (1, 10, 1)
+    );
+    assert!(content.source_name.is_none());
+
+    // The upload's name stands while its version is the current one.
+    let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
+    for (version, name) in [
+        (post.current_html_version_id, Some("me.zip")),
+        (Some(999_999), None),
+    ] {
+        repo::portfolio::set_source(&app.db.write, Some("me.zip"), version)
+            .await
+            .unwrap();
+        assert_eq!(read().await.source_name.as_deref(), name);
+    }
+}
+
+/// A replaced PDF is no longer the one that came from the About page.
+#[tokio::test]
+async fn a_moved_pdf_is_marked_until_replaced() {
+    let app = app_with(&[]).await;
+    let admin = admin(&app).await;
+    put(&app, &admin, "old.pdf", &pdf("old")).await.unwrap();
+    assert!(!stored(&app, &admin).await.unwrap().from_about);
+    sqlx::query("UPDATE portfolio_page SET pdf_from_about = 1")
+        .execute(&app.db.write)
+        .await
+        .unwrap();
+    assert!(stored(&app, &admin).await.unwrap().from_about);
+    put(&app, &admin, "new.pdf", &pdf("new")).await.unwrap();
+    assert!(!stored(&app, &admin).await.unwrap().from_about);
 }
