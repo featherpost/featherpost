@@ -336,7 +336,7 @@ async fn editor_is_not_found() {
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(
-        portfolio::delete_page(&parts, &editor, id).await,
+        portfolio::delete_page(&parts, &editor, id, "").await,
         Err(ServiceError::NotFound)
     ));
     assert!(matches!(

@@ -33,7 +33,12 @@ fn location(reply: &Reply) -> &str {
 }
 
 async fn submit(app: &TestApp, cookie: &str, path: &str) -> Reply {
-    let body = format!("_csrf={CSRF}");
+    let page: Option<i64> =
+        sqlx::query_scalar("SELECT id FROM posts WHERE placement = 'portfolio'")
+            .fetch_optional(&app.db.read)
+            .await
+            .unwrap();
+    let body = format!("_csrf={CSRF}&page={}", page.unwrap_or(0));
     post_form_from(app, HOST, path, cookie, &body, &[], None).await
 }
 
@@ -114,6 +119,7 @@ async fn only_html_is_taken() {
         ("me.md", b"# Me".to_vec(), "The portfolio takes HTML only."),
         ("me.zip", md_zip, "The zip holds no HTML file."),
         ("cv.pdf", b"%PDF-1.4".to_vec(), "cv.pdf is a PDF."),
+        ("cv.docx", b"PK".to_vec(), "Choose an .html or .zip file."),
     ] {
         let reply = upload(&app, &cookie, name, &bytes).await;
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{name}");

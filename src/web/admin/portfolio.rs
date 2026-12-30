@@ -11,7 +11,7 @@ use axum::{Extension, Router};
 use minijinja::{Value, context};
 use serde::Deserialize;
 
-use super::blog_about::{DeleteForm, Empty, date_of, page_status};
+use super::blog_about::{Empty, date_of, page_status};
 use super::import_pages::{PORTFOLIO_URL, drop_context};
 use super::posts::{preview_link, status_key};
 use super::settings::size_label;
@@ -82,6 +82,16 @@ struct LabelForm {
     label: String,
 }
 
+/// The post the tab showed as the page, for publishing, unpublishing and
+/// deleting; the last one names the PDF too (its hash).
+#[derive(Deserialize)]
+struct PageForm {
+    #[serde(default)]
+    page: i64,
+    #[serde(default)]
+    pdf: String,
+}
+
 /// The links form: a switch that is off sends nothing. `page` is the post
 /// the tab showed as the page; a form without it is refused like an old
 /// tab's.
@@ -132,7 +142,7 @@ impl Messages {
             Some("replaced") => (&mut messages.saved, "about.saved_replaced"),
             Some("cancelled") => (&mut messages.saved, "about.saved_cancelled"),
             Some("published") => (&mut messages.saved, "about.saved_published"),
-            Some("unpublished") => (&mut messages.saved, "about.saved_unpublished"),
+            Some("unpublished") => (&mut messages.saved, "portfolio.saved_unpublished"),
             Some("deleted") => (&mut messages.saved, "portfolio.saved_deleted"),
             Some("changed") => (&mut messages.saved, "portfolio.changed"),
             Some("links") => (&mut messages.links_saved, "portfolio.saved_links"),
@@ -184,9 +194,12 @@ async fn publish(
     Extension(current): Extension<CurrentUser>,
     csrf: CsrfToken,
     headers: HeaderMap,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<PageForm>,
 ) -> Result<Response, AppError> {
     let id = page_id(&state, &current).await?;
+    if id != form.page {
+        return Ok(back("?saved=changed"));
+    }
     match portfolio::publish(&state.cfg, &state.db, &current.user, id).await {
         Ok(()) => Ok(back("?saved=published")),
         // Published or replaced in the meantime: the screen shows the
@@ -207,9 +220,12 @@ async fn publish(
 async fn unpublish(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(_): CsrfForm<Empty>,
+    CsrfForm(form): CsrfForm<PageForm>,
 ) -> Result<Response, AppError> {
     let id = page_id(&state, &current).await?;
+    if id != form.page {
+        return Ok(back("?saved=changed"));
+    }
     match posts::unpublish(&state.db, &current.user, id).await {
         Ok(()) => Ok(back("?saved=unpublished")),
         Err(ServiceError::Conflict(_)) => Ok(back("")),
@@ -233,9 +249,16 @@ async fn preview(
 async fn delete(
     State(state): State<AppState>,
     Extension(current): Extension<CurrentUser>,
-    CsrfForm(form): CsrfForm<DeleteForm>,
+    CsrfForm(form): CsrfForm<PageForm>,
 ) -> Result<Response, AppError> {
-    match portfolio::delete_page(&state.portfolio_parts(), &current.user, form.page).await {
+    match portfolio::delete_page(
+        &state.portfolio_parts(),
+        &current.user,
+        form.page,
+        &form.pdf,
+    )
+    .await
+    {
         Ok(()) => Ok(back("?saved=deleted")),
         Err(ServiceError::Conflict("portfolio_changed")) => Ok(back("?saved=changed")),
         Err(err) => Err(err.into()),

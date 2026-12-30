@@ -509,8 +509,7 @@ async fn the_files_on_its_own_domain() {
     let path = format!("/{id}/v1/index.html?on=me.example.com");
     let (_, headers, _) = get(&app, "pages.example.com", &path).await;
     assert!(
-        headers["content-security-policy"]
-            .ends_with("frame-ancestors https://blog.example.com https://me.example.com"),
+        headers["content-security-policy"].ends_with("; frame-ancestors https://me.example.com"),
         "{headers:?}"
     );
 
@@ -522,13 +521,18 @@ async fn the_files_on_its_own_domain() {
     let (status, headers, _) = get(&app, OWN, &format!("/p/{id}/v1/index.html")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(headers["content-security-policy"].contains("frame-ancestors 'self'"));
+    // Not on the blog's host too.
+    let path = format!("/p/{id}/v1/index.html");
+    assert_eq!(get(&app, HOST, &path).await.0, StatusCode::NOT_FOUND);
     assert_eq!(
         get(&app, OWN, "/p/_featherpost/resize.js").await.0,
         StatusCode::OK
     );
     let path = format!("/p/{other}/v1/index.html");
     assert_eq!(get(&app, HOST, &path).await.0, StatusCode::OK);
-    assert_eq!(get(&app, OWN, &path).await.0, StatusCode::NOT_FOUND);
+    let (status, headers, _) = get(&app, OWN, &path).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(headers["content-security-policy"].starts_with("sandbox"));
 }
 
 /// With the link to the blog off, the domain does not name the blog.

@@ -33,7 +33,7 @@
 </div>
 <div class="about-actions">
 {%- if page.published and page.public_url %}
-<a class="button" href="{{ page.public_url }}" target="_blank" rel="noopener">{{ t("about.view") }}</a>
+<a class="button" href="{{ page.public_url }}" target="_blank" rel="noopener" referrerpolicy="unsafe-url">{{ t("about.view") }}</a>
 {%- else %}
 <form method="post" action="/admin/portfolio/preview" target="_blank">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -43,6 +43,7 @@
 {%- if page.published %}
 <form method="post" action="/admin/portfolio/unpublish">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
 <button class="button" type="submit">{{ t("portfolio.unpublish") }}</button>
 </form>
 {%- elif not own_host %}
@@ -50,6 +51,7 @@
 {%- else %}
 <form method="post" action="/admin/portfolio/publish">
 <input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
 <button class="button button-primary" type="submit">{{ t("about.publish") }}</button>
 </form>
 {%- endif %}
@@ -69,7 +71,7 @@
 </div>
 </div>
 <div class="about-delete about-divided">
-<span class="muted">{{ t("portfolio.delete_hint") }}</span>
+<span class="muted">{{ t("portfolio.delete_hint_pdf" if pdf else "about.delete_hint") }}</span>
 <a class="button button-danger-outline" href="/admin/portfolio?delete#portfolio-delete">{{ icon("trash") }}{{ t("about.delete") }}</a>
 </div>
 {%- else %}
@@ -196,10 +198,11 @@
 <div class="dialog-head"><h2 id="portfolio-delete-title">{{ t("portfolio.delete_title") }}</h2></div>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <input type="hidden" name="page" value="{{ page.id }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 if pdf else '' }}">
 <ul class="about-delete-list">
 <li>{{ t("about.delete_trash") }}</li>
-{%- if own_host %}
-<li>{{ t("portfolio.delete_gone", host=own_host) }}</li>
+{%- if own_host and page.published %}
+<li>{{ t("portfolio.delete_gone" if in_menu else "portfolio.delete_gone_no_menu", host=own_host) }}</li>
 {%- endif %}
 {%- if pdf %}
 <li>{{ t("portfolio.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("portfolio.delete_pdf_after") }}</li>

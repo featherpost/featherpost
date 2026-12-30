@@ -28,14 +28,14 @@
 
 use axum::Router;
 use axum::extract::rejection::PathRejection;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Request, State};
 use axum::http::{HeaderName, HeaderValue, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tower_http::set_header::SetResponseHeaderLayer;
 
-use crate::app::AppState;
-use crate::config::{Config, DeployMode};
+use crate::app::{AppState, request_host};
+use crate::config::{Config, DeployMode, Site};
 use crate::error::AppError;
 use crate::security::preview;
 use crate::services::posts::Special;
@@ -132,32 +132,27 @@ fn isolation_csp(cfg: &Config) -> HeaderValue {
 }
 
 /// The policy of the portfolio's files: [`isolation_csp`] with
-/// [`PLAIN_POPUPS`] added to the sandbox and, in `split` mode, the page's
-/// own domain to those that may frame them. (Otherwise that domain serves
-/// the files itself.)
-fn portfolio_csp(cfg: &Config) -> HeaderValue {
-    let own = cfg
-        .portfolio_origin()
-        .filter(|_| cfg.mode == DeployMode::Split);
+/// [`PLAIN_POPUPS`] added to the sandbox. Only `framed_by` may frame them
+/// when it is given (the page's own domain: the policy then does not name
+/// the blog), else whoever may frame other pages.
+fn portfolio_csp(cfg: &Config, framed_by: Option<&str>) -> HeaderValue {
     let normal = isolation_csp(cfg);
-    normal
-        .to_str()
-        .ok()
-        .map(|policy| policy.replacen(SANDBOX, &format!("{SANDBOX} {PLAIN_POPUPS}"), 1))
-        .map(|policy| match own {
-            Some(own) => format!("{policy} {own}"),
-            None => policy,
-        })
-        .and_then(|policy| HeaderValue::from_str(&policy).ok())
+    let policy = match (framed_by, normal.to_str()) {
+        (Some(origin), _) => format!("{SANDBOX} {PLAIN_POPUPS}; frame-ancestors {origin}"),
+        (None, Ok(policy)) => policy.replacen(SANDBOX, &format!("{SANDBOX} {PLAIN_POPUPS}"), 1),
         // Not reached (the policy is plain ASCII).
-        .unwrap_or(normal)
+        (None, Err(_)) => return normal,
+    };
+    HeaderValue::from_str(&policy).unwrap_or(normal)
 }
 
-/// `res`, a file of the post that is `special`, with the policy it gets.
-fn with_policy(cfg: &Config, special: Option<Special>, mut res: Response) -> Response {
-    if special == Some(Special::Portfolio) && res.status().is_success() {
-        res.headers_mut()
-            .insert(header::CONTENT_SECURITY_POLICY, portfolio_csp(cfg));
+/// `res`, a file of the portfolio, with its policy ([`portfolio_csp`]).
+fn with_portfolio_policy(cfg: &Config, framed_by: Option<&str>, mut res: Response) -> Response {
+    if res.status().is_success() {
+        res.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            portfolio_csp(cfg, framed_by),
+        );
     }
     res
 }
@@ -234,26 +229,42 @@ pub(super) fn not_found() -> Response {
 async fn public_entry(
     State(state): State<AppState>,
     params: Result<Path<(String, String)>, PathRejection>,
+    req: Request,
 ) -> Response {
     let Ok(Path((post_id, version))) = params else {
         return not_found();
     };
-    public(&state, &post_id, &version, "").await
+    let own_host = on_portfolio_host(&state.cfg, &req);
+    public(&state, own_host, &post_id, &version, "").await
 }
 
 async fn public_file(
     State(state): State<AppState>,
     params: Result<Path<(String, String, String)>, PathRejection>,
+    req: Request,
 ) -> Response {
     // A path that does not decode to UTF-8 names no stored file.
     let Ok(Path((post_id, version, path))) = params else {
         return not_found();
     };
-    public(&state, &post_id, &version, &path).await
+    let own_host = on_portfolio_host(&state.cfg, &req);
+    public(&state, own_host, &post_id, &version, &path).await
 }
 
-/// Serve `path` of a published post's current version.
-async fn public(state: &AppState, post_id: &str, version: &str, path: &str) -> Response {
+/// Whether `req` came to the portfolio's own domain.
+fn on_portfolio_host(cfg: &Config, req: &Request) -> bool {
+    cfg.classify(request_host(req).as_deref()) == Site::Portfolio
+}
+
+/// Serve `path` of a published post's current version; `own_host` says the
+/// request came to the portfolio's domain.
+async fn public(
+    state: &AppState,
+    own_host: bool,
+    post_id: &str,
+    version: &str,
+    path: &str,
+) -> Response {
     let (Some(post_id), Some(version)) = (
         parse_number(post_id),
         version.strip_prefix('v').and_then(parse_number),
@@ -265,37 +276,54 @@ async fn public(state: &AppState, post_id: &str, version: &str, path: &str) -> R
         Ok(None) => return not_found(),
         Err(err) => return AppError::from(err).into_response(),
     };
-    if found.special == Some(Special::Portfolio) && state.cfg.portfolio_host.is_none() {
-        // Without its domain readers cannot open the page.
+    let portfolio = found.special == Some(Special::Portfolio);
+    let served = match state.cfg.mode {
+        DeployMode::Split => !portfolio || state.cfg.portfolio_host.is_some(),
+        // The portfolio's files only on its domain, and no others there.
+        _ => portfolio == own_host,
+    };
+    if !served {
         return not_found();
     }
     let res = serve(state, &found.version, path, PUBLISHED).await;
-    with_policy(&state.cfg, found.special, res)
+    if portfolio {
+        let framed_by = state.cfg.portfolio_origin();
+        let framed_by = framed_by.filter(|_| state.cfg.mode == DeployMode::Split);
+        return with_portfolio_policy(&state.cfg, framed_by.as_deref(), res);
+    }
+    res
 }
 
 async fn preview_entry(
     State(state): State<AppState>,
     params: Result<Path<String>, PathRejection>,
+    req: Request,
 ) -> Response {
     let Ok(Path(token)) = params else {
         return not_found();
     };
-    preview(&state, &token, "").await
+    let own_host = on_portfolio_host(&state.cfg, &req);
+    preview(&state, own_host, &token, "").await
 }
 
 async fn preview_file(
     State(state): State<AppState>,
     params: Result<Path<(String, String)>, PathRejection>,
+    req: Request,
 ) -> Response {
     let Ok(Path((token, path))) = params else {
         return not_found();
     };
-    preview(&state, &token, &path).await
+    let own_host = on_portfolio_host(&state.cfg, &req);
+    preview(&state, own_host, &token, &path).await
 }
 
 /// Serve `path` of the version a valid page token names, unless the post
 /// is in the trash. Never stored: the token is in the URL.
-async fn preview(state: &AppState, token: &str, path: &str) -> Response {
+async fn preview(state: &AppState, own_host: bool, token: &str, path: &str) -> Response {
+    if own_host {
+        return not_found();
+    }
     let mut res = match previewed(state, token, path).await {
         Ok(res) => res,
         Err(ServiceError::NotFound) => not_found(),
@@ -317,7 +345,11 @@ async fn previewed(state: &AppState, token: &str, path: &str) -> Result<Response
         .await?
         .ok_or(ServiceError::NotFound)?;
     let res = serve(state, &found, path, "no-store").await;
-    Ok(with_policy(&state.cfg, special, res))
+    // The blog and the admin show previews.
+    Ok(match special {
+        Some(Special::Portfolio) => with_portfolio_policy(&state.cfg, None, res),
+        _ => res,
+    })
 }
 
 /// A positive number written without sign or leading zero.
@@ -370,7 +402,7 @@ mod tests {
                 let policy = policy.to_str().unwrap().replace(';', " ;");
                 policy.split(' ').map(str::to_string).collect()
             };
-            let mut portfolio = words(portfolio_csp(&cfg));
+            let mut portfolio = words(portfolio_csp(&cfg, None));
             let added = portfolio.iter().position(|word| word == PLAIN_POPUPS);
             portfolio.remove(added.unwrap());
             assert_eq!(portfolio, words(isolation_csp(&cfg)));

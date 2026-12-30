@@ -196,8 +196,8 @@
 {%- if report.raw_html_removed %}
 <p class="notice">{{ t("import.raw_html_one" if report.raw_html_removed == 1 else "import.raw_html", n=report.raw_html_removed) }}</p>
 {%- endif %}
-{%- if change and change.published %}
-<p class="notice">{{ t("import.about_live") }}</p>
+{%- if change and change.published and (portfolio_host or not portfolio) %}
+<p class="notice">{% if portfolio %}{{ t("import.portfolio_live", host=portfolio_host) }}{% else %}{{ t("import.about_live") }}{% endif %}</p>
 {%- endif %}
 {%- if change and change.replaces_kind %}
 <p class="notice">{{ t("import.about_replaces_" ~ change.replaces_kind) }}</p>

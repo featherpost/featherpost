@@ -34,14 +34,27 @@ async fn own_page(app: &TestApp, path: &str) -> Reply {
 }
 
 /// POST one of the section's forms (only the CSRF field).
+/// The portfolio's post, as the screen's forms name it; 0 without one.
+async fn shown(app: &TestApp) -> i64 {
+    sqlx::query_scalar("SELECT id FROM posts WHERE placement = 'portfolio'")
+        .fetch_optional(&app.db.read)
+        .await
+        .unwrap()
+        .unwrap_or(0)
+}
+
 async fn submit(app: &TestApp, cookie: &str, action: &str) -> Reply {
     let path = format!("{SCREEN}/{action}");
+    let page = match action {
+        "publish" | "unpublish" => format!("&page={}", shown(app).await),
+        _ => String::new(),
+    };
     post_form_from(
         app,
         HOST,
         &path,
         cookie,
-        &format!("_csrf={CSRF}"),
+        &format!("_csrf={CSRF}{page}"),
         &[],
         None,
     )
@@ -488,7 +501,8 @@ async fn the_download_button_text() {
 
     // Deleting the page forgets it.
     send_label(&app, &cookie, "Download CV").await;
-    let form = format!("_csrf={CSRF}&page={id}");
+    let sha256 = stored(&app).await.unwrap().sha256;
+    let form = format!("_csrf={CSRF}&page={id}&pdf={sha256}");
     send_form(&app, &cookie, "delete", &form).await;
     let label: Option<String> = sqlx::query_scalar("SELECT pdf_label FROM portfolio_page")
         .fetch_one(&app.db.read)
@@ -736,6 +750,57 @@ async fn the_two_links() {
     );
 }
 
+/// The screen was drawn, then another tab changed the page: the button acts
+/// on what it showed or not at all.
+#[tokio::test]
+async fn buttons_of_an_old_tab_change_nothing() {
+    let app = portfolio_app().await;
+    let id = portfolio_post(&app, false).await;
+    let cookie = signed_in(&app).await;
+    let changed = "/admin/portfolio?saved=changed";
+    let other = format!("_csrf={CSRF}&page={}", id + 1);
+    for action in ["publish", "unpublish"] {
+        let reply = send_form(&app, &cookie, action, &other).await;
+        assert_eq!(location(&reply), changed, "{action}");
+    }
+    assert_eq!(placement(&app, id).await.1, "draft");
+    let form = hidden_fields(&page(&app, &cookie, SCREEN).await, "publish");
+    let reply = send_form(&app, &cookie, "publish", &form).await;
+    assert_eq!(location(&reply), "/admin/portfolio?saved=published");
+
+    // The question named one PDF; another one is not deleted with it.
+    upload_pdf(&app, &cookie, "old.pdf", PDF).await;
+    let ask = page(&app, &cookie, "/admin/portfolio?delete").await;
+    let form = hidden_fields(&ask, "delete");
+    let mut newer = PDF.to_vec();
+    newer.extend_from_slice(b"\n%newer\n");
+    upload_pdf(&app, &cookie, "new.pdf", &newer).await;
+    assert_eq!(stored(&app).await.unwrap().name, "new.pdf");
+    let reply = send_form(&app, &cookie, "delete", &form).await;
+    assert_eq!(location(&reply), changed);
+    assert_eq!(placement(&app, id).await.0, "portfolio");
+    assert_eq!(stored(&app).await.unwrap().name, "new.pdf");
+}
+
+/// The question says only what the deletion changes.
+#[tokio::test]
+async fn the_delete_question_fits_the_page() {
+    let app = portfolio_app().await;
+    let id = portfolio_post(&app, false).await;
+    let cookie = signed_in(&app).await;
+    let ask = page(&app, &cookie, "/admin/portfolio?delete").await;
+    assert!(!ask.contains("stops opening"), "{ask}");
+    assert!(!ask.contains("removes the CV"), "{ask}");
+    submit(&app, &cookie, "publish").await;
+    let links = format!("_csrf={CSRF}&page={id}&to_blog=on");
+    send_form(&app, &cookie, "links", &links).await;
+    let ask = page(&app, &cookie, "/admin/portfolio?delete").await;
+    assert!(
+        ask.contains("me.example.com stops opening at once."),
+        "{ask}"
+    );
+}
+
 /// "Delete page": asked first; the page goes to the trash as a draft and
 /// its PDF for good. Restored, it is an ordinary post.
 #[tokio::test]
@@ -896,7 +961,7 @@ async fn without_a_domain_it_cannot_be_published() {
 
         let reply = send("/admin/portfolio/preview", "").await;
         assert!(location(&reply).contains("/preview/"));
-        let reply = send("/admin/portfolio/publish", "").await;
+        let reply = send("/admin/portfolio/publish", &format!("&page={id}")).await;
         assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
         assert!(
             section(&reply.2, "portfolio")

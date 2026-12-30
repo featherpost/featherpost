@@ -398,7 +398,12 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
     let post = &view.stored.post;
     let trashed = post.deleted_at.is_some();
     let special = post.special();
-    let own_text = |key| text_key(special.is_some(), key);
+    let own_text = |key| match (special, key) {
+        // It is not on the blog, which these texts name.
+        (Some(Special::Portfolio), "editor.unpublish") => "portfolio.unpublish",
+        (Some(Special::Portfolio), "editor.saved_unpublished") => "portfolio.saved_unpublished",
+        _ => text_key(special.is_some(), key),
+    };
     let public_url = match (&post.slug, post.status.as_str()) {
         (_, "published") if special == Some(Special::Portfolio) => {
             let origin = ctx.state.cfg.portfolio_origin();

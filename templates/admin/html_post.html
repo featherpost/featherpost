@@ -9,7 +9,7 @@
 </div>
 <div class="actions">
 {%- if public_url %}
-<a class="button" href="{{ public_url }}" target="_blank" rel="noopener">{{ icon("eye", 18) }}{{ t("about.view" if special else "html.view") }}</a>
+<a class="button" href="{{ public_url }}" target="_blank" rel="noopener"{% if portfolio %} referrerpolicy="unsafe-url"{% endif %}>{{ icon("eye", 18) }}{{ t("about.view" if special else "html.view") }}</a>
 {%- elif not trashed %}
 <button class="button" type="submit" form="preview-form">{{ icon("eye", 18) }}{{ t("editor.preview") }}</button>
 {%- endif %}

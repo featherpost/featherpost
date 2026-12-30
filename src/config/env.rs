@@ -115,7 +115,10 @@ impl Config {
         let public_host = host("PUBLIC_HOST");
         let admin_host = host("ADMIN_HOST");
         let pages_host = host("PAGES_HOST");
-        let portfolio_host = host("PORTFOLIO_HOST").filter(|_| mode != DeployMode::Local);
+        let portfolio_host = non_empty("PORTFOLIO_HOST")
+            // As written, a port included: Caddy reads the same value.
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|_| mode != DeployMode::Local);
 
         let bind_addr = non_empty("BIND_ADDR")
             .unwrap_or_else(|| "0.0.0.0:3000".to_string())
@@ -230,7 +233,7 @@ impl Config {
             if !is_domain(portfolio) {
                 bail!(
                     "invalid PORTFOLIO_HOST {portfolio:?} (expected a domain such as \
-                     me.example.com, without a path; other letters than a-z as xn--...)"
+                     me.example.com, without a port or a path; other letters than a-z as xn--...)"
                 );
             }
             // Only the hosts of this mode count: the others are ignored.

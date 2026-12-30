@@ -337,6 +337,8 @@ async fn render_report(
             tab_active => tab(report.target),
             dest => dest(report.target),
             report => Value::from(Serde(report)),
+            portfolio => report.target == Target::Portfolio,
+            portfolio_host => &ctx.state.cfg.portfolio_host,
             kind_key => match report.kind {
                 Kind::Markdown => "import.kind_markdown",
                 Kind::Html => "import.kind_html",

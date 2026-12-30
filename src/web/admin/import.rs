@@ -147,7 +147,17 @@ async fn upload(
                 Ok(path) => Ok((path, (session, permit))),
                 Err(err) => {
                     session.discard().await;
-                    Err(err)
+                    Err(match err {
+                        // The portfolio takes HTML only.
+                        ServiceError::Refused {
+                            key: "error.import_type",
+                            detail,
+                        } if target == Target::Portfolio => ServiceError::Refused {
+                            key: "error.import_type_html",
+                            detail,
+                        },
+                        err => err,
+                    })
                 }
             }
         })

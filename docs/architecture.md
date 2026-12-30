@@ -49,7 +49,7 @@ src/
 │                      about/ (the About page, takes `AboutParts`: overview.rs what Blog › About shows, blank.rs start the page with an empty
 │                      draft, delete.rs "Delete page"),
 │                      portfolio/ (the portfolio, takes `PortfolioParts`: overview.rs what its screen shows, pdf.rs the one file `pages/cv/<sha256>.pdf`: checks,
-│                      rename into place, row and audit in one transaction, old file removed after, host.rs its own domain, links.rs the two links with the blog, delete.rs "Delete page"),
+│                      rename into place, row and audit in one transaction, old file removed after, links.rs the two links with the blog, delete.rs "Delete page"),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      health (the checks of `/healthz`: database, disk write), heartbeat (pings the outside monitor of `HEARTBEAT_URL`), metrics (the numbers behind `/metrics`),
 │                      site_reset ("Reset to defaults": the confirmation word, the wait for a running backup, the wipe),

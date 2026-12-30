@@ -553,6 +553,8 @@ fn a_bad_portfolio_host_stops_the_start() {
         "me",
         "https://me.example.com",
         "me.example.com/cv",
+        "me.example.com:8443",
+        "me.example.com.",
         "203.0.113.7",
         "[::1]",
         "-me.example.com",

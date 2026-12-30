@@ -7,9 +7,9 @@
 //! that a draft exists.
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::{Next, from_fn_with_state};
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
@@ -148,9 +148,8 @@ pub(crate) fn routes(state: &AppState) -> Router {
     if state.cfg.mode == DeployMode::Split {
         return router;
     }
-    let files = pages::routes(state)
-        .with_state(state.clone())
-        .layer(from_fn_with_state(state.clone(), only_own_files));
+    // They serve the page's own files here, and no others.
+    let files = pages::routes(state).with_state(state.clone());
     router.nest_service(pages::base_path(state.cfg.mode), files)
 }
 
@@ -168,20 +167,6 @@ fn plain(result: Result<Response, AppError>) -> Response {
         Err(AppError::NotFound) => headers::plain_not_found(),
         Err(err) => err.into_response(),
     }
-}
-
-/// Of the files of HTML posts, the domain serves the page's own.
-async fn only_own_files(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let first = req.uri().path().trim_start_matches('/').split('/').next();
-    let first = first.unwrap_or_default().to_string();
-    if first != "_featherpost" {
-        match services::portfolio::published_id(&state.db).await {
-            Ok(Some(id)) if id.to_string() == first => {}
-            Ok(_) => return headers::plain_not_found(),
-            Err(err) => return AppError::from(err).into_response(),
-        }
-    }
-    next.run(req).await
 }
 
 /// The PDF while the page is published and the file is there, else

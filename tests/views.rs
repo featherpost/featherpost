@@ -257,3 +257,38 @@ async fn split_mode_with_only_www_between_blog_and_admin() {
     open(&app, blog, "/", &[("referer", b"https://example.com/")]).await;
     assert_eq!(counted(&app).await, 0);
 }
+
+/// On its own domain the blog's session is not seen: the admin's link says
+/// where it was opened, a reader's click in the blog's menu counts.
+#[tokio::test]
+async fn portfolio_opened_from_the_admin_does_not_count() {
+    let app = portfolio_app().await;
+    portfolio_post(&app, true).await;
+    let from = |referer: &'static str| [("referer", referer.as_bytes())];
+    for admin in [
+        "https://localhost/admin/portfolio",
+        "https://localhost/admin",
+    ] {
+        let reply = open(&app, PORTFOLIO_HOST, "/", &from(admin)).await;
+        assert_eq!(reply.0, StatusCode::OK);
+        assert_eq!(counted(&app).await, 0, "{admin}");
+    }
+    for reader in [
+        "https://localhost/",
+        "https://localhost/administration",
+        "https://other.example/admin",
+    ] {
+        open(&app, PORTFOLIO_HOST, "/", &from(reader)).await;
+        assert_eq!(counted(&app).await, 1, "{reader}");
+    }
+    // The screen's link sends the whole address.
+    let cookie = signed_in(&app).await;
+    let (_, _, body) = get_with(
+        &app,
+        HOST,
+        "/admin/portfolio",
+        &[("cookie", cookie.as_bytes())],
+    )
+    .await;
+    assert!(body.contains(r#"referrerpolicy="unsafe-url""#), "{body}");
+}

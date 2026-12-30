@@ -9,7 +9,7 @@ use axum::response::Response;
 
 use super::theme_preview;
 use crate::app::{AppState, request_host};
-use crate::config::Config;
+use crate::config::{Config, DeployMode};
 use crate::page_cache::View;
 use crate::web::cookies;
 
@@ -74,8 +74,22 @@ fn opened_by_reader(cfg: &Config, headers: &HeaderMap) -> bool {
         && cfg.admin_host.is_some()
         // Compared whole: the blog may be the admin's name plus `www.`.
         && referrer(headers) == cfg.admin_host.as_deref().map(full_host);
+    // The portfolio's domain does not see the blog's session either. The
+    // admin's link to it sends its whole address (`unsafe-url`).
+    let from_admin =
+        from_admin || (cfg.mode == DeployMode::Single && from_admin_path(cfg, headers));
     !(prefetch || framed || signed_in || from_admin)
         && !is_bot(text(header::USER_AGENT.as_str()).unwrap_or_default())
+}
+
+/// Whether the `Referer` is an admin page on the blog's own host.
+fn from_admin_path(cfg: &Config, headers: &HeaderMap) -> bool {
+    let path = headers
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok()?.parse::<Uri>().ok())
+        .map(|uri| uri.path().to_string());
+    referrer(headers) == cfg.public_host.as_deref().map(full_host)
+        && path.is_some_and(|p| p == "/admin" || p.starts_with("/admin/"))
 }
 
 /// Whether a User-Agent is not a browser's. Every browser's starts with

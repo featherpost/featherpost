@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use crate::config::Config;
 use crate::db::Db;
-use crate::repo;
 use crate::security::permissions::Perm;
 use crate::services::users::User;
 use crate::services::{ClearPages, ServiceError, access, posts};
@@ -63,12 +62,4 @@ pub async fn publish(cfg: &Config, db: &Db, actor: &User, id: i64) -> Result<(),
         return Err(ServiceError::InvalidInput("error.portfolio_no_host"));
     }
     posts::publish_portfolio(db, actor, id).await
-}
-
-/// The post that is the published page, if any.
-pub async fn published_id(db: &Db) -> Result<Option<i64>, ServiceError> {
-    if !repo::portfolio::is_published(&db.read).await? {
-        return Ok(None);
-    }
-    Ok(repo::portfolio::find_post(&db.read).await?.map(|p| p.id))
 }

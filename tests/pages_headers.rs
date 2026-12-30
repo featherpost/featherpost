@@ -216,7 +216,7 @@ async fn every_response_has_its_headers() {
 async fn only_the_portfolio_opens_ordinary_tabs() {
     let [_, mut single, mut split] = blogs().await;
     single.app = portfolio_app().await;
-    single.pages = HOST;
+    single.pages = PORTFOLIO_HOST;
     split.app = split_portfolio_app().await;
     for blog in [single, split] {
         let id = portfolio_post(&blog.app, true).await;
@@ -226,10 +226,10 @@ async fn only_the_portfolio_opens_ordinary_tabs() {
             "allow-forms allow-popups-to-escape-sandbox;",
         );
         assert_ne!(widened, blog.csp);
-        // On a host of their own the page's domain may frame them too.
-        let widened = match blog.base {
-            "" => format!("{widened} https://{PORTFOLIO_HOST}"),
-            _ => widened,
+        // On a host of their own only the page's domain may frame them.
+        let public = match blog.base {
+            "" => widened.replace(BLOG, PORTFOLIO_HOST),
+            _ => widened.clone(),
         };
         let preview = pages::preview_page_url(&blog.app.state, id, 1, "index.html");
         let preview = preview[preview.find("/t/").unwrap()..].to_string();
@@ -238,12 +238,17 @@ async fn only_the_portfolio_opens_ordinary_tabs() {
             format!("/{id}/v1/"),
             format!("/{id}/v1/other.html"),
             format!("/{id}/v1/style.css"),
-            preview.clone(),
         ] {
             let (status, headers, _) = blog.page(&path).await;
             assert_eq!(status, StatusCode::OK, "{path}");
-            assert_eq!(headers["content-security-policy"], widened, "{path}");
+            assert_eq!(headers["content-security-policy"], public, "{path}");
         }
+        // The preview is shown by the blog, not on the page's domain.
+        let host = if blog.base.is_empty() { PAGES } else { HOST };
+        let path = format!("{}{preview}", blog.base);
+        let (status, headers, _) = get(&blog.app, host, &path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers["content-security-policy"], widened);
         let (status, headers, _) = blog.page(&format!("/{id}/v1/nope.html")).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(headers["content-security-policy"], blog.csp);
