@@ -54,11 +54,11 @@ impl PortfolioParts<'_> {
     }
 }
 
-/// Publish the page, the post `id`. Readers can open it only on its own
-/// domain, so without `PORTFOLIO_HOST` it is refused.
+/// Publish the page, the post `id`. In split mode readers can open it only
+/// on its own domain, so without `PORTFOLIO_HOST` it is refused there.
 pub async fn publish(cfg: &Config, db: &Db, actor: &User, id: i64) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    if cfg.portfolio_host.is_none() {
+    if cfg.portfolio_url().is_none() {
         return Err(ServiceError::InvalidInput("error.portfolio_no_host"));
     }
     posts::publish_portfolio(db, actor, id).await

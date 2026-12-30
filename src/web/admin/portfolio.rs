@@ -18,6 +18,7 @@ use super::settings::size_label;
 use super::themes::message;
 use super::{Page, render_page};
 use crate::app::AppState;
+use crate::config::Config;
 use crate::error::AppError;
 use crate::services::import::Target;
 use crate::services::portfolio::{self, Content, Links, PDF_MAX, Pdf, PdfShown};
@@ -398,11 +399,10 @@ async fn render(
 ) -> Result<Response, AppError> {
     let overview = portfolio::overview(&state.portfolio_parts(), &current.user).await?;
     let site = services::settings::site(&state.db).await?;
-    let own = state.cfg.portfolio_host.as_deref();
     let content = overview
         .content
         .as_ref()
-        .map(|content| content_context(content, overview.links, own));
+        .map(|content| content_context(content, overview.links, &state.cfg));
     let label = overview.pdf.as_ref().and_then(|pdf| pdf.label.as_deref());
     let page = Page {
         template: "portfolio.html",
@@ -431,7 +431,8 @@ async fn render(
             saved => messages.saved,
             pdf_saved => messages.pdf_saved,
             links_saved => messages.links_saved,
-            own_host => own,
+            // Where readers open it: none in split mode without a domain.
+            address => state.cfg.portfolio_address(),
             page_error => messages.page_error,
             pdf_error => messages.pdf_error,
             pdf_disk_full => messages.pdf_disk_full,
@@ -449,22 +450,23 @@ async fn render(
     Ok(csrf.attach((status, html).into_response()))
 }
 
-fn content_context(content: &Content, links: Links, host: Option<&str>) -> Value {
+fn content_context(content: &Content, links: Links, cfg: &Config) -> Value {
+    let url = cfg.portfolio_url();
     context! {
         id => content.post_id,
         title => &content.title,
         name => content.source_name.as_ref().unwrap_or(&content.title),
         published => content.published,
         status_key => status_key(page_status(content.published)),
-        where_key => match (content.published, host, links.in_menu) {
+        where_key => match (content.published, &url, links.in_menu) {
             (false, None, _) => "portfolio.where_draft_no_host",
             (true, None, _) => "portfolio.where_live_no_host",
             (false, Some(_), _) => "portfolio.where_draft",
             (true, Some(_), true) => "portfolio.where_menu",
             (true, Some(_), false) => "portfolio.where_no_menu",
         },
-        // A checked host name: nothing to escape.
-        public_url => host.map(|host| Value::from_safe_string(format!("https://{host}/"))),
+        // A checked host name or a fixed path: nothing to escape.
+        public_url => url.map(Value::from_safe_string),
         edit_url => Value::from_safe_string(format!("/admin/posts/{}/html", content.post_id)),
         changed_at => &content.changed_at,
         changed_date => date_of(&content.changed_at),

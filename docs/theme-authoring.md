@@ -173,7 +173,8 @@ Everything a template may use is in [themes.md](themes.md):
   The page has no download or print button any more: a theme that draws one
   must skip it when `about.button.kind` is `none`;
 - the portfolio: the server shows it without the theme. Add its menu item
-  with `{% if nav.portfolio %}`; the address is a whole URL on another domain;
+  with `{% if nav.portfolio %}`; the address is `/portfolio` or a whole URL
+  on another domain: use it as it is;
 - escaping: [§6](themes.md#6-escaping). Only `post.body_html` may be marked
   `|safe`;
 - assets and the allowed file types: [§7](themes.md#7-assets);

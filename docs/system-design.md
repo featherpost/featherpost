@@ -59,7 +59,7 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 | `single` | `PUBLIC_HOST` only; admin under `/admin`, HTML posts under `/p/` | HTML posts get `Content-Security-Policy: sandbox` (opaque origin) | JavaScript in uploaded themes is disabled |
 | `local` | any host, HTTP | HTML posts under `/p/` with the same CSP sandbox as `single`; nothing else | for localhost/LAN testing only |
 
-The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, the pages host serves only the files of HTML posts, `PORTFOLIO_HOST`, the portfolio's own domain, serves only that page, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
+The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, the pages host serves only the files of HTML posts, `PORTFOLIO_HOST`, the portfolio's own domain (optional in `single` mode, where the page is otherwise the blog's `/portfolio`), serves only that page, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
 
 ## 5. Security model
 

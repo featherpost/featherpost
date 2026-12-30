@@ -1,5 +1,6 @@
-//! The public portfolio on its own domain: its bar, its PDF, its two links
-//! with the blog, the preview of a draft, and nothing without a domain.
+//! The public portfolio, on the blog and on its own domain: its bar, its
+//! PDF, its two links with the blog, the preview of a draft, and nothing in
+//! split mode without a domain.
 
 mod common;
 
@@ -110,45 +111,124 @@ async fn a_draft_is_404_everywhere() {
     assert!(!page(&app, HOST, "/").await.1.contains(OWN));
 }
 
-/// Published, but no domain (never set, or taken away): readers find
-/// nothing of it, its files and its former PDF address included, and the
-/// stored page is as it was.
+/// Split mode, published, but no domain (never set, or taken away): readers
+/// find nothing of it, its files and its former PDF address included, and
+/// the stored page is as it was.
 #[tokio::test]
-async fn without_a_domain_there_is_no_public_page() {
+async fn split_without_a_domain_has_no_public_page() {
+    let (host, files) = (BLOG, "pages.example.com");
+    let app = split_app().await;
+    let id = portfolio_post(&app, true).await;
+    store_file(&app, id);
+    put_pdf(&app, "cv.pdf").await;
+    let unknown = comparable(get(&app, host, "/nowhere").await);
+    for path in [
+        "/portfolio",
+        "/portfolio/cv.pdf",
+        "/cv.pdf",
+        "/about/cv.pdf",
+    ] {
+        assert_eq!(comparable(get(&app, host, path).await), unknown, "{path}");
+    }
+    let file = format!("/{id}/v1/index.html");
+    assert_eq!(get(&app, files, &file).await.0, StatusCode::NOT_FOUND);
+    let (_, home) = page(&app, host, "/").await;
+    assert!(!home.contains(OWN) && !home.contains("ortfolio"), "{home}");
+    let (_, map) = page(&app, host, "/sitemap.xml").await;
+    assert!(!map.contains("portfolio"), "{map}");
+    assert_eq!(get(&app, OWN, "/").await.0, StatusCode::MISDIRECTED_REQUEST);
+    // The preview still works, its file too.
+    let (_, body) = page(&app, host, &preview_path(&app, id)).await;
+    let src = body.split("<iframe src=\"").nth(1).unwrap();
+    let src = src.split('"').next().unwrap();
+    let src = src.trim_start_matches("https://pages.example.com");
+    assert_eq!(get(&app, files, src).await.0, StatusCode::OK, "{src}");
+    assert!(repo::portfolio::is_published(&app.db.read).await.unwrap());
+}
+
+/// Single and local mode without a domain: the page and its PDF are the
+/// blog's, with every part of it on that one host.
+#[tokio::test]
+async fn the_page_on_the_blog() {
     let single: &[(&str, &str)] = &[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", BLOG)];
     // Local mode ignores the variable: every host is the blog there.
     let local: &[(&str, &str)] = &[("PORTFOLIO_HOST", OWN)];
-    for (app, host, files, base) in [
-        (app_with(local).await, HOST, HOST, "/p"),
-        (app_with(single).await, BLOG, BLOG, "/p"),
-        (split_app().await, BLOG, "pages.example.com", ""),
+    for (app, host, origin) in [
+        (app_with(local).await, HOST, "http://localhost"),
+        (app_with(single).await, BLOG, "https://blog.example.com"),
     ] {
-        let id = portfolio_post(&app, true).await;
+        let id = portfolio_post(&app, false).await;
         store_file(&app, id);
         put_pdf(&app, "cv.pdf").await;
         let unknown = comparable(get(&app, host, "/nowhere").await);
-        for path in [
-            "/portfolio",
-            "/portfolio/cv.pdf",
-            "/cv.pdf",
-            "/about/cv.pdf",
-        ] {
+        let addresses = ["/portfolio", "/portfolio/cv.pdf", "/about/cv.pdf"];
+        for path in addresses {
             assert_eq!(comparable(get(&app, host, path).await), unknown, "{path}");
         }
-        let file = format!("{base}/{id}/v1/index.html");
-        assert_eq!(get(&app, files, &file).await.0, StatusCode::NOT_FOUND);
-        let (_, home) = page(&app, host, "/").await;
-        assert!(!home.contains(OWN) && !home.contains("ortfolio"), "{home}");
-        if base.is_empty() || host == BLOG {
-            assert_eq!(get(&app, OWN, "/").await.0, StatusCode::MISDIRECTED_REQUEST);
+
+        let owner = admin(&app).await;
+        portfolio::publish(&app.state.cfg, &app.db, &owner, id)
+            .await
+            .unwrap();
+        app.state.pages.clear();
+        let (headers, body) = page(&app, host, "/portfolio").await;
+        for part in [
+            format!(r#"rel="canonical" href="{origin}/portfolio""#),
+            format!(r#"href="{origin}/"><span"#),
+            r#"class="fp-get" href="/portfolio/cv.pdf""#.to_string(),
+            format!("<iframe src=\"/p/{id}/v1/index.html\""),
+        ] {
+            assert!(body.contains(&part), "{part}: {body}");
         }
-        // The preview still works, its file too.
-        let (_, body) = page(&app, host, &preview_path(&app, id)).await;
-        let src = body.split("<iframe src=\"").nth(1).unwrap();
-        let src = src.split('"').next().unwrap();
-        let src = src.trim_start_matches("https://pages.example.com");
-        assert_eq!(get(&app, files, src).await.0, StatusCode::OK, "{src}");
-        assert!(repo::portfolio::is_published(&app.db.read).await.unwrap());
+        assert_eq!(headers["cache-control"], "no-cache");
+        let tag = headers["etag"].clone();
+        let fresh = [("if-none-match", tag.as_bytes())];
+        let again = get_with(&app, host, "/portfolio", &fresh).await;
+        assert_eq!(again.0, StatusCode::NOT_MODIFIED);
+        let file = format!("/p/{id}/v1/index.html");
+        let (status, headers, _) = get(&app, host, &file).await;
+        assert_eq!(status, StatusCode::OK);
+        let csp = &headers["content-security-policy"];
+        assert!(csp.contains("allow-popups-to-escape-sandbox"), "{csp}");
+        assert!(csp.contains("frame-ancestors 'self'"), "{csp}");
+
+        let (status, headers, bytes) = get_raw(&app, host, "/portfolio/cv.pdf").await;
+        assert_eq!((status, bytes.as_slice()), (StatusCode::OK, PDF));
+        assert_eq!(
+            headers["content-security-policy"],
+            "default-src 'none'; sandbox"
+        );
+        assert!(headers["content-disposition"].starts_with("attachment; "));
+        let (status, headers, _) = get(&app, host, "/about/cv.pdf").await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(headers["location"], "/portfolio/cv.pdf");
+
+        // The menu and the sitemap have it while the switch is on.
+        let listed = async || {
+            let (_, home) = page(&app, host, "/").await;
+            let (_, map) = page(&app, host, "/sitemap.xml").await;
+            (
+                home.contains(r#"<a href="/portfolio">"#),
+                map.contains(&format!("<loc>{origin}/portfolio</loc>")),
+            )
+        };
+        assert_eq!(listed().await, (true, true));
+        set_links(&app, id, true, false).await;
+        assert_eq!(listed().await, (false, false));
+        page(&app, host, "/portfolio").await;
+        // The link to the blog can be off here too.
+        set_links(&app, id, false, true).await;
+        let (_, body) = page(&app, host, "/portfolio").await;
+        assert!(!body.contains("fp-home\""), "{body}");
+
+        featherpost::services::posts::unpublish(&app.db, &owner, id)
+            .await
+            .unwrap();
+        app.state.pages.clear();
+        for path in addresses {
+            assert_eq!(comparable(get(&app, host, path).await), unknown, "{path}");
+        }
+        assert_eq!(listed().await, (false, false));
     }
 }
 
@@ -457,8 +537,19 @@ async fn the_page_on_its_own_domain() {
         assert_eq!(headers["content-type"], "application/pdf");
 
         let unknown = comparable(get(&app, BLOG, "/nowhere").await);
-        for path in ["/portfolio", "/portfolio/cv.pdf"] {
-            assert_eq!(comparable(get(&app, BLOG, path).await), unknown, "{path}");
+        // In single mode the addresses on the blog lead to the domain.
+        for (path, to) in [
+            ("/portfolio", "https://me.example.com/"),
+            ("/portfolio/cv.pdf", "https://me.example.com/cv.pdf"),
+        ] {
+            let reply = get(&app, BLOG, path).await;
+            if split {
+                assert_eq!(comparable(reply), unknown, "{path}");
+            } else {
+                assert_eq!(reply.0, StatusCode::TEMPORARY_REDIRECT, "{path}");
+                assert_eq!(reply.1["location"], to);
+                assert_eq!(reply.1["cache-control"], "no-store");
+            }
         }
         let (_, home) = page(&app, BLOG, "/").await;
         assert!(

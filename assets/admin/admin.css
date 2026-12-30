@@ -935,11 +935,8 @@ button.button { cursor: pointer; font-family: inherit; }
 .portfolio-cards { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
 .portfolio-cards > .notice { margin: 0; }
 .portfolio-head { justify-content: flex-start; }
-.portfolio-domain { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
-.portfolio-domain h2 { margin: 0; font-size: 17px; }
 .portfolio-cards .button-primary:disabled,
 .html-status-actions .button:disabled { opacity: 0.5; cursor: not-allowed; }
-.portfolio-domain strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .portfolio-links { display: flex; flex-direction: column; margin: 0; }
 .portfolio-links .section-actions { margin-top: 16px; }
 .switch-row {

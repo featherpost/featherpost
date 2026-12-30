@@ -1,5 +1,8 @@
-//! The portfolio on its own domain (`PORTFOLIO_HOST`): the published page at
-//! `/` and its PDF at `/cv.pdf`. The blog's hosts do not serve either.
+//! The published portfolio and its PDF. In single and local mode they are
+//! the blog's `/portfolio` and `/portfolio/cv.pdf`. With a domain of its own
+//! (`PORTFOLIO_HOST`) they are that domain's `/` and `/cv.pdf`, and the
+//! addresses on the blog lead there. In split mode only the domain counts:
+//! the blog's host serves neither.
 //!
 //! The uploaded page fills the window under a thin bar built here
 //! (`frame::portfolio_page`); the theme has no part in it. While the page is
@@ -14,9 +17,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
 use super::posts::page_src;
-use super::{base_url, headers, views};
+use super::{base_url, finish, headers, views};
 use crate::app::AppState;
-use crate::config::DeployMode;
+use crate::config::{Config, DeployMode, PORTFOLIO_PATH};
 use crate::error::AppError;
 use crate::services;
 use crate::services::html_posts::HtmlView;
@@ -26,8 +29,10 @@ use crate::web::frame::{self, BlogLink, Download, PortfolioPage};
 use crate::web::middleware::percent_encode;
 use crate::web::pages;
 
-/// The PDF's address on the page's domain.
+/// The PDF's address on the page's own domain.
 const PDF_PATH: &str = "/cv.pdf";
+/// The PDF's address on the blog.
+const BLOG_PDF_PATH: &str = "/portfolio/cv.pdf";
 
 /// Nothing in the file may run or load, even in a viewer that ignores
 /// `attachment`.
@@ -88,10 +93,12 @@ async fn page(
         .and_then(|value| value.to_str().ok());
     let base = base_url(&state.cfg, host);
     let home = format!("{base}/");
-    // Without a domain there is only the preview, which has no address of
-    // its own to name.
-    let url = state.cfg.portfolio_origin().unwrap_or(base);
-    let url = format!("{url}/");
+    let url = match state.cfg.portfolio_origin() {
+        Some(origin) => format!("{origin}/"),
+        None if state.cfg.portfolio_on_blog() => format!("{base}{PORTFOLIO_PATH}"),
+        // Only the preview, which has no address of its own to name.
+        None => home.clone(),
+    };
     let mut src = page_src(state, view, preview);
     let own = state.cfg.portfolio_host.as_deref();
     if let Some(own) = own.filter(|_| state.cfg.mode == DeployMode::Split) {
@@ -118,7 +125,11 @@ async fn page(
                 .label
                 .as_deref()
                 .unwrap_or(services::portfolio::default_label(site.language)),
-            url: (!preview).then_some(PDF_PATH),
+            url: (!preview).then_some(if state.cfg.portfolio_on_blog() {
+                BLOG_PDF_PATH
+            } else {
+                PDF_PATH
+            }),
         }),
     }))
 }
@@ -126,11 +137,66 @@ async fn page(
 /// The redirect from the PDF's address of before the portfolio had it, while
 /// readers can download it, else `NotFound`.
 pub(super) async fn pdf_moved(state: &AppState) -> Result<Response, AppError> {
-    let origin = state.cfg.portfolio_origin().ok_or(AppError::NotFound)?;
+    let to = pdf_url(&state.cfg).ok_or(AppError::NotFound)?;
     services::portfolio::published_pdf(&state.portfolio_parts())
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(moved(&format!("{origin}{PDF_PATH}")))
+    Ok(moved(&to))
+}
+
+/// Where readers download the PDF, if they can anywhere.
+fn pdf_url(cfg: &Config) -> Option<String> {
+    match cfg.portfolio_origin() {
+        Some(origin) => Some(format!("{origin}{PDF_PATH}")),
+        None => cfg.portfolio_on_blog().then(|| BLOG_PDF_PATH.to_string()),
+    }
+}
+
+/// The page on the blog. Not for the page cache: like on its own domain,
+/// what it shows depends on a file on the disk.
+pub(super) fn blog_routes() -> Router<AppState> {
+    Router::new().route(PORTFOLIO_PATH, get(blog_show))
+}
+
+/// The PDF on the blog.
+pub(super) fn blog_download_routes() -> Router<AppState> {
+    Router::new().route(BLOG_PDF_PATH, get(blog_download))
+}
+
+async fn blog_show(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    let result = blog_page(&state, &req_headers).await;
+    finish(&state, &req_headers, PORTFOLIO_PATH, result).await
+}
+
+async fn blog_page(state: &AppState, req_headers: &HeaderMap) -> Result<Response, AppError> {
+    if state.cfg.portfolio_on_blog() {
+        return live(state, req_headers).await;
+    }
+    let url = own_url(&state.cfg)?;
+    services::posts::published_portfolio(&state.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(moved(&url))
+}
+
+/// Where the addresses on the blog lead when the page has its own domain.
+/// In split mode nowhere: they are unknown paths there.
+fn own_url(cfg: &Config) -> Result<String, AppError> {
+    cfg.portfolio_url()
+        .filter(|_| cfg.mode != DeployMode::Split)
+        .ok_or(AppError::NotFound)
+}
+
+async fn blog_download(State(state): State<AppState>, req_headers: HeaderMap) -> Response {
+    let result = if state.cfg.portfolio_on_blog() {
+        send_pdf(&state, &req_headers).await
+    } else {
+        match own_url(&state.cfg) {
+            Ok(_) => pdf_moved(&state).await,
+            Err(err) => Err(err),
+        }
+    };
+    finish(&state, &req_headers, BLOG_PDF_PATH, result).await
 }
 
 /// The page's own domain: the page, its PDF, the blog's icon and, unless

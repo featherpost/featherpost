@@ -279,8 +279,9 @@ async fn public(
     let portfolio = found.special == Some(Special::Portfolio);
     let served = match state.cfg.mode {
         DeployMode::Split => !portfolio || state.cfg.portfolio_host.is_some(),
-        // The portfolio's files only on its domain, and no others there.
-        _ => portfolio == own_host,
+        // The portfolio's files only where its page is, and no others on a
+        // domain of its own.
+        _ => state.cfg.portfolio_on_blog() || portfolio == own_host,
     };
     if !served {
         return not_found();

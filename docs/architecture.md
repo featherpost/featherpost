@@ -106,7 +106,7 @@ src/
     ├── health.rs      GET /healthz
     ├── metrics.rs     GET /metrics on its own listener (`METRICS_ADDR`), the response counter
     ├── site_images.rs GET /site-image/{kind}-{hash}.{ext}: the logo, icon and cover
-    ├── public/        home, posts, about (the About page), portfolio (the portfolio and its PDF, a router of its own for `PORTFOLIO_HOST`), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page), portfolio (the portfolio and its PDF: on the blog, and a router of its own for `PORTFOLIO_HOST`), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
@@ -206,7 +206,7 @@ request ─► Router
 
 The pages router (`web::pages`) is one router used in both places: the whole `PAGES_HOST` in `split` mode, everything below `/p` in `single` and `local` mode. Nested as a service, it sits outside the public layers (page cache, theme preview cookie, public CSP) and adds its own isolation headers to every response it gives, `404`s included.
 
-The portfolio's own domain is configuration (`PORTFOLIO_HOST`), like the other hosts: `Config` checks it at start and `classify` names it. Without it nobody can open the page, so `services::portfolio::publish` refuses to publish, and `posts::publish` refuses the portfolio and leaves it to that function. A page that was published before the domain went away stays published in the database and comes back with the domain.
+The portfolio's own domain is configuration (`PORTFOLIO_HOST`), like the other hosts: `Config` checks it at start and `classify` names it. Where readers open the page is decided in one place, `Config::portfolio_url`: the domain if there is one, else `/portfolio` on the blog, except in `split` mode, where there is no address then. Without an address `services::portfolio::publish` refuses to publish, and `posts::publish` refuses the portfolio and leaves it to that function. A page that was published before the domain went away stays published in the database and comes back with the domain.
 
 With `METRICS_ADDR` set, a second listener serves only `GET /metrics` (`web::metrics`); it never answers on the blog's hosts.
 

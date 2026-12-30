@@ -10,6 +10,7 @@ use jiff::fmt::rfc2822;
 
 use super::{Request, headers};
 use crate::app::AppState;
+use crate::config::PORTFOLIO_PATH;
 use crate::error::AppError;
 use crate::render::xml::Writer;
 use crate::services;
@@ -196,6 +197,11 @@ async fn render_sitemap(state: &AppState, req_headers: &HeaderMap) -> Result<Res
     url(format!("{base}/tags"), None);
     if req.about_published {
         url(format!("{base}{}", super::about::PATH), None);
+    }
+    // Only as a page of the blog, and not when the owner keeps it out of the
+    // menu. A sitemap does not list another domain.
+    if req.portfolio_url.is_some() && state.cfg.portfolio_on_blog() {
+        url(format!("{base}{PORTFOLIO_PATH}"), None);
     }
     for tag in &tags {
         url(format!("{base}/tags/{}", tag.slug), None);

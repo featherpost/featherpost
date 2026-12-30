@@ -6,6 +6,9 @@ use anyhow::bail;
 
 use super::Config;
 
+/// The portfolio's address on the blog, without a domain of its own.
+pub const PORTFOLIO_PATH: &str = "/portfolio";
+
 /// How the instance is exposed to the internet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeployMode {
@@ -112,10 +115,37 @@ impl Config {
         }
     }
 
-    /// `https://{PORTFOLIO_HOST}`, where readers open the portfolio; `None`
-    /// without one: then nobody can.
+    /// `https://{PORTFOLIO_HOST}`, the portfolio's own domain, if it has one.
     pub fn portfolio_origin(&self) -> Option<String> {
         https(self.portfolio_host.as_deref())
+    }
+
+    /// Whether the portfolio is a page of the blog ([`PORTFOLIO_PATH`]): in
+    /// single and local mode, unless it has a domain of its own.
+    pub fn portfolio_on_blog(&self) -> bool {
+        self.mode != DeployMode::Split && self.portfolio_host.is_none()
+    }
+
+    /// The link to the portfolio, from the blog and from the admin: its own
+    /// domain, else its path on the blog, which has one host with the admin
+    /// then. `None` in split mode without a domain: nobody can open it.
+    pub fn portfolio_url(&self) -> Option<String> {
+        match self.portfolio_origin() {
+            Some(origin) => Some(format!("{origin}/")),
+            None => self.portfolio_on_blog().then(|| PORTFOLIO_PATH.to_string()),
+        }
+    }
+
+    /// [`Config::portfolio_url`] as the admin shows it, without `https://`:
+    /// `me.example.com` or `blog.example.com/portfolio` (locally only the
+    /// path: any host is the blog).
+    pub fn portfolio_address(&self) -> Option<String> {
+        if self.portfolio_on_blog() {
+            let host = self.public_host.as_deref();
+            let host = host.filter(|_| self.mode == DeployMode::Single);
+            return Some(format!("{}{PORTFOLIO_PATH}", host.unwrap_or_default()));
+        }
+        self.portfolio_host.clone()
     }
 }
 

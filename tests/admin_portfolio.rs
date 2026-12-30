@@ -18,6 +18,7 @@ use featherpost::services::users::User;
 use tower::ServiceExt;
 
 const HOST: &str = "localhost";
+const ADMIN: &str = "admin.example.com";
 const SCREEN: &str = "/admin/portfolio";
 const PDF: &[u8] = b"%PDF-1.4\nthe cv";
 const MENU_ITEM: &str = r#"<a href="https://me.example.com/">"#;
@@ -900,96 +901,130 @@ async fn the_menu_switch_names_the_theme_condition() {
     assert!(page(&app, &cookie, SCREEN).await.contains(note));
 }
 
-/// The domain is only shown: one line, nothing to fill in or save.
-#[tokio::test]
-async fn the_domain_is_only_shown() {
-    let app = portfolio_app().await;
-    for with_page in [false, true] {
-        if with_page {
-            portfolio_post(&app, true).await;
-        }
-        let cookie = signed_in(&app).await;
-        let body = page(&app, &cookie, SCREEN).await;
-        let card = section(&body, "domain");
-        assert!(card.contains("<strong>me.example.com</strong>"), "{card}");
-        assert!(
-            !card.contains("<form") && !card.contains("<input"),
-            "{card}"
-        );
-    }
-    let cookie = signed_in(&app).await;
-    let body = page(&app, &cookie, SCREEN).await;
-    let card = section(&body, "portfolio");
-    assert!(card.contains(r#"href="https://me.example.com/""#), "{card}");
+/// `html` with the slashes of its texts as a reader sees them.
+fn plain(html: String) -> String {
+    html.replace("&#x2f;", "/")
 }
 
-/// Without a domain a draft can be made and previewed, not published: not
-/// here, not on the page's own screen, not by a hand-made request.
+/// The address is under the page's name; the domain is not set here.
 #[tokio::test]
-async fn without_a_domain_it_cannot_be_published() {
-    for app in [app_with(&[]).await, split_app().await] {
-        let host = if app.mode == featherpost::config::DeployMode::Split {
-            "admin.example.com"
-        } else {
-            HOST
-        };
+async fn the_address_is_shown_with_the_page() {
+    let single: &[(&str, &str)] = &[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", HOST)];
+    for (app, address, link) in [
+        (
+            portfolio_app().await,
+            "me.example.com",
+            "https://me.example.com/",
+        ),
+        (app_with(single).await, "localhost/portfolio", "/portfolio"),
+        (app_with(&[]).await, "/portfolio", "/portfolio"),
+    ] {
         let id = portfolio_post(&app, false).await;
         let cookie = signed_in(&app).await;
-        let show = async |path: &str| {
-            let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
-            get_with(&app, host, path, headers).await.2
-        };
-        let send = async |path: &str, fields: &str| {
-            let body = format!("_csrf={CSRF}{fields}");
-            post_form_from(&app, host, path, &cookie, &body, &[], None).await
-        };
-        let body = show(SCREEN).await;
-        assert!(section(&body, "domain").contains(">None<"), "{body}");
+        let body = plain(page(&app, &cookie, SCREEN).await);
+        assert!(!body.contains(r#"id="domain""#), "{body}");
+        let hint = format!("Publish it so others can open {address}.");
+        assert!(section(&body, "portfolio").contains(&hint), "{body}");
+        let body = format!("_csrf={CSRF}&page={id}");
+        location(&send_form(&app, &cookie, "publish", &body).await);
+        assert_eq!(placement(&app, id).await.1, "published");
+        let body = plain(page(&app, &cookie, SCREEN).await);
         let card = section(&body, "portfolio");
-        assert!(card.contains("It needs a domain before it can be published."));
-        assert!(
-            card.contains(r#"type="button" disabled aria-describedby="portfolio-where""#),
-            "{card}"
-        );
-        assert!(!card.contains("/admin/portfolio/publish"), "{card}");
-        let html_page = format!("/admin/posts/{id}/html");
-        let body = show(&html_page).await;
-        assert!(
-            body.contains(r#"value="publish" disabled aria-describedby="publish-no-host""#),
-            "{body}"
-        );
-
-        let reply = send("/admin/portfolio/preview", "").await;
-        assert!(location(&reply).contains("/preview/"));
-        let reply = send("/admin/portfolio/publish", &format!("&page={id}")).await;
-        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
-        assert!(
-            section(&reply.2, "portfolio")
-                .contains("The portfolio needs a domain before it can be published."),
-            "{}",
-            reply.2
-        );
-        let fields = "&action=publish&title=Me&summary=&slug=&tags=&display_mode=full";
-        send(&html_page, fields).await;
-        assert_eq!(placement(&app, id).await.1, "draft");
+        assert!(card.contains(&format!(">{address} · ")), "{card}");
+        assert!(card.contains(&format!(r#"href="{link}""#)), "{card}");
+        let html = plain(page(&app, &cookie, &format!("/admin/posts/{id}/html")).await);
+        assert!(html.contains(&format!(r#"href="{link}""#)), "{html}");
+        let ask = plain(page(&app, &cookie, "/admin/portfolio?delete").await);
+        assert!(ask.contains(&format!("{address} stops opening")), "{ask}");
     }
+}
+
+/// Settings › System has the address, or says that there is none.
+#[tokio::test]
+async fn the_system_section_shows_the_address() {
+    let single: &[(&str, &str)] = &[("DEPLOY_MODE", "single"), ("PUBLIC_HOST", HOST)];
+    for (app, host, shown) in [
+        (split_app().await, ADMIN, "None"),
+        (split_portfolio_app().await, ADMIN, "me.example.com"),
+        (app_with(single).await, HOST, "localhost/portfolio"),
+        (portfolio_app().await, HOST, "me.example.com"),
+    ] {
+        let cookie = signed_in(&app).await;
+        let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
+        let (status, _, body) = get_with(&app, host, "/admin/settings/system", headers).await;
+        assert_eq!(status, StatusCode::OK);
+        let row = format!("<dt>Portfolio</dt><dd>{shown}</dd>");
+        assert!(plain(body.clone()).contains(&row), "{row}: {body}");
+    }
+}
+
+/// In split mode without a domain a draft can be made and previewed, not published: not
+/// here, not on the page's own screen, not by a hand-made request.
+#[tokio::test]
+async fn split_without_a_domain_cannot_be_published() {
+    let app = split_app().await;
+    let host = ADMIN;
+    let id = portfolio_post(&app, false).await;
+    let cookie = signed_in(&app).await;
+    let show = async |path: &str| {
+        let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
+        get_with(&app, host, path, headers).await.2
+    };
+    let send = async |path: &str, fields: &str| {
+        let body = format!("_csrf={CSRF}{fields}");
+        post_form_from(&app, host, path, &cookie, &body, &[], None).await
+    };
+    let body = show(SCREEN).await;
+    let card = section(&body, "portfolio");
+    assert!(card.contains("It needs a domain before it can be published."));
+    assert!(
+        card.contains(r#"type="button" disabled aria-describedby="portfolio-where""#),
+        "{card}"
+    );
+    assert!(!card.contains("/admin/portfolio/publish"), "{card}");
+    let html_page = format!("/admin/posts/{id}/html");
+    let body = show(&html_page).await;
+    assert!(
+        body.contains(r#"value="publish" disabled aria-describedby="publish-no-host""#),
+        "{body}"
+    );
+
+    let reply = send("/admin/portfolio/preview", "").await;
+    assert!(location(&reply).contains("/preview/"));
+    let reply = send("/admin/portfolio/publish", &format!("&page={id}")).await;
+    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", reply.2);
+    assert!(
+        section(&reply.2, "portfolio")
+            .contains("The portfolio needs a domain before it can be published."),
+        "{}",
+        reply.2
+    );
+    let fields = "&action=publish&title=Me&summary=&slug=&tags=&display_mode=full";
+    send(&html_page, fields).await;
+    assert_eq!(placement(&app, id).await.1, "draft");
 }
 
 /// Published, then the domain is taken away: said plainly, no link that
 /// leads nowhere, and it can still be unpublished.
 #[tokio::test]
 async fn published_and_then_without_a_domain() {
-    let app = app_with(&[]).await;
+    let app = split_app().await;
     let id = portfolio_post(&app, true).await;
     let cookie = signed_in(&app).await;
-    let body = page(&app, &cookie, SCREEN).await;
+    let show = async |path: &str| {
+        let headers: &[(&str, &[u8])] = &[("cookie", cookie.as_bytes())];
+        get_with(&app, ADMIN, path, headers).await.2
+    };
+    let body = show(SCREEN).await;
     let card = section(&body, "portfolio");
     assert!(card.contains(">Published<"), "{card}");
     assert!(card.contains("There is no domain, so nobody can open it."));
     assert!(!card.contains("https://"), "{card}");
     assert!(card.contains("/admin/portfolio/preview"), "{card}");
-    let ask = page(&app, &cookie, "/admin/portfolio?delete").await;
+    let ask = show("/admin/portfolio?delete").await;
     assert!(!ask.contains("stops opening"));
-    location(&submit(&app, &cookie, "unpublish").await);
+    let body = format!("_csrf={CSRF}&page={id}");
+    let path = "/admin/portfolio/unpublish";
+    location(&post_form_from(&app, ADMIN, path, &cookie, &body, &[], None).await);
     assert_eq!(placement(&app, id).await.1, "draft");
 }

@@ -273,10 +273,10 @@ sequenceDiagram
     participant C as Page cache
     A->>W: POST /admin/portfolio/publish
     W->>S: publish(page id)
-    Note over S: refused (422) without PORTFOLIO_HOST
+    Note over S: refused (422) in split mode without PORTFOLIO_HOST
     S->>P: publish_portfolio(page id)
     W->>C: clear (middleware, every admin write)
-    W-->>A: 303 ?saved=published (the portfolio's domain answers)
+    W-->>A: 303 ?saved=published (the portfolio's address answers)
     A->>W: POST /admin/portfolio/pdf (_csrf, file)
     W->>T: stream the file (disk gate, 10 MiB cap)
     W->>S: set_pdf(name, path)
