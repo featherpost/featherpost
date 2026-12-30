@@ -71,6 +71,9 @@ pub(super) struct Request {
     options: serde_json::Value,
     /// Whether the About page is live: the menu and the sitemap list it.
     pub(super) about_published: bool,
+    /// The portfolio's address for the menu, while it is live and the owner
+    /// wants it there: a whole URL, on the page's own domain.
+    pub(super) portfolio_url: Option<String>,
     /// The reader's choice of a light or dark page.
     scheme: Option<ColorScheme>,
 }
@@ -85,6 +88,12 @@ impl Request {
         let theme = theme_preview::current().unwrap_or_else(|| state.theme());
         let options = services::themes::saved_options(&state.db.read, theme.name()).await?;
         let about_published = services::about::is_published(&state.db).await?;
+        let portfolio_url = match state.cfg.portfolio_origin() {
+            Some(origin) if services::portfolio::in_menu(&state.db).await? => {
+                Some(format!("{origin}/"))
+            }
+            _ => None,
+        };
         Ok(Self {
             site,
             branding,
@@ -93,6 +102,7 @@ impl Request {
             theme,
             options,
             about_published,
+            portfolio_url,
             scheme: color_scheme::chosen(headers),
         })
     }
@@ -144,6 +154,7 @@ impl Request {
                 posts => url("/posts".to_string()),
                 tags => url("/tags".to_string()),
                 about => self.about_published.then(|| url(about::PATH.to_string())),
+                portfolio => self.portfolio_url.clone().map(url),
                 search => url("/search".to_string()),
                 feed => url("/feed.xml".to_string()),
             },

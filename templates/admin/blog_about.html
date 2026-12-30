@@ -1,7 +1,6 @@
-{#- Blog › About: included by blog.html. Without a page: two steps, the
-    page's content (the drop zone and "Write it here") then the PDF, which
-    waits for the page. With one: its status and content, "Delete page",
-    then the PDF. `?delete` draws the confirmation over the section. -#}
+{#- Blog › About: included by blog.html. Without a page: the drop zone and
+    "Write it here". With one: its status and content, and "Delete page".
+    `?delete` draws the confirmation over the section. -#}
 {% from "macros.html" import icon %}
 {%- if saved %}
 <p class="notice{% if saved == 'about.saved_deleted' %} notice-ok{% endif %}" role="status">{{ t(saved) }}</p>
@@ -51,8 +50,8 @@
 <a class="button button-danger-outline" href="/admin/blog/about?delete#about-delete">{{ icon("trash") }}{{ t("about.delete") }}</a>
 </div>
 {%- else %}
-<div class="section-head"><h2 id="about-heading"><span class="about-step" aria-hidden="true">1</span>{{ t("about.step_content") }}</h2>
-<span class="muted">{{ t("about.step_content_desc") }} <strong>{{ t("about.not_cv") }}</strong> {{ t("about.not_cv_after") }}</span></div>
+<div class="section-head"><h2 id="about-heading">{{ t("about.step_content") }}</h2>
+<span class="muted">{{ t("about.step_content_desc") }} {{ t("about.cv_before") }} <a href="/admin/portfolio">{{ t("nav.portfolio") }}</a>{{ t("about.cv_after") }}</span></div>
 {% include "import_drop.html" %}
 <div class="about-kinds">
 <p><strong>Markdown:</strong> {{ t("about.kind_markdown") }}</p>
@@ -66,89 +65,6 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
 {%- endif %}
-{#- A refused PDF is said even when the page is gone in the meantime. #}
-{%- if not (page or pdf or pdf_error) %}
-{#- Step 2 waits for the page: said here so a PDF is not dropped above. #}
-<section class="card section about-card about-step-off" id="cv-pdf" aria-labelledby="cv-pdf-heading" aria-disabled="true">
-<div class="section-head"><h2 id="cv-pdf-heading"><span class="about-step" aria-hidden="true">2</span>{{ t("about.pdf_title") }} <span class="chip">{{ t("about.optional") }}</span></h2>
-<span class="muted">{{ t("about.pdf_purpose") }}</span></div>
-<div class="about-later">
-<p>{{ t("about.pdf_after_page") }}</p>
-<button class="button" type="button" disabled>{{ icon("upload") }}{{ t("about.pdf_choose") }}</button>
-</div>
-<div class="about-foot about-divided">
-<span class="about-button"><span class="muted">{{ t("about.button_none") }}</span> <span class="about-sample">{{ t("about.button_print") }}</span></span>
-<span class="muted">{{ t("about.pdf_limit") }}</span>
-</div>
-</section>
-{%- else %}
-<section class="card section about-card" id="cv-pdf" aria-labelledby="cv-pdf-heading">
-<div class="section-head"><h2 id="cv-pdf-heading">{{ t("about.pdf_title") }}</h2><span class="muted">{{ t("about.pdf_desc") }}</span></div>
-{%- if pdf_saved %}
-<p class="notice" role="status">{{ t(pdf_saved) }}</p>
-{%- endif %}
-<div class="about-messages" id="cv-pdf-alerts">
-{%- if pdf_error %}<p class="alert" role="alert">{{ pdf_error }}{% if pdf_disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
-</div>
-<div class="about-row">
-<span class="about-tile" aria-hidden="true">PDF</span>
-<span class="about-text">
-{%- if pdf %}<strong>{{ pdf.name }}</strong>
-<span class="muted">{{ pdf.size }} · {{ t("about.pdf_uploaded") }} <time datetime="{{ pdf.uploaded_at }}" data-format="date">{{ pdf.uploaded_date }}</time></span>
-{%- else %}<strong>{{ t("about.pdf_none") }}</strong>
-<span class="muted">{{ t("about.pdf_none_hint") }}</span>
-{%- endif %}</span>
-<div class="about-actions">
-{%- if pdf %}
-<form method="post" action="/admin/blog/about/pdf/remove">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
-<button class="button" type="submit" aria-label="{{ t('about.pdf_remove_label') }}">{{ t("about.pdf_remove") }}</button>
-</form>
-{%- endif %}
-{#- The anchor keeps the card in view when the answer is a refusal. #}
-<form class="image-upload" method="post" action="/admin/blog/about/pdf#cv-pdf" enctype="multipart/form-data">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<label class="button">{{ icon("upload") }}{{ t("about.pdf_replace" if pdf else "about.pdf_choose") }}<input class="visually-hidden" type="file" name="file" accept=".pdf,application/pdf" required data-auto-submit data-alerts="cv-pdf-alerts" data-max-bytes="{{ pdf_max }}" data-too-large="{{ t('error.cv_too_large') }}" aria-describedby="cv-pdf-limit"></label>
-<button class="button" type="submit">{{ t("settings.upload") }}</button>
-</form>
-</div>
-</div>
-{%- if pdf and pdf.missing %}
-<div class="tool-warning tone-warn" role="note">{{ icon("warning", 18) }}<p>{{ t("about.pdf_missing") }}</p></div>
-{%- elif pdf and pdf.stale %}
-<div class="tool-warning tone-warn about-stale" role="note">{{ icon("warning", 18) }}<p>{{ t("about.stale_before") }} <time datetime="{{ page.changed_at if page else pdf.uploaded_at }}" data-format="date">{{ page.changed_date if page else pdf.uploaded_date }}</time>{{ t("about.stale_after") }}</p>
-<form method="post" action="/admin/blog/about/pdf/confirm">
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
-<input type="hidden" name="changed_at" value="{{ changed_at }}">
-<button class="button" type="submit">{{ t("about.pdf_confirm") }}</button>
-</form>
-</div>
-{%- endif %}
-{%- if pdf %}
-{#- The download button's text: the owner's, else the theme's own. #}
-<form class="about-label about-divided" method="post" action="/admin/blog/about/pdf/label#cv-pdf"{% if pdf_error %} data-unsaved{% endif %}>
-<input type="hidden" name="_csrf" value="{{ csrf }}">
-<label class="field-label" for="pdf-label">{{ t("about.label_title") }}</label>
-<div class="about-label-row">
-<input id="pdf-label" name="label" type="text" maxlength="{{ label_max }}" value="{{ label_value or '' }}" placeholder="{{ t('about.button_pdf') }}" autocomplete="off" aria-describedby="pdf-label-hint">
-<button class="button" type="submit" data-save-changes>{{ t("about.label_save") }}</button>
-</div>
-<span class="hint" id="pdf-label-hint">{{ t("about.label_hint") }}</span>
-</form>
-{%- endif %}
-<div class="about-foot about-divided">
-<span class="about-button"><span class="muted">{{ t("about.button_label") }}</span>
-{%- if has_pdf %} <span class="about-sample">{{ label_value or t("about.button_pdf") }}</span> <span class="about-sample">{{ t("about.button_print_page") }}</span>
-{%- else %} <span class="about-sample">{{ t("about.button_print") }}</span>{% endif %}</span>
-<span class="muted" id="cv-pdf-limit">{{ t("about.pdf_limit") }}</span>
-{%- if prints_own_css %}
-<p class="hint">{{ t("about.prints_own_css") }}</p>
-{%- endif %}
-</div>
-</section>
-{%- endif %}
 {#- Asked by "Delete page" (`?delete`); without JavaScript too. #}
 {%- if ask_delete %}
 <div class="overlay is-sheet">
@@ -161,9 +77,6 @@
 <ul class="about-delete-list">
 <li>{{ t("about.delete_trash") }}</li>
 <li>{{ t("about.delete_gone") }}</li>
-{%- if pdf %}
-<li>{{ t("about.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("about.delete_pdf_after") }}</li>
-{%- endif %}
 </ul>
 <div class="dialog-actions">
 <a class="button" href="/admin/blog/about">{{ t("about.delete_cancel") }}</a>

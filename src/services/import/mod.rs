@@ -1,5 +1,5 @@
 //! Importing a Markdown or HTML upload as a draft, or as the content of
-//! the About page ([`Target`]), in three steps: the
+//! the About page or the portfolio ([`Target`]), in three steps: the
 //! upload is kept in a session folder (`DATA_DIR/tmp/import-<id>/`) and
 //! analysed into a report; the admin may change the entry file or add
 //! missing images; confirm creates the draft (a text post with its images
@@ -41,7 +41,7 @@ use crate::services::{ClearPages, ServiceError};
 pub use confirm::confirm;
 pub use lifecycle::{cancel, open_sessions, sweep};
 pub use report::{
-    AboutChange, Counts, Created, FrontMatterReport, HtmlReport, ImageRow, Kind, Outcome, Report,
+    Counts, Created, FrontMatterReport, HtmlReport, ImageRow, Kind, Outcome, PageChange, Report,
     ReportState, SessionSummary, Target, Truncated,
 };
 pub use review::{add_files, added_upload_path, report, set_entry};
@@ -77,6 +77,8 @@ pub const MESSAGE_KEYS: &[&str] = &[
     "error.import_too_large",
     "error.import_md_too_large",
     "error.import_no_entry",
+    "error.import_portfolio_md",
+    "error.import_portfolio_no_entry",
     "error.import_too_long",
     "error.import_too_many_images",
     "error.import_entry",

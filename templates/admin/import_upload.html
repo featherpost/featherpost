@@ -1,21 +1,21 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon, stepper %}
-{% block title %}{{ t("import.about_title" if about else "import.title") }}{% endblock %}
+{% block title %}{{ t("import." ~ dest ~ "_title" if dest else "import.title") }}{% endblock %}
 {% block head %}
 <script src="{{ asset_url('import.js') }}" defer></script>
 {%- endblock %}
 {% block content %}
 <div class="page-head import-head">
 <div class="html-head-text">
-{%- if about %}
-<a class="back-link" href="{{ about_url }}">{{ icon("back") }}{{ t("about.page") }}</a>
-<h1>{{ t("import.about_title") }}</h1>
+{%- if dest %}
+<a class="back-link" href="{{ back_url }}">{{ icon("back") }}{{ t(back_key) }}</a>
+<h1>{{ t("import." ~ dest ~ "_title") }}</h1>
 {%- else %}
 <a class="back-link" href="/admin/posts">{{ icon("back") }}{{ t("nav.posts") }}</a>
 <h1>{{ t("import.title") }}</h1>
 {%- endif %}
 </div>
-{{ stepper(1, "about" if about else "create") }}
+{{ stepper(1, "about" if dest else "create") }}
 </div>
 {%- if notice %}
 <p class="notice" role="status">{{ t(notice) }}</p>
@@ -30,7 +30,7 @@
 <ul>
 {%- for s in sessions %}
 <li>
-<span class="import-session-text"><span><strong>{{ s.name }}</strong>{% if s.about %} <span class="chip">{{ t("about.page") }}</span>{% endif %}</span><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
+<span class="import-session-text"><span><strong>{{ s.name }}</strong>{% if s.page_key %} <span class="chip">{{ t(s.page_key) }}</span>{% endif %}</span><time class="muted" datetime="{{ s.created_at }}" data-format="datetime">{{ s.fallback }}</time></span>
 <span class="import-session-actions">
 <a class="button" href="{{ s.url }}">{{ t("import.open") }}</a>
 <form method="post" action="{{ s.cancel_url }}">
@@ -47,18 +47,18 @@
 <aside class="import-side">
 <section class="card import-accepts" aria-labelledby="import-accepts-heading">
 <h2 id="import-accepts-heading">{{ t("html.accepts_title") }}</h2>
-<p>{{ t("import.accepts_markdown") }}</p>
+{% if dest != "portfolio" %}<p>{{ t("import.accepts_markdown") }}</p>{% endif %}
 <p>{{ t("import.accepts_html") if can.html else t("import.accepts_html_role") }}</p>
-<p class="muted">{{ t("import.about_accepts_not" if about else "import.accepts_not") }}</p>
+<p class="muted">{{ t("import.about_accepts_not" if dest else "import.accepts_not") }}</p>
 </section>
 <section class="card import-limits" aria-labelledby="import-limits-heading">
 <h2 id="import-limits-heading">{{ t("import.limits_title") }}</h2>
 <ul>
-<li>{{ t("import.limit_image") }}</li>
+{% if dest != "portfolio" %}<li>{{ t("import.limit_image") }}</li>{% endif %}
 <li>{{ t("import.limit_upload") }}</li>
 <li>{{ t("import.limit_files") }}</li>
 </ul>
-<p class="hint">{{ t("import.metadata_note") }}</p>
+<p class="hint">{{ t("import.portfolio_metadata_note" if dest == "portfolio" else "import.metadata_note") }}</p>
 </section>
 </aside>
 </div>

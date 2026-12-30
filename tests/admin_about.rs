@@ -1,5 +1,4 @@
-//! Blog › About: the empty section, the page's status and content, the CV
-//! as PDF, and what the editor and the HTML post page leave out for it.
+//! Blog › About: the empty section, the page's status and content, and what the editor and the HTML post page leave out for it.
 
 mod common;
 
@@ -12,8 +11,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::*;
 use featherpost::repo;
-use featherpost::services::about::{self, PDF_MAX};
-use featherpost::services::storage::DiskUsage;
+use featherpost::services::about;
 use featherpost::services::users::User;
 use tower::ServiceExt;
 
@@ -43,11 +41,6 @@ async fn submit(app: &TestApp, cookie: &str, action: &str) -> Reply {
     .await
 }
 
-async fn upload_pdf(app: &TestApp, cookie: &str, name: &str, bytes: &[u8]) -> Reply {
-    let path = format!("{ABOUT}/pdf");
-    post_multipart(app, HOST, &path, cookie, Some(CSRF), name, bytes).await
-}
-
 fn location(reply: &Reply) -> &str {
     assert_eq!(reply.0, StatusCode::SEE_OTHER, "{}", reply.2);
     &reply.1["location"]
@@ -60,14 +53,6 @@ async fn admin(app: &TestApp) -> User {
         .unwrap()
 }
 
-async fn stored(app: &TestApp) -> Option<about::Pdf> {
-    let admin = admin(app).await;
-    about::overview(&app.state.about_parts(), &admin)
-        .await
-        .unwrap()
-        .pdf
-}
-
 /// Upload `bytes` as the page's content and confirm, as the two forms do.
 async fn import(app: &TestApp, cookie: &str, name: &str, bytes: &[u8]) {
     let path = "/admin/import?target=about";
@@ -78,17 +63,6 @@ async fn import(app: &TestApp, cookie: &str, name: &str, bytes: &[u8]) {
     assert_eq!(location(&reply), "/admin/blog/about?saved=replaced");
 }
 
-/// Say the content changed after the PDF was last checked.
-async fn make_stale(app: &TestApp) {
-    sqlx::query(
-        "UPDATE about_page SET content_changed_at = '2026-12-12T08:00:00.000Z', \
-         pdf_checked_at = '2026-12-01T08:00:00.000Z' WHERE id = 1",
-    )
-    .execute(&app.db.write)
-    .await
-    .unwrap();
-}
-
 /// The part of `html` from the element with this `id` to the next `</section>`.
 fn section<'a>(html: &'a str, id: &str) -> &'a str {
     let at = html
@@ -96,13 +70,6 @@ fn section<'a>(html: &'a str, id: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no #{id}: {html}"));
     let end = html[at..].find("</section>").unwrap();
     &html[at..at + end]
-}
-
-/// No file of an upload is left in `tmp/upload/`.
-fn assert_no_leftovers(app: &TestApp) {
-    let dir = data_dir(app).join("tmp/upload");
-    let left = std::fs::read_dir(&dir).map(Iterator::count).unwrap_or(0);
-    assert_eq!(left, 0, "{}", dir.display());
 }
 
 #[tokio::test]
@@ -125,8 +92,8 @@ async fn empty_section() {
     assert!(card.contains("Write it here"));
     assert!(body.contains(r#"id="about-write" method="post" action="/admin/blog/about/write""#));
     assert!(body.contains("import.js"));
-    // The PDF comes after the page.
-    assert!(!body.contains(r#"action="/admin/blog/about/pdf"#));
+    // The CV has its own page.
+    assert!(!body.contains("cv-pdf") && card.contains(r#"href="/admin/portfolio""#));
     for other in ["/admin/blog/info", "/admin/blog/logo"] {
         assert!(!page(&app, &cookie, other).await.contains("import.js"));
     }
@@ -253,16 +220,13 @@ async fn unknown_saved_values_show_nothing() {
     let app = app_with(&[]).await;
     about_post(&app, "text", false).await;
     let cookie = signed_in(&app).await;
-    for value in ["nope", "logo", "site", "installed"] {
+    for value in ["nope", "logo", "site", "installed", "pdf"] {
         let body = page(&app, &cookie, &format!("{ABOUT}?saved={value}")).await;
         assert!(!body.contains(r#"class="notice""#), "{value}");
     }
     for (value, text) in [
         ("replaced", "The page has the new content."),
         ("unpublished", "Unpublished."),
-        ("pdf", "PDF saved."),
-        ("pdf_removed", "PDF removed."),
-        ("pdf_confirmed", "Noted: the PDF is still right."),
     ] {
         let body = page(&app, &cookie, &format!("{ABOUT}?saved={value}")).await;
         assert_eq!(body.matches(r#"class="notice""#).count(), 1, "{value}");
@@ -330,127 +294,6 @@ async fn content_row() {
     assert!(card.contains("Older versions") && !card.contains("Edit content"));
 }
 
-#[tokio::test]
-async fn pdf_upload_replace_remove_confirm() {
-    let app = app_with(&[]).await;
-    about_post(&app, "html", true).await;
-    let cookie = signed_in(&app).await;
-    let card = async || {
-        let body = page(&app, &cookie, ABOUT).await;
-        section(&body, "cv-pdf").to_string()
-    };
-    let html = card().await;
-    assert!(html.contains("Choose PDF") && !html.contains("/pdf/remove"));
-    assert!(html.contains(r#"<span class="about-sample">Print &#x2f; Save as PDF</span>"#));
-    assert!(html.contains("prints the way its own CSS says"), "{html}");
-
-    let reply = upload_pdf(&app, &cookie, "minh-an.pdf", PDF).await;
-    assert_eq!(location(&reply), "/admin/blog/about?saved=pdf#cv-pdf");
-    assert_no_leftovers(&app);
-    let html = card().await;
-    assert!(html.contains("minh-an.pdf") && html.contains("15 B"));
-    assert!(html.contains("Replace PDF") && html.contains("/pdf/remove"));
-    assert!(html.contains(r#"<span class="about-sample">Download PDF</span> <span class="about-sample">Print page</span>"#), "{html}");
-    assert!(!html.contains("its own CSS") && !html.contains("/pdf/confirm"));
-    assert_eq!(get(&app, HOST, "/about/cv.pdf").await.0, StatusCode::OK);
-
-    // Replaced under another name: the new file is the one served.
-    upload_pdf(&app, &cookie, "new.pdf", b"%PDF-1.7 new").await;
-    assert_eq!(stored(&app).await.unwrap().name, "new.pdf");
-    assert_eq!(get(&app, HOST, "/about/cv.pdf").await.2, "%PDF-1.7 new");
-
-    make_stale(&app).await;
-    let html = card().await;
-    assert!(html.contains("The page changed on <time "), "{html}");
-    assert!(html.contains("2026-12-12"));
-    assert!(html.contains("The PDF is still right"));
-    let confirm = hidden_fields(&html, "pdf/confirm");
-    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
-    let to = "/admin/blog/about?saved=pdf_confirmed#cv-pdf";
-    assert_eq!(location(&reply), to);
-    assert!(!card().await.contains("/pdf/confirm"));
-
-    // Gone from the disk: said here, and readers get the print button.
-    let sha256 = stored(&app).await.unwrap().sha256;
-    let path = about::pdf_path(&data_dir(&app).join("pages"), &sha256);
-    std::fs::remove_file(path).unwrap();
-    let html = card().await;
-    assert!(html.contains("The file is missing on the server"), "{html}");
-    assert!(html.contains("new.pdf") && html.contains("Print &#x2f; Save as PDF"));
-
-    let remove = hidden_fields(&html, "pdf/remove");
-    let reply = send_form(&app, &cookie, "pdf/remove", &remove).await;
-    let to = "/admin/blog/about?saved=pdf_removed#cv-pdf";
-    assert_eq!(location(&reply), to);
-    assert!(stored(&app).await.is_none());
-    assert!(card().await.contains("Choose PDF"));
-    // Nothing left to confirm (another tab): the card says so.
-    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
-    assert_eq!(
-        location(&reply),
-        "/admin/blog/about?saved=pdf_changed#cv-pdf"
-    );
-}
-
-#[tokio::test]
-async fn refused_pdf_shows_in_its_card() {
-    let app = app_with(&[]).await;
-    about_post(&app, "text", false).await;
-    let cookie = signed_in(&app).await;
-    upload_pdf(&app, &cookie, "cv.pdf", PDF).await;
-    let before = stored(&app).await.unwrap();
-
-    let mut large = PDF.to_vec();
-    large.resize(PDF_MAX as usize + 1, b'x');
-    let mut over_the_body_limit = PDF.to_vec();
-    over_the_body_limit.resize(PDF_MAX as usize + 2 * 1024 * 1024, b'x');
-    let too_large = "The PDF is larger than 10 MB.";
-    for (bytes, message) in [
-        (b"hello".to_vec(), "The file is not a PDF."),
-        (large, too_large),
-        (over_the_body_limit, too_large),
-        (Vec::new(), "No PDF arrived. Choose the file again."),
-    ] {
-        let reply = upload_pdf(&app, &cookie, "other.pdf", &bytes).await;
-        assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY, "{message}");
-        let card = section(&reply.2, "cv-pdf");
-        let alert = format!(r#"<p class="alert" role="alert">{message}"#);
-        assert!(card.contains(&alert), "{card}");
-        assert!(card.contains("cv.pdf"));
-        assert!(!section(&reply.2, "about").contains(r#"role="alert""#));
-        assert_eq!(stored(&app).await.unwrap(), before);
-        assert_no_leftovers(&app);
-    }
-
-    *app.state.disk_probe.write().unwrap() = Some(DiskUsage::new(100_000_000_000, 4_000_000_000));
-    let reply = upload_pdf(&app, &cookie, "other.pdf", PDF).await;
-    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
-    let card = section(&reply.2, "cv-pdf");
-    assert!(card.contains("The disk is almost full (96%)."), "{card}");
-    assert!(card.contains(r#"<a href="/admin/storage">"#));
-    assert_eq!(stored(&app).await.unwrap(), before);
-
-    // Reloading the address of a refusal leads back to the section.
-    for action in ["pdf", "publish"] {
-        let path = format!("{ABOUT}/{action}");
-        let reply = get_with(&app, HOST, &path, &[("cookie", cookie.as_bytes())]).await;
-        assert_eq!(location(&reply), ABOUT);
-    }
-}
-
-#[tokio::test]
-async fn pdf_needs_the_token() {
-    let app = app_with(&[]).await;
-    about_post(&app, "text", false).await;
-    let cookie = signed_in(&app).await;
-    let path = format!("{ABOUT}/pdf");
-    for token in [None, Some("wrong")] {
-        let reply = post_multipart(&app, HOST, &path, &cookie, token, "cv.pdf", PDF).await;
-        assert_eq!(reply.0, StatusCode::FORBIDDEN);
-    }
-    assert!(stored(&app).await.is_none());
-}
-
 /// A request body that notes when anybody reads it.
 struct Watched(Arc<AtomicBool>);
 
@@ -475,7 +318,7 @@ async fn editor_gets_404_before_the_body() {
         .into_iter()
         .filter(|(_, path)| path.starts_with(&format!("{ABOUT}/")))
         .collect();
-    assert!(routes.len() >= 7, "{routes:?}");
+    assert!(routes.len() >= 5, "{routes:?}");
     let admin = signed_in(&app).await;
     let send = async |cookie: &str, method: &str, path: &str| {
         let read = Arc::new(AtomicBool::new(false));
@@ -492,7 +335,7 @@ async fn editor_gets_404_before_the_body() {
         (status, read.load(Ordering::SeqCst))
     };
     // The watch works: an administrator's upload is read.
-    let got = send(&admin, "POST", &format!("{ABOUT}/pdf")).await;
+    let got = send(&admin, "POST", "/admin/portfolio/pdf").await;
     assert_eq!(got, (StatusCode::FORBIDDEN, true));
     for role in ["editor", "author"] {
         let cookie = signed_in_as(&app, role).await;
@@ -685,7 +528,7 @@ async fn import_steps_belong_to_blog() {
 }
 
 /// An uploaded theme may have no menu item for the page: only what every
-/// theme does is stated, and the missing PDF is told for a draft too.
+/// theme does is stated.
 #[tokio::test]
 async fn section_texts_hold_for_every_theme_and_state() {
     let app = app_with(&[]).await;
@@ -697,16 +540,10 @@ async fn section_texts_hold_for_every_theme_and_state() {
 
     about_post(&app, "text", true).await;
     let cookie = signed_in(&app).await;
-    upload_pdf(&app, &cookie, "cv.pdf", PDF).await;
     let body = page(&app, &cookie, &format!("{ABOUT}?saved=published")).await;
     assert!(section(&body, "about").contains("readers can open it"));
     assert!(body.contains("Published. Readers can open the page now."));
     assert!(!body.contains("blog menu"), "no claim about the menu");
-    let sha256 = stored(&app).await.unwrap().sha256;
-    std::fs::remove_file(about::pdf_path(&data_dir(&app).join("pages"), &sha256)).unwrap();
-    submit(&app, &cookie, "unpublish").await;
-    let body = page(&app, &cookie, ABOUT).await;
-    assert!(section(&body, "cv-pdf").contains("the page has the print button"));
 }
 
 /// The hidden fields of the section's form posting to `action`, as a form
@@ -736,91 +573,6 @@ async fn send_form(app: &TestApp, cookie: &str, action: &str, body: &str) -> Rep
     post_form_from(app, HOST, &path, cookie, body, &[], None).await
 }
 
-/// "Remove" and "The PDF is still right" act only on what their tab
-/// showed: after a change in another tab, or from a form without the
-/// fields, nothing changes and the card says why.
-#[tokio::test]
-async fn pdf_forms_from_an_old_tab_change_nothing() {
-    let app = app_with(&[]).await;
-    about_post(&app, "text", false).await;
-    let cookie = signed_in(&app).await;
-    let changed = "/admin/blog/about?saved=pdf_changed#cv-pdf";
-    upload_pdf(&app, &cookie, "a.pdf", PDF).await;
-    make_stale(&app).await;
-    let old_tab = page(&app, &cookie, ABOUT).await;
-    let old_remove = hidden_fields(&old_tab, "pdf/remove");
-    let old_confirm = hidden_fields(&old_tab, "pdf/confirm");
-    assert!(old_remove.contains("&pdf="), "{old_remove}");
-    assert!(
-        old_confirm.contains("&changed_at=2026-12-12T08:00:00.000Z"),
-        "{old_confirm}"
-    );
-
-    // Another tab replaces the PDF.
-    upload_pdf(&app, &cookie, "b.pdf", b"%PDF-1.7 b").await;
-    make_stale(&app).await;
-    for (action, body) in [("pdf/remove", &old_remove), ("pdf/confirm", &old_confirm)] {
-        assert_eq!(
-            location(&send_form(&app, &cookie, action, body).await),
-            changed
-        );
-    }
-    // Another tab changes the page.
-    let tab = page(&app, &cookie, ABOUT).await;
-    let confirm = hidden_fields(&tab, "pdf/confirm");
-    sqlx::query("UPDATE about_page SET content_changed_at = '2026-12-13T08:00:00.000Z'")
-        .execute(&app.db.write)
-        .await
-        .unwrap();
-    let reply = send_form(&app, &cookie, "pdf/confirm", &confirm).await;
-    assert_eq!(location(&reply), changed);
-    // A form from before the fields existed.
-    for action in ["pdf/remove", "pdf/confirm"] {
-        assert_eq!(location(&submit(&app, &cookie, action).await), changed);
-    }
-    let pdf = stored(&app).await.unwrap();
-    assert_eq!((pdf.name.as_str(), pdf.stale), ("b.pdf", true));
-
-    for (lang, notice) in [
-        ("en", "The PDF or the page changed in another tab"),
-        ("vi", "PDF hoặc trang đã thay đổi ở một tab khác"),
-    ] {
-        let headers: &[(&str, &[u8])] = &[
-            ("cookie", cookie.as_bytes()),
-            ("accept-language", lang.as_bytes()),
-        ];
-        let (_, _, body) = get_with(&app, HOST, changed, headers).await;
-        assert!(section(&body, "cv-pdf").contains(notice), "{lang}: {body}");
-    }
-
-    // The forms of the page as it is now work.
-    let tab = page(&app, &cookie, ABOUT).await;
-    let reply = send_form(
-        &app,
-        &cookie,
-        "pdf/confirm",
-        &hidden_fields(&tab, "pdf/confirm"),
-    )
-    .await;
-    assert_eq!(
-        location(&reply),
-        "/admin/blog/about?saved=pdf_confirmed#cv-pdf"
-    );
-    let tab = page(&app, &cookie, ABOUT).await;
-    let reply = send_form(
-        &app,
-        &cookie,
-        "pdf/remove",
-        &hidden_fields(&tab, "pdf/remove"),
-    )
-    .await;
-    assert_eq!(
-        location(&reply),
-        "/admin/blog/about?saved=pdf_removed#cv-pdf"
-    );
-    assert!(stored(&app).await.is_none());
-}
-
 /// The placement, status and trash time of post `id`.
 async fn placement(app: &TestApp, id: i64) -> (String, String, Option<String>) {
     sqlx::query_as("SELECT placement, status, deleted_at FROM posts WHERE id = ?")
@@ -831,17 +583,13 @@ async fn placement(app: &TestApp, id: i64) -> (String, String, Option<String>) {
 }
 
 /// "Delete page": asked first, then the page goes to the trash as a
-/// draft, the PDF goes for good, and readers lose /about and the menu item.
+/// draft, and readers lose /about and the menu item.
 #[tokio::test]
-async fn delete_page_to_the_trash_and_the_pdf_for_good() {
+async fn delete_page_to_the_trash() {
     for kind in ["text", "html"] {
         let app = app_with(&[]).await;
         let id = about_post(&app, kind, true).await;
         let cookie = signed_in(&app).await;
-        upload_pdf(&app, &cookie, "minh-an.pdf", PDF).await;
-        let sha256 = stored(&app).await.unwrap().sha256;
-        let file = about::pdf_path(&data_dir(&app).join("pages"), &sha256);
-        assert!(file.exists());
         assert!(page(&app, "", "/").await.contains(MENU_ITEM));
 
         let body = page(&app, &cookie, ABOUT).await;
@@ -857,10 +605,6 @@ async fn delete_page_to_the_trash_and_the_pdf_for_good() {
         assert!(ask.contains(r#"<body class="has-sheet">"#), "{ask}");
         let dialog = &ask[ask.find(r#"id="about-delete""#).unwrap()..];
         assert!(dialog.contains("Delete the About page?"));
-        assert!(
-            dialog.contains("<strong>minh-an.pdf</strong> is removed"),
-            "{dialog}"
-        );
         let form = hidden_fields(&ask, "delete");
         assert!(form.ends_with(&format!("&page={id}")), "{form}");
 
@@ -869,13 +613,7 @@ async fn delete_page_to_the_trash_and_the_pdf_for_good() {
         let (place, status, deleted_at) = placement(&app, id).await;
         assert_eq!((place.as_str(), status.as_str()), ("about_old", "draft"));
         assert!(deleted_at.is_some());
-        assert!(stored(&app).await.is_none());
-        assert!(!file.exists(), "{}", file.display());
         assert_eq!(get(&app, HOST, "/about").await.0, StatusCode::NOT_FOUND);
-        assert_eq!(
-            get(&app, HOST, "/about/cv.pdf").await.0,
-            StatusCode::NOT_FOUND
-        );
         assert!(!page(&app, "", "/").await.contains(MENU_ITEM));
         let (action, target): (String, String) =
             sqlx::query_as("SELECT action, target FROM audit_log ORDER BY id DESC LIMIT 1")
@@ -967,33 +705,19 @@ async fn delete_from_an_old_tab_changes_nothing() {
     assert_eq!(location(&reply), ABOUT);
 }
 
-/// Without a page: step 1 is the page's content, step 2 the PDF, which
-/// waits for the page. A PDF dropped on step 1 is told where it goes.
+/// Without a page: only the page's content. A PDF dropped on step 1 is told where it goes.
 #[tokio::test]
 async fn empty_section_says_what_goes_where() {
     let app = app_with(&[]).await;
     let cookie = signed_in(&app).await;
     let body = page(&app, &cookie, ABOUT).await;
     let content = section(&body, "about");
-    assert!(
-        content.contains("Page content") && content.contains("Not the file to download:"),
-        "{content}"
-    );
+    assert!(content.contains("Page content"), "{content}");
+    assert!(!content.contains("about-step"), "{content}");
     assert!(
         content.contains(r#"data-msg-pdf="{detail} is a PDF."#),
         "{content}"
     );
-    let pdf = section(&body, "cv-pdf");
-    assert!(
-        pdf.contains(r#"aria-disabled="true""#) && pdf.contains("Optional"),
-        "{pdf}"
-    );
-    assert!(
-        pdf.contains(r#"<button class="button" type="button" disabled>"#),
-        "{pdf}"
-    );
-    assert!(pdf.contains("once the page has content"));
-    assert!(!pdf.contains("<form") && !pdf.contains("Delete page"));
     // Step 1 of the import of a post says nothing about a CV.
     assert!(
         !page(&app, &cookie, "/admin/import")
@@ -1032,119 +756,9 @@ async fn empty_section_says_what_goes_where() {
     let body = page(&app, &cookie, ABOUT).await;
     for text in [
         "Nội dung trang",
-        "Không phải file tải về:",
-        "File PDF",
-        "Không bắt buộc",
-        "(bước 1)",
+        "giới thiệu người viết blog",
+        "CV và portfolio có trang riêng",
     ] {
         assert!(body.contains(text), "{text}");
     }
-}
-
-/// "Button text" in the PDF card: saved, shown on the button and in the
-/// admin's sample, refused past 40 characters with the text kept, reset
-/// when empty, audited, and gone with the page.
-#[tokio::test]
-async fn the_download_button_text() {
-    let app = app_with(&[]).await;
-    let id = about_post(&app, "text", true).await;
-    let cookie = signed_in(&app).await;
-    let body = page(&app, &cookie, ABOUT).await;
-    assert!(!body.contains("/pdf/label"), "no field without a PDF");
-    upload_pdf(&app, &cookie, "a.pdf", PDF).await;
-    let card = section(&page(&app, &cookie, ABOUT).await, "cv-pdf").to_string();
-    assert!(
-        card.contains(r#"action="/admin/blog/about/pdf/label#cv-pdf""#),
-        "{card}"
-    );
-    assert!(
-        card.contains(r#"maxlength="40" value="" placeholder="Download PDF""#),
-        "{card}"
-    );
-
-    let reply = send_label(&app, &cookie, "  Download   portfolio ").await;
-    assert_eq!(location(&reply), "/admin/blog/about?saved=pdf_label#cv-pdf");
-    let body = page(&app, &cookie, "/admin/blog/about?saved=pdf_label").await;
-    let card = section(&body, "cv-pdf");
-    assert!(card.contains("Button text saved."), "{card}");
-    assert!(card.contains(r#"value="Download portfolio""#), "{card}");
-    assert!(
-        card.contains(r#"<span class="about-sample">Download portfolio</span>"#),
-        "{card}"
-    );
-    assert!(
-        page(&app, "", "/about")
-            .await
-            .contains("Download portfolio</a>")
-    );
-    let (action, detail): (String, String) =
-        sqlx::query_as("SELECT action, detail FROM audit_log ORDER BY id DESC LIMIT 1")
-            .fetch_one(&app.db.read)
-            .await
-            .unwrap();
-    assert_eq!(action, "about.pdf_label");
-    assert!(detail.contains("Download portfolio"), "{detail}");
-
-    // Too long: refused in the card, the typed text kept, nothing saved.
-    let long = "x".repeat(41);
-    let reply = send_label(&app, &cookie, &long).await;
-    assert_eq!(reply.0, StatusCode::UNPROCESSABLE_ENTITY);
-    let card = section(&reply.2, "cv-pdf");
-    assert!(
-        card.contains("The button text is longer than 40 characters."),
-        "{card}"
-    );
-    assert!(card.contains(&format!(r#"value="{long}""#)), "{card}");
-    assert_eq!(
-        stored(&app).await.unwrap().label.as_deref(),
-        Some("Download portfolio")
-    );
-
-    // Kept when the PDF is replaced; empty means the theme's own.
-    upload_pdf(&app, &cookie, "b.pdf", b"%PDF-1.7 b").await;
-    assert_eq!(
-        stored(&app).await.unwrap().label.as_deref(),
-        Some("Download portfolio")
-    );
-    send_label(&app, &cookie, "   ").await;
-    assert_eq!(stored(&app).await.unwrap().label, None);
-    assert!(page(&app, "", "/about").await.contains("Download PDF</a>"));
-
-    // Deleting the page forgets it.
-    send_label(&app, &cookie, "Download CV").await;
-    let form = format!("_csrf={CSRF}&page={id}");
-    send_form(&app, &cookie, "delete", &form).await;
-    let label: Option<String> = sqlx::query_scalar("SELECT pdf_label FROM about_page")
-        .fetch_one(&app.db.read)
-        .await
-        .unwrap();
-    assert_eq!(label, None);
-    // A form for it with no page: a 303 to the section.
-    let reply = get_with(
-        &app,
-        HOST,
-        &format!("{ABOUT}/pdf/label"),
-        &[("cookie", cookie.as_bytes())],
-    )
-    .await;
-    assert_eq!(location(&reply), ABOUT);
-}
-
-async fn send_label(app: &TestApp, cookie: &str, label: &str) -> Reply {
-    let body = format!("_csrf={CSRF}&label={}", urlencode(label));
-    send_form(app, cookie, "pdf/label", &body).await
-}
-
-/// Percent-encode a form value.
-fn urlencode(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            b' ' => "+".to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }

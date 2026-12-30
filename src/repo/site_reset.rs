@@ -202,8 +202,8 @@ pub async fn counts(db: impl SqliteExecutor<'_> + Copy) -> anyhow::Result<Cleare
 /// What a reset keeps, counted for the confirm page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Kept {
-    /// Every post, trashed ones included, but not the About page: the page
-    /// shows it on a line of its own.
+    /// Every post, trashed ones included, but not the About page or the
+    /// portfolio: the page shows them on lines of their own.
     pub posts: u64,
     pub media: u64,
     /// Every account, locked ones included.
@@ -214,11 +214,12 @@ pub struct Kept {
 pub async fn kept(db: impl SqliteExecutor<'_> + Copy) -> anyhow::Result<Kept> {
     Ok(Kept {
         posts: {
-            let n: i64 =
-                sqlx::query_scalar("SELECT COUNT(*) FROM posts WHERE placement != 'about'")
-                    .fetch_one(db)
-                    .await
-                    .context("cannot count posts")?;
+            let n: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM posts WHERE placement NOT IN ('about', 'portfolio')",
+            )
+            .fetch_one(db)
+            .await
+            .context("cannot count posts")?;
             n.unsigned_abs()
         },
         media: count(db, "media").await?,

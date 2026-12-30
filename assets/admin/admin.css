@@ -833,7 +833,7 @@ button.button { cursor: pointer; font-family: inherit; }
   .sections[data-index="false"] .section-head:not(:has(> :not(.section-title))) { display: none; }
 }
 
-/* Blog › About: the page, then its PDF. */
+/* Blog › About, and the cards of Portfolio. */
 .about-card { display: flex; flex-direction: column; gap: 14px; }
 .about-card h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .about-card .section-head { min-width: 0; }
@@ -879,15 +879,7 @@ button.button { cursor: pointer; font-family: inherit; }
   font-size: 13px;
 }
 .about-foot .muted { font-size: 13px; }
-.about-foot .hint { flex-basis: 100%; margin: 0; }
-.about-button { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* What readers see, not a control. */
-.about-sample {
-  padding: 8px 14px;
-  border-radius: 8px;
-  background: var(--selected);
-  font-weight: 600;
-}
+.about-limit { font-size: 12px; }
 .about-kinds {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -902,7 +894,7 @@ button.button { cursor: pointer; font-family: inherit; }
 .about-label { display: flex; flex-direction: column; gap: 6px; margin: 0; }
 .about-label-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .about-label-row input { flex: 1 1 200px; min-width: 0; }
-/* The empty section: step 1 (the page) and step 2 (the PDF), which waits. */
+/* Portfolio without a page: step 1 (the page) and step 2 (the PDF), which waits. */
 .about-step {
   display: inline-flex;
   align-items: center;
@@ -939,6 +931,68 @@ button.button { cursor: pointer; font-family: inherit; }
   overflow-wrap: anywhere;
 }
 .notice.notice-ok { background: var(--chip-published-bg); color: var(--chip-published-text); }
+/* Portfolio: its cards, the two switches and the drawing of the bar. */
+.portfolio-cards { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
+.portfolio-cards > .notice { margin: 0; }
+.portfolio-head { justify-content: flex-start; }
+.portfolio-domain { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.portfolio-domain h2 { margin: 0; font-size: 17px; }
+.portfolio-cards .button-primary:disabled,
+.html-status-actions .button:disabled { opacity: 0.5; cursor: not-allowed; }
+.portfolio-domain strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.portfolio-links { display: flex; flex-direction: column; margin: 0; }
+.portfolio-links .section-actions { margin-top: 16px; }
+.switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-height: 44px;
+  padding: 14px 0;
+  cursor: pointer;
+}
+.switch-row:first-of-type { padding-top: 0; }
+.switch-row + .switch-row { border-top: 1px solid var(--divider); }
+.switch-row input { flex: none; width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--accent); }
+.switch-text { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; font-size: 14px; }
+.switch-text .muted { font-size: 13px; line-height: 1.5; }
+.bar-preview { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.bar-window { overflow: hidden; border: 1px solid var(--border); border-radius: 8px; }
+.bar-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.bar-name { flex: 1 1 0; min-width: 88px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-get {
+  flex: 0 1 auto;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bar-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 8px 12px;
+  background: var(--bg);
+  color: var(--muted);
+  text-align: center;
+}
+.portfolio-links:has([name="to_blog"]:checked) .bar-title,
+.portfolio-links:not(:has([name="to_blog"]:checked)) .bar-blog,
+.portfolio-links:not(:has([name="to_blog"]:checked)) [data-pdf="false"] .bar-line,
+.portfolio-links:not(:has([name="to_blog"]:checked)) [data-pdf="false"] .bar-note,
+.portfolio-links:has([name="to_blog"]:checked) .bar-note-none,
+.bar-window[data-pdf="true"] .bar-note-none { display: none; }
 
 @media (max-width: 640px) {
   .about-head { grid-template-columns: minmax(0, 1fr); }

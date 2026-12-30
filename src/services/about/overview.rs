@@ -1,6 +1,6 @@
-//! What Blog › About shows: the page's content and its PDF.
+//! What Blog › About shows: the page's content.
 
-use super::{AboutParts, Pdf, PdfShown, pdf};
+use super::AboutParts;
 use crate::db::Db;
 use crate::repo;
 use crate::security::permissions::Perm;
@@ -35,24 +35,6 @@ pub struct Content {
 pub struct Overview {
     /// `None` while there is no page.
     pub content: Option<Content>,
-    /// `None` while there is no PDF.
-    pub pdf: Option<Pdf>,
-    /// The content's stored change stamp, as the PDF forms send it back.
-    pub content_changed_at: Option<String>,
-}
-
-impl Overview {
-    /// What a PDF form of this state sends back.
-    pub fn pdf_shown(&self) -> PdfShown {
-        PdfShown {
-            sha256: self
-                .pdf
-                .as_ref()
-                .map(|pdf| pdf.sha256.clone())
-                .unwrap_or_default(),
-            content_changed_at: self.content_changed_at.clone().unwrap_or_default(),
-        }
-    }
 }
 
 /// Whether readers can open the page now.
@@ -60,7 +42,7 @@ pub async fn is_published(db: &Db) -> Result<bool, ServiceError> {
     Ok(repo::about::is_published(&db.read).await?)
 }
 
-/// The page and its PDF.
+/// The page.
 pub async fn overview(parts: &AboutParts<'_>, actor: &User) -> Result<Overview, ServiceError> {
     access::require(actor, Perm::BlogManage)?;
     let row = repo::about::get(&parts.db.read).await?;
@@ -96,10 +78,5 @@ pub async fn overview(parts: &AboutParts<'_>, actor: &User) -> Result<Overview, 
         }
         None => None,
     };
-    let pdf = pdf::from_row(&parts.pages_dir, &row).await;
-    Ok(Overview {
-        content,
-        pdf,
-        content_changed_at: row.content_changed_at,
-    })
+    Ok(Overview { content })
 }

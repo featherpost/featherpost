@@ -39,8 +39,8 @@ pub(super) async fn save_in(
         },
     )
     .await?;
-    // The About page has no cover.
-    let cover = if post.is_about() {
+    // A special page has no cover.
+    let cover = if post.special().is_some() {
         None
     } else {
         draft.cover_media_id
@@ -158,8 +158,8 @@ pub(crate) async fn check_meta(
     if summary.chars().count() > MAX_SUMMARY_CHARS {
         return Err(ServiceError::InvalidInput("error.post_summary"));
     }
-    // The About page has no slug and no tags: whatever is sent is dropped.
-    if post.is_about() {
+    // A special page has no slug and no tags: whatever is sent is dropped.
+    if post.special().is_some() {
         return Ok(CheckedMeta {
             title: title.to_string(),
             summary: summary.to_string(),

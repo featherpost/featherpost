@@ -46,6 +46,7 @@ mod media;
 mod media_library;
 mod more;
 mod notifications;
+mod portfolio;
 mod post_editor;
 mod post_editor_page;
 mod post_form;
@@ -93,6 +94,7 @@ pub fn routes(state: &AppState, root_redirect: bool) -> Router<AppState> {
         .merge(gate(export::routes(), Perm::ExportDownload))
         .merge(gate(blog::routes(), Perm::BlogManage))
         .merge(gate(blog_about::routes(), Perm::BlogManage))
+        .merge(gate(portfolio::routes(), Perm::BlogManage))
         .merge(gate(themes::routes(), Perm::BlogManage))
         .merge(if state.cfg.theme_store {
             gate(theme_store::routes(), Perm::BlogManage)

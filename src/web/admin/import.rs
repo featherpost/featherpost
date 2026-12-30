@@ -19,11 +19,12 @@ use serde::Deserialize;
 
 use super::import_confirm::confirm;
 use super::import_pages::{
-    ABOUT_URL, Ctx, not_found, parts, render_upload, report_url, show_report,
+    Ctx, not_found, parts, render_upload, report_url, show_report, special_url,
 };
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services::import::{self, SessionDir, Target, UploadFile};
+use crate::services::posts::Special;
 use crate::services::{ServiceError, staging};
 use crate::web::admin::disk_full_text;
 use crate::web::admin::themes::message;
@@ -59,7 +60,7 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Deserialize)]
 pub(crate) struct UploadQuery {
     notice: Option<String>,
-    /// `about`: the upload is for the About page.
+    /// `about`, `portfolio`: the upload is for that page.
     target: Option<String>,
 }
 
@@ -75,6 +76,7 @@ pub(crate) struct Empty {}
 fn target_of(value: Option<&str>) -> Target {
     match value {
         Some("about") => Target::About,
+        Some("portfolio") => Target::Portfolio,
         _ => Target::Post,
     }
 }
@@ -129,10 +131,13 @@ async fn upload(
     let user = &current.user;
     let saved = upload
         .save(async |name: &str| -> Result<_, ServiceError> {
-            // Blog › About: a PDF is the CV, which has its own card.
-            if target == Target::About && is_pdf(name) {
+            // A PDF is the CV, which has its own card in Portfolio.
+            if let Some(page) = target.page().filter(|_| is_pdf(name)) {
                 return Err(ServiceError::Refused {
-                    key: "error.import_about_pdf",
+                    key: match page {
+                        Special::About => "error.import_about_pdf",
+                        Special::Portfolio => "error.import_portfolio_pdf",
+                    },
                     detail: Some(base_name(name).to_string()),
                 });
             }
@@ -142,7 +147,17 @@ async fn upload(
                 Ok(path) => Ok((path, (session, permit))),
                 Err(err) => {
                     session.discard().await;
-                    Err(err)
+                    Err(match err {
+                        // The portfolio takes HTML only.
+                        ServiceError::Refused {
+                            key: "error.import_type",
+                            detail,
+                        } if target == Target::Portfolio => ServiceError::Refused {
+                            key: "error.import_type_html",
+                            detail,
+                        },
+                        err => err,
+                    })
                 }
             }
         })
@@ -371,9 +386,12 @@ async fn cancel(
     };
     let parts = parts(&state).await?;
     match import::cancel(&parts, &current.user, &id).await {
-        Ok(Target::Post) => Ok(Redirect::to("/admin/import?notice=cancelled").into_response()),
-        Ok(Target::About) => {
-            Ok(Redirect::to(&format!("{ABOUT_URL}?saved=cancelled")).into_response())
+        Ok(target) => {
+            let url = match target.page() {
+                None => "/admin/import?notice=cancelled".to_string(),
+                Some(page) => format!("{}?saved=cancelled", special_url(page)),
+            };
+            Ok(Redirect::to(&url).into_response())
         }
         Err(ServiceError::NotFound) => not_found(&ctx).await,
         Err(err) => Err(err.into()),

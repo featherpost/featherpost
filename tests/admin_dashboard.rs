@@ -321,6 +321,7 @@ async fn admin_sidebar_has_members_item() {
             "/admin/media",
             "/admin/stats",
             "/admin/blog",
+            "/admin/portfolio",
             "/admin/storage",
             "/admin/users",
             "/admin/audit",
@@ -354,6 +355,7 @@ async fn admin_more_counts_pending_invites() {
         [
             "/admin/stats",
             "/admin/blog",
+            "/admin/portfolio",
             "/admin/storage",
             "/admin/users",
             "/admin/audit",

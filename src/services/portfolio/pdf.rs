@@ -1,5 +1,5 @@
-//! The About page's PDF: one file, `pages/cv/<sha256>.pdf`, named by the
-//! `about_page` row. The row is the truth: a file the row does not name is
+//! The portfolio's PDF: one file, `pages/cv/<sha256>.pdf`, named by the
+//! `portfolio_page` row. The row is the truth: a file the row does not name is
 //! an orphan, a row whose file is gone shows as missing.
 //!
 //! A change writes a temporary file, renames it into place, updates the row
@@ -13,12 +13,13 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{AboutParts, Owned};
+use super::{Owned, PortfolioParts};
 use crate::repo;
-use crate::repo::about::AboutRow;
+use crate::repo::portfolio::PortfolioRow;
 use crate::security::permissions::Perm;
 use crate::services::users::User;
-use crate::services::{ServiceError, access, staging};
+use crate::services::{ServiceError, access, detached, staging};
+use fp_theme::SiteLanguage;
 
 /// Largest accepted PDF, in bytes (10 MB).
 pub const PDF_MAX: u64 = 10 * 1024 * 1024;
@@ -44,8 +45,10 @@ pub struct Pdf {
     pub stale: bool,
     /// The row names a file that is not on disk.
     pub missing: bool,
+    /// It came from the About page and was not replaced since.
+    pub from_about: bool,
     /// The download button's text set by the owner; `None` for the
-    /// theme's own.
+    /// default.
     pub label: Option<String>,
 }
 
@@ -58,6 +61,15 @@ pub struct PdfShown {
     pub sha256: String,
     /// The content's stored change stamp; empty for none.
     pub content_changed_at: String,
+}
+
+/// The download button's text when the owner set none, in the blog's
+/// language.
+pub fn default_label(language: SiteLanguage) -> &'static str {
+    match language {
+        SiteLanguage::En => "Download CV (PDF)",
+        SiteLanguage::Vi => "Tải CV (PDF)",
+    }
 }
 
 /// Where the PDF with this hash is stored.
@@ -78,7 +90,7 @@ fn internal(err: impl std::fmt::Display) -> ServiceError {
 }
 
 /// The row's PDF, with whether its file is on disk.
-pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
+pub(super) async fn from_row(pages_dir: &Path, row: &PortfolioRow) -> Option<Pdf> {
     let (sha256, name, size, uploaded_at) = (
         row.pdf_sha256.clone()?,
         row.pdf_name.clone()?,
@@ -102,6 +114,7 @@ pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
         uploaded_at,
         stale,
         missing,
+        from_about: row.pdf_from_about,
         label: row.pdf_label.clone(),
     })
 }
@@ -109,19 +122,21 @@ pub(super) async fn from_row(pages_dir: &Path, row: &AboutRow) -> Option<Pdf> {
 /// The PDF while its file is on disk, whatever the page's status; `None`
 /// otherwise (a missing file is logged). The page and its signed preview
 /// show it; [`published_pdf`] is the one to serve.
-pub async fn stored_pdf(parts: &AboutParts<'_>) -> Result<Option<Pdf>, ServiceError> {
-    let row = repo::about::get(&parts.db.read).await?;
+pub async fn stored_pdf(parts: &PortfolioParts<'_>) -> Result<Option<Pdf>, ServiceError> {
+    let row = repo::portfolio::get(&parts.db.read).await?;
     let pdf = from_row(&parts.pages_dir, &row).await;
     if let Some(pdf) = pdf.as_ref().filter(|pdf| pdf.missing) {
-        tracing::warn!(sha256 = %pdf.sha256, "the About page PDF is missing on disk");
+        tracing::warn!(sha256 = %pdf.sha256, "the portfolio PDF is missing on disk");
     }
     Ok(pdf.filter(|pdf| !pdf.missing))
 }
 
 /// The PDF and its path while the page is published and the file is on
 /// disk; `None` otherwise.
-pub async fn published_pdf(parts: &AboutParts<'_>) -> Result<Option<(Pdf, PathBuf)>, ServiceError> {
-    if !repo::about::is_published(&parts.db.read).await? {
+pub async fn published_pdf(
+    parts: &PortfolioParts<'_>,
+) -> Result<Option<(Pdf, PathBuf)>, ServiceError> {
+    if !repo::portfolio::is_published(&parts.db.read).await? {
         return Ok(None);
     }
     Ok(stored_pdf(parts).await?.map(|pdf| {
@@ -215,11 +230,11 @@ pub(super) async fn remove_unnamed(owned: &Owned, sha256: &str) {
             if let Err(err) = tokio::fs::remove_file(&path).await
                 && err.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!(path = %path.display(), error = %err, "cannot remove the old About page PDF");
+                tracing::warn!(path = %path.display(), error = %err, "cannot remove the old portfolio PDF");
             }
         }
         Ok(true) => {}
-        Err(err) => tracing::warn!(error = %err, "cannot check the old About page PDF"),
+        Err(err) => tracing::warn!(error = %err, "cannot check the old portfolio PDF"),
     }
 }
 
@@ -240,7 +255,7 @@ fn sync_dir(dir: &Path) {
 /// goes once the row names the new one. Runs to its end even when the
 /// caller goes away.
 pub async fn set_pdf(
-    parts: &AboutParts<'_>,
+    parts: &PortfolioParts<'_>,
     actor: &User,
     name: &str,
     upload: &Path,
@@ -283,13 +298,13 @@ async fn store(
     let _ = tokio::task::spawn_blocking(move || sync_dir(&dir)).await;
     let size = i64::try_from(staged.size).unwrap_or(i64::MAX);
     let written = async {
-        let old = repo::about::get(&mut *tx).await?.pdf_sha256;
-        repo::about::set_pdf(&mut *tx, &staged.sha256, name, size).await?;
+        let old = repo::portfolio::get(&mut *tx).await?.pdf_sha256;
+        repo::portfolio::set_pdf(&mut *tx, &staged.sha256, name, size).await?;
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),
-            "about.pdf_uploaded",
-            Some("about_page"),
+            "portfolio.pdf_uploaded",
+            Some("portfolio_page"),
             &json!({ "name": name, "size": size }),
         )
         .await?;
@@ -319,11 +334,11 @@ async fn store(
 pub const LABEL_MAX: usize = 40;
 
 /// Set the download button's text: trimmed, with runs of spaces made one;
-/// empty means the theme's own. More than [`LABEL_MAX`] characters, or a
+/// empty means the default. More than [`LABEL_MAX`] characters, or a
 /// control character, is refused (`error.cv_label_too_long`,
 /// `error.cv_label_invalid`). Works with or without a PDF.
 pub async fn set_pdf_label(
-    parts: &AboutParts<'_>,
+    parts: &PortfolioParts<'_>,
     actor: &User,
     label: &str,
 ) -> Result<(), ServiceError> {
@@ -332,15 +347,15 @@ pub async fn set_pdf_label(
     let (owned, actor) = (parts.owned(), actor.clone());
     detached(async move {
         let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
-        if repo::about::get(&mut *tx).await?.pdf_label == label {
+        if repo::portfolio::get(&mut *tx).await?.pdf_label == label {
             return Ok(());
         }
-        repo::about::set_pdf_label(&mut *tx, label.as_deref()).await?;
+        repo::portfolio::set_pdf_label(&mut *tx, label.as_deref()).await?;
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),
-            "about.pdf_label",
-            Some("about_page"),
+            "portfolio.pdf_label",
+            Some("portfolio_page"),
             &json!({ "label": label }),
         )
         .await?;
@@ -366,7 +381,7 @@ fn clean_label(label: &str) -> Result<Option<String>, ServiceError> {
 /// Remove the PDF (row and file), if it is the one `shown`. Nothing to
 /// remove is not an error.
 pub async fn remove_pdf(
-    parts: &AboutParts<'_>,
+    parts: &PortfolioParts<'_>,
     actor: &User,
     shown: &PdfShown,
 ) -> Result<(), ServiceError> {
@@ -375,18 +390,18 @@ pub async fn remove_pdf(
     detached(async move {
         let _change = CHANGE.lock().await;
         let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
-        let Some(old) = repo::about::get(&mut *tx).await?.pdf_sha256 else {
+        let Some(old) = repo::portfolio::get(&mut *tx).await?.pdf_sha256 else {
             return Ok(());
         };
         if old != shown {
             return Err(ServiceError::Conflict("pdf_changed"));
         }
-        repo::about::clear_pdf(&mut *tx).await?;
+        repo::portfolio::clear_pdf(&mut *tx).await?;
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),
-            "about.pdf_removed",
-            Some("about_page"),
+            "portfolio.pdf_removed",
+            Some("portfolio_page"),
             &json!({}),
         )
         .await?;
@@ -401,7 +416,7 @@ pub async fn remove_pdf(
 /// Say the PDF still matches the page ("the PDF is still right"), if the
 /// PDF and the page are as `shown`.
 pub async fn confirm_pdf(
-    parts: &AboutParts<'_>,
+    parts: &PortfolioParts<'_>,
     actor: &User,
     shown: &PdfShown,
 ) -> Result<(), ServiceError> {
@@ -409,20 +424,20 @@ pub async fn confirm_pdf(
     let (owned, actor, shown) = (parts.owned(), actor.clone(), shown.clone());
     detached(async move {
         let mut tx = owned.db.write.begin().await.map_err(anyhow::Error::from)?;
-        let row = repo::about::get(&mut *tx).await?;
+        let row = repo::portfolio::get(&mut *tx).await?;
         let now = PdfShown {
             sha256: row.pdf_sha256.unwrap_or_default(),
             content_changed_at: row.content_changed_at.unwrap_or_default(),
         };
         // No PDF any more is a change too.
-        if now != shown || now.sha256.is_empty() || !repo::about::confirm_pdf(&mut *tx).await? {
+        if now != shown || now.sha256.is_empty() || !repo::portfolio::confirm_pdf(&mut *tx).await? {
             return Err(ServiceError::Conflict("pdf_changed"));
         }
         repo::audit::insert(
             &mut *tx,
             Some(actor.id),
-            "about.pdf_confirmed",
-            Some("about_page"),
+            "portfolio.pdf_confirmed",
+            Some("portfolio_page"),
             &json!({}),
         )
         .await?;
@@ -431,14 +446,6 @@ pub async fn confirm_pdf(
         Ok(())
     })
     .await
-}
-
-/// Run `work` to its end on its own task: a client that goes away drops
-/// the caller, not the change.
-pub(super) async fn detached<T: Send + 'static>(
-    work: impl std::future::Future<Output = Result<T, ServiceError>> + Send + 'static,
-) -> Result<T, ServiceError> {
-    tokio::spawn(work).await.map_err(internal)?
 }
 
 #[cfg(test)]

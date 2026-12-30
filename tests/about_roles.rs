@@ -28,7 +28,7 @@ async fn admin(app: &TestApp) -> User {
 
 /// Make the page `id` a replaced About page, in the trash.
 async fn make_old(app: &TestApp, id: i64) {
-    repo::about::set_placement(&app.db.write, id, "about_old")
+    repo::posts::set_placement(&app.db.write, id, "about_old")
         .await
         .unwrap();
     repo::posts::set_deleted(&app.db.write, id, Some("2026-03-01T00:00:00.000Z"))
@@ -109,7 +109,7 @@ async fn editor_and_author_walk_every_post_route() {
                 .execute(&app.db.write)
                 .await
                 .unwrap();
-            repo::about::set_placement(&app.db.write, id, "about")
+            repo::posts::set_placement(&app.db.write, id, "about")
                 .await
                 .unwrap();
             walk(&app, id, &editor, &author, &mut wrong).await;
@@ -263,7 +263,7 @@ async fn publishes_without_slug() {
     let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
     assert_eq!((post.status.as_str(), post.slug), ("published", None));
 
-    repo::about::set_placement(&app.db.write, id, "about_old")
+    repo::posts::set_placement(&app.db.write, id, "about_old")
         .await
         .unwrap();
     let empty = about_post(&app, "text", false).await;
@@ -333,7 +333,7 @@ async fn schedule_trash_cover_tags_fullscreen_refused() {
     let post = repo::posts::find(&app.db.read, id).await.unwrap().unwrap();
     assert_eq!((post.deleted_at, post.cover_media_id), (None, None));
 
-    repo::about::set_placement(&app.db.write, id, "about_old")
+    repo::posts::set_placement(&app.db.write, id, "about_old")
         .await
         .unwrap();
     let html = about_post(&app, "html", false).await;

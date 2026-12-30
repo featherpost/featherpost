@@ -41,6 +41,8 @@ pub enum Site {
     Combined,
     /// The files of HTML posts only (split mode).
     Pages,
+    /// The portfolio's own domain: that page only (split and single mode).
+    Portfolio,
     /// Host is not served by this application.
     Unknown,
 }
@@ -90,17 +92,50 @@ impl Config {
                 if host.as_deref() == self.public_host.as_deref() {
                     Site::Combined
                 } else {
-                    Site::Unknown
+                    self.portfolio_or_unknown(host.as_deref())
                 }
             }
             DeployMode::Split => match host.as_deref() {
                 Some(h) if Some(h) == self.public_host.as_deref() => Site::Public,
                 Some(h) if Some(h) == self.admin_host.as_deref() => Site::Admin,
                 Some(h) if Some(h) == self.pages_host.as_deref() => Site::Pages,
-                _ => Site::Unknown,
+                other => self.portfolio_or_unknown(other),
             },
         }
     }
+
+    fn portfolio_or_unknown(&self, host: Option<&str>) -> Site {
+        if host.is_some() && host == self.portfolio_host.as_deref() {
+            Site::Portfolio
+        } else {
+            Site::Unknown
+        }
+    }
+
+    /// `https://{PORTFOLIO_HOST}`, where readers open the portfolio; `None`
+    /// without one: then nobody can.
+    pub fn portfolio_origin(&self) -> Option<String> {
+        https(self.portfolio_host.as_deref())
+    }
+}
+
+/// Whether `host` (normalized) is a domain name: ASCII labels of letters,
+/// digits and hyphens, at least two, the last not a number (an IP address).
+/// The portfolio's goes into a policy and into redirects.
+pub(super) fn is_domain(host: &str) -> bool {
+    let label = |label: &str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let last = host.rsplit('.').next().unwrap_or_default();
+    host.len() <= 253
+        && host.contains('.')
+        && host.split('.').all(label)
+        && !last.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Lowercase a host and strip any port and trailing dot.

@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::db::Db;
 use crate::repo;
 use crate::repo::html_posts::VersionRow;
-use crate::services::posts::{self, Post};
+use crate::services::posts::{self, Post, Special};
 use crate::services::users::User;
 use crate::services::{ServiceError, staging};
 
@@ -99,8 +99,8 @@ impl HtmlVersion {
 #[derive(Clone, Debug)]
 pub struct PublicVersion {
     pub version: HtmlVersion,
-    /// Whether its post is the About page.
-    pub is_about: bool,
+    /// The special page its post is, if any.
+    pub special: Option<Special>,
 }
 
 /// What the public site needs to show an HTML post: which file of which
@@ -236,7 +236,7 @@ pub async fn public_version(
         .filter(|row| post.current_html_version_id == Some(row.id))
         .map(|row| PublicVersion {
             version: HtmlVersion::from_row(row, post.current_html_version_id),
-            is_about: post.placement == "about",
+            special: post.special(),
         }))
 }
 
@@ -250,7 +250,7 @@ pub async fn set_display_mode(
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     let post = editable_html_post(&mut tx, actor, post_id).await?;
     if mode == DisplayMode::Fullscreen {
-        posts::refuse_about(&post)?;
+        posts::refuse_special(&post)?;
     }
     if post.display_mode == mode.as_str() {
         return Ok(());

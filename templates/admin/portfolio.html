@@ -1,0 +1,218 @@
+{% extends "layout.html" %}
+{% from "macros.html" import icon %}
+{% block title %}{{ t("nav.portfolio") }}{% endblock %}
+{% block body_class %}{% if ask_delete %} class="has-sheet"{% endif %}{% endblock %}
+{% block head %}{% if not page %}
+<script src="{{ asset_url('import.js') }}" defer></script>{% endif %}{% endblock %}
+{#- The portfolio. Without a page: two steps, the page's content (the drop
+    zone) then the PDF, which waits for the page. With one: its status and
+    content, its links with the blog, then the PDF. `?delete` draws the
+    confirmation over the screen. -#}
+{#- Shown only: the domain is set on the server (PORTFOLIO_HOST). -#}
+{% macro domain_card() %}
+<section class="card section portfolio-domain" id="domain" aria-labelledby="domain-heading">
+<h2 id="domain-heading">{{ t("portfolio.domain") }}</h2>
+{% if own_host %}<strong>{{ own_host }}</strong>{% else %}<span class="muted">{{ t("portfolio.domain_none") }}</span>{% endif %}
+</section>
+{%- endmacro %}
+{% block content %}
+<div class="page-head portfolio-head">
+<a class="storage-back history-back" href="/admin/more" aria-label="{{ t('nav.more') }}">{{ icon("back", 22) }}</a>
+<h1>{{ t("nav.portfolio") }}</h1>
+</div>
+<div class="portfolio-cards">
+{%- if saved %}
+<p class="notice{% if saved == 'portfolio.saved_deleted' %} notice-ok{% endif %}" role="status">{{ t(saved) }}</p>
+{%- endif %}
+<section class="card section about-card" id="portfolio" aria-labelledby="portfolio-heading">
+{%- if page %}
+<div class="about-head">
+<div class="section-head">
+<h2 id="portfolio-heading">{{ t("portfolio.page") }} <span class="chip chip-{{ 'published' if page.published else 'draft' }}">{{ t(page.status_key) }}</span></h2>
+<span class="muted" id="portfolio-where">{% if page.published and own_host %}{{ own_host }} · {% endif %}{{ t(page.where_key, host=own_host or "") }}</span>
+</div>
+<div class="about-actions">
+{%- if page.published and page.public_url %}
+<a class="button" href="{{ page.public_url }}" target="_blank" rel="noopener" referrerpolicy="unsafe-url">{{ t("about.view") }}</a>
+{%- else %}
+<form method="post" action="/admin/portfolio/preview" target="_blank">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<button class="button" type="submit">{{ t("editor.preview") }}</button>
+</form>
+{%- endif %}
+{%- if page.published %}
+<form method="post" action="/admin/portfolio/unpublish">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
+<button class="button" type="submit">{{ t("portfolio.unpublish") }}</button>
+</form>
+{%- elif not own_host %}
+<button class="button button-primary" type="button" disabled aria-describedby="portfolio-where">{{ t("about.publish") }}</button>
+{%- else %}
+<form method="post" action="/admin/portfolio/publish">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
+<button class="button button-primary" type="submit">{{ t("about.publish") }}</button>
+</form>
+{%- endif %}
+</div>
+</div>
+{%- if page_error %}
+<p class="alert" role="alert">{{ page_error }}</p>
+{%- endif %}
+<div class="about-row about-divided">
+<span class="about-tile" aria-hidden="true">HTML</span>
+<span class="about-text"><strong>{{ page.name or t("posts.untitled") }}</strong>
+<span class="muted">{{ t("import.kind_html") }} · {{ t("about.version", n=page.version) }} · <time datetime="{{ page.changed_at }}" data-format="date">{{ page.changed_date }}</time> · {% if page.file_count == 1 %}{{ t("import.files_one") }}{% else %}{{ t("import.files_many", n=page.file_count) }}{% endif %} · {{ page.size }}</span></span>
+<div class="about-actions">
+<a class="button" href="{{ page.edit_url }}">{{ t("portfolio.edit_details") }}</a>
+<a class="button" href="{{ page.edit_url }}#html-versions-heading">{{ t("about.older_versions") }}</a>
+<a class="button" href="/admin/import?target=portfolio">{{ icon("upload") }}{{ t("about.upload_new") }}</a>
+</div>
+</div>
+<div class="about-delete about-divided">
+<span class="muted">{{ t("portfolio.delete_hint_pdf" if pdf else "about.delete_hint") }}</span>
+<a class="button button-danger-outline" href="/admin/portfolio?delete#portfolio-delete">{{ icon("trash") }}{{ t("about.delete") }}</a>
+</div>
+{%- else %}
+<div class="section-head"><h2 id="portfolio-heading"><span class="about-step" aria-hidden="true">1</span>{{ t("about.step_content") }}</h2>
+<span class="muted">{{ t("portfolio.step_content_desc") }} <strong>{{ t("portfolio.not_cv") }}</strong> {{ t("portfolio.not_cv_after") }}</span></div>
+{% include "import_drop.html" %}
+<div class="about-kinds">
+<p><strong>{{ t("portfolio.redesign") }}</strong> {{ t("portfolio.redesign_text") }}</p>
+<p><strong>{{ t("portfolio.outside_links") }}</strong> {{ t("portfolio.outside_links_text") }}</p>
+</div>
+{%- endif %}
+</section>
+{%- if page %}
+{{ domain_card() }}
+{#- What the drawing of the bar shows follows the switches (admin.css). #}
+<section class="card section about-card" id="links" aria-labelledby="links-heading">
+<div class="section-head"><h2 id="links-heading">{{ t("portfolio.links_title") }}</h2><span class="muted">{{ t("portfolio.links_desc") }}</span></div>
+{%- if links_saved %}
+<p class="notice" role="status">{{ t(links_saved) }}</p>
+{%- endif %}
+<form class="portfolio-links" method="post" action="/admin/portfolio/links#links">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
+<label class="switch-row"><span class="switch-text"><strong>{{ t("portfolio.link_to_blog") }}</strong> <span class="muted">{{ t("portfolio.link_to_blog_hint") }}</span></span><input type="checkbox" role="switch" name="to_blog" value="on"{% if to_blog %} checked{% endif %}></label>
+<label class="switch-row"><span class="switch-text"><strong>{{ t("portfolio.link_in_menu") }}</strong> <span class="muted">{{ t("portfolio.link_in_menu_hint") }}{% if own_theme %} {{ t("portfolio.link_in_menu_theme") }}{% endif %}</span></span><input type="checkbox" role="switch" name="in_menu" value="on"{% if in_menu %} checked{% endif %}></label>
+<div class="about-divided bar-preview">
+<span class="muted">{{ t("portfolio.bar_label") }}</span>
+<div class="bar-window" data-pdf="{{ 'true' if has_pdf else 'false' }}">
+<div class="bar-line"><span class="bar-name"><strong class="bar-blog">← {{ blog_name }}</strong><span class="bar-title">{{ page.title or t("posts.untitled") }}</span></span>{% if has_pdf %}<span class="bar-get">{{ button_text }}</span>{% endif %}</div>
+<div class="bar-page"><span class="bar-note">{{ t("portfolio.bar_page") }}</span><span class="bar-note-none">{{ t("portfolio.bar_none") }}</span></div>
+</div>
+</div>
+<div class="section-actions"><button class="button button-primary" type="submit" data-save-changes>{{ t("settings.save") }}</button></div>
+</form>
+</section>
+{%- endif %}
+{#- A refused PDF is said even when the page is gone in the meantime. #}
+{%- if not (page or pdf or pdf_error) %}
+{#- Step 2 waits for the page: said here so a PDF is not dropped above. #}
+<section class="card section about-card about-step-off" id="cv-pdf" aria-labelledby="cv-pdf-heading" aria-disabled="true">
+<div class="section-head"><h2 id="cv-pdf-heading"><span class="about-step" aria-hidden="true">2</span>{{ t("portfolio.pdf_title") }} <span class="chip">{{ t("portfolio.optional") }}</span></h2>
+<span class="muted">{{ t("portfolio.pdf_purpose") }}</span></div>
+<div class="about-later">
+<p>{{ t("portfolio.pdf_after_page") }}</p>
+<button class="button" type="button" disabled>{{ icon("upload") }}{{ t("portfolio.pdf_choose") }}</button>
+</div>
+<div class="about-foot about-divided">
+<span class="muted">{{ t("portfolio.no_pdf_no_button") }}</span>
+<span class="muted">{{ t("portfolio.pdf_limit") }}</span>
+</div>
+</section>
+{%- else %}
+<section class="card section about-card" id="cv-pdf" aria-labelledby="cv-pdf-heading">
+<div class="section-head"><h2 id="cv-pdf-heading">{% if not page %}<span class="about-step" aria-hidden="true">2</span>{% endif %}{{ t("portfolio.pdf_title") }}</h2><span class="muted">{{ t("portfolio.pdf_desc") }}</span></div>
+{%- if pdf_saved %}
+<p class="notice" role="status">{{ t(pdf_saved) }}</p>
+{%- endif %}
+<div class="about-messages" id="cv-pdf-alerts">
+{%- if pdf_error %}<p class="alert" role="alert">{{ pdf_error }}{% if pdf_disk_full %} <a href="/admin/storage">{{ t("error.disk_full_link") }}</a>{% endif %}</p>{% endif -%}
+</div>
+<div class="about-row">
+<span class="about-tile" aria-hidden="true">PDF</span>
+<span class="about-text">
+{%- if pdf %}<strong>{{ pdf.name }}</strong>
+<span class="muted">{{ pdf.size }} · {{ t("portfolio.pdf_uploaded") }} <time datetime="{{ pdf.uploaded_at }}" data-format="date">{{ pdf.uploaded_date }}</time></span>
+{%- else %}<strong>{{ t("portfolio.pdf_none") }}</strong>
+<span class="muted">{{ t("portfolio.no_pdf_no_button") }}</span>
+{%- endif %}</span>
+<div class="about-actions">
+{%- if pdf %}
+<form method="post" action="/admin/portfolio/pdf/remove">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
+<button class="button" type="submit" aria-label="{{ t('portfolio.pdf_remove_label') }}">{{ t("portfolio.pdf_remove") }}</button>
+</form>
+{%- endif %}
+{#- The anchor keeps the card in view when the answer is a refusal. #}
+<form class="image-upload" method="post" action="/admin/portfolio/pdf#cv-pdf" enctype="multipart/form-data">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="button">{{ icon("upload") }}{{ t("portfolio.pdf_replace" if pdf else "portfolio.pdf_choose") }}<input class="visually-hidden" type="file" name="file" accept=".pdf,application/pdf" required data-auto-submit data-alerts="cv-pdf-alerts" data-max-bytes="{{ pdf_max }}" data-too-large="{{ t('error.cv_too_large') }}" aria-describedby="cv-pdf-limit"></label>
+<button class="button" type="submit">{{ t("settings.upload") }}</button>
+</form>
+</div>
+</div>
+{%- if pdf and pdf.missing %}
+<div class="tool-warning tone-warn" role="note">{{ icon("warning", 18) }}<p>{{ t("portfolio.pdf_missing") }}</p></div>
+{%- elif pdf and pdf.from_about and not page %}
+<div class="tool-warning tone-warn" role="note">{{ icon("warning", 18) }}<p>{{ t("portfolio.pdf_moved") }}</p></div>
+{%- elif pdf and pdf.stale %}
+<div class="tool-warning tone-warn about-stale" role="note">{{ icon("warning", 18) }}<p>{{ t("portfolio.stale_before") }} <time datetime="{{ page.changed_at if page else pdf.uploaded_at }}" data-format="date">{{ page.changed_date if page else pdf.uploaded_date }}</time>{{ t("portfolio.stale_after") }}</p>
+<form method="post" action="/admin/portfolio/pdf/confirm">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 }}">
+<input type="hidden" name="changed_at" value="{{ changed_at }}">
+<button class="button" type="submit">{{ t("portfolio.pdf_confirm") }}</button>
+</form>
+</div>
+{%- endif %}
+{%- if pdf %}
+{#- The download button's text: the owner's, else the theme's own. #}
+<form class="about-label about-divided" method="post" action="/admin/portfolio/pdf/label#cv-pdf"{% if pdf_error %} data-unsaved{% endif %}>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<label class="field-label" for="pdf-label">{{ t("portfolio.label_title") }}</label>
+<div class="about-label-row">
+<input id="pdf-label" name="label" type="text" maxlength="{{ label_max }}" value="{{ label_value or '' }}" placeholder="{{ default_label }}" autocomplete="off" aria-describedby="pdf-label-hint">
+<button class="button" type="submit" data-save-changes>{{ t("portfolio.label_save") }}</button>
+</div>
+<span class="hint" id="pdf-label-hint">{{ t("portfolio.label_hint", text=default_label) }}</span>
+</form>
+{%- endif %}
+<span class="muted about-limit" id="cv-pdf-limit">{{ t("portfolio.pdf_limit") }}</span>
+</section>
+{%- endif %}
+{%- if not page %}
+{{ domain_card() }}
+{%- endif %}
+</div>
+{#- Asked by "Delete page" (`?delete`); without JavaScript too. #}
+{%- if ask_delete %}
+<div class="overlay is-sheet">
+<a class="overlay-backdrop" href="/admin/portfolio" tabindex="-1" aria-hidden="true"></a>
+<form class="card dialog-card about-delete-dialog" id="portfolio-delete" method="post" action="/admin/portfolio/delete" role="dialog" aria-modal="true" aria-labelledby="portfolio-delete-title">
+<span class="sheet-handle" aria-hidden="true"></span>
+<div class="dialog-head"><h2 id="portfolio-delete-title">{{ t("portfolio.delete_title") }}</h2></div>
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<input type="hidden" name="page" value="{{ page.id }}">
+<input type="hidden" name="pdf" value="{{ pdf.sha256 if pdf else '' }}">
+<ul class="about-delete-list">
+<li>{{ t("about.delete_trash") }}</li>
+{%- if own_host and page.published %}
+<li>{{ t("portfolio.delete_gone" if in_menu else "portfolio.delete_gone_no_menu", host=own_host) }}</li>
+{%- endif %}
+{%- if pdf %}
+<li>{{ t("portfolio.delete_pdf_before") }} <strong>{{ pdf.name }}</strong> {{ t("portfolio.delete_pdf_after") }}</li>
+{%- endif %}
+</ul>
+<div class="dialog-actions">
+<a class="button" href="/admin/portfolio">{{ t("about.delete_cancel") }}</a>
+<button class="button button-danger-solid" type="submit">{{ icon("trash") }}{{ t("about.delete") }}</button>
+</div>
+</form>
+</div>
+{%- endif %}
+{% endblock %}

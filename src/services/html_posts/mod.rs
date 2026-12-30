@@ -4,9 +4,9 @@
 //! rest of the life cycle (publish, schedule, trash, restore, purge, tags,
 //! slug) is the one of `services::posts`.
 
-mod about;
 mod bundle;
 mod edit;
+mod special;
 mod text;
 mod upload;
 mod versions;
@@ -17,9 +17,9 @@ use crate::db::Db;
 use crate::services::{ClearPages, ServiceError};
 use fp_theme::archive::Limits;
 
-pub(crate) use about::put_about;
 pub use bundle::{Bundle, unpack, unpack_file};
 pub use edit::{HtmlMeta, HtmlPost, get, save_meta};
+pub(crate) use special::put_page;
 pub use text::{PageText, excerpt, page_text};
 pub use upload::{add_version, add_version_from_path, create, create_from_path};
 pub use versions::{

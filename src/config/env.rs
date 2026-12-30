@@ -9,7 +9,7 @@ use super::Secret;
 use super::backup::{BackupConfig, GoogleClient, parse_backup, parse_google};
 use super::heartbeat::{HeartbeatConfig, parse_heartbeat};
 use super::proxies::TrustedProxies;
-use super::sites::{DeployMode, normalize_host};
+use super::sites::{DeployMode, Site, is_domain, normalize_host};
 use super::smtp::SmtpUrl;
 
 const MIN_SECRET_BYTES: usize = 32;
@@ -28,6 +28,10 @@ pub struct Config {
     pub public_host: Option<String>,
     pub admin_host: Option<String>,
     pub pages_host: Option<String>,
+    /// The portfolio's own domain (`PORTFOLIO_HOST`), the only place readers
+    /// can open that page; always `None` in local mode, where one address
+    /// answers for every host.
+    pub portfolio_host: Option<String>,
     pub bind_addr: SocketAddr,
     /// Where `/metrics` listens (`METRICS_ADDR`); off when unset.
     pub metrics_addr: Option<SocketAddr>,
@@ -111,6 +115,10 @@ impl Config {
         let public_host = host("PUBLIC_HOST");
         let admin_host = host("ADMIN_HOST");
         let pages_host = host("PAGES_HOST");
+        let portfolio_host = non_empty("PORTFOLIO_HOST")
+            // As written, a port included: Caddy reads the same value.
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|_| mode != DeployMode::Local);
 
         let bind_addr = non_empty("BIND_ADDR")
             .unwrap_or_else(|| "0.0.0.0:3000".to_string())
@@ -181,6 +189,7 @@ impl Config {
             public_host,
             admin_host,
             pages_host,
+            portfolio_host,
             bind_addr,
             metrics_addr,
             data_dir,
@@ -219,6 +228,18 @@ impl Config {
                 }
             }
             DeployMode::Local => {}
+        }
+        if let Some(portfolio) = &self.portfolio_host {
+            if !is_domain(portfolio) {
+                bail!(
+                    "invalid PORTFOLIO_HOST {portfolio:?} (expected a domain such as \
+                     me.example.com, without a port or a path; other letters than a-z as xn--...)"
+                );
+            }
+            // Only the hosts of this mode count: the others are ignored.
+            if self.classify(Some(portfolio)) != Site::Portfolio {
+                bail!("PORTFOLIO_HOST must differ from PUBLIC_HOST, ADMIN_HOST and PAGES_HOST");
+            }
         }
         let secret_ok = self
             .session_secret

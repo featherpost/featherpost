@@ -13,7 +13,7 @@ use minijinja::{Value, context};
 use serde::Deserialize;
 
 use super::about_text::text_key;
-use super::import_pages::ABOUT_URL;
+use super::import_pages::{special_key, special_url};
 use super::post_editor_page::{notice_key, saved_key};
 use super::post_form::{Action, FieldErrors, apply_action};
 use super::posts::{public_base, status_key};
@@ -22,6 +22,7 @@ use crate::error::AppError;
 use crate::render::i18n::Locale;
 use crate::security::permissions::Perm;
 use crate::services::html_posts::{self, DisplayMode, HTML_ZIP_MAX, HtmlMeta, HtmlPost};
+use crate::services::posts::Special;
 use crate::services::{ServiceError, access};
 use crate::web::admin::settings::size_label;
 use crate::web::admin::themes::message;
@@ -396,9 +397,19 @@ fn fallback_time(rfc3339: &str) -> String {
 async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Response, AppError> {
     let post = &view.stored.post;
     let trashed = post.deleted_at.is_some();
-    let about = post.is_about();
+    let special = post.special();
+    let own_text = |key| match (special, key) {
+        // It is not on the blog, which these texts name.
+        (Some(Special::Portfolio), "editor.unpublish") => "portfolio.unpublish",
+        (Some(Special::Portfolio), "editor.saved_unpublished") => "portfolio.saved_unpublished",
+        _ => text_key(special.is_some(), key),
+    };
     let public_url = match (&post.slug, post.status.as_str()) {
-        (_, "published") if about => Some(format!("{}/about", public_base(ctx.state))),
+        (_, "published") if special == Some(Special::Portfolio) => {
+            let origin = ctx.state.cfg.portfolio_origin();
+            origin.map(|origin| format!("{origin}/"))
+        }
+        (_, "published") if special.is_some() => Some(format!("{}/about", public_base(ctx.state))),
         (Some(slug), "published") if !trashed => {
             Some(format!("{}/posts/{slug}", public_base(ctx.state)))
         }
@@ -423,14 +434,22 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
     let current = view.stored.versions.iter().find(|v| v.current);
     let page = Page {
         template: "html_post.html",
-        active: if about { "blog" } else { "posts" },
+        active: match special {
+            None => "posts",
+            Some(Special::About) => "blog",
+            Some(Special::Portfolio) => "portfolio",
+        },
         user: Some(ctx.current),
         csrf: Some(&ctx.csrf.value),
         extra: context! {
             id => post.id,
-            about => about,
-            tab_active => if about { "more" } else { "posts" },
-            about_url => Value::from_safe_string(ABOUT_URL.to_string()),
+            // A special page: its name, and where it is managed.
+            special => special.map(special_key),
+            back_url => Value::from_safe_string(
+                special.map_or("/admin/posts", special_url).to_string(),
+            ),
+            portfolio => special == Some(Special::Portfolio),
+            tab_active => if special.is_some() { "more" } else { "posts" },
             title => &view.title,
             summary => &view.summary,
             slug => &view.slug,
@@ -443,14 +462,16 @@ async fn render(ctx: &Ctx<'_>, status: StatusCode, view: &View) -> Result<Respon
             published_at => (post.status == "published").then_some(post.published_at.as_deref()).flatten(),
             trashed => trashed,
             public_url => public_url,
+            // The portfolio is published only onto its own domain.
+            no_host => special == Some(Special::Portfolio) && ctx.state.cfg.portfolio_host.is_none(),
             versions => versions,
             current_version => current.map(|v| v.version),
             skipped => current.map(|v| v.skipped.clone()).unwrap_or_default(),
             errors => Value::from(Serde(&view.errors)),
-            saved => view.saved.map(|key| text_key(about, key)),
-            notice => view.notice.map(|key| text_key(about, key)),
-            publish_label => text_key(about, "editor.publish"),
-            unpublish_label => text_key(about, "editor.unpublish"),
+            saved => view.saved.map(own_text),
+            notice => view.notice.map(own_text),
+            publish_label => own_text("editor.publish"),
+            unpublish_label => own_text("editor.unpublish"),
             version_error => &view.version_error,
             version_disk_full => view.version_disk_full,
             accept => ACCEPT,

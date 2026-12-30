@@ -31,9 +31,19 @@ pub struct PostRow {
     pub current_html_version_id: Option<i64>,
     /// `media.id` of the cover image.
     pub cover_media_id: Option<i64>,
-    /// `post`, `about` (the About page) or `about_old` (a replaced About
-    /// page, always in the trash).
+    /// `post`, `about` (the About page), `about_old` (a replaced or deleted
+    /// one, always in the trash), `portfolio` or `portfolio_old` (likewise).
     pub placement: String,
+}
+
+/// A page of the blog that is stored as a post but is not one: no slug, no
+/// tags, no cover, never scheduled, in no list. There is at most one of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Special {
+    /// `/about`, placement `about`.
+    About,
+    /// The portfolio on its own domain, placement `portfolio`.
+    Portfolio,
 }
 
 impl PostRow {
@@ -42,16 +52,41 @@ impl PostRow {
         self.placement == "about"
     }
 
-    /// Whether only administrators may see it: the About page or a
-    /// replaced one.
+    /// Which special page this is; `None` for a post, also for a former
+    /// page in the trash.
+    pub fn special(&self) -> Option<Special> {
+        match self.placement.as_str() {
+            "about" => Some(Special::About),
+            "portfolio" => Some(Special::Portfolio),
+            _ => None,
+        }
+    }
+
+    /// Whether only administrators may see it: a special page or a former
+    /// one.
     pub fn for_admins_only(&self) -> bool {
-        matches!(self.placement.as_str(), "about" | "about_old")
+        self.placement != "post"
     }
 }
 
 pub(super) const COLUMNS: &str = "id, kind, slug, title, summary, status, published_at, author_id, \
                        current_revision_id, deleted_at, created_at, updated_at, display_mode, \
                        current_html_version_id, cover_media_id, placement";
+
+/// Set a post's placement (see [`PostRow::placement`]). Fails when it would
+/// make a second About page or portfolio.
+pub async fn set_placement(
+    db: impl SqliteExecutor<'_>,
+    id: i64,
+    placement: &str,
+) -> anyhow::Result<()> {
+    sqlx::query("UPDATE posts SET placement = ? WHERE id = ?")
+        .bind(placement)
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
 
 /// Create an empty draft; returns its ID.
 pub async fn insert(db: impl SqliteExecutor<'_>, author_id: i64) -> anyhow::Result<i64> {

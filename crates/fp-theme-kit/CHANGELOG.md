@@ -15,11 +15,10 @@ here. Releases are tagged `fp-theme-kit-vX.Y.Z`.
 
 - `fpost-theme dev` answers a theme's light/dark button (`POST
   /color-scheme`), and the kit page has the choice as a setting.
-- The starter theme has `about.html` (the About page with its download or
-  print button) and the About menu item.
+- The starter theme has `about.html` (the About page), and menu items for the
+  About page and the portfolio (`nav.portfolio`).
 - `fpost-theme dev` shows the About page at `/about` (text),
-  `/about-html` (HTML) and `/about-preview` (a preview, whose button has no
-  address) when the theme has `about.html`.
+  `/about-html` (HTML) and `/about-preview` (a preview) when the theme has `about.html`.
 - `fpost-theme dev` serves the sample site cover at `/site/cover-….jpg`;
   the "Site logo and icon" setting is now "Site logo, icon and cover".
 - The starter theme shows `site.cover` on the front page (and in

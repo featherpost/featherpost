@@ -541,7 +541,7 @@ async fn title_and_summary_rules() {
             .await
             .unwrap();
         let report = open_report(&app, &admin, &id).await;
-        assert_eq!(report.about.unwrap().title, *want_title, "{case}");
+        assert_eq!(report.change.unwrap().title, *want_title, "{case}");
         assert_eq!(report.title.as_deref(), Some(*want_title), "{case}");
         confirm(&app, &admin, &id).await.unwrap();
         let page = page(&app).await;
@@ -646,7 +646,7 @@ async fn check_step_says_what_will_happen() {
         }
 
         let id = path.strip_prefix("/admin/import/").unwrap();
-        let change = open_report(&app, &admin, id).await.about.unwrap();
+        let change = open_report(&app, &admin, id).await.change.unwrap();
         let replaced = swaps.then_some(if uploaded == "text" {
             Kind::Html
         } else {
@@ -671,7 +671,7 @@ async fn check_step_follows_the_page() {
     assert!(
         !open_report(&app, &admin, &id)
             .await
-            .about
+            .change
             .unwrap()
             .published
     );
@@ -680,7 +680,7 @@ async fn check_step_follows_the_page() {
         .await
         .unwrap();
     posts::publish(&app.db, &admin, page).await.unwrap();
-    let change = open_report(&app, &admin, &id).await.about.unwrap();
+    let change = open_report(&app, &admin, &id).await.change.unwrap();
     assert!(change.published);
     assert_eq!(change.title, "Renamed");
 }
@@ -834,7 +834,7 @@ async fn old_session_without_target_is_a_post() {
     // As a version without the About page wrote them.
     for (file, keys) in [
         ("meta.json", &["target"][..]),
-        ("report.json", &["target", "about", "title_stated"][..]),
+        ("report.json", &["target", "change", "title_stated"][..]),
     ] {
         let path = session_dir(&app, &id).join(file);
         let mut value: serde_json::Value =
@@ -846,7 +846,7 @@ async fn old_session_without_target_is_a_post() {
         std::fs::write(&path, value.to_string()).unwrap();
     }
     let report = open_report(&app, &admin, &id).await;
-    assert_eq!((report.target, report.about), (Target::Post, None));
+    assert_eq!((report.target, report.change), (Target::Post, None));
     let created = confirm(&app, &admin, &id).await.unwrap();
     assert_eq!(created.target, Target::Post);
     let made = post(&app, created.post_id).await;
@@ -949,7 +949,7 @@ async fn a_waiting_confirm_goes_by_the_page_at_its_turn() {
             repo::about::find_post(&app.db.read).await.unwrap();
         }
         assert!(!waiting.is_finished());
-        repo::about::set_placement(&mut *tx, first, "about_old")
+        repo::posts::set_placement(&mut *tx, first, "about_old")
             .await
             .unwrap();
         repo::posts::set_deleted(&mut *tx, first, Some(PUBLISHED_AT))
@@ -960,7 +960,7 @@ async fn a_waiting_confirm_goes_by_the_page_at_its_turn() {
             _ => repo::posts::insert_html(&mut *tx, admin.id).await,
         }
         .unwrap();
-        repo::about::set_placement(&mut *tx, second, "about")
+        repo::posts::set_placement(&mut *tx, second, "about")
             .await
             .unwrap();
         tx.commit().await.unwrap();

@@ -241,12 +241,12 @@ async fn migration_0018_keeps_every_row_and_makes_no_about_page() {
         .unwrap();
     assert_eq!(placements, ["post"]);
     assert!(posts::published_about(&db).await.unwrap().is_none());
-    let state: (i64, Option<String>, Option<String>, Option<String>) =
-        sqlx::query_as("SELECT id, content_changed_at, source_name, pdf_sha256 FROM about_page")
+    let state: (i64, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT id, content_changed_at, source_name FROM about_page")
             .fetch_one(&db.read)
             .await
             .unwrap();
-    assert_eq!(state, (1, None, None, None));
+    assert_eq!(state, (1, None, None));
 
     // The public lists and counts.
     let page = posts::list_published(&db, 1, 10).await.unwrap();
@@ -286,4 +286,69 @@ async fn migration_0018_keeps_every_row_and_makes_no_about_page() {
     }
     let (posts, total) = library::used_by(&db, Some(&reader), 1, 10).await.unwrap();
     assert_eq!((posts.len(), total), (2, 2));
+}
+
+/// 0021: the PDF moves from the About page to the portfolio with its
+/// button's text, the page stays, and nothing else changes.
+#[tokio::test]
+async fn migration_0021_moves_the_pdf_to_the_portfolio() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("featherpost.db");
+    let old = SqlitePool::connect_with(
+        SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .foreign_keys(true),
+    )
+    .await
+    .unwrap();
+    db::MIGRATOR.run_to(17, &old).await.unwrap();
+    sqlx::raw_sql(BLOG_AT_0017).execute(&old).await.unwrap();
+    db::MIGRATOR.run_to(20, &old).await.unwrap();
+    sqlx::raw_sql(
+        "UPDATE posts SET placement = 'about', slug = NULL WHERE id = 1; \
+         UPDATE about_page SET content_changed_at = '2026-12-01T00:00:00.000Z', \
+         source_name = 'me.md', source_content_id = 1, pdf_sha256 = 'ab', pdf_name = 'cv.pdf', \
+         pdf_size = 9, pdf_uploaded_at = '2026-12-02T00:00:00.000Z', \
+         pdf_checked_at = '2026-12-03T00:00:00.000Z', pdf_label = 'Get it';",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    let posts = "SELECT id || placement || updated_at FROM posts ORDER BY id";
+    let before: Vec<String> = sqlx::query_scalar(posts).fetch_all(&old).await.unwrap();
+    old.close().await;
+
+    let db = db::open(&path, &dir.path().join("backups")).await.unwrap();
+    let after: Vec<String> = sqlx::query_scalar(posts).fetch_all(&db.read).await.unwrap();
+    assert_eq!(after, before);
+    let about: (String, String, i64) =
+        sqlx::query_as("SELECT content_changed_at, source_name, source_content_id FROM about_page")
+            .fetch_one(&db.read)
+            .await
+            .unwrap();
+    assert_eq!(
+        about,
+        ("2026-12-01T00:00:00.000Z".into(), "me.md".into(), 1)
+    );
+    let row = featherpost::repo::portfolio::get(&db.read).await.unwrap();
+    assert_eq!(
+        (
+            row.pdf_sha256.as_deref(),
+            row.pdf_name.as_deref(),
+            row.pdf_size
+        ),
+        (Some("ab"), Some("cv.pdf"), Some(9))
+    );
+    assert_eq!(
+        row.pdf_uploaded_at.as_deref(),
+        Some("2026-12-02T00:00:00.000Z")
+    );
+    assert_eq!(
+        row.pdf_checked_at.as_deref(),
+        Some("2026-12-03T00:00:00.000Z")
+    );
+    assert_eq!(row.pdf_label.as_deref(), Some("Get it"));
+    assert!(row.pdf_from_about && row.link_to_blog && row.in_blog_menu);
+    assert_eq!(row.content_changed_at, None);
 }

@@ -20,7 +20,7 @@ use crate::repo;
 struct Known {
     paths: HashSet<String>,
     hashes: HashSet<String>,
-    /// The hash of the About page's PDF.
+    /// The hash of the portfolio's PDF.
     cv: Option<String>,
     html_posts: HashSet<i64>,
     versions: HashSet<(i64, i64)>,
@@ -53,7 +53,7 @@ async fn known(db: &Db) -> anyhow::Result<Known> {
         known.hashes.insert(hash);
         known.paths.insert(path);
     }
-    known.cv = repo::about::get(&db.read).await?.pdf_sha256;
+    known.cv = repo::portfolio::get(&db.read).await?.pdf_sha256;
     known.html_posts = repo::cleanup::html_post_ids(&db.read)
         .await?
         .into_iter()

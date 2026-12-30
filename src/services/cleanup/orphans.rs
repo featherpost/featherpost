@@ -6,8 +6,8 @@
 //!   a variant `<sha256>-<w>.webp` of a row's `sha256`;
 //! - **pages:** a folder `pages/<id>` with no HTML post `id` (trashed or
 //!   not), a folder `pages/<id>/v<n>` with no version row;
-//! - **cv:** a file in `pages/cv/` that is not the About page's PDF
-//!   (`<sha256>.pdf`, named by `about_page`);
+//! - **cv:** a file in `pages/cv/` that is not the portfolio's PDF
+//!   (`<sha256>.pdf`, named by `portfolio_page`);
 //! - **themes:** a folder `themes/<name>` with no installed version, a
 //!   folder `themes/<name>/<version>` with no `themes` row (an install
 //!   cut off before its row, a delete whose folder removal failed);

@@ -250,6 +250,14 @@ impl AppState {
     pub fn about_parts(&self) -> crate::services::about::AboutParts<'_> {
         crate::services::about::AboutParts {
             db: &self.db,
+            pages: self.pages.clone(),
+        }
+    }
+
+    /// The parts of the state the portfolio services work on.
+    pub fn portfolio_parts(&self) -> crate::services::portfolio::PortfolioParts<'_> {
+        crate::services::portfolio::PortfolioParts {
+            db: &self.db,
             pages_dir: self.cfg.pages_dir(),
             pages: self.pages.clone(),
         }
@@ -440,6 +448,8 @@ struct Sites {
     admin: Router,
     combined: Router,
     pages: Router,
+    /// The portfolio's own domain.
+    portfolio: Router,
 }
 
 /// Build the full application router.
@@ -452,6 +462,8 @@ struct Sites {
 ///   HTML post files under `/p/`;
 /// - stored images (`/media/…`) answer on the public, admin and one host,
 ///   never on the pages host;
+/// - the portfolio's own domain (`PORTFOLIO_HOST`) serves the portfolio
+///   only;
 /// - unknown hosts get `421 Misdirected Request`.
 pub fn router(state: AppState) -> Router {
     // Previews live with the public routes only: never on the admin host.
@@ -492,6 +504,7 @@ pub fn router(state: AppState) -> Router {
         admin,
         combined,
         pages,
+        portfolio: web::public::portfolio::routes(&state),
     };
 
     Router::new()
@@ -586,6 +599,7 @@ async fn dispatch(State(sites): State<Sites>, req: Request) -> Response {
         Site::Admin => sites.admin,
         Site::Combined => sites.combined,
         Site::Pages => sites.pages,
+        Site::Portfolio => sites.portfolio,
         Site::Unknown => {
             return (
                 StatusCode::MISDIRECTED_REQUEST,

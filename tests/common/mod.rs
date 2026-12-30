@@ -56,6 +56,19 @@ pub async fn app_on(dir: tempfile::TempDir) -> TestApp {
     app_in(dir, vars.map(|(k, v)| (k.to_string(), v)).into()).await
 }
 
+/// [`portfolio_app`] on an existing data directory.
+pub async fn portfolio_app_on(dir: tempfile::TempDir) -> TestApp {
+    let data = dir.path().to_string_lossy().into_owned();
+    let vars = [
+        ("DATA_DIR", data),
+        ("SESSION_SECRET", SECRET.into()),
+        ("DEPLOY_MODE", "single".into()),
+        ("PUBLIC_HOST", "localhost".into()),
+        ("PORTFOLIO_HOST", PORTFOLIO_HOST.into()),
+    ];
+    app_in(dir, vars.map(|(k, v)| (k.to_string(), v)).into()).await
+}
+
 /// Start the app on an existing data directory, as the binary does.
 async fn app_in(dir: tempfile::TempDir, map: HashMap<String, String>) -> TestApp {
     let cfg = Config::from_lookup(|k| map.get(k).cloned()).unwrap();
@@ -101,13 +114,37 @@ pub fn data_dir(app: &TestApp) -> &std::path::Path {
 }
 
 pub async fn split_app() -> TestApp {
+    split_app_with(&[]).await
+}
+
+/// The portfolio's own domain in [`portfolio_app`] and
+/// [`split_portfolio_app`].
+pub const PORTFOLIO_HOST: &str = "me.example.com";
+
+/// Single mode on `localhost`, with a domain for the portfolio.
+pub async fn portfolio_app() -> TestApp {
     app_with(&[
+        ("DEPLOY_MODE", "single"),
+        ("PUBLIC_HOST", "localhost"),
+        ("PORTFOLIO_HOST", PORTFOLIO_HOST),
+    ])
+    .await
+}
+
+/// [`split_app`] with a domain for the portfolio.
+pub async fn split_portfolio_app() -> TestApp {
+    split_app_with(&[("PORTFOLIO_HOST", PORTFOLIO_HOST)]).await
+}
+
+async fn split_app_with(more: &[(&str, &str)]) -> TestApp {
+    let mut vars = vec![
         ("DEPLOY_MODE", "split"),
         ("PUBLIC_HOST", "blog.example.com"),
         ("ADMIN_HOST", "admin.example.com"),
         ("PAGES_HOST", "pages.example.com"),
-    ])
-    .await
+    ];
+    vars.extend_from_slice(more);
+    app_with(&vars).await
 }
 
 pub fn session_name(app: &TestApp) -> &'static str {
@@ -614,5 +651,14 @@ pub async fn about_post(app: &TestApp, kind: &str, published: bool) -> i64 {
         .await
         .unwrap();
     }
+    id
+}
+
+/// Make the portfolio: [`about_post`]'s HTML post, as the portfolio.
+pub async fn portfolio_post(app: &TestApp, published: bool) -> i64 {
+    let id = about_post(app, "html", published).await;
+    featherpost::repo::posts::set_placement(&app.db.write, id, "portfolio")
+        .await
+        .unwrap();
     id
 }

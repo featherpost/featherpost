@@ -1,5 +1,6 @@
-//! An HTML upload as the content of the About page: the next version of an
-//! HTML page, or a new HTML post in the place of a text page.
+//! An HTML upload as the content of the About page or the portfolio: the
+//! next version of an HTML page, or a new HTML post when there is no page
+//! or an About page written as text.
 
 use std::path::Path;
 
@@ -10,7 +11,8 @@ use crate::repo;
 use crate::security::permissions::Perm;
 use crate::services::access;
 use crate::services::posts;
-use crate::services::posts::about::{Stated, take_over, title_after};
+use crate::services::posts::Special;
+use crate::services::posts::special::{Stated, find_page, take_over, title_after};
 use crate::services::users::User;
 use crate::services::{ServiceError, staging};
 
@@ -18,14 +20,19 @@ use super::edit::editable_html_post;
 use super::upload::{Source, Staged, add_staged, commit, index, stage, title_from_name};
 use super::{HtmlParts, post_dir};
 
-/// Make the upload at `path` the About page's content, with the entry page
+/// Make the upload at `path` the content of `page`, with the entry page
 /// `entry` when given. `detail` is kept in the audit row under `import`.
 /// The page's `<title>` or the file name is used only while the page has no
 /// title. The page cache is the caller's to clear. Returns the page's post
 /// ID and the upload slot `permit`, as `create_from_path` does.
-pub(crate) async fn put_about(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the parts of one upload, as for a post"
+)]
+pub(crate) async fn put_page(
     parts: &HtmlParts<'_>,
     actor: &User,
+    page: Special,
     permit: SemaphorePermit<'static>,
     upload_name: &str,
     path: &Path,
@@ -37,7 +44,7 @@ pub(crate) async fn put_about(
     access::require(actor, Perm::HtmlPostUpload)?;
     let source = Source::File(path.to_path_buf());
     let (staged, permit) = stage(&parts.pages_dir, upload_name, source, entry, permit).await?;
-    let result = put_staged(parts, actor, upload_name, &staged, detail).await;
+    let result = put_staged(parts, actor, page, upload_name, &staged, detail).await;
     if result.is_err() {
         let tmp = staged.tmp;
         // Cleanup only: a folder left behind goes with the next sweep.
@@ -49,6 +56,7 @@ pub(crate) async fn put_about(
 async fn put_staged(
     parts: &HtmlParts<'_>,
     actor: &User,
+    special: Special,
     upload_name: &str,
     staged: &Staged,
     detail: Value,
@@ -65,11 +73,11 @@ async fn put_staged(
     let mut tx = parts.db.write.begin().await.map_err(anyhow::Error::from)?;
     // The one write connection serialises uploads, so the page read here is
     // the page until the commit.
-    let (id, is_new) = match repo::about::find_post(&mut *tx).await? {
+    let (id, is_new) = match find_page(&mut tx, special).await? {
         Some(page) if page.kind == "html" => (page.id, false),
         _ => {
             let id = repo::posts::insert_html(&mut *tx, actor.id).await?;
-            take_over(&mut tx, actor, id, &stated).await?;
+            take_over(&mut tx, actor, special, id, &stated).await?;
             (id, true)
         }
     };
@@ -89,7 +97,11 @@ async fn put_staged(
         added.dir
     };
     let recorded = async {
-        repo::about::set_source(&mut *tx, Some(upload_name), Some(added.id)).await?;
+        let (name, version) = (Some(upload_name), Some(added.id));
+        match special {
+            Special::About => repo::about::set_source(&mut *tx, name, version).await?,
+            Special::Portfolio => repo::portfolio::set_source(&mut *tx, name, version).await?,
+        }
         let action = if is_new {
             "post.created"
         } else {

@@ -199,20 +199,19 @@ fn about_post(html: bool, frame_base: &str) -> Value {
     }
 }
 
-/// `about` of `about.html`: the download button with a PDF (with the
-/// owner's label) and the print version as the second, else the print
-/// button alone. In a preview the buttons have no address.
-fn about(pdf: bool, preview: bool) -> Value {
-    let url = if pdf { "/about/cv.pdf" } else { "/about/print" };
+/// `about` of `about.html`: the page has no button any more. The fields stay
+/// for themes that read them.
+fn about() -> Value {
+    let none = || Value::from(());
     context! {
         button => context! {
-            kind => if pdf { "pdf" } else { "print" },
-            url => (!preview).then_some(url),
-            label => pdf.then_some("Tải CV <PDF>"),
-            size_bytes => pdf.then_some(182_000),
-            updated_at => pdf.then_some("2026-12-01T23:30:00Z"),
+            kind => "none",
+            url => none(),
+            label => none(),
+            size_bytes => none(),
+            updated_at => none(),
         },
-        print => pdf.then(|| context! { url => (!preview).then_some("/about/print") }),
+        print => none(),
     }
 }
 
@@ -284,17 +283,17 @@ pub(super) fn vars(id: &str, frame_base: &str) -> Value {
         "about" => context! {
             post => about_post(false, frame_base),
             preview => false,
-            about => about(true, false),
+            about => about(),
         },
         "about-html" => context! {
             post => about_post(true, frame_base),
             preview => false,
-            about => about(false, false),
+            about => about(),
         },
         "about-preview" => context! {
             post => about_post(false, frame_base),
             preview => true,
-            about => about(false, true),
+            about => about(),
         },
         _ => context! {},
     }

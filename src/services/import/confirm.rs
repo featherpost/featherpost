@@ -21,7 +21,7 @@ use crate::services::{ClearPages, ServiceError, staging};
 use super::content::put_content;
 use super::lifecycle::load_open;
 use super::session::{Caller, FILES, Meta, State};
-use super::{Created, ImportParts, Kind, Outcome, Target, analyse, blocking, internal, session};
+use super::{Created, ImportParts, Kind, Outcome, analyse, blocking, internal, session};
 use super::{images, refused};
 
 #[cfg(test)]
@@ -122,8 +122,8 @@ async fn confirm_holding(
             confirm_markdown(parts, actor, permit, &dir, &meta, locale).await?
         }
     };
-    // A new draft changes nothing readers see; the About page may be live.
-    if meta.target == Target::About {
+    // A new draft changes nothing readers see; a special page may be live.
+    if meta.target.page().is_some() {
         parts.pages.clear_pages();
     }
     let mut meta = meta;
@@ -167,8 +167,8 @@ async fn confirm_html(
         .then_some(meta.entry.as_deref())
         .flatten();
     let (html, detail) = (parts.html(), import_detail(meta, 0, 0, 0));
-    let (post_id, permit) = match meta.target {
-        Target::Post => {
+    let (post_id, permit) = match meta.target.page() {
+        None => {
             html_posts::create_from_path(
                 &html,
                 actor,
@@ -180,8 +180,11 @@ async fn confirm_html(
             )
             .await?
         }
-        Target::About => {
-            html_posts::put_about(&html, actor, permit, &meta.name, &upload, entry, detail).await?
+        Some(page) => {
+            html_posts::put_page(
+                &html, actor, page, permit, &meta.name, &upload, entry, detail,
+            )
+            .await?
         }
     };
     let created = Created {
@@ -451,7 +454,7 @@ mod tests {
                 sha256: String::new(),
             },
             Vec::new(),
-            Target::Post,
+            super::super::Target::Post,
         )
         .await
         .unwrap();

@@ -1,15 +1,15 @@
 {% extends "layout.html" %}
 {% from "macros.html" import icon %}
-{% block title %}{{ t("about.page" if about else "html.title") }}{% endblock %}
+{% block title %}{{ t(special or "html.title") }}{% endblock %}
 {% block content %}
 <div class="page-head html-head">
 <div class="html-head-text">
-<a class="back-link" href="{% if about %}{{ about_url }}{% else %}/admin/posts{% endif %}">{{ icon("back") }}{{ t("about.page" if about else "nav.posts") }}</a>
+<a class="back-link" href="{{ back_url }}">{{ icon("back") }}{{ t(special or "nav.posts") }}</a>
 <h1>{{ title or t("posts.untitled") }} <span class="chip chip-kind">{{ t("posts.kind_html") }}</span></h1>
 </div>
 <div class="actions">
 {%- if public_url %}
-<a class="button" href="{{ public_url }}" target="_blank" rel="noopener">{{ icon("eye", 18) }}{{ t("about.view" if about else "html.view") }}</a>
+<a class="button" href="{{ public_url }}" target="_blank" rel="noopener"{% if portfolio %} referrerpolicy="unsafe-url"{% endif %}>{{ icon("eye", 18) }}{{ t("about.view" if special else "html.view") }}</a>
 {%- elif not trashed %}
 <button class="button" type="submit" form="preview-form">{{ icon("eye", 18) }}{{ t("editor.preview") }}</button>
 {%- endif %}
@@ -30,15 +30,15 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 <fieldset class="html-fields"{% if trashed %} disabled{% endif %}>
 <section class="card html-meta" aria-labelledby="html-meta-heading">
-<h2 id="html-meta-heading">{{ t("about.details" if about else "html.details") }}</h2>
+<h2 id="html-meta-heading">{{ t("about.details" if special else "html.details") }}</h2>
 <div class="field">
 <label for="post-title">{{ t("editor.title_label") }}</label>
 <input id="post-title" name="title" value="{{ title }}" maxlength="200" autocomplete="off"{% if errors.title %} aria-invalid="true" aria-describedby="title-error"{% endif %}>
 {%- if errors.title %}<p class="field-error" id="title-error">{{ t(errors.title) }}</p>{% endif %}
 </div>
-{#- The About page has a fixed address and one way to show: no slug, tags,
-    display mode, schedule or trash. #}
-{%- if not about %}
+{#- A special page (About, the portfolio) has a fixed address and one way
+    to show: no slug, tags, display mode, schedule or trash. #}
+{%- if not special %}
 <div class="field">
 <label for="post-slug">{{ t("editor.slug") }}</label>
 <input id="post-slug" name="slug" value="{{ slug }}" maxlength="80" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="slug-hint{% if errors.slug %} slug-error{% endif %}"{% if errors.slug %} aria-invalid="true"{% endif %}>
@@ -55,10 +55,10 @@
 <div class="field">
 <label for="post-summary">{{ t("editor.summary") }}</label>
 <textarea id="post-summary" name="summary" maxlength="300" rows="3" aria-describedby="summary-hint{% if errors.summary %} summary-error{% endif %}"{% if errors.summary %} aria-invalid="true"{% endif %}>{{ summary }}</textarea>
-<span class="hint" id="summary-hint">{{ t("editor.summary_hint") }}</span>
+<span class="hint" id="summary-hint">{{ t("portfolio.summary_hint" if portfolio else "editor.summary_hint") }}</span>
 {%- if errors.summary %}<p class="field-error" id="summary-error">{{ t(errors.summary) }}</p>{% endif %}
 </div>
-{%- if about %}
+{%- if special %}
 <input type="hidden" name="display_mode" value="embedded">
 {%- else %}
 <fieldset class="mode-choices">
@@ -89,10 +89,13 @@
 <button class="button" type="submit" name="action" value="unschedule">{{ t("editor.unschedule") }}</button>
 {%- else %}
 <button class="button" type="submit" name="action" value="save">{{ t("editor.save_draft") }}</button>
-<button class="button button-primary" type="submit" name="action" value="publish">{{ t(publish_label) }}</button>
+<button class="button button-primary" type="submit" name="action" value="publish"{% if no_host %} disabled aria-describedby="publish-no-host"{% endif %}>{{ t(publish_label) }}</button>
 {%- endif %}
 </div>
-{%- if status != "published" and not about %}
+{%- if no_host and status != "published" %}
+<p class="hint" id="publish-no-host">{{ t("error.portfolio_no_host") }}</p>
+{%- endif %}
+{%- if status != "published" and not special %}
 <details class="html-schedule"{% if status == "scheduled" or errors.publish_at %} open{% endif %}>
 <summary>{{ t("html.schedule_toggle") }}</summary>
 <div class="field">
@@ -109,7 +112,7 @@
 {%- if public_url %}
 <button class="link-button" type="submit" form="preview-form">{{ t("editor.preview") }}</button>
 {%- endif %}
-{%- if not about %}
+{%- if not special %}
 <button class="link-button action-danger" type="submit" form="trash-form">{{ t("editor.trash") }}</button>
 {%- endif %}
 </div>
@@ -184,7 +187,7 @@
 <form id="preview-form" method="post" action="/admin/posts/{{ id }}/preview" target="_blank" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>
-{%- if not about %}
+{%- if not special %}
 <form id="trash-form" method="post" action="/admin/posts/{{ id }}/trash" hidden>
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 </form>

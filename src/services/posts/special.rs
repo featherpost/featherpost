@@ -1,7 +1,7 @@
-//! Content uploaded for the About page: what the page takes from the file,
-//! a new revision for a page written as text, and the swap when the upload
-//! is of the other kind. A row never changes its kind, so a new post then
-//! takes the page's place.
+//! Content uploaded for a special page: what the page takes from the file, a
+//! new revision for an About page written as text, and the swap when the
+//! upload is of the other kind. A row never changes its kind, so a new post
+//! then takes the page's place. (The portfolio is always HTML.)
 
 use serde_json::json;
 use sqlx::SqliteConnection;
@@ -13,10 +13,10 @@ use crate::services::ServiceError;
 use crate::services::access;
 use crate::services::users::User;
 
-use super::Post;
 use super::checks::{audit, editable_text_post};
 use super::edit::Draft;
 use super::fields::save_in;
+use super::{Post, Special};
 
 /// What an uploaded file says about the page.
 #[derive(Clone, Copy, Debug)]
@@ -66,7 +66,7 @@ pub(crate) async fn put_text(
         Some(page) if page.kind != "html" => page.id,
         _ => {
             let id = repo::posts::insert(&mut *tx, actor.id).await?;
-            take_over(tx, actor, id, stated).await?;
+            take_over(tx, actor, Special::About, id, stated).await?;
             id
         }
     };
@@ -84,18 +84,40 @@ pub(crate) async fn put_text(
     Ok(id)
 }
 
-/// Make the new, empty post `new_id` the About page, inside `tx` (not
-/// committed). A page already there gives it its title, summary, status and
-/// date, and goes to the trash as a draft (`about_old`); without one the new
-/// page is a draft. Audited as `about.replaced` or `about.created`.
+/// The post that is `page` now, if there is one.
+pub(crate) async fn find_page(
+    tx: &mut SqliteConnection,
+    page: Special,
+) -> Result<Option<Post>, ServiceError> {
+    Ok(match page {
+        Special::About => repo::about::find_post(&mut *tx).await?,
+        Special::Portfolio => repo::portfolio::find_post(&mut *tx).await?,
+    })
+}
+
+/// Make the new, empty post `new_id` the special page `page`, inside `tx`
+/// (not committed). A page already there gives it its title, summary, status
+/// and date, and goes to the trash as a draft (`about_old`,
+/// `portfolio_old`); without one the new page is a draft. Audited as
+/// `….replaced` or `….created`.
 pub(crate) async fn take_over(
     tx: &mut SqliteConnection,
     actor: &User,
+    page: Special,
     new_id: i64,
     stated: &Stated<'_>,
 ) -> Result<(), ServiceError> {
     access::require(actor, Perm::BlogManage)?;
-    let old = repo::about::find_post(&mut *tx).await?;
+    let (placement, former, created, replaced) = match page {
+        Special::About => ("about", "about_old", "about.created", "about.replaced"),
+        Special::Portfolio => (
+            "portfolio",
+            "portfolio_old",
+            "portfolio.created",
+            "portfolio.replaced",
+        ),
+    };
+    let old = find_page(tx, page).await?;
     if let Some(old) = &old {
         // The page is never scheduled: anything but published is a draft.
         let (status, published_at) = match old.status.as_str() {
@@ -104,21 +126,21 @@ pub(crate) async fn take_over(
         };
         repo::posts::set_status(&mut *tx, new_id, status, published_at).await?;
         // The old page leaves first: only one row may be the page.
-        repo::about::set_placement(&mut *tx, old.id, "about_old").await?;
+        repo::posts::set_placement(&mut *tx, old.id, former).await?;
         repo::posts::set_status(&mut *tx, old.id, "draft", published_at).await?;
         let now = db::timestamp(jiff::Timestamp::now());
         repo::posts::set_deleted(&mut *tx, old.id, Some(&now)).await?;
     }
-    repo::about::set_placement(&mut *tx, new_id, "about").await?;
+    repo::posts::set_placement(&mut *tx, new_id, placement).await?;
     let title = title_after(old.as_ref(), stated);
     let summary = summary_after(old.as_ref(), stated);
     repo::posts::set_meta(&mut *tx, new_id, title, summary, None).await?;
     let (action, detail) = match &old {
         Some(old) => (
-            "about.replaced",
+            replaced,
             json!({ "old_post_id": old.id, "new_post_id": new_id }),
         ),
-        None => ("about.created", json!({ "how": "upload" })),
+        None => (created, json!({ "how": "upload" })),
     };
     audit(tx, Some(actor.id), action, new_id, detail).await
 }

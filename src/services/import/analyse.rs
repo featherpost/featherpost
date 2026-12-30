@@ -204,7 +204,7 @@ pub(super) fn analyse(
     let base = Report {
         name: meta.name.clone(),
         target: meta.target,
-        about: None,
+        change: None,
         kind: meta.kind.unwrap_or(Kind::Markdown),
         size_bytes: meta.size,
         file_count: meta.file_count,

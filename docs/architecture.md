@@ -35,7 +35,7 @@ src/
 │                      accounts/ (Members: links.rs: link kinds, reset links 1 h, link email, 90-day link purge; invites.rs: invite links 48 h,
 │                      accepted with the invited Google account, then a first-time setup with a password; members.rs: list, role change, lock and unlock, sign out everywhere, last-admin rule),
 │                      posts/ (edit.rs drafts and revisions, fields.rs revision and field checks, preview.rs, lifecycle.rs, listing.rs admin
-│                      list and paging, public.rs public read side, checks.rs permissions and audit, about.rs uploaded content of the About page
+│                      list and paging, public.rs public read side, checks.rs permissions and audit, special.rs the About page and the portfolio: which post it is, its uploaded content
 │                      and the swap between its kinds), tags, slugs, search (FTS5 query building),
 │                      themes/ (takes `ThemeParts`, not `AppState`; keys.rs theme keys and version order; install.rs install through
 │                      `fp_theme::check::check_zip`, delete; listing.rs installed themes, screenshots; load.rs activate, preview, startup load;
@@ -45,9 +45,11 @@ src/
 │                      audit (the audit log page: one page of rows by group and actor, the actors; `AuditView`),
 │                      views (page views: the counter in memory, its writes, the numbers for the admin with the 30 days before and per post; an author sees their own posts only),
 │                      html_posts/ (bundle.rs bundle checks, text.rs page text scanner, upload.rs create and add version, versions.rs versions,
-│                      rollback, display mode, edit.rs details, about.rs an upload as the About page; takes `HtmlParts`),
-│                      about/ (the About page and its PDF, takes `AboutParts`: overview.rs what Blog › About shows, blank.rs start the page with an empty
-│                      draft, pdf.rs the one file `pages/cv/<sha256>.pdf`: checks, rename into place, row and audit in one transaction, old file removed after, delete.rs "Delete page"),
+│                      rollback, display mode, edit.rs details, special.rs an upload as the About page or the portfolio; takes `HtmlParts`),
+│                      about/ (the About page, takes `AboutParts`: overview.rs what Blog › About shows, blank.rs start the page with an empty
+│                      draft, delete.rs "Delete page"),
+│                      portfolio/ (the portfolio, takes `PortfolioParts`: overview.rs what its screen shows, pdf.rs the one file `pages/cv/<sha256>.pdf`: checks,
+│                      rename into place, row and audit in one transaction, old file removed after, links.rs the two links with the blog, delete.rs "Delete page"),
 │                      staging (temp folder, write, rename into place; the app-wide upload slot; `.tmp-*` sweep),
 │                      health (the checks of `/healthz`: database, disk write), heartbeat (pings the outside monitor of `HEARTBEAT_URL`), metrics (the numbers behind `/metrics`),
 │                      site_reset ("Reset to defaults": the confirmation word, the wait for a running backup, the wipe),
@@ -60,7 +62,7 @@ src/
 │                      media_html (adds width, height, srcset and sizes to a text post's images at page build),
 │                      library/ (the images library, takes `LibraryParts`: listing.rs list, filters, use in posts; manage.rs alt text, delete when
 │                      unused; upload.rs upload),
-│                      import/ (upload.rs, review.rs, confirm.rs: the three steps; content.rs the post or About page content a
+│                      import/ (upload.rs, review.rs, confirm.rs: the three steps; content.rs the post or page content a
 │                      Markdown confirm writes; lifecycle.rs list, cancel, sweep; report.rs report types;
 │                      session.rs sessions on disk, owner, cap; entry.rs entry and kind; resolve.rs image resolution; images.rs image checks,
 │                      GPS note; analyse.rs report and draft fields; html_refs.rs report-only scan of an HTML entry page); takes `ImportParts`,
@@ -104,20 +106,20 @@ src/
     ├── health.rs      GET /healthz
     ├── metrics.rs     GET /metrics on its own listener (`METRICS_ADDR`), the response counter
     ├── site_images.rs GET /site-image/{kind}-{hash}.{ext}: the logo, icon and cover
-    ├── public/        home, posts, about (the About page and its PDF download), about_print (its print version), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
+    ├── public/        home, posts, about (the About page), portfolio (the portfolio and its PDF, a router of its own for `PORTFOLIO_HOST`), color_scheme (the reader's light/dark choice), tags, search, feeds (feed.xml, sitemap.xml, robots.txt), assets (theme files, nosniff + CSP), views (counts opened pages, outside the page cache), theme_preview (cookie layer: renders the site in the preview theme, banner, no cache), headers (CSP, ETag, 304), cache (the page cache layer), request (per-request site, theme and base context), contract (theme contract values), theme_render (rendering with the built-in fallback), not_found (themed 404); mod.rs holds the routes
     ├── client_ip.rs   client address through the reverse proxy (X-Forwarded-For)
     ├── cookies.rs     session and CSRF cookies per deploy mode
     ├── extract.rs     CurrentUser, PathParams, CsrfToken, CsrfForm, CsrfHeader, PeerAddr
     ├── upload.rs      upload kinds and limits, CsrfUpload (in memory), the shared multipart reading (CSRF field first, idle limit, upload slot, disk gate)
     ├── upload_file.rs CsrfUploadToFile and ApiUploadToFile (stream a multipart file to disk)
-    ├── temp_upload.rs TempUpload: one file streamed to `tmp/upload/`, removed once its handler is done (HTML posts, the About page's PDF)
+    ├── temp_upload.rs TempUpload: one file streamed to `tmp/upload/`, removed once its handler is done (HTML posts, the portfolio's PDF)
     ├── fonts.rs       GET /fonts/fonts.css (`?v=<hash>`) and /fonts/{file} (+ `OFL-<id>.txt`): on both hosts, no session, immutable cache with the version parameter, ETag and 304, `nosniff`
     ├── files.rs       FileBody: streams a regular file with its length (pages and media)
     ├── media.rs       GET /media/{aa}/{file}: exact names only (originals and variants), immutable cache, nosniff and sandbox CSP (public, admin and one-host routers)
     ├── middleware.rs  same-origin check, session requirement, `require_perm` (the route layer of the admin-only routers), no-store
     ├── preview.rs     GET /preview/{token}, /preview/theme/{token} and /preview/theme/exit (public routes only), rendered through the theme
     ├── pages.rs       the pages origin: files of HTML posts (current published version or signed preview), page and preview URLs, isolation headers
-    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection, the print version of the About page (files streamed; the scripts go before the last `</body>`, found by reading the file backwards)
+    ├── pages_file.rs  one stored file of an HTML post: path checks, content type, resize.js injection (files streamed; the script goes before the last `</body>`, found by reading the file backwards)
     ├── frame.rs       how public pages show an HTML post: iframe markup, the hashed height listener, CSP extension, the bare full-screen page
     ├── api/v1/        versioned JSON API used by the editor: mod.rs (router, ApiError and its same-origin answer, session check), posts.rs (create, autosave), media.rs (picker list, upload, alt text); see api.md §6
     └── admin/         mod.rs (routes, `gate(router, perm)` for the admin-only routers, page rendering with the role's `can` flags), csp.rs (the admin policy with `script-src` limited to `/admin/assets/`), auth.rs, setup.rs, blog.rs (Blog: routes, sections, the page) + blog_info.rs (name, description, language, time zone) + blog_about.rs (the About page: its routes, status, PDF) + about_text.rs (that page's own words in the editor) + blog_logo.rs (logo, icon and cover) + blog_fonts.rs (fonts with a live preview), settings.rs (routes, sections, the page) + settings_account.rs (Account, Admin appearance) + settings_admin.rs (Alerts, Backup form, System), audit.rs (the Audit log item: filters, paging, days) + audit_text.rs (the sentence and the link of each row), stats.rs (the Statistics page and each post's numbers) + views_chart.rs (their line chart as SVG, hover by CSS), dashboard.rs, more.rs, assets.rs,
@@ -139,7 +141,7 @@ tests/                 HTTP integration tests (tower::ServiceExt::oneshot agains
 themes/default/        the built-in theme (theme.toml, templates, locales, assets: logo, screenshot, style.css), embedded in the binary; see [themes](themes.md)
 templates/admin/       admin templates and locales/{en,vi}.toml, embedded in the binary
 assets/admin/          admin CSS and fonts (Be Vietnam Pro, OFL-1.1), embedded in the binary
-assets/pages/          resize.js, added to every served page of an HTML post, and print.js, for the print version of the About page; embedded in the binary
+assets/pages/          resize.js, added to every served page of an HTML post; embedded in the binary
 tests/fixtures/markdown/ golden Markdown → editor JSON pairs, also checked against the editor schema by web/test
 examples/              developer programs: the upgrade fixture, benchmark data and pictures
 scripts/               fetch-fonts.sh, smoke-modes.sh (Docker smoke test), bench-variants.sh (memory check), ci-changes.sh (which checks a PR needs)
@@ -198,10 +200,13 @@ request ─► Router
                  ├─ Site::Admin    → admin router          (split, ADMIN_HOST; "/" → /admin)
                  ├─ Site::Pages    → pages router          (split, PAGES_HOST; nothing else is routed there)
                  ├─ Site::Combined → public + admin router (single / local), pages router nested at /p
+                 ├─ Site::Portfolio → portfolio router     (split / single, PORTFOLIO_HOST; nothing else is routed there)
                  └─ Site::Unknown  → 421 Misdirected Request
 ```
 
 The pages router (`web::pages`) is one router used in both places: the whole `PAGES_HOST` in `split` mode, everything below `/p` in `single` and `local` mode. Nested as a service, it sits outside the public layers (page cache, theme preview cookie, public CSP) and adds its own isolation headers to every response it gives, `404`s included.
+
+The portfolio's own domain is configuration (`PORTFOLIO_HOST`), like the other hosts: `Config` checks it at start and `classify` names it. Without it nobody can open the page, so `services::portfolio::publish` refuses to publish, and `posts::publish` refuses the portfolio and leaves it to that function. A page that was published before the domain went away stays published in the database and comes back with the domain.
 
 With `METRICS_ADDR` set, a second listener serves only `GET /metrics` (`web::metrics`); it never answers on the blog's hosts.
 
@@ -249,7 +254,7 @@ Runtime: multi-threaded tokio with `WORKER_THREADS` (default 2).
 ### 6.2 Import (folder, zip, `.md`, `.html`) (impl.)
 Browser zips folders and several files with fflate (images and zips stored, text deflated; junk such as `.DS_Store` is dropped, files neither kind keeps are left out and named in a `skipped` field) → `POST /admin/import` takes the upload slot, creates `DATA_DIR/tmp/import-<32 hex>/` and streams the body to `upload.<ext>` while counting (100 MiB) and hashing → on a blocking thread: list the zip (no inflating), choose the kind and entry from the names (`index.html` → HTML; else `index.md`, `README.md`, the only root `.md`…; several candidates flagged) → Markdown: unpack only `.md` and PNG/JPEG/GIF/WebP files through the safe zip reader, convert the entry (at most 512 KiB) with `render::markdown` (pulldown-cmark), resolve each image reference inside the bundle, check each image (magic bytes, size, dimensions, GPS); HTML: M8's unpack into a temporary folder to read the entry page, plus a report-only scan of its `src`/`href` → `report.json` → step 2 (change the entry, add missing images, which rebuilds the report) → `POST …/confirm`: Markdown stores each image in the media store (content-addressed, metadata removed, hard link into place), then in one write transaction upserts the `media` rows, re-copies any file a concurrent purge removed, creates the draft (title, slug, tags, summary, past date as `published_at`, revision with `import_source`, search index), adds `post_media` and the audit row; HTML calls `html_posts::create_from_path` with the chosen entry. Then `meta.json` records the post and the rest of the folder is removed. A failure removes only the media files that confirm created (and no row uses). Sessions expire after 24 hours (maintenance). Expired sessions are removed without the upload slot (by `session::load` and by maintenance), so a confirm that crosses the 24-hour mark fails cleanly.
 
-**For the About page.** An upload with `target=about` keeps the target in `meta.json` and takes the same steps. Its confirm decides inside its own write transaction, on the page as it is then: a page of the same kind gets a new revision (`posts::about::put_text`) or HTML version (`html_posts::put_about`); otherwise a new post takes its place (`posts::about::take_over`): the old page becomes `about_old`, a draft in the trash, and the new one gets its title, summary, status and date (no page yet: a draft). The title changes only when a Markdown file states one (front matter, or an h1 that is its first block, also when more h1s follow); an HTML `<title>` or the file name is used only while the page has none. The summary changes only when front matter has one; slug, tags and date are ignored. `about_page` records the file name and the revision or version it became. The confirm task clears the page cache itself after the commit, so a published page is fresh also when the client went away. The report's About part (title, live, what it replaces) is worked out each time step 2 is shown, not stored.
+**For the About page.** An upload with `target=about` keeps the target in `meta.json` and takes the same steps. Its confirm decides inside its own write transaction, on the page as it is then: a page of the same kind gets a new revision (`posts::special::put_text`) or HTML version (`html_posts::put_page`); otherwise a new post takes its place (`posts::special::take_over`): the old page becomes `about_old`, a draft in the trash, and the new one gets its title, summary, status and date (no page yet: a draft). The title changes only when a Markdown file states one (front matter, or an h1 that is its first block, also when more h1s follow); an HTML `<title>` or the file name is used only while the page has none. The summary changes only when front matter has one; slug, tags and date are ignored. `about_page` records the file name and the revision or version it became. The confirm task clears the page cache itself after the commit, so a published page is fresh also when the client went away. The report's About part (title, live, what it replaces) is worked out each time step 2 is shown, not stored.
 
 Conversion notes: the mapping from Markdown to editor nodes is the table in the module documentation of `src/render/markdown/mod.rs` (golden files in `tests/fixtures/markdown/`). Points worth knowing: the five GitHub alerts (`> [!NOTE]` …, nothing after the bracket) become callouts, while Obsidian callouts with a title (`> [!info] Title`), other kinds and foldable ones (`> [!tip]-`) stay quotes with their literal text; a leading h1 is removed only when it is the title, so when front matter has a different `title` the h1 stays, as an h2; a file with several h1 gives a post no title and keeps them all, while for the About page the first one, when it is the first block, is the title and is removed (a CV often has an h1 a section; `Options::leading_h1_is_title`, set from the session's target for the analysis and the confirm alike), the other headings mapped as in any file with several h1; a bare URL loses a trailing `)` only when that `)` has no matching `(` (GitHub's rule, so `…/Foo_(bar)` keeps it); a tag longer than 50 characters is cut, with a warning; the title falls back to the leading h1, then to the upload's file name without extension (a zip named `my-trip.zip` with an untitled `README.md` gives "my-trip"), and is cut to 200 characters with a warning.
 

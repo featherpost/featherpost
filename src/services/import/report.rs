@@ -2,6 +2,7 @@
 //! kind, image outcomes, counts, warnings, the created draft and the
 //! unfinished sessions.
 
+use crate::services::posts::Special;
 use serde::{Deserialize, Serialize};
 
 /// What an import becomes.
@@ -23,6 +24,19 @@ pub enum Target {
     Post,
     /// The About page.
     About,
+    /// The portfolio, which takes HTML only.
+    Portfolio,
+}
+
+impl Target {
+    /// The special page the upload is for; `None` for a post.
+    pub fn page(self) -> Option<Special> {
+        match self {
+            Self::Post => None,
+            Self::About => Some(Special::About),
+            Self::Portfolio => Some(Special::Portfolio),
+        }
+    }
 }
 
 /// What happens to one image reference of a Markdown file.
@@ -155,9 +169,9 @@ pub struct HtmlReport {
     pub external: Vec<String>,
 }
 
-/// What confirming does to the About page as it is now.
+/// What confirming does to the special page the upload is for, as it is now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AboutChange {
+pub struct PageChange {
     /// The title the page will have.
     pub title: String,
     /// The page is published: the new content goes live on confirm.
@@ -174,10 +188,10 @@ pub struct Report {
     pub name: String,
     #[serde(default)]
     pub target: Target,
-    /// For the About page; worked out each time the report is read, since
+    /// For a special page; worked out each time the report is read, since
     /// the page may change before the confirm.
     #[serde(default)]
-    pub about: Option<AboutChange>,
+    pub change: Option<PageChange>,
     pub kind: Kind,
     /// Size of the upload.
     pub size_bytes: u64,
@@ -232,7 +246,7 @@ impl Report {
     }
 }
 
-/// The draft an import created, or the About page it updated.
+/// The draft an import created, or the special page it updated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Created {
     pub post_id: i64,

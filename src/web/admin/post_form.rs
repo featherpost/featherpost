@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::AppState;
 use crate::error::AppError;
 use crate::services::ServiceError;
+use crate::services::portfolio;
 use crate::services::posts::{self, Draft};
 
 /// The editor form. Missing fields count as empty.
@@ -244,7 +245,13 @@ pub(super) async fn apply_action(
     let db = &state.db;
     match (action, at) {
         (Action::Save, _) => Ok(()),
-        (Action::Publish, _) => posts::publish(db, actor, id).await,
+        (Action::Publish, _) => match posts::publish(db, actor, id).await {
+            // The portfolio has its own way, which needs its domain.
+            Err(ServiceError::Conflict("portfolio_page")) => {
+                portfolio::publish(&state.cfg, db, actor, id).await
+            }
+            done => done,
+        },
         (Action::Schedule, Some(at)) => {
             posts::schedule(db, actor, id, at, jiff::Timestamp::now()).await
         }
