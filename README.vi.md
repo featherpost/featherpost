@@ -110,7 +110,7 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 | `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; trang admin dùng chung địa chỉ với blog | bạn chỉ có 1 tên miền |
 | `local` | bất kỳ (HTTP) | bài HTML chạy trong CSP sandbox như `single`; không có TLS, chỉ để thử | localhost hoặc mạng LAN |
 
-`single` đơn giản nhất và là kiểu mà Nhanh cài; `split` an toàn hơn. Bạn có thể bắt đầu với một tên miền, sau này chuyển sang ba bằng `fpostctl change-host`.
+`single` đơn giản nhất, cũng là kiểu được cài khi chọn **Nhanh**; `split` an toàn hơn. Bạn có thể bắt đầu với một tên miền, sau này chuyển sang ba bằng `fpostctl change-host`.
 
 Ở chế độ `single`, chỉ có lớp sandbox đó tách bài HTML khỏi trang admin. Chế độ `split` cho blog, trang admin và bài HTML mỗi phần một địa chỉ riêng nên an toàn hơn. Theme tải lên không được chứa JavaScript, ở mọi chế độ.
 

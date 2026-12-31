@@ -248,7 +248,7 @@ the same work as the docker commands above. Use `sudo` if the blog was set up
 with the one-line install command. Add `--dir` if the folder is not
 `/srv/featherpost`, or `--host <user@server>` to run from your own machine
 (it does not use `sudo` on the server, so the SSH user needs access to the
-folder itself; otherwise use `ssh -t <user@server> sudo fpostctl …`).
+folder and to Docker; otherwise use `ssh -t <user@server> sudo fpostctl …`).
 
 | Task | Command |
 |------|---------|
