@@ -55,9 +55,11 @@ Featherpost is a lightweight, self-hosted blog engine. Anyone can download it fr
 
 | Mode | Hosts | Isolation | Restrictions |
 |------|-------|-----------|--------------|
-| `split` (default for servers) | `PUBLIC_HOST`, `ADMIN_HOST`, `PAGES_HOST` | Three origins | none |
-| `single` | `PUBLIC_HOST` only; admin under `/admin`, HTML posts under `/p/` | HTML posts get `Content-Security-Policy: sandbox` (opaque origin) | JavaScript in uploaded themes is disabled |
+| `split` | `PUBLIC_HOST`, `ADMIN_HOST`, `PAGES_HOST` | Three origins | none |
+| `single` | `PUBLIC_HOST` only; admin under `/admin`, HTML posts under `/p/` | HTML posts get `Content-Security-Policy: sandbox` (opaque origin) | the admin shares the blog's origin; the sandbox alone keeps HTML posts apart from it |
 | `local` | any host, HTTP | HTML posts under `/p/` with the same CSP sandbox as `single`; nothing else | for localhost/LAN testing only |
+
+Uploaded themes cannot contain JavaScript in any mode ([decision 41](decisions.md)). `single` is the simplest, and what the Quick set-up of `fpostctl init` chooses; `split` is safer, since each part has its own origin. A blog can start on one domain, and `fpostctl change-host` moves it to three later, or back.
 
 The app chooses its router from the `Host` header. In `split` mode the public host never serves `/admin`, the admin host serves only admin routes, the pages host serves only the files of HTML posts, `PORTFOLIO_HOST`, the portfolio's own domain (optional in `single` mode, where the page is otherwise the blog's `/portfolio`), serves only that page, and unknown hosts receive `421 Misdirected Request`. `/healthz` answers on every host.
 
@@ -68,7 +70,7 @@ The main risk is untrusted code: JavaScript inside static HTML posts and uploade
 | Boundary | Mechanism |
 |----------|-----------|
 | HTML posts vs. everything else | Served by the app from `PAGES_HOST` (split) or under `/p/` (single, local), with CSP `sandbox` in every mode; embedded with `<iframe sandbox>` without `allow-same-origin`; `frame-ancestors` limited to the public host; the frame's height comes from an injected script and one hashed listener on the post page; no other public page runs a script |
-| Theme JavaScript vs. admin | Admin lives on its own origin; the session cookie (`__Host-session`) is host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
+| Theme JavaScript vs. admin | Themes carry none: it is refused at upload and public pages run `script-src 'none'`, in every mode (the one exception is the hashed listener on a page that embeds an HTML post). In `split` mode the admin also lives on its own origin, with the session cookie (`__Host-session`) host-only on `ADMIN_HOST`; CORS blocks reads; CSRF tokens block writes |
 | Theme/draft preview | Never rendered on the admin origin. Admin issues a signed, short-lived preview token; preview renders on the public host |
 | Rich-text content | Stored as structured JSON; the server renders HTML from an allow-list of nodes and attributes, then sanitizes with ammonia |
 | Uploads | Size and count limits, extension and magic-byte checks, safe zip extraction (no `..`, absolute paths or symlinks; zip-bomb ratio check), content-hash file names; one heavy upload at a time, and no image is stored or checked by an import analysis while the media job decodes one; imports never fetch a URL; stored images served with `nosniff` and a sandbox CSP |
