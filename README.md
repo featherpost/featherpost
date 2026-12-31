@@ -82,7 +82,7 @@ An uploaded theme shows the page too, but the menu item only when it uses `nav.a
 
 ## Deploying on a server
 
-On a Linux server (x86_64 or aarch64), one command:
+On a Linux server (x86_64 or aarch64), one command, run in a terminal on the server (after signing in with `ssh`, for example):
 
 ```bash
 curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
@@ -91,7 +91,7 @@ curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
 Before you run it, you need:
 
 - a server with a public address, with ports 80 and 443 open;
-- a domain with an A record pointing to the server. If it is not there yet, `init` shows the record to create and waits for it.
+- a domain with an A record pointing to the server; for three domains (Custom), one record for each. If a record is not there yet, `init` shows what to create and waits for it.
 
 The command installs [`fpostctl`](#deploy-with-fpostctl) and starts `fpostctl init`, which asks for your language (Vietnamese or English), offers to install Docker when it is missing, and then asks how to set the blog up:
 
@@ -106,11 +106,13 @@ Featherpost supports three deployment modes (`DEPLOY_MODE`):
 
 | Mode | Hosts | Isolation | Use when |
 |------|-------|-----------|----------|
-| `split` *(recommended)* | `blog.`, `admin.`, `pages.` | full: three separate origins | you control DNS for a domain |
+| `split` | `blog.`, `admin.`, `pages.` | full: three separate origins | you control DNS for a domain |
 | `single` | one host (`/admin`, `/p/`) | HTML posts sandboxed with CSP; the admin shares the blog's address | you only have one hostname |
 | `local` | any (HTTP) | HTML posts sandboxed with CSP as in `single`; no TLS, for testing only | localhost or LAN |
 
-In `single` mode that sandbox is all that keeps HTML posts apart from the admin. `split` gives each of the blog, the admin and the HTML posts its own address, which is safer. Uploaded themes may carry no JavaScript in any mode.
+`single` is the simplest, and what Quick sets up; `split` is safer. You can start with one domain and move to three later with `fpostctl change-host`.
+
+In `single` mode that sandbox is all that keeps HTML posts apart from the admin. `split` gives each of the blog, the admin and the HTML posts its own address, which is safer. Uploaded themes cannot contain JavaScript in any mode.
 
 ### Set up by hand
 
@@ -139,10 +141,12 @@ A reverse proxy on another server? Add the app's private address under `ports` i
 sudo fpostctl status
 sudo fpostctl update                # snapshot, pull, restart, wait for health; rolls back by itself on failure
 sudo fpostctl change-host           # other domain names, or one domain instead of three and back
-fpostctl --host root@blog.example.com status   # from your own machine, over SSH
+ssh -t me@blog.example.com sudo fpostctl status   # from your own machine
 ```
 
-`change-host` redirects the old links to the new addresses (302, so keep the old DNS records) and puts everything back when the blog does not answer. Two limits: going from three domains to one with the old HTML-pages name as the main name breaks the old page links of that name, and swapping two names and then swapping them back loses the redirects of the first change. If your `fpostctl` has no `change-host`, run `sudo fpostctl upgrade` first.
+On Fedora and related systems `sudo` may not find `/usr/local/bin`: use `sudo /usr/local/bin/fpostctl` then. `fpostctl --host <user@server>` also runs commands from your own machine (with `fpostctl` installed on both), but without `sudo` on the server: with this setup it needs an SSH login as root, which many cloud servers do not allow.
+
+With the bundled Caddy, `change-host` redirects the old links to the new addresses (302, so keep the old DNS records); with your own reverse proxy it lists the redirects for you to add. It puts everything back when the blog does not answer. Two limits: going from three domains to one with the old HTML-pages name as the main name breaks the old page links of that name, and swapping two names and then swapping them back loses the redirects of the first change. If your `fpostctl` has no `change-host`, run `sudo fpostctl upgrade` first.
 
 `init` needs a terminal; if it stops half way, run `sudo fpostctl init` again and it resumes. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](https://github.com/featherpost/fpostctl#readme) for every command.
 

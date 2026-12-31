@@ -181,7 +181,8 @@ To change `PUBLIC_HOST`, `ADMIN_HOST` or `PAGES_HOST`:
    the Caddyfile for the old name with
    `redir https://<new host>{uri} 302`, and keep its DNS record. Use `302`,
    not a permanent redirect: browsers remember a permanent one, which gets in
-   the way if the name changes back.
+   the way if the name changes back. Then `docker compose restart caddy`:
+   without a restart Caddy does not read the new block.
 5. Browsers and feed readers follow the redirect; the blog's own links use the
    new name at once.
 
@@ -245,7 +246,9 @@ files with the `<NAME>_FILE` variables.
 If you deployed with [`fpostctl`](https://github.com/featherpost/fpostctl#readme), these commands do
 the same work as the docker commands above. Use `sudo` if the blog was set up
 with the one-line install command. Add `--dir` if the folder is not
-`/srv/featherpost`, or `--host <user@server>` to run from your own machine.
+`/srv/featherpost`, or `--host <user@server>` to run from your own machine
+(it does not use `sudo` on the server, so the SSH user needs access to the
+folder itself; otherwise use `ssh -t <user@server> sudo fpostctl …`).
 
 | Task | Command |
 |------|---------|

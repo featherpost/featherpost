@@ -82,7 +82,7 @@ Mục **Portfolio** trên menu quản trị giữ một trang, nằm ở `/portf
 
 ## Triển khai lên server
 
-Trên một máy chủ Linux (x86_64 hoặc aarch64), chỉ cần một lệnh:
+Trên một máy chủ Linux (x86_64 hoặc aarch64), chỉ cần một lệnh, chạy trong terminal của máy chủ (ví dụ sau khi đăng nhập bằng `ssh`):
 
 ```bash
 curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
@@ -91,7 +91,7 @@ curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
 Trước khi chạy, bạn cần:
 
 - một máy chủ có địa chỉ công khai, đã mở cổng 80 và 443;
-- một tên miền có bản ghi A trỏ về máy chủ đó. Nếu chưa có, `init` sẽ hiện bản ghi cần tạo và chờ đến khi có.
+- một tên miền có bản ghi A trỏ về máy chủ đó; nếu dùng ba tên miền (Tùy chỉnh) thì mỗi tên cần một bản ghi. Bản ghi nào chưa có, `init` sẽ hiện nội dung cần tạo và chờ đến khi có.
 
 Lệnh này cài [`fpostctl`](#triển-khai-bằng-fpostctl) rồi chạy `fpostctl init`: hỏi ngôn ngữ (tiếng Việt hoặc tiếng Anh), đề nghị cài Docker nếu máy chưa có, sau đó hỏi bạn muốn cài kiểu nào:
 
@@ -106,11 +106,13 @@ Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 
 | Chế độ | Domain | Mức cách ly | Khi nào dùng |
 |--------|--------|-------------|--------------|
-| `split` *(khuyến nghị)* | `blog.`, `admin.`, `pages.` | đầy đủ, 3 origin riêng | bạn quản lý được DNS của domain |
-| `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; trang quản trị dùng chung địa chỉ với blog | bạn chỉ có 1 tên miền |
+| `split` | `blog.`, `admin.`, `pages.` | đầy đủ, 3 origin riêng | bạn quản lý được DNS của domain |
+| `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; trang admin dùng chung địa chỉ với blog | bạn chỉ có 1 tên miền |
 | `local` | bất kỳ (HTTP) | bài HTML chạy trong CSP sandbox như `single`; không có TLS, chỉ để thử | localhost hoặc mạng LAN |
 
-Ở chế độ `single`, chỉ có lớp sandbox đó ngăn bài HTML với trang quản trị. Chế độ `split` cho blog, trang quản trị và bài HTML mỗi phần một địa chỉ riêng nên an toàn hơn. Theme tải lên không được chứa JavaScript, ở mọi chế độ.
+`single` đơn giản nhất và là kiểu mà Nhanh cài; `split` an toàn hơn. Bạn có thể bắt đầu với một tên miền, sau này chuyển sang ba bằng `fpostctl change-host`.
+
+Ở chế độ `single`, chỉ có lớp sandbox đó tách bài HTML khỏi trang admin. Chế độ `split` cho blog, trang admin và bài HTML mỗi phần một địa chỉ riêng nên an toàn hơn. Theme tải lên không được chứa JavaScript, ở mọi chế độ.
 
 ### Cài thủ công
 
@@ -141,10 +143,12 @@ Reverse proxy chạy ở một máy khác? Thêm IP private của app vào `port
 sudo fpostctl status
 sudo fpostctl update                # snapshot, pull, khởi động lại, chờ healthy; lỗi thì tự quay về
 sudo fpostctl change-host           # đổi tên miền, hoặc chuyển giữa một và ba tên miền
-fpostctl --host root@blog.example.com status   # chạy từ máy của bạn, qua SSH
+ssh -t me@blog.example.com sudo fpostctl status   # chạy từ máy của bạn
 ```
 
-`change-host` chuyển hướng các link cũ sang địa chỉ mới (mã 302, nên hãy giữ bản ghi DNS cũ) và trả mọi thứ về như trước nếu blog không trả lời. Có hai giới hạn: chuyển từ ba tên miền về một mà lấy tên miền cũ của bài HTML làm tên chính thì link cũ đến các bài HTML ở tên đó sẽ hỏng; đổi chỗ hai tên rồi đổi lại thì mất phần chuyển hướng của lần đổi đầu. Nếu `fpostctl` của bạn chưa có lệnh `change-host`, chạy `sudo fpostctl upgrade` trước.
+Trên Fedora và các hệ cùng họ, `sudo` có thể không tìm trong `/usr/local/bin`: khi đó dùng `sudo /usr/local/bin/fpostctl`. `fpostctl --host <user@server>` cũng chạy lệnh từ máy của bạn (cả hai máy đều cài `fpostctl`), nhưng không dùng `sudo` trên máy chủ: với cách cài này nó cần đăng nhập SSH bằng root, mà nhiều máy chủ cloud không cho phép.
+
+Khi dùng Caddy đi kèm, `change-host` chuyển hướng các link cũ sang địa chỉ mới (mã 302, nên hãy giữ bản ghi DNS cũ); khi dùng reverse proxy của riêng bạn, lệnh liệt kê các chuyển hướng để bạn tự thêm. Lệnh trả mọi thứ về như trước nếu blog không trả lời. Có hai giới hạn: chuyển từ ba tên miền về một mà lấy tên miền cũ của bài HTML làm tên chính thì link cũ đến các bài HTML ở tên đó sẽ hỏng; đổi chỗ hai tên rồi đổi lại thì mất phần chuyển hướng của lần đổi đầu. Nếu `fpostctl` của bạn chưa có lệnh `change-host`, chạy `sudo fpostctl upgrade` trước.
 
 `init` cần chạy trong terminal; nếu dừng giữa chừng, chạy lại `sudo fpostctl init` để làm tiếp. Blog chỉ ngừng trong lúc chép database để làm snapshot. Mọi lệnh có trong [README của fpostctl](https://github.com/featherpost/fpostctl#readme) (tiếng Anh).
 
