@@ -82,13 +82,39 @@ An uploaded theme shows the page too, but the menu item only when it uses `nav.a
 
 ## Deploying on a server
 
+On a Linux server (x86_64 or aarch64), one command:
+
+```bash
+curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
+```
+
+Before you run it, you need:
+
+- a server with a public address, with ports 80 and 443 open;
+- a domain with an A record pointing to the server. If it is not there yet, `init` shows the record to create and waits for it.
+
+The command installs [`fpostctl`](#deploy-with-fpostctl) and starts `fpostctl init`, which asks for your language (Vietnamese or English), offers to install Docker when it is missing, and then asks how to set the blog up:
+
+- **Quick:** one domain (`single` mode), with automatic HTTPS from the bundled Caddy. It asks only for the domain and your email.
+- **Custom:** three domains (`split` mode) or one, your own reverse proxy, a Docker network and the other settings.
+
+It ends with the one-time link that creates the administrator.
+
+### Deployment modes
+
 Featherpost supports three deployment modes (`DEPLOY_MODE`):
 
 | Mode | Hosts | Isolation | Use when |
 |------|-------|-----------|----------|
 | `split` *(recommended)* | `blog.`, `admin.`, `pages.` | full: three separate origins | you control DNS for a domain |
-| `single` | one host (`/admin`, `/p/`) | HTML posts sandboxed with CSP; theme JavaScript disabled | you only have one hostname |
+| `single` | one host (`/admin`, `/p/`) | HTML posts sandboxed with CSP; the admin shares the blog's address | you only have one hostname |
 | `local` | any (HTTP) | HTML posts sandboxed with CSP as in `single`; no TLS, for testing only | localhost or LAN |
+
+In `single` mode that sandbox is all that keeps HTML posts apart from the admin. `split` gives each of the blog, the admin and the HTML posts its own address, which is safer. Uploaded themes may carry no JavaScript in any mode.
+
+### Set up by hand
+
+Without the one-line command, with Docker and the Compose plugin already installed:
 
 ```bash
 mkdir featherpost && cd featherpost
@@ -107,16 +133,18 @@ A reverse proxy on another server? Add the app's private address under `ports` i
 
 ### Deploy with fpostctl
 
-`fpostctl` does the steps above for you, and updates the server later with a snapshot and an automatic rollback. Download it from the [fpostctl releases](https://github.com/featherpost/fpostctl/releases), then, on the server:
+`fpostctl` does the steps above for you, and looks after the server later: updates with a snapshot and an automatic rollback, and changes of address. The one-line command installs it; you can also download it from the [fpostctl releases](https://github.com/featherpost/fpostctl/releases) and run `fpostctl init` yourself. The one-line command sets the blog up as root, in `/srv/featherpost`, so run these on the server with `sudo`:
 
 ```bash
-fpostctl init                  # asks a few questions, writes the folder, starts the server
-fpostctl status
-fpostctl update                # snapshot, pull, restart, wait for health; rolls back by itself on failure
-fpostctl --host me@blog.example.com status   # the same from your own machine, over SSH
+sudo fpostctl status
+sudo fpostctl update                # snapshot, pull, restart, wait for health; rolls back by itself on failure
+sudo fpostctl change-host           # other domain names, or one domain instead of three and back
+fpostctl --host root@blog.example.com status   # from your own machine, over SSH
 ```
 
-`init` needs a terminal. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](https://github.com/featherpost/fpostctl#readme) for every command.
+`change-host` redirects the old links to the new addresses (302, so keep the old DNS records) and puts everything back when the blog does not answer. Two limits: going from three domains to one with the old HTML-pages name as the main name breaks the old page links of that name, and swapping two names and then swapping them back loses the redirects of the first change. If your `fpostctl` has no `change-host`, run `sudo fpostctl upgrade` first.
+
+`init` needs a terminal; if it stops half way, run `sudo fpostctl init` again and it resumes. The blog is down only while the database is copied for a snapshot. See the [fpostctl README](https://github.com/featherpost/fpostctl#readme) for every command.
 
 ## Configuration
 

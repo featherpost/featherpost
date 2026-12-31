@@ -11,7 +11,7 @@
 
 [English](README.md)
 
-> ⚠️ **Trạng thái: v0.4.0-rc.13 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu, trang portfolio kèm PDF tải về, ở `/portfolio` hoặc trên domain riêng, nhật ký thao tác, thống kê lượt xem do máy chủ đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
+> ⚠️ **Trạng thái: v0.4.0-rc.13 (alpha).** Bản phát hành thử của v0.4; không có bản v0.3.0 riêng, phần việc của v0.3 phát hành cùng v0.4. Ngoài những gì có từ v0.1 (trình soạn bài, bảng điều khiển quản trị, blog công khai với theme mặc định tiếng Anh và tiếng Việt, tag, tìm kiếm, RSS, sitemap, hẹn giờ đăng và xem trước, đóng gói Docker với ba chế độ triển khai), bản này có thêm: tải theme lên, kho theme và bộ công cụ làm theme, bài HTML tĩnh, nhập Markdown và HTML, thư viện ảnh với các cỡ WebP và ảnh bìa, font cho blog, theo dõi dung lượng kèm công cụ dọn dẹp và cảnh báo qua email hoặc Telegram, sao lưu lên Google Drive hoặc S3, và tải bản export toàn bộ để khôi phục trên máy chủ khác bằng `fpost restore --file`. Bản này cũng có thêm nhiều tài khoản với ba vai trò (quản trị viên, biên tập viên, tác giả), link mời gắn với một email chỉ nhận được bằng đúng tài khoản Google đó, và đăng nhập bằng Google; trang Giới thiệu, trang portfolio kèm PDF tải về, ở `/portfolio` hoặc trên domain riêng, nhật ký thao tác, thống kê lượt xem do blog tự đếm, và khôi phục mặc định mà vẫn giữ bài viết và ảnh. Đây là phần mềm alpha: chưa nên dùng cho các trang web quan trọng.
 
 ## Vì sao chọn Featherpost?
 
@@ -82,13 +82,39 @@ Mục **Portfolio** trên menu quản trị giữ một trang, nằm ở `/portf
 
 ## Triển khai lên server
 
+Trên một máy chủ Linux (x86_64 hoặc aarch64), chỉ cần một lệnh:
+
+```bash
+curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
+```
+
+Trước khi chạy, bạn cần:
+
+- một máy chủ có địa chỉ công khai, đã mở cổng 80 và 443;
+- một tên miền có bản ghi A trỏ về máy chủ đó. Nếu chưa có, `init` sẽ hiện bản ghi cần tạo và chờ đến khi có.
+
+Lệnh này cài [`fpostctl`](#triển-khai-bằng-fpostctl) rồi chạy `fpostctl init`: hỏi ngôn ngữ (tiếng Việt hoặc tiếng Anh), đề nghị cài Docker nếu máy chưa có, sau đó hỏi bạn muốn cài kiểu nào:
+
+- **Nhanh:** một tên miền (chế độ `single`), HTTPS tự động nhờ Caddy đi kèm. Chỉ hỏi tên miền và email của bạn.
+- **Tùy chỉnh:** ba tên miền (chế độ `split`) hoặc một, reverse proxy của riêng bạn, mạng Docker và các thiết lập khác.
+
+Cuối cùng bạn nhận một link dùng một lần để tạo tài khoản quản trị.
+
+### Các chế độ triển khai
+
 Có 3 chế độ triển khai, chọn bằng biến `DEPLOY_MODE`:
 
 | Chế độ | Domain | Mức cách ly | Khi nào dùng |
 |--------|--------|-------------|--------------|
 | `split` *(khuyến nghị)* | `blog.`, `admin.`, `pages.` | đầy đủ, 3 origin riêng | bạn quản lý được DNS của domain |
-| `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; tắt JS trong theme | bạn chỉ có 1 tên miền |
+| `single` | 1 domain (`/admin`, `/p/`) | bài HTML chạy trong CSP sandbox; trang quản trị dùng chung địa chỉ với blog | bạn chỉ có 1 tên miền |
 | `local` | bất kỳ (HTTP) | bài HTML chạy trong CSP sandbox như `single`; không có TLS, chỉ để thử | localhost hoặc mạng LAN |
+
+Ở chế độ `single`, chỉ có lớp sandbox đó ngăn bài HTML với trang quản trị. Chế độ `split` cho blog, trang quản trị và bài HTML mỗi phần một địa chỉ riêng nên an toàn hơn. Theme tải lên không được chứa JavaScript, ở mọi chế độ.
+
+### Cài thủ công
+
+Khi không dùng lệnh một dòng ở trên, máy đã có sẵn Docker và plugin Compose:
 
 ```bash
 mkdir featherpost && cd featherpost
@@ -109,25 +135,27 @@ Reverse proxy chạy ở một máy khác? Thêm IP private của app vào `port
 
 ### Triển khai bằng fpostctl
 
-`fpostctl` làm giúp các bước trên, và về sau nâng cấp server với snapshot và tự quay về bản cũ khi lỗi. Tải từ [trang release của fpostctl](https://github.com/featherpost/fpostctl/releases), rồi trên server:
+`fpostctl` làm giúp các bước trên, và về sau chăm sóc blog: nâng cấp (có snapshot, lỗi thì tự quay về bản cũ) và đổi địa chỉ. Lệnh một dòng đã cài sẵn nó; bạn cũng có thể tải từ [trang release của fpostctl](https://github.com/featherpost/fpostctl/releases) rồi tự chạy `fpostctl init`. Lệnh một dòng cài blog bằng quyền root, trong `/srv/featherpost`, nên trên máy chủ hãy chạy các lệnh sau với `sudo`:
 
 ```bash
-fpostctl init                  # hỏi vài câu, tạo thư mục, khởi động server
-fpostctl status
-fpostctl update                # snapshot, pull, khởi động lại, chờ healthy; lỗi thì tự quay về
-fpostctl --host me@blog.example.com status   # như trên nhưng chạy từ máy của bạn, qua SSH
+sudo fpostctl status
+sudo fpostctl update                # snapshot, pull, khởi động lại, chờ healthy; lỗi thì tự quay về
+sudo fpostctl change-host           # đổi tên miền, hoặc chuyển giữa một và ba tên miền
+fpostctl --host root@blog.example.com status   # chạy từ máy của bạn, qua SSH
 ```
 
-`init` cần chạy trong terminal. Blog chỉ ngừng trong lúc chép database để làm snapshot. Mọi lệnh có trong [README của fpostctl](https://github.com/featherpost/fpostctl#readme) (tiếng Anh).
+`change-host` chuyển hướng các link cũ sang địa chỉ mới (mã 302, nên hãy giữ bản ghi DNS cũ) và trả mọi thứ về như trước nếu blog không trả lời. Có hai giới hạn: chuyển từ ba tên miền về một mà lấy tên miền cũ của bài HTML làm tên chính thì link cũ đến các bài HTML ở tên đó sẽ hỏng; đổi chỗ hai tên rồi đổi lại thì mất phần chuyển hướng của lần đổi đầu. Nếu `fpostctl` của bạn chưa có lệnh `change-host`, chạy `sudo fpostctl upgrade` trước.
+
+`init` cần chạy trong terminal; nếu dừng giữa chừng, chạy lại `sudo fpostctl init` để làm tiếp. Blog chỉ ngừng trong lúc chép database để làm snapshot. Mọi lệnh có trong [README của fpostctl](https://github.com/featherpost/fpostctl#readme) (tiếng Anh).
 
 Danh sách đầy đủ các biến cấu hình (tiếng Anh): [Configuration](README.md#configuration).
 
 ## CLI
 
 ```
-fpost serve         # chạy server (mặc định)
+fpost serve         # chạy blog (mặc định)
 fpost migrate       # áp dụng migration cho database rồi thoát
-fpost healthcheck   # thoát với mã 0 nếu server trên máy đang chạy tốt (Docker dùng lệnh này)
+fpost healthcheck   # thoát với mã 0 nếu blog trên máy đang chạy tốt (Docker dùng lệnh này)
 fpost create-admin --username you [--name "Tên của bạn"]
                     # tạo tài khoản đầu tiên (quản trị viên), hoặc đặt lại mật khẩu của một
                     # tài khoản có sẵn và đăng xuất mọi phiên của nó; mật khẩu đọc từ stdin.
@@ -191,7 +219,7 @@ Một Cargo workspace: server là package gốc (`src/`, `tests/`, `migrations/`
 
 - **v0.1**: trình cài đặt lần đầu, đăng nhập, soạn bài dạng rich text, blog công khai với theme mặc định, cả ba chế độ triển khai, admin tiếng Anh và tiếng Việt
 - **v0.2**: tải theme lên và xem trước, bài HTML tĩnh, nhập Markdown/HTML (file, thư mục hoặc zip, kèm báo cáo và ảnh), bộ công cụ làm theme
-- **v0.4** (gồm phần việc của v0.3; không có bản v0.3.0 riêng): ảnh và font, cảnh báo dung lượng, sao lưu (Google Drive, S3), tải bản export toàn bộ và `fpost restore --file` (khôi phục ngay trong admin sẽ có sau), nhiều tài khoản với ba vai trò và link mời, đăng nhập bằng Google, trang Giới thiệu có bản PDF tải về, tải theme dưới dạng zip, trang nhật ký thao tác cho quản trị viên, và lượt xem trang (máy chủ tự đếm, xem theo ngày cho cả blog và từng bài)
+- **v0.4** (gồm phần việc của v0.3; không có bản v0.3.0 riêng): ảnh và font, cảnh báo dung lượng, sao lưu (Google Drive, S3), tải bản export toàn bộ và `fpost restore --file` (khôi phục ngay trong admin sẽ có sau), nhiều tài khoản với ba vai trò và link mời, đăng nhập bằng Google, trang Giới thiệu có bản PDF tải về, tải theme dưới dạng zip, trang nhật ký thao tác cho quản trị viên, và lượt xem trang (blog tự đếm, xem theo ngày cho cả blog và từng bài)
 - **Sau này**: nhập từ WordPress, Ghost, Hugo, theme của cộng đồng trong kho theme, và lời mời bằng mật khẩu xác nhận qua mã gửi email
 
 ## Đóng góp & giấy phép

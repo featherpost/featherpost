@@ -138,8 +138,36 @@ added after it stay in the `pre-restore-*` folder.
 ## 5. Changing a host name
 
 The admin's cookies are tied to its host (`__Host-` cookies), so everyone
-signs in again after the admin host changes. To change `PUBLIC_HOST`,
-`ADMIN_HOST` or `PAGES_HOST`:
+signs in again after the admin host changes.
+
+### With fpostctl
+
+```bash
+sudo fpostctl change-host                                   # asks
+sudo fpostctl change-host --public-host new.example.com     # the others stay as they are
+sudo fpostctl change-host --mode split --admin-host admin.example.com --pages-host pages.example.com
+```
+
+It renames the hosts, or moves the blog between one domain (`single`) and
+three (`split`). Create the DNS records for the new names first. It shows what
+changes and what is left for you to do (such as the new redirect URIs of the
+Google OAuth client) and asks before it starts; `--dry-run` stops there. With
+the bundled Caddy it waits for DNS, redirects the old addresses with `302`
+(keep their DNS records) and puts everything back when the blog does not
+answer. With your own reverse proxy it lists the redirects to make there. The
+[fpostctl README](https://github.com/featherpost/fpostctl#change-the-blogs-address)
+has every option.
+
+Two limits:
+
+- From three domains to one, with the old `PAGES_HOST` as the one name, that
+  name's old page links stop working.
+- Swapping two names and then swapping them back loses the redirects of the
+  first change.
+
+### By hand, without fpostctl
+
+To change `PUBLIC_HOST`, `ADMIN_HOST` or `PAGES_HOST`:
 
 1. Create the DNS record for the new name, pointing to the server.
 2. If Google sign-in or Drive is used, add the new redirect URIs to the
@@ -151,8 +179,10 @@ signs in again after the admin host changes. To change `PUBLIC_HOST`,
    first request).
 4. Old links: Caddy can send the old name to the new one. Add a site block to
    the Caddyfile for the old name with
-   `redir https://<new host>{uri} permanent`, and keep its DNS record.
-5. Feeds and search engines follow the redirect; the blog's own links use the
+   `redir https://<new host>{uri} 302`, and keep its DNS record. Use `302`,
+   not a permanent redirect: browsers remember a permanent one, which gets in
+   the way if the name changes back.
+5. Browsers and feed readers follow the redirect; the blog's own links use the
    new name at once.
 
 ### A domain for the portfolio
@@ -213,7 +243,8 @@ files with the `<NAME>_FILE` variables.
 ## 7. With fpostctl
 
 If you deployed with [`fpostctl`](https://github.com/featherpost/fpostctl#readme), these commands do
-the same work as the docker commands above. Add `--dir` if the folder is not
+the same work as the docker commands above. Use `sudo` if the blog was set up
+with the one-line install command. Add `--dir` if the folder is not
 `/srv/featherpost`, or `--host <user@server>` to run from your own machine.
 
 | Task | Command |
@@ -221,6 +252,7 @@ the same work as the docker commands above. Add `--dir` if the folder is not
 | Is the blog up? | `fpostctl status` |
 | Logs, errors only, the last hour | `fpostctl logs --errors --since 1h` (`-f` follows, `--caddy` shows the proxy) |
 | Check `.env` and the Compose file (5, 6) | `fpostctl config check` |
+| Change a host name, or one domain and three (5) | `fpostctl change-host` |
 | Restart after changing `.env` (5, 6) | `fpostctl restart` (a new container, so the new values apply) |
 | Stop and start the blog (3) | `fpostctl stop`, `fpostctl start` |
 | Look for a new version | `fpostctl update --check` (exit 10 when there is one) |
@@ -238,8 +270,8 @@ fails. Snapshots sit in `snapshots/` in the deployment folder; the newest 5
 are kept. They are on the same disk as the blog, so they do not replace the
 off-site backups (see [Backups](../README.md#backups)).
 
-What has no command: the disk (2), alerts (4), host names (5, apart from
-`config check` and `restart`) and the admin's own settings. Use the steps above.
+What has no command: the disk (2), alerts (4) and the admin's own settings.
+Use the steps above.
 
 ## 8. Reset before going live
 
