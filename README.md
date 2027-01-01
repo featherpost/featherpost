@@ -85,7 +85,7 @@ An uploaded theme shows the page too, but the menu item only when it uses `nav.a
 On a Linux server (x86_64 or aarch64), one command, run in a terminal on the server (after signing in with `ssh`, for example):
 
 ```bash
-curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
+curl -fsSL https://featherpost.github.io/install.sh | sudo sh
 ```
 
 Before you run it, you need:
