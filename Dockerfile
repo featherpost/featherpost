@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- 0. Editor bundle (JavaScript and CSS embedded into the binary) ----
-FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS web
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ COPY web/ ./
 RUN npm run licenses && npm run build
 
 # ---- 1. Dependency recipe (cargo-chef caches compiled dependencies) ----
-FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS chef
+FROM rust:1.101-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS chef
 RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /app
 
