@@ -21,7 +21,7 @@
 | Admin panel | ✅ | ✅ | ❌ | ✅ |
 | Switch theme from admin | ✅ | ✅ | ❌ | ✅ |
 | Standalone HTML posts | workaround | workaround | ✅ | ✅ sandboxed on their own origin |
-| Target hardware | 1 GB+ RAM | 1 GB+ RAM | anything | **small VPS, Raspberry Pi** |
+| Target hardware | any PHP host | 1 GB+ RAM | anything | **small VPS** |
 
 Goals: small memory footprint, no external database, safe defaults, no telemetry, and your data stays portable.
 
