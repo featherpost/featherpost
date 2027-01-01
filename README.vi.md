@@ -21,7 +21,7 @@
 | Trang quản trị | ✅ | ✅ | ❌ | ✅ |
 | Đổi theme trong admin | ✅ | ✅ | ❌ | ✅ |
 | Bài HTML tĩnh độc lập | phải xoay xở | phải xoay xở | ✅ | ✅ cô lập trên origin riêng |
-| Phần cứng | 1 GB+ RAM | 1 GB+ RAM | gì cũng được | **VPS nhỏ, Raspberry Pi** |
+| Phần cứng | máy chủ nào chạy được PHP | 1 GB+ RAM | gì cũng được | **VPS nhỏ** |
 
 Mục tiêu: tốn ít bộ nhớ, không cần database riêng, mặc định an toàn, không gửi dữ liệu thống kê về đâu cả, và dữ liệu của bạn luôn mang đi được.
 
