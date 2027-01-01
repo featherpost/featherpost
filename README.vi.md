@@ -85,7 +85,7 @@ Mục **Portfolio** trên menu quản trị giữ một trang, nằm ở `/portf
 Trên một máy chủ Linux (x86_64 hoặc aarch64), chỉ cần một lệnh, chạy trong terminal của máy chủ (ví dụ sau khi đăng nhập bằng `ssh`):
 
 ```bash
-curl -fsSL https://github.com/featherpost/fpostctl/raw/main/install.sh | sudo sh
+curl -fsSL https://featherpost.github.io/install.sh | sudo sh
 ```
 
 Trước khi chạy, bạn cần:
